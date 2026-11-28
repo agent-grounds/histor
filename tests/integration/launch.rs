@@ -1,0 +1,328 @@
+//! R1: launches and hooks. begin binds a work to each launch, the
+//! commit-msg hook adds the trailer only under a matching binding, and the
+//! pre-push hook keeps every replaced or deleted remote head.
+//! §FS-begin §FS-hook §DF-explicit-binding
+
+use std::fs;
+
+use crate::common::{head, read_record, Env, WORK_A, WORK_B};
+use crate::fixture::{body, commit, git, has_git, repo, rhei_root};
+
+/// §FS-begin.3 §FS-begin.1: bind only prints W, or one result whose item is
+/// W, and appends one bind record; a fresh work is minted even when
+/// `HISTOR_WORK` is inherited.
+#[test]
+fn bind_only_prints_the_work_and_appends_a_bind() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-bind");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let r = env.histor_in(&app, &["begin"], &[("HISTOR_WORK", WORK_A)], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let w = r.out().trim().to_string();
+    assert!(w.starts_with("histor:v1:") && w != WORK_A, "a fresh work");
+    let rec = read_record(&env.vault("demo"), &head(&env.vault("demo")));
+    assert_eq!(rec["kind"], "bind");
+    assert_eq!(rec["work"][0], w.as_str());
+    let b = body(&env, "demo", &head(&env.vault("demo")));
+    assert_eq!(b["details"]["worktree"], app.to_str().unwrap());
+
+    let j = env.histor_in(&app, &["--json", "begin", "--work", WORK_B], &[], b"");
+    let v = j.json();
+    assert_eq!(v["status"], "unheld");
+    assert_eq!(v["items"][0]["target"], WORK_B);
+    assert_eq!(v["items"][0]["status"], "unheld");
+    assert_eq!(v["receipt"], serde_json::Value::Null);
+
+    for args in [
+        &["begin", "--keep-on-exit"][..],
+        &["begin", "--report", "r.json"],
+    ] {
+        assert_eq!(env.histor_in(&app, args, &[], b"").code, 2, "{args:?}");
+    }
+    let outside = env.dir.join("plain");
+    fs::create_dir_all(&outside).unwrap();
+    assert_eq!(
+        env.histor_in(&outside, &["begin"], &[], b"").code,
+        2,
+        "no top-level"
+    );
+}
+
+/// §FS-begin.4 §FS-begin.6: the child runs under the binding, its exit and
+/// its signal pass through.
+#[test]
+fn exec_sets_the_binding_and_passes_the_child_exit_through() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-exec");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let out = env.dir.join("seen");
+    let script = format!(
+        "printf '%s %s' \"$HISTOR_WORK\" \"$HISTOR_WORKTREE\" > {}",
+        out.display()
+    );
+    let r = env.histor_in(
+        &app,
+        &["begin", "--work", WORK_A, "--", "sh", "-c", &script],
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(r.stdout.is_empty(), "the child's stdout is its own");
+    assert_eq!(
+        fs::read_to_string(&out).unwrap(),
+        format!("{WORK_A} {}", app.display())
+    );
+    let seven = env.histor_in(&app, &["begin", "--", "sh", "-c", "exit 7"], &[], b"");
+    assert_eq!(seven.code, 7);
+    let killed = env.histor_in(
+        &app,
+        &["begin", "--", "sh", "-c", "kill -TERM $$"],
+        &[],
+        b"",
+    );
+    assert_eq!(killed.code, 128 + 15);
+}
+
+/// §FS-begin.2 §FS-begin.5: a root's work is reused across launches, a
+/// conflicting join refuses, a new root at a reused path gets its own work,
+/// and `--keep-on-exit` keeps the root into a report outside the workspace.
+#[test]
+fn a_root_keeps_its_work_and_keep_on_exit_reports() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-root");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    env.scope("demo", &[&plans], &[&app], &[]);
+    let rp = root.to_str().unwrap();
+    let first = env.histor_in(&app, &["begin", "--rhei", rp], &[], b"");
+    assert_eq!(first.code, 0, "{}", String::from_utf8_lossy(&first.stderr));
+    let w = first.out().trim().to_string();
+    let second = env.histor_in(&app, &["begin", "--rhei", rp], &[], b"");
+    assert_eq!(second.out().trim(), w, "a detached retry reuses W");
+    let conflict = env.histor_in(&app, &["begin", "--rhei", rp, "--work", WORK_A], &[], b"");
+    assert_eq!(conflict.code, 2);
+    assert_eq!(conflict.error()["code"], "identity_conflict");
+
+    let report = env.dir.join("report.json");
+    let r = env.histor_in(
+        &app,
+        &[
+            "begin",
+            "--rhei",
+            rp,
+            "--keep-on-exit",
+            "--report",
+            report.to_str().unwrap(),
+            "--",
+            "true",
+        ],
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    assert_eq!(v["schema"], "histor.begin.v1");
+    assert_eq!(v["work"], w.as_str());
+    assert_eq!(v["child_exit"], "0");
+    assert_eq!(v["capture_status"], "held");
+    assert_eq!(v["loss_record"], serde_json::Value::Null);
+    let again = env.histor_in(
+        &app,
+        &[
+            "begin",
+            "--rhei",
+            rp,
+            "--report",
+            report.to_str().unwrap(),
+            "--",
+            "true",
+        ],
+        &[],
+        b"",
+    );
+    assert_eq!(again.code, 2, "an existing report refuses before spawning");
+    let inside = app.join("r.json");
+    let r = env.histor_in(
+        &app,
+        &["begin", "--report", inside.to_str().unwrap(), "--", "true"],
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 2, "a report inside the workspace refuses");
+    assert!(!inside.exists());
+
+    // A new root at the reused path is a new identity.
+    let fresh = plans.join("p1-new");
+    fs::create_dir_all(&fresh).unwrap();
+    fs::write(fresh.join("demo.rhei.md"), "# Plan\n").unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    fs::rename(&fresh, &root).unwrap();
+    let reborn = env.histor_in(&app, &["begin", "--rhei", rp], &[], b"");
+    assert_eq!(reborn.code, 0);
+    assert_ne!(reborn.out().trim(), w);
+}
+
+/// §FS-hook.1: the trailer is added only when bound to this worktree, once,
+/// and a covered backport keeps both works once each.
+#[test]
+fn commit_msg_adds_the_trailer_only_under_a_matching_binding() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-msg");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let msg = env.dir.join("MSG");
+    fs::write(&msg, "Subject\n\nBody.\n").unwrap();
+    let m = msg.to_str().unwrap();
+    let tree = app.to_str().unwrap();
+    let bound = [("HISTOR_WORK", WORK_A), ("HISTOR_WORKTREE", tree)];
+    let r = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        r.out(),
+        format!("Subject\n\nBody.\n\nHistor-Work: {WORK_A}\n")
+    );
+    assert_eq!(
+        fs::read_to_string(&msg).unwrap(),
+        "Subject\n\nBody.\n",
+        "writes nothing"
+    );
+
+    fs::write(&msg, r.out()).unwrap();
+    let twice = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
+    assert_eq!(twice.out(), r.out(), "addIfDifferent adds it once");
+    let other = [("HISTOR_WORK", WORK_B), ("HISTOR_WORKTREE", tree)];
+    let both = env.histor_in(&app, &["hook", "commit-msg", m], &other, b"");
+    assert_eq!(
+        both.out(),
+        format!("Subject\n\nBody.\n\nHistor-Work: {WORK_A}\nHistor-Work: {WORK_B}\n")
+    );
+
+    fs::write(&msg, "Subject\n").unwrap();
+    let elsewhere = env.dir.to_str().unwrap();
+    for e in [
+        &[("HISTOR_WORK", WORK_A), ("HISTOR_WORKTREE", elsewhere)][..],
+        &[
+            ("HISTOR_WORK", "histor:v1:nothex"),
+            ("HISTOR_WORKTREE", tree),
+        ],
+        &[("HISTOR_WORK", WORK_A)],
+        &[],
+    ] {
+        let r = env.histor_in(&app, &["hook", "commit-msg", m], e, b"");
+        assert_eq!(r.code, 0);
+        assert_eq!(r.out(), "Subject\n", "{e:?}");
+    }
+    let missing = env.histor_in(&app, &["hook", "commit-msg", "nope"], &bound, b"");
+    assert_eq!(missing.code, 1);
+}
+
+fn pre_push_formats(format: &str) {
+    let env = Env::new(&format!("hook-push-{format}"));
+    let app = repo(&env.dir.join("app"), format);
+    let old = git(&app, &["rev-parse", "HEAD"]);
+    let gone = commit(&app, "g.txt", "gone\n", "deleted branch");
+    git(&app, &["reset", "-q", "--hard", &old]);
+    let new = commit(&app, "n.txt", "new\n", "rewrite");
+    env.scope("demo", &[], &[&app], &[]);
+    let zero = "0".repeat(old.len());
+    let stdin = format!(
+        "refs/heads/main {new} refs/heads/main {old}\n(delete) {zero} refs/heads/gone {gone}\nrefs/heads/x {new} refs/heads/x {zero}\n"
+    );
+    let tree = app.to_str().unwrap();
+    let bound = [("HISTOR_WORK", WORK_A), ("HISTOR_WORKTREE", tree)];
+    let r = env.histor_in(
+        &app,
+        &[
+            "--json",
+            "hook",
+            "pre-push",
+            "origin",
+            "https://forge.example/acme/app",
+        ],
+        &bound,
+        stdin.as_bytes(),
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    let mut targets: Vec<String> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap().to_string())
+        .collect();
+    targets.sort();
+    let mut want = vec![
+        format!("git:{format}:{old}"),
+        format!("git:{format}:{gone}"),
+    ];
+    want.sort();
+    assert_eq!(targets, want);
+    let rec = read_record(&env.vault("demo"), v["record"].as_str().unwrap());
+    assert_eq!(rec["work"][0], WORK_A);
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(b["details"]["items"][0]["role"], "superseded");
+
+    let unknown = format!(
+        "{} {} refs/heads/y {}\n",
+        "refs/heads/y",
+        new,
+        "1".repeat(old.len())
+    );
+    let r = env.histor_in(
+        &app,
+        &["hook", "pre-push", "origin", "u"],
+        &[],
+        unknown.as_bytes(),
+    );
+    assert_eq!(r.code, 1, "missing ancestry stops the push under refuse");
+}
+
+/// §FS-hook.2: replaced and deleted remote heads are kept as superseded with
+/// the bound work, for SHA-1 and SHA-256; unknown ancestry refuses.
+#[test]
+fn pre_push_keeps_replaced_and_deleted_heads() {
+    if !has_git() {
+        return;
+    }
+    pre_push_formats("sha1");
+    pre_push_formats("sha256");
+}
+
+/// §FS-hook.2 item 4: a repository no scope enrolls is not histor's.
+#[test]
+fn pre_push_in_an_unenrolled_repository_keeps_nothing() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-unenrolled");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let other = repo(&env.dir.join("other"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let before = head(&env.vault("demo"));
+    let oid = git(&other, &["rev-parse", "HEAD"]);
+    let stdin = format!("refs/heads/main {oid} refs/heads/main {oid}\n");
+    let r = env.histor_in(
+        &other,
+        &["hook", "pre-push", "o", "u"],
+        &[],
+        stdin.as_bytes(),
+    );
+    assert_eq!(r.code, 0);
+    assert!(r.stdout.is_empty());
+    assert_eq!(head(&env.vault("demo")), before);
+}

@@ -1,0 +1,377 @@
+//! Revision custody: self-contained and thin bundles, roles, review-start
+//! custody and atomic successors, idempotency, loss and pull requests.
+//! §FS-keep §FS-revisions §DF-review-start-custody §DF-capture-identity
+
+use std::fs;
+use std::path::Path;
+
+use crate::common::{head, read_record, Env};
+use crate::fixture::{body, commit, git, has_git, object, repo, tree};
+
+fn keep(env: &Env, args: &[&str]) -> crate::common::Run {
+    let mut a = vec!["--json", "keep"];
+    a.extend_from_slice(args);
+    env.histor(&a)
+}
+
+/// Fetches a held bundle into a fresh repository and returns the tip it
+/// names, proving the bytes alone restore the revision.
+fn unbundle(env: &Env, bytes: &[u8], format: &str, prerequisites_from: Option<&Path>) -> String {
+    let dir = env
+        .dir
+        .join(format!("unbundle-{}", crate::common::sha256(bytes)));
+    let b = env.dir.join("x.bundle");
+    fs::write(&b, bytes).unwrap();
+    git(
+        &env.dir,
+        &[
+            "init",
+            "-q",
+            "--bare",
+            &format!("--object-format={format}"),
+            dir.to_str().unwrap(),
+        ],
+    );
+    if let Some(src) = prerequisites_from {
+        git(
+            &dir,
+            &["fetch", "-q", src.to_str().unwrap(), "main:refs/heads/base"],
+        );
+    }
+    git(
+        &dir,
+        &[
+            "fetch",
+            "-q",
+            b.to_str().unwrap(),
+            "refs/histor/revision:refs/heads/got",
+        ],
+    );
+    git(&dir, &["rev-parse", "refs/heads/got"])
+}
+
+/// §FS-keep.4 §FS-keep.9 §FS-revisions.6 §FS-append.3: a produced revision is
+/// held self-contained, the source repository is untouched, and a repeat is
+/// `noop` with the same receipt.
+#[test]
+fn a_revision_is_held_self_contained_and_a_repeat_is_noop() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-self");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let a = commit(&app, "b.txt", "two\n", "second");
+    env.scope("demo", &[], &[&app], &[]);
+    let refs_before = git(&app, &["for-each-ref"]);
+    let r = keep(&env, &["--repo", app.to_str().unwrap(), "HEAD"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    assert_eq!(v["receipt"], v["record"]);
+    let target = format!("git:sha1:{a}");
+    assert_eq!(v["items"][0]["target"], target.as_str());
+    assert_eq!(v["items"][0]["dependencies"], serde_json::json!([]));
+    assert_eq!(
+        git(&app, &["for-each-ref"]),
+        refs_before,
+        "source refs untouched"
+    );
+    let rec = v["record"].as_str().unwrap();
+    assert_eq!(read_record(&env.vault("demo"), rec)["kind"], "capture");
+    let t = tree(&env, "demo", rec);
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].0, format!("{target}/bundle"));
+    let bytes = object(&env, "demo", t[0].2.as_deref().unwrap());
+    assert_eq!(unbundle(&env, &bytes, "sha1", None), a);
+    let b = body(&env, "demo", rec);
+    let item = &b["details"]["items"][0];
+    assert_eq!(item["role"], "produced");
+    assert_eq!(item["oid"], a.as_str());
+    assert_eq!(item["prerequisites"], serde_json::json!([]));
+
+    let again = keep(&env, &["--repo", app.to_str().unwrap(), &a]);
+    assert_eq!(again.code, 0);
+    let w = again.json();
+    assert_eq!(w["status"], "noop");
+    assert_eq!(w["record"], v["record"]);
+    assert_eq!(w["receipt"], v["receipt"]);
+    assert_eq!(head(&env.vault("demo")), rec);
+}
+
+/// §FS-keep.3: role options are checked before anything is read.
+#[test]
+fn role_options_are_usage_errors_when_misused() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-opts");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let repo = app.to_str().unwrap();
+    for args in [
+        &["--repo", repo, "HEAD", "--review", "o/r/t/1"][..],
+        &[
+            "--repo", repo, "HEAD", "--as", "reviewed", "--review", "o/r/t",
+        ],
+        &["--repo", repo, "HEAD", "HEAD~0", "--supersedes", "HEAD"],
+        &[
+            "--repo",
+            repo,
+            "HEAD",
+            "--as",
+            "reviewed",
+            "--supersedes",
+            "HEAD",
+        ],
+        &["HEAD"],
+        &[
+            "--repo",
+            repo,
+            "HEAD",
+            "--require-held",
+            "--allow-loss",
+            "x",
+        ],
+        &["--all", "--dispose", repo],
+        &["--all", "--dry-run", "--publish-witness"],
+        &[
+            "--publish-witness",
+            "--work",
+            "histor:v1:0123456789abcdef0123456789abcdef",
+        ],
+    ] {
+        let r = keep(&env, args);
+        assert_eq!(
+            r.code,
+            2,
+            "{args:?}: {}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+        assert!(r.stdout.is_empty());
+    }
+}
+
+/// §DF-review-start-custody: A is held as produced at review start, the
+/// review is recorded for A after `HEAD` drifted, the rewrite C is kept with
+/// its predecessor B in one append, and OLD equal to B is still captured as
+/// superseded.
+#[test]
+fn review_start_drift_rewrite_and_old_equal_to_b() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-r2");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let a = commit(&app, "b.txt", "two\n", "A");
+    env.scope("demo", &[], &[&app], &[]);
+    let repo = app.to_str().unwrap();
+    let start = keep(&env, &["--repo", repo, &a, "--as", "produced"]);
+    assert_eq!(start.json()["status"], "held");
+    let b = commit(&app, "c.txt", "three\n", "B");
+    let done = keep(
+        &env,
+        &[
+            "--repo",
+            repo,
+            &a,
+            "--as",
+            "reviewed",
+            "--review",
+            "local/r1/t.1/1",
+        ],
+    );
+    assert_eq!(done.code, 0, "{}", String::from_utf8_lossy(&done.stderr));
+    let v = done.json();
+    assert_eq!(v["items"][0]["target"], format!("git:sha1:{a}").as_str());
+    let body_v = body(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(body_v["details"]["items"][0]["role"], "reviewed");
+    assert_eq!(body_v["relations"][0]["type"], "reviews");
+    assert_eq!(body_v["relations"][0]["from"], "rhei:local/r1/review/t.1/1");
+
+    git(&app, &["commit", "-q", "--amend", "-m", "C"]);
+    let c = git(&app, &["rev-parse", "HEAD"]);
+    let rw = keep(&env, &["--repo", repo, &c, "--supersedes", &b]);
+    assert_eq!(rw.code, 0, "{}", String::from_utf8_lossy(&rw.stderr));
+    let v = rw.json();
+    let targets: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap())
+        .collect();
+    let mut want = vec![format!("git:sha1:{b}"), format!("git:sha1:{c}")];
+    want.sort();
+    assert_eq!(targets, want);
+    let bv = body(&env, "demo", v["record"].as_str().unwrap());
+    let rel = &bv["relations"][0];
+    assert_eq!(rel["type"], "supersedes");
+    assert_eq!(rel["from"], format!("git:sha1:{c}").as_str());
+    assert_eq!(rel["to"], format!("git:sha1:{b}").as_str());
+
+    let old = keep(&env, &["--repo", repo, &b, "--as", "superseded"]);
+    assert_eq!(old.code, 0);
+    let ov = old.json();
+    assert_eq!(ov["status"], "held", "OLD equal to B is still captured");
+    assert_ne!(ov["record"], v["record"]);
+}
+
+/// §DF-review-start-custody §FS-keep.5: a successor whose predecessor cannot
+/// be held publishes nothing under `refuse`; under `warn` the revision is a
+/// durable unheld observation with no receipt.
+#[test]
+fn an_atomic_successor_failure_publishes_nothing() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-atomic");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let c = commit(&app, "b.txt", "two\n", "C");
+    env.scope("demo", &[], &[&app], &[]);
+    let repo = app.to_str().unwrap();
+    let before = head(&env.vault("demo"));
+    let missing = "1".repeat(40);
+    let r = keep(&env, &["--repo", repo, &c, "--supersedes", &missing]);
+    assert_eq!(r.code, 1);
+    assert!(r.stdout.is_empty());
+    assert_eq!(r.error()["code"], "custody_refused");
+    assert_eq!(head(&env.vault("demo")), before, "nothing was published");
+
+    let loss = keep(&env, &["--repo", repo, &missing, "--allow-loss", "gone"]);
+    assert_eq!(loss.code, 0, "{}", String::from_utf8_lossy(&loss.stderr));
+    let v = loss.json();
+    assert_eq!(v["status"], "loss");
+    assert_eq!(v["receipt"], serde_json::Value::Null);
+    let rec = read_record(&env.vault("demo"), v["record"].as_str().unwrap());
+    assert_eq!(rec["kind"], "loss");
+
+    let warn = Env::new("cap-warn");
+    let app2 = crate::fixture::repo(&warn.dir.join("app"), "sha1");
+    warn.scope(
+        "demo",
+        &[],
+        &[&app2],
+        &[("on_failure = \"refuse\"", "on_failure = \"warn\"")],
+    );
+    let r = keep(&warn, &["--repo", app2.to_str().unwrap(), &missing]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "unheld");
+    assert_eq!(v["receipt"], serde_json::Value::Null);
+    assert!(v["record"].is_string(), "a durable unheld observation");
+    let strict = keep(
+        &warn,
+        &["--repo", app2.to_str().unwrap(), &missing, "--require-held"],
+    );
+    assert_eq!(strict.code, 1);
+}
+
+/// §FS-revisions.5 §FS-revisions.6: under `bundle = "thin"` a branch depends
+/// on the custodian's base, a revision at the custodian's tip holds no
+/// bundle, and a revision with no merge base falls back to self-contained.
+#[test]
+fn thin_bundles_depend_on_the_custodian_base() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-thin");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let m = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    let f = commit(&app, "f.txt", "feature\n", "F");
+    git(&app, &["checkout", "-q", "--orphan", "lonely"]);
+    let o = commit(&app, "o.txt", "orphan\n", "O");
+    env.scope("demo", &[], &[&app], &[]);
+    let id = env.repo_id("demo");
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file)
+        .unwrap()
+        .replace("bundle     = \"self-contained\"", "bundle     = \"thin\"")
+        .replace("custodians = []", "custodians = [\"origin\"]");
+    let text = format!(
+        "{text}\n[custodians.origin]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\n"
+    );
+    fs::write(&file, text).unwrap();
+    let repo = app.to_str().unwrap();
+
+    let r = keep(&env, &["--repo", repo, &f]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held_dependent");
+    assert_eq!(v["receipt"], v["record"]);
+    let dep = &v["items"][0]["dependencies"][0];
+    assert_eq!(dep["custodian"], "origin");
+    assert_eq!(dep["repository"], id.as_str());
+    assert_eq!(dep["base"], format!("git:sha1:{m}").as_str());
+    let rec = v["record"].as_str().unwrap();
+    let bv = body(&env, "demo", rec);
+    assert_eq!(
+        bv["details"]["items"][0]["prerequisites"],
+        serde_json::json!([m])
+    );
+    let t = tree(&env, "demo", rec);
+    let bytes = object(&env, "demo", t[0].2.as_deref().unwrap());
+    assert_eq!(unbundle(&env, &bytes, "sha1", Some(&app)), f);
+
+    let zero = keep(&env, &["--repo", repo, &m]);
+    let z = zero.json();
+    assert_eq!(z["status"], "held_dependent");
+    assert_eq!(
+        z["items"][0]["tree"],
+        serde_json::Value::Null,
+        "no bundle at zero distance"
+    );
+
+    let orphan = keep(&env, &["--repo", repo, &o]);
+    let ov = orphan.json();
+    assert_eq!(ov["status"], "held", "orphan fallback is self-contained");
+    assert_eq!(ov["items"][0]["dependencies"], serde_json::json!([]));
+}
+
+/// §FS-keep.2 item 4 §FS-revisions.7: a pull request's JSON is held as
+/// `pull.json`; `--offline` without `--from-json` is `source_unavailable`.
+#[test]
+fn a_pull_request_is_held_from_its_json() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-pr");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let json = env.dir.join("pull.json");
+    let pr = format!(
+        r#"{{"state":"MERGED","body":"work histor:v1:{}","mergeCommit":{{"oid":"{}"}}}}"#,
+        "a".repeat(32),
+        "b".repeat(40)
+    );
+    fs::write(&json, &pr).unwrap();
+    let r = keep(
+        &env,
+        &[
+            "pr:forge.example/acme/app#7",
+            "--from-json",
+            json.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["items"][0]["target"], "pr:forge.example/acme/app#7");
+    let t = tree(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(t[0].0, "pr:forge.example%2Facme%2Fapp#7/pull.json");
+    assert_eq!(
+        object(&env, "demo", t[0].2.as_deref().unwrap()),
+        pr.as_bytes()
+    );
+    let off = env.histor(&["--offline", "keep", "pr:forge.example/acme/app#8"]);
+    assert_eq!(off.code, 1);
+    assert_eq!(off.error()["code"], "source_unavailable");
+    let mail = env.histor(&["keep", "mail:acct/msg"]);
+    assert_eq!(mail.code, 1);
+}
