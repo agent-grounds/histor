@@ -8,5 +8,14 @@ By convention every declaration under this directory is linked from this README,
 
 | ID | Subject |
 |---|---|
+| [§AR-crate](crate.md#ar-crate-one-binary-crate-laid-out-so-each-build-task-owns-its-files) | One binary crate, its dependencies, layout and task ownership |
+| [§AR-cli](cli.md#ar-cli-mainrs-dispatches-each-verb-is-one-file) | `main.rs` dispatch and one file per verb |
+| [§AR-store](store.md#ar-store-the-vault-its-chain-and-its-one-byte-form) | The vault, the chain and canonical JSON |
+| [§AR-model](model.md#ar-model-identifiers-selectors-trees-and-policy-without-io) | Ids, selectors, trees and policy, without I/O |
+| [§AR-git](git.md#ar-git-git-through-its-command-line-never-into-the-source) | Git through its command line; revisions, bundles, blame |
+| [§AR-sources](sources.md#ar-sources-one-adapter-per-source-each-reading-only-what-its-producer-retains) | One adapter per source |
+| [§AR-trace](trace.md#ar-trace-the-walk-and-the-projections-of-its-answer) | The walk and its projections |
+| [§AR-restore](restore.md#ar-restore-recovery-trees-and-scope-images) | Recovery trees and scope images |
+| [§AR-witness](witness.md#ar-witness-checkpoints-are-compared-locally-and-published-outward) | Checkpoints compared and published |
 
 This index is navigational — citations should target the spec ID directly, never this file.

@@ -1,0 +1,12 @@
+# AR-trace: the walk, and the projections of its answer
+
+`src/trace/` reads authoritative records and objects only, and computes one
+answer that three renderers print. [§FS-trace](../../requirements.md#fs-trace-walk-back-from-anything-to-how-it-was-made)
+
+1. The walk collects nodes and relations from the chain prefix of the cut,
+   under the effective erasures. [§FS-trace.1](../../requirements.md#1-the-walk) [§FS-trace.3](../../requirements.md#3-a-cut)
+2. Coverage and gaps are evaluated against the historical policy each
+   observation retained, never the current scope file. [§FS-coverage](../../requirements.md#fs-coverage-graded-answers-and-named-gaps) [§FS-trace.8](../../requirements.md#8-projection-stability)
+3. The answer is projected to `histor.trace.v1` with every collection sorted
+   by its key and the tie rule; the text and PR renderings read that same
+   projection. [§FS-trace.4](../../requirements.md#4-text) [§FS-trace.5](../../requirements.md#5-json) [§FS-trace.7](../../requirements.md#7-the-pr-block)

@@ -1,0 +1,29 @@
+# AR-cli: main.rs dispatches, each verb is one file
+
+## 1. main.rs
+
+`src/main.rs` declares the modules, parses the arguments with `clap` and calls
+the selected verb's `run`. It holds no behavior. It maps the returned outcome
+to the process exit code. [§FS-cli.4](../../requirements.md#4-exit-codes)
+
+## 2. src/cli/mod.rs
+
+The shared surface every verb uses:
+
+1. the global options `--scope`, `--store`, `--offline`, `--format` and
+   `--json`, and the format conflict rules; [§FS-cli.2](../../requirements.md#2-global-options)
+2. the authorized-scope view from `HISTOR_SCOPES`; [§FS-cli.3](../../requirements.md#3-which-scopes-a-call-may-see)
+3. the outcome type: an exit code, an optional stdout document and an optional
+   `histor.error.v1`, with the rule that a changed store always prints its
+   result; [§FS-cli.5](../../requirements.md#5-the-store-is-never-silent-about-a-change)
+4. the text rendering of envelopes and the error codes. [§FS-output](../../requirements.md#fs-output-one-text-form-and-four-json-envelopes) [§FS-cli.6](../../requirements.md#6-error-codes)
+
+## 3. src/cli/<verb>.rs
+
+One file per verb: `init.rs`, `begin.rs`, `keep.rs`, `link.rs`, `trace.rs`,
+`log.rs`, `show.rs`, `restore.rs`, `verify.rs`, `erase.rs`, `reindex.rs` and
+`hook.rs`. Each holds the verb's `clap` `Args`, which match its FS point
+option for option, and `run(&Global, Args) -> Outcome`. A verb file
+validates its arguments and orchestrates; the work happens in the modules of
+[§AR-crate.2](crate.md#2-layout). The forms of `keep` and `hook` are subcommand-free flag sets and
+subcommands respectively, exactly as [§FS-keep.1](../../requirements.md#1-forms) and [§FS-hook](../../requirements.md#fs-hook-commit-trailers-and-pre-push-custody) write them.
