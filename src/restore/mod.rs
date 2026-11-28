@@ -1,0 +1,492 @@
+//! Recovery trees and scope images. A recovery tree is planned in full,
+//! every name and byte, before anything is staged; a refusal is found before
+//! staging, and staging is published with one no-replace rename.
+//! §AR-restore §FS-restore
+
+pub mod image;
+pub mod publish;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use crate::git::bundle_header::{self, Header};
+use crate::git::cli::run as git;
+use crate::model::ids::ObjectId;
+use crate::model::trees::{path_field, Entry, Mode};
+use crate::store::{canonical, Error};
+use crate::trace::{evidence, gap, node_kind, top_level, Answer, Loaded, Walk};
+
+/// What restore was asked for besides the selector.
+pub struct Options<'a> {
+    pub code_bases: &'a [PathBuf],
+    pub allow_partial: bool,
+}
+
+/// What a published recovery tree holds.
+pub struct Exported {
+    pub gaps: Vec<Value>,
+    /// Some bundle needed a supplied code base.
+    pub dependent: bool,
+}
+
+enum Content {
+    Object(ObjectId),
+    Link(Vec<u8>),
+    Dir,
+}
+
+struct Planned {
+    content: Content,
+    exec: bool,
+}
+
+/// A safe single path component for a harness or repo-key, else `unknown`.
+fn key(path: &[u8]) -> String {
+    let second = path.split(|b| *b == b'/').nth(1).unwrap_or_default();
+    match std::str::from_utf8(second) {
+        Ok(s) if !s.is_empty()
+            && s.len() <= 64
+            && s != "."
+            && s != ".."
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) =>
+        {
+            s.to_string()
+        }
+        _ => "unknown".to_string(),
+    }
+}
+
+/// An absolute or escaping symlink target is unsafe. §FS-restore.2 item 4
+fn safe_link(entry: &[u8], target: &[u8]) -> bool {
+    if target.is_empty() || target.starts_with(b"/") {
+        return false;
+    }
+    let mut depth = entry.split(|b| *b == b'/').count() as i64 - 1;
+    for part in target.split(|b| *b == b'/') {
+        match part {
+            b"" | b"." => {}
+            b".." => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => depth += 1,
+        }
+    }
+    true
+}
+
+/// Every component fits a file name. §FS-restore.3
+fn representable(path: &Path) -> bool {
+    path.components().all(|c| c.as_os_str().len() <= 255)
+}
+
+fn rel(prefix: &str, path: &[u8]) -> PathBuf {
+    PathBuf::from(prefix).join(OsStr::from_bytes(path))
+}
+
+/// The first run a record's relations name, for the manifest.
+fn run_of(l: &Loaded<'_>) -> Value {
+    let mut runs: Vec<&String> = l
+        .relations
+        .iter()
+        .flat_map(|r| [&r.from, &r.to])
+        .filter(|e| node_kind(e) == Some("run"))
+        .collect();
+    runs.sort();
+    runs.first().map_or(Value::Null, |r| json!(r))
+}
+
+/// Plans, stages and fills the recovery tree in `staged`, which must not
+/// exist yet. Returns a refusal, with nothing written that survives, when a
+/// required object or base is missing and `--allow-partial` is not given.
+/// §FS-restore.2 §FS-restore.5
+pub fn tree(
+    w: &Walk<'_>,
+    answer: &Answer,
+    opts: &Options<'_>,
+    staged: &Path,
+) -> Result<Exported, Error> {
+    let mut plan: BTreeMap<PathBuf, Planned> = BTreeMap::new();
+    let mut rows: BTreeMap<String, Value> = BTreeMap::new();
+    let mut gaps: Vec<Value> = Vec::new();
+    let mut omitted: Vec<Value> = Vec::new();
+    let mut bundles: BTreeMap<String, Vec<(ObjectId, Header, PathBuf)>> = BTreeMap::new();
+    let mut observations: Vec<(&Loaded<'_>, Vec<&Entry>)> = Vec::new();
+    let mut add = |p: PathBuf, planned: Planned| -> Result<(), Error> {
+        if !representable(&p) {
+            return Err(Error::new("io_failed", format!("unrepresentable name {}", p.display())));
+        }
+        let same = match (plan.get(&p).map(|x| &x.content), &planned.content) {
+            (None, _) => None,
+            (Some(Content::Object(a)), Content::Object(b)) => Some(a == b),
+            (Some(Content::Dir), Content::Dir) => Some(true),
+            _ => Some(false),
+        };
+        match same {
+            Some(false) => Err(Error::new("io_failed", format!("collision at {}", p.display()))),
+            Some(true) => Ok(()),
+            None => {
+                plan.insert(p, planned);
+                Ok(())
+            }
+        }
+    };
+
+    for l in w.reached() {
+        let mut workspace = Vec::new();
+        for e in w.entries(l) {
+            let hold = |o: &ObjectId| -> Option<Value> {
+                let ev = evidence(Some(l.id), Some(o), Value::Null);
+                match w.state(o) {
+                    "present" => None,
+                    "erased" => Some(gap(&o.to_string(), "erased", "erased", ev)),
+                    _ => Some(gap(&o.to_string(), "missing_required", "the bytes are missing", ev)),
+                }
+            };
+            if let Some(g) = e.object.as_ref().and_then(hold) {
+                gaps.push(g);
+                continue;
+            }
+            let hex = e.object.as_ref().map(|o| o.hex().to_string()).unwrap_or_default();
+            let target = match e.kind.as_str() {
+                "archive" => Some(PathBuf::from(format!("archives/{hex}.tar"))),
+                "prompt" => Some(PathBuf::from(format!("prompts/{hex}.md"))),
+                "config" => Some(PathBuf::from(format!("configs/{hex}.json"))),
+                "transcript" => Some(PathBuf::from(format!(
+                    "transcripts/{}/{hex}",
+                    key(&e.path)
+                ))),
+                "bundle" => {
+                    let k = key(&e.path);
+                    let p = PathBuf::from(format!("bundles/{k}/{hex}.bundle"));
+                    let o = e.object.clone().expect("a bundle entry has an object");
+                    let bytes = w.store.map(|s| s.object(&o)).transpose()?.unwrap_or_default();
+                    let h = bundle_header::parse(&bytes)
+                        .ok_or_else(|| Error::new("io_failed", format!("{o} is not a git bundle")))?;
+                    let list = bundles.entry(k).or_default();
+                    if !list.iter().any(|(x, _, _)| *x == o) {
+                        list.push((o, h, p.clone()));
+                    }
+                    Some(p)
+                }
+                "file" | "symlink" | "directory" => {
+                    workspace.push(e);
+                    None
+                }
+                _ => None,
+            };
+            if let (Some(p), Some(o)) = (target, &e.object) {
+                add(p.clone(), Planned { content: Content::Object(o.clone()), exec: false })?;
+                rows.insert(p.to_string_lossy().into_owned(), file_row(&p, o, e, l, &e.path));
+            }
+        }
+        for e in &workspace {
+            let p = rel(&format!("workspace/observations/{}", l.id.hex()), &e.path);
+            place(&mut add, &mut rows, w, l, e, &p)?;
+        }
+        if !workspace.is_empty() {
+            observations.push((l, workspace));
+        }
+    }
+
+    // workspace/latest only when one coherent latest exists. §FS-restore.2 item 2
+    let roots: BTreeSet<String> = observations
+        .iter()
+        .flat_map(|(_, es)| es.iter().filter_map(|e| top_level(&e.path)))
+        .collect();
+    match (roots.len(), observations.last()) {
+        (0, _) | (_, None) => omitted.push(json!({"path": "workspace/latest", "reason": "no workspace observation"})),
+        (1, Some((l, es))) => {
+            for e in es {
+                let rest: Vec<&[u8]> = e.path.splitn(2, |b| *b == b'/').collect();
+                if let Some(rest) = rest.get(1) {
+                    place(&mut add, &mut rows, w, l, e, &rel("workspace/latest", rest))?;
+                }
+            }
+        }
+        _ => omitted.push(json!({"path": "workspace/latest",
+                                 "reason": "the latest is ambiguous across roots"})),
+    }
+
+    // Bundle prerequisites: in a supplied code base, or a tip of another
+    // bundle of the same repository. §FS-restore.5
+    let mut repos: Vec<Value> = Vec::new();
+    let mut materialize: Vec<(String, Vec<(PathBuf, Vec<String>)>)> = Vec::new();
+    let mut dependent = false;
+    for (k, list) in &bundles {
+        let tips: BTreeSet<&str> = list
+            .iter()
+            .flat_map(|(_, h, _)| h.refs.iter().map(|(o, _)| o.as_str()))
+            .collect();
+        let prereqs: BTreeSet<String> = list
+            .iter()
+            .flat_map(|(_, h, _)| h.prerequisites.iter().cloned())
+            .collect();
+        let mut fetch: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+        let mut missing = Vec::new();
+        for p in prereqs.iter().filter(|p| !tips.contains(p.as_str())) {
+            let spec = format!("{p}^{{commit}}");
+            match opts
+                .code_bases
+                .iter()
+                .find(|cb| git(cb, &["cat-file", "-e", &spec]).is_ok())
+            {
+                Some(cb) => fetch.entry(cb.clone()).or_default().push(p.clone()),
+                None => missing.push(p.clone()),
+            }
+        }
+        let format = list.first().map_or("sha1", |(_, h, _)| h.format);
+        for p in &missing {
+            let detail = format!("prerequisite git:{format}:{p} is in no supplied --code-base");
+            for (o, h, _) in list.iter().filter(|(_, h, _)| h.prerequisites.contains(p)) {
+                let _ = h;
+                gaps.push(gap(&o.to_string(), "missing_required", &detail, Value::Null));
+            }
+        }
+        dependent |= !fetch.is_empty();
+        let ok = missing.is_empty();
+        repos.push(json!({
+            "repo_key": k,
+            "bundles": list.iter().map(|(o, _, _)| o.to_string()).collect::<Vec<_>>(),
+            "prerequisites": prereqs.iter().map(|p| format!("git:{format}:{p}")).collect::<Vec<_>>(),
+            "materialized": ok,
+        }));
+        if ok {
+            let mut bases: Vec<(PathBuf, Vec<String>)> = fetch.into_iter().collect();
+            bases.extend(list.iter().map(|(_, _, p)| (p.clone(), Vec::new())));
+            materialize.push((k.clone(), bases));
+        }
+    }
+
+    if let (false, Some(first)) = (opts.allow_partial, gaps.first()) {
+        return Err(Error::new(
+            "bytes_missing",
+            format!(
+                "{}: {} (--allow-partial exports the rest)",
+                first["subject"].as_str().unwrap_or_default(),
+                first["detail"].as_str().unwrap_or_default()
+            ),
+        ));
+    }
+
+    // Stage: every planned file, then the repositories, then the manifests.
+    fs::create_dir(staged).map_err(|e| Error::io("create staging", e))?;
+    for (p, planned) in &plan {
+        write_one(w, staged, p, planned)?;
+    }
+    for (k, steps) in &materialize {
+        materialize_repo(staged, k, steps)?;
+    }
+    let scope = answer.value["scope"].clone();
+    let head = answer.value["head"].clone();
+    let mut gaps = gaps;
+    gaps.sort_by_key(|g| canonical::to_bytes(g).unwrap_or_default());
+    gaps.dedup();
+    let manifest = json!({
+        "schema": "histor.restore.v1",
+        "scope": scope,
+        "head": head,
+        "query": answer.value["query"],
+        "files": rows.into_values().collect::<Vec<_>>(),
+        "omitted": omitted,
+        "gaps": gaps,
+        "repositories": repos,
+    });
+    write_doc(staged, "manifest.json", &manifest)?;
+    write_doc(staged, "BUILD.json", &build(w, answer))?;
+    Ok(Exported { gaps, dependent })
+}
+
+/// Places one workspace entry: a directory, a symlink or a file.
+fn place(
+    add: &mut impl FnMut(PathBuf, Planned) -> Result<(), Error>,
+    rows: &mut BTreeMap<String, Value>,
+    w: &Walk<'_>,
+    l: &Loaded<'_>,
+    e: &Entry,
+    p: &Path,
+) -> Result<(), Error> {
+    let Some(o) = &e.object else {
+        return add(p.to_path_buf(), Planned { content: Content::Dir, exec: false });
+    };
+    if e.mode == Mode::Symlink {
+        let target = w.store.map(|s| s.object(o)).transpose()?.unwrap_or_default();
+        if !safe_link(&e.path, &target) {
+            return Err(Error::new(
+                "io_failed",
+                format!("unsafe symlink {}", String::from_utf8_lossy(&e.path)),
+            ));
+        }
+        add(p.to_path_buf(), Planned { content: Content::Link(target), exec: false })?;
+    } else {
+        let exec = e.mode == Mode::Executable;
+        add(p.to_path_buf(), Planned { content: Content::Object(o.clone()), exec })?;
+    }
+    rows.insert(p.to_string_lossy().into_owned(), file_row(p, o, e, l, &e.path));
+    Ok(())
+}
+
+/// A manifest row: file, source identity, run, harness, original path.
+/// §FS-restore.2 item 5
+fn file_row(p: &Path, o: &ObjectId, e: &Entry, l: &Loaded<'_>, original: &[u8]) -> Value {
+    let (k, v) = path_field(original);
+    let harness = if e.kind == "transcript" { json!(key(&e.path)) } else { Value::Null };
+    json!({
+        "path": p.to_string_lossy(),
+        "object": o.to_string(),
+        "bytes": canonical::decimal(e.bytes),
+        "kind": e.kind,
+        "record": l.id.to_string(),
+        "source": l.source(),
+        "run": run_of(l),
+        "harness": harness,
+        "original_path": {k: v},
+    })
+}
+
+fn write_one(w: &Walk<'_>, staged: &Path, p: &Path, planned: &Planned) -> Result<(), Error> {
+    let full = staged.join(p);
+    let parent = full.parent().unwrap_or(staged);
+    fs::create_dir_all(parent).map_err(|e| Error::io("stage", e))?;
+    match &planned.content {
+        Content::Dir => fs::create_dir_all(&full).map_err(|e| Error::io("stage", e)),
+        Content::Link(target) => std::os::unix::fs::symlink(OsStr::from_bytes(target), &full)
+            .map_err(|e| Error::io("stage symlink", e)),
+        Content::Object(o) => {
+            let store = w.store.ok_or_else(|| Error::new("bytes_missing", "no store"))?;
+            let bytes = store.object(o)?;
+            let mut f = fs::File::create(&full).map_err(|e| Error::io("stage", e))?;
+            f.write_all(&bytes).map_err(|e| Error::io("stage", e))?;
+            let mode = if planned.exec { 0o755 } else { 0o644 };
+            f.set_permissions(fs::Permissions::from_mode(mode))
+                .map_err(|e| Error::io("stage", e))?;
+            f.sync_all().map_err(|e| Error::io("fsync", e))
+        }
+    }
+}
+
+fn write_doc(staged: &Path, name: &str, v: &Value) -> Result<(), Error> {
+    let bytes = canonical::to_bytes(v).map_err(|d| Error::new("io_failed", d))?;
+    let mut f = fs::File::create(staged.join(name)).map_err(|e| Error::io("stage", e))?;
+    f.write_all(&bytes).map_err(|e| Error::io("stage", e))?;
+    f.sync_all().map_err(|e| Error::io("fsync", e))
+}
+
+/// `repo/<repo-key>/`: a fresh repository holding the prerequisites fetched
+/// from the code bases, then every bundle of the key unbundled, until no
+/// bundle is left or none can proceed. §FS-restore.5 §AR-restore.2
+fn materialize_repo(staged: &Path, k: &str, steps: &[(PathBuf, Vec<String>)]) -> Result<(), Error> {
+    let fail = |d: String| Error::new("io_failed", format!("repo/{k}: {d}"));
+    let dir = staged.join("repo").join(k);
+    fs::create_dir_all(&dir).map_err(|e| Error::io("stage", e))?;
+    let bundles: Vec<&PathBuf> = steps.iter().filter(|(_, o)| o.is_empty()).map(|(p, _)| p).collect();
+    let format = bundles
+        .first()
+        .and_then(|p| fs::read(staged.join(p)).ok())
+        .and_then(|b| bundle_header::parse(&b))
+        .map_or("sha1", |h| h.format);
+    git(&dir, &["init", "-q", &format!("--object-format={format}")]).map_err(fail)?;
+    for (cb, oids) in steps.iter().filter(|(_, o)| !o.is_empty()) {
+        let cb = cb.canonicalize().map_err(|e| fail(e.to_string()))?;
+        let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head"];
+        let cb = cb.to_string_lossy().into_owned();
+        args.push(&cb);
+        args.extend(oids.iter().map(String::as_str));
+        git(&dir, &args).map_err(fail)?;
+    }
+    let mut left: Vec<PathBuf> = bundles.iter().map(|p| staged.join(p)).collect();
+    while !left.is_empty() {
+        let before = left.len();
+        let mut rest = Vec::new();
+        for b in left {
+            let path = b.to_string_lossy().into_owned();
+            if git(&dir, &["bundle", "verify", "-q", &path]).is_err() {
+                rest.push(b);
+                continue;
+            }
+            let out = git(&dir, &["bundle", "unbundle", &path]).map_err(fail)?;
+            let tag: String = b
+                .file_stem()
+                .map(|s| s.to_string_lossy().chars().take(12).collect())
+                .unwrap_or_default();
+            for line in String::from_utf8_lossy(&out).lines() {
+                let Some((oid, name)) = line.split_once(' ') else { continue };
+                let name = name.strip_prefix("refs/").unwrap_or(name);
+                let r = format!("refs/bundles/{tag}/{name}");
+                git(&dir, &["update-ref", &r, oid]).map_err(fail)?;
+            }
+        }
+        if rest.len() == before {
+            return Err(fail("a bundle's prerequisites are missing".into()));
+        }
+        left = rest;
+    }
+    Ok(())
+}
+
+/// `BUILD.json`: build and source ids, adapters, models, code ids and the
+/// instruction-file observations. §FS-restore.2 items 3 and 6
+fn build(w: &Walk<'_>, answer: &Answer) -> Value {
+    let mut sources: BTreeMap<Vec<u8>, Value> = BTreeMap::new();
+    let mut adapters: BTreeSet<String> = BTreeSet::new();
+    let mut instructions: BTreeMap<Vec<u8>, Value> = BTreeMap::new();
+    for l in w.reached() {
+        let s = l.source();
+        if !s.is_null() {
+            if let Some(a) = s.get("adapter_version").and_then(Value::as_str) {
+                adapters.insert(a.to_string());
+            }
+            sources.insert(canonical::to_bytes(&s).unwrap_or_default(), s);
+        }
+        for i in l.details("instruction_files") {
+            instructions.insert(canonical::to_bytes(i).unwrap_or_default(), i.clone());
+        }
+    }
+    let code: Vec<&Value> = answer.value["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| n["kind"] == "revision")
+        .map(|n| &n["id"])
+        .collect();
+    json!({
+        "schema": "histor.build.v1",
+        "histor": env!("CARGO_PKG_VERSION"),
+        "scope": answer.value["scope"],
+        "head": answer.value["head"],
+        "sources": sources.into_values().collect::<Vec<_>>(),
+        "adapters": adapters,
+        "models": answer.value["models"],
+        "code": code,
+        "instruction_files": instructions.into_values().collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symlinks_stay_inside_their_observation() {
+        assert!(safe_link(b"t/a/link", b"../b"));
+        assert!(safe_link(b"t/link", b"x/y"));
+        assert!(!safe_link(b"t/link", b"../../etc"));
+        assert!(!safe_link(b"t/link", b"/etc/passwd"));
+    }
+
+    #[test]
+    fn keys_are_safe_components() {
+        assert_eq!(key(b"rhei:o%2Fr/claude-code/x"), "claude-code");
+        assert_eq!(key(b"t/../x"), "unknown");
+        assert_eq!(key(b"t"), "unknown");
+    }
+}

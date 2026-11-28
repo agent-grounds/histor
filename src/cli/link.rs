@@ -1,9 +1,25 @@
-//! `histor link FROM TO --as TYPE [--evidence SELECTOR]`: declare a missing
-//! association. §FS-link. The body lands with query and recovery (T4).
+//! `histor link FROM TO --as TYPE [--repo DIR] [--evidence SELECTOR]`:
+//! declare a missing association. §FS-link
+
+use std::path::PathBuf;
+use std::time::SystemTime;
 
 use clap::ValueEnum;
+use serde_json::{json, Value};
 
-use super::{not_implemented, Global, Outcome};
+use super::{
+    cut, parse_selector, resolve_object, resolve_read, resolve_record, ErrorEnv, Global, Item,
+    Outcome, ResultEnv, Status,
+};
+use crate::git::blame;
+use crate::model::ids::WorkId;
+use crate::model::selectors::{ForgeKind, Selector};
+use crate::store::chain::{self, Draft, Plan};
+use crate::store::records::Kind;
+use crate::store::{canonical, Error, Store};
+use crate::trace::{relation_id, relations_of, Walk};
+
+const OP: &str = "link";
 
 /// The seven relation types; anything else is exit 2. §FS-link item 1
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -17,8 +33,21 @@ pub enum RelationType {
     Answers,
 }
 
+impl RelationType {
+    fn as_str(self) -> &'static str {
+        match self {
+            RelationType::PartOf => "part-of",
+            RelationType::Authored => "authored",
+            RelationType::Lands => "lands",
+            RelationType::Rewrites => "rewrites",
+            RelationType::Reviews => "reviews",
+            RelationType::Supersedes => "supersedes",
+            RelationType::Answers => "answers",
+        }
+    }
+}
+
 #[derive(clap::Args, Debug)]
-#[allow(dead_code)] // read by the body T4 builds
 pub struct Args {
     #[arg(value_name = "FROM")]
     pub from: String,
@@ -26,10 +55,185 @@ pub struct Args {
     pub to: String,
     #[arg(long = "as", value_enum, value_name = "TYPE")]
     pub relation: RelationType,
+    /// A readable checkout that resolves an abbreviated git id.
+    #[arg(long, value_name = "DIR")]
+    pub repo: Option<PathBuf>,
     #[arg(long, value_name = "SELECTOR")]
     pub evidence: Option<String>,
 }
 
-pub fn run(_g: &Global, _a: Args) -> Outcome {
-    not_implemented("link")
+pub fn run(g: &Global, a: Args) -> Outcome {
+    match link(g, a) {
+        Ok(o) => o,
+        Err(e) => Outcome::refuse(e),
+    }
+}
+
+fn invalid(detail: impl Into<String>) -> ErrorEnv {
+    ErrorEnv::new(OP, "selector_invalid", detail)
+}
+
+/// One endpoint, resolved to exactly one entity's canonical selector. A git
+/// id is full or resolves in `--repo`; a work is one the scope recorded; an
+/// abbreviation or a host-less forge id resolves among the retained ids.
+/// §FS-link item 2
+fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, ErrorEnv> {
+    let sel = parse_selector(OP, s)?;
+    let ns = w.namespace();
+    let unique = |want: &dyn Fn(&str) -> bool, what: &str| -> Result<String, ErrorEnv> {
+        let hits: Vec<String> = ns.iter().filter(|x| want(x)).cloned().collect();
+        match hits.len() {
+            1 => Ok(hits[0].clone()),
+            0 => Err(invalid(format!("{s}: {what}"))),
+            _ => Err(ErrorEnv::new(OP, "selector_ambiguous", format!("{s} matches several ids"))
+                .with_candidates(hits)),
+        }
+    };
+    match &sel {
+        Selector::Record(_) | Selector::Object(_) | Selector::Line { .. } => {
+            Err(invalid(format!("{s}: a relation joins entities, not {}", sel.kind())))
+        }
+        Selector::Work(work) => {
+            let recorded = w.records.iter().any(|l| l.rec.work.contains(work));
+            if recorded {
+                Ok(work.to_string())
+            } else {
+                Err(invalid(format!("{s}: the scope has recorded no such work")))
+            }
+        }
+        Selector::Git { .. } | Selector::BareHex(_) => {
+            let (format, hex) = match &sel {
+                Selector::Git { format, hex } => (format.map(|f| f.name()), hex.clone()),
+                Selector::BareHex(h) => (None, h.clone()),
+                _ => unreachable!(),
+            };
+            if let Some(dir) = repo {
+                let (oid, f) = blame::resolve(dir, &hex)
+                    .map_err(|_| invalid(format!("{s}: no such revision in --repo")))?;
+                return Ok(format!("git:{f}:{oid}"));
+            }
+            if let Selector::BareHex(_) = sel {
+                return Err(invalid("bare hex names a git revision only with --repo"));
+            }
+            match (format, hex.len()) {
+                (Some("sha1"), 40) | (None, 40) => Ok(format!("git:sha1:{hex}")),
+                (Some("sha256"), 64) | (None, 64) => Ok(format!("git:sha256:{hex}")),
+                _ => unique(
+                    &|x: &str| {
+                        x.strip_prefix("git:")
+                            .and_then(|r| r.split_once(':'))
+                            .is_some_and(|(f, h)| format.is_none_or(|w| w == f) && h.starts_with(&hex))
+                    },
+                    "a git id is a full oid or resolves uniquely in --repo",
+                ),
+            }
+        }
+        Selector::Forge {
+            kind,
+            host: None,
+            repo,
+            number,
+        } => {
+            let prefix = match kind {
+                ForgeKind::Pr => "pr:",
+                ForgeKind::Issue => "issue:",
+            };
+            let tail = match repo {
+                Some((o, r)) => format!("/{o}/{r}#{number}"),
+                None => format!("#{number}"),
+            };
+            unique(
+                &|x: &str| x.starts_with(prefix) && x.ends_with(&tail),
+                "a forge id without a host resolves only among retained ids",
+            )
+        }
+        other => Ok(other.to_string()),
+    }
+}
+
+/// `--evidence`: a record, an object, or any other selector as the locator.
+/// §FS-link item 5
+fn evidence_of(s: Option<&str>, store: &Store) -> Result<Value, ErrorEnv> {
+    let Some(s) = s else {
+        return Ok(Value::Null);
+    };
+    let (_, chain) = cut(OP, store, None)?;
+    Ok(match parse_selector(OP, s)? {
+        Selector::Record(h) => {
+            let id = resolve_record(OP, &h, &chain)?
+                .ok_or_else(|| invalid("--evidence names no record of the chain"))?;
+            json!({"record": id.to_string(), "object": null, "locator": null})
+        }
+        Selector::Object(h) => {
+            let id = resolve_object(OP, &h, &chain)?
+                .ok_or_else(|| invalid("--evidence names no object of the chain"))?;
+            json!({"record": null, "object": id.to_string(), "locator": null})
+        }
+        other => json!({"record": null, "object": null, "locator": other.to_string()}),
+    })
+}
+
+fn link(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
+    let target = resolve_read(g, OP, None)?
+        .ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
+    let store = target.open(OP)?;
+    let (_, chain) = cut(OP, &store, None)?;
+    let w = Walk::new(Some(&store), &chain);
+    let from = endpoint(&a.from, a.repo.as_ref(), &w)?;
+    let to = endpoint(&a.to, a.repo.as_ref(), &w)?;
+    let ty = a.relation.as_str();
+    let evidence = evidence_of(a.evidence.as_deref(), &store)?;
+    let id = relation_id(&from, ty, &to, "declared", &evidence);
+    let item = Item {
+        target: id.clone(),
+        status: Status::Unheld,
+        tree: None,
+        policy: None,
+        dependencies: Vec::new(),
+    };
+    let body = json!({
+        "schema": "histor.event.v1",
+        "source": {"origin": "histor", "kind": "link", "native_id": null,
+                   "adapter_version": "histor-link-v1"},
+        "observed_at": canonical::utc_time(SystemTime::now()),
+        "source_event_id": null,
+        "relations": [{"from": from, "type": ty, "to": to, "basis": "declared",
+                       "evidence": evidence}],
+        "coverage": [],
+        "omitted": [],
+        "details": {},
+    });
+    // One declare record per assertion; an identical one is a noop.
+    // §FS-link item 3 §FS-append.3
+    let appended = chain::append(&store, |txn| {
+        let same = txn.find(|_, r| {
+            r.kind == Kind::Declare
+                && r.body.as_ref().is_some_and(|b| {
+                    txn.read_object(b)
+                        .ok()
+                        .and_then(|bytes| canonical::parse(&bytes).ok())
+                        .is_some_and(|v| relations_of(&v).iter().any(|r| r.id == id))
+                })
+        })?;
+        if let Some(existing) = same {
+            return Ok::<_, Error>(Plan::Reuse(existing));
+        }
+        let mut d = Draft::new(Kind::Declare);
+        d.work = [&from, &to]
+            .into_iter()
+            .filter_map(|e| WorkId::parse(e))
+            .collect();
+        d.body = Some(txn.put_json(&body)?);
+        if let Some(o) = evidence["object"].as_str().and_then(crate::model::ids::ObjectId::parse) {
+            d.objects.push(o);
+        }
+        Ok(Plan::Append(d))
+    })
+    .map_err(|e| ErrorEnv::from_store(OP, e))?;
+    let result = match appended {
+        Some(r) if r.new => ResultEnv::appended(OP, r.record, vec![item], vec![]),
+        Some(r) => ResultEnv::noop(OP, Some(r.record), vec![item], vec![]),
+        None => ResultEnv::noop(OP, None, vec![item], vec![]),
+    };
+    Ok(Outcome::changed(g, &result, None))
 }

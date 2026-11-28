@@ -105,7 +105,7 @@ fn git_parts(sel: &Selector) -> Option<(Option<&'static str>, String)> {
 
 /// What the query resolves to before any scope is chosen: the parsed
 /// selector and, for a line query, the blamed revisions.
-struct Pre {
+pub(super) struct Pre {
     sel: Selector,
     query: Query,
     checkout: Option<PathBuf>,
@@ -113,18 +113,23 @@ struct Pre {
 
 /// A line query blames in a readable checkout at `--rev` or its `HEAD`.
 /// §FS-trace.10 item 3 §FS-trace.8 item 3
-fn line_query(a: &Args, sel: &Selector, q: &mut Query) -> Result<Option<PathBuf>, ErrorEnv> {
+fn line_query(
+    repo: Option<&str>,
+    rev: Option<&str>,
+    sel: &Selector,
+    q: &mut Query,
+) -> Result<Option<PathBuf>, ErrorEnv> {
     let Selector::Line { path, start, end } = sel else {
         return Ok(None);
     };
     let path = path.join("/");
     q.lines = Some((*start, *end));
     q.path = Some(path.clone());
-    let co = checkout(a.repo.as_deref());
+    let co = checkout(repo);
     if co.is_none() {
-        q.repository = a.repo.clone();
+        q.repository = repo.map(str::to_string);
     }
-    let rev = match &a.rev {
+    let rev = match rev {
         Some(r) => Some(git_parts(&parse_selector(OP, r)?).ok_or_else(|| {
             ErrorEnv::new(OP, "selector_invalid", "--rev takes a git revision")
         })?),
@@ -190,8 +195,10 @@ fn line_query(a: &Args, sel: &Selector, q: &mut Query) -> Result<Option<PathBuf>
     Ok(Some(dir))
 }
 
-fn prepare(a: &Args) -> Result<Pre, ErrorEnv> {
-    let sel = parse_selector(OP, &selector_text(a)?)?;
+/// Parses and resolves what needs no scope: the selector and, for a line
+/// query, the blame. `restore` resolves its selector the same way.
+pub(super) fn prepare(text: &str, repo: Option<&str>, rev: Option<&str>) -> Result<Pre, ErrorEnv> {
+    let sel = parse_selector(OP, text)?;
     let kind = match &sel {
         Selector::Git { .. } | Selector::BareHex(_) => "revision",
         Selector::Rhei { sub: None, .. } => "root",
@@ -202,11 +209,11 @@ fn prepare(a: &Args) -> Result<Pre, ErrorEnv> {
         kind: kind.to_string(),
         ..Query::default()
     };
-    let mut co = line_query(a, &sel, &mut query)?;
+    let mut co = line_query(repo, rev, &sel, &mut query)?;
     if git_parts(&sel).is_some() {
-        co = checkout(a.repo.as_deref());
+        co = checkout(repo);
         if co.is_none() {
-            query.repository = a.repo.clone();
+            query.repository = repo.map(str::to_string);
         }
     }
     if let Selector::Mail { .. } = sel {
@@ -225,7 +232,7 @@ fn prepare(a: &Args) -> Result<Pre, ErrorEnv> {
 
 /// Resolves what depends on the chain: abbreviations, host-less forge ids,
 /// and the seeds of record and object queries. §FS-trace.10
-fn resolve(pre: &Pre, w: &Walk<'_>) -> Result<Query, ErrorEnv> {
+pub(super) fn resolve(pre: &Pre, w: &Walk<'_>) -> Result<Query, ErrorEnv> {
     let mut q = pre.query.clone();
     let ns = w.namespace();
     let pick = |want: &dyn Fn(&str) -> bool| -> Result<Option<String>, ErrorEnv> {
@@ -354,7 +361,7 @@ fn repository_of(file: Option<&crate::model::policy::ScopeFile>, dir: &Path) -> 
 }
 
 fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
-    let pre = prepare(&a)?;
+    let pre = prepare(&selector_text(&a)?, a.repo.as_deref(), a.rev.as_deref())?;
     let qualified = g.scope.is_some() || g.store.is_some();
     let probe = |s: &Store| {
         let Ok((_, chain)) = cut(OP, s, a.at.as_deref()) else {

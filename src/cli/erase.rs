@@ -1,10 +1,17 @@
 //! `histor erase object:<64hex> --reason TEXT [--reason-code CODE]
 //! [--dry-run]`: container-aware erasure with a tombstone. §FS-erase
-//! The body lands with query and recovery (T4).
+
+use std::time::SystemTime;
 
 use clap::ValueEnum;
+use serde_json::json;
 
-use super::{not_implemented, Global, Outcome};
+use super::{cut, resolve_read, ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
+use crate::model::ids::ObjectId;
+use crate::store::erasure::{self, Closure};
+use crate::store::{canonical, Finding, Store};
+
+const OP: &str = "erase";
 
 /// The reason codes. §FS-erase.1 item 2
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -16,8 +23,18 @@ pub enum ReasonCode {
     RetentionRequest,
 }
 
+impl ReasonCode {
+    fn as_str(self) -> &'static str {
+        match self {
+            ReasonCode::OwnerRequest => "owner_request",
+            ReasonCode::SecretExposure => "secret_exposure",
+            ReasonCode::PrivacyRemoval => "privacy_removal",
+            ReasonCode::RetentionRequest => "retention_request",
+        }
+    }
+}
+
 #[derive(clap::Args, Debug)]
-#[allow(dead_code)] // read by the body T4 builds
 pub struct Args {
     /// One full 64-digit object id.
     #[arg(value_name = "object:<64hex>")]
@@ -31,6 +48,119 @@ pub struct Args {
     pub dry_run: bool,
 }
 
-pub fn run(_g: &Global, _a: Args) -> Outcome {
-    not_implemented("erase")
+pub fn run(g: &Global, a: Args) -> Outcome {
+    match erase(g, a) {
+        Ok(o) => o,
+        Err(e) => Outcome::refuse(e),
+    }
+}
+
+fn items(c: &Closure, status: Status, radius: bool) -> Vec<Item> {
+    let item = |target: String| Item {
+        target,
+        status,
+        tree: None,
+        policy: None,
+        dependencies: Vec::new(),
+    };
+    let mut out: Vec<Item> = c.objects.iter().map(|o| item(o.to_string())).collect();
+    if radius {
+        out.extend(c.radius.iter().map(|r| item(r.to_string())));
+    }
+    out
+}
+
+fn erase(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
+    // A full, typed object id only: never a record or an abbreviation.
+    // §FS-erase.1 item 1
+    let target = ObjectId::parse(&a.target).ok_or_else(|| {
+        ErrorEnv::new(
+            OP,
+            "selector_invalid",
+            "erase takes one full object:<64hex>, never a record or an abbreviation",
+        )
+    })?;
+    let t = resolve_read(g, OP, None)?.ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
+    let store = t.open(OP)?;
+    let (_, chain) = cut(OP, &store, None)?;
+    if !Store::referenced(&chain).contains(&target) {
+        return Err(ErrorEnv::new(
+            OP,
+            "selector_invalid",
+            format!("no record of this scope references {target}"),
+        ));
+    }
+    let erasures = store.erasures().map_err(|e| ErrorEnv::from_store(OP, e))?;
+    if erasures.targets.contains(&target) {
+        // Already erased: the completion is the matched record. A pending
+        // intent falls through and is resumed. §FS-erase.3 item 2
+        let done = erasures
+            .intents
+            .iter()
+            .filter(|(_, t)| t.contains(&target))
+            .find_map(|(i, _)| erasures.completions.iter().find(|(_, c)| c == i));
+        if let Some((complete, _)) = done {
+            let r = ResultEnv::noop(OP, Some(complete.clone()), vec![], vec![]);
+            return Ok(Outcome::changed(g, &r, None));
+        }
+    }
+    if a.dry_run {
+        // The closure and its blast radius, changing nothing. §FS-erase.1 item 3
+        let read = |o: &ObjectId| store.object(o).ok();
+        let c = erasure::closure(&chain, read, &target);
+        let r = ResultEnv::noop(OP, None, items(&c, Status::Noop, true), vec![]);
+        return Ok(Outcome::changed(g, &r, None));
+    }
+    let code = a.reason_code.as_str();
+    let body = |reason: &ObjectId| {
+        json!({
+            "schema": "histor.event.v1",
+            "source": {"origin": "histor", "kind": "erase", "native_id": null,
+                       "adapter_version": "histor-erase-v1"},
+            "observed_at": canonical::utc_time(SystemTime::now()),
+            "source_event_id": null,
+            "relations": [],
+            "coverage": [],
+            "omitted": [],
+            "details": {"reason": reason.to_string()},
+        })
+    };
+    let done = erasure::erase(&store, &target, code, body, a.reason.as_bytes())
+        .map_err(|e| ErrorEnv::from_store(OP, e))?;
+    let rows = items(&done.closure, Status::Unheld, false);
+    match done.complete {
+        Ok((complete, true)) => Ok(Outcome::changed(
+            g,
+            &ResultEnv::appended(OP, complete, rows, vec![]),
+            None,
+        )),
+        Ok((complete, false)) => Ok(Outcome::changed(
+            g,
+            &ResultEnv::noop(OP, Some(complete), rows, vec![]),
+            None,
+        )),
+        // The intent is durable and withholds the bytes; the erasure is
+        // pending until a retry completes it. §FS-erase.3 item 1
+        Err(e) => {
+            let pending: Vec<Finding> = done
+                .closure
+                .objects
+                .iter()
+                .map(|o| {
+                    Finding::new(
+                        "erase_pending",
+                        Some(&done.intent),
+                        Some(o),
+                        "erase-intent without erase-complete",
+                    )
+                })
+                .collect();
+            let r = if done.intent_new {
+                ResultEnv::appended(OP, done.intent, rows, pending)
+            } else {
+                ResultEnv::noop(OP, Some(done.intent), rows, pending)
+            };
+            Ok(Outcome::changed(g, &r, Some(ErrorEnv::from_store(OP, e))))
+        }
+    }
 }

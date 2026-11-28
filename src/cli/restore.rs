@@ -2,17 +2,21 @@
 //!
 //! - `restore SELECTOR --to NEW-DIR [--at RECORD] [--code-base REPO]... [--allow-partial]`
 //! - `restore --scope-image --to NEW-DIR [--at RECORD]`
-//!
-//! The body lands with query and recovery (T4).
 
 use std::path::PathBuf;
 
-use super::{not_implemented, Global, Outcome};
+use super::trace::{prepare, resolve};
+use super::{cut, resolve_read, ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
+use crate::model::ids::{ObjectId, RecordId};
+use crate::restore::{self, image, publish, Options};
+use crate::store::{Error, Finding, Store};
+use crate::trace::{self, Walk};
+
+const OP: &str = "restore";
 
 #[derive(clap::Args, Debug)]
 #[command(group = clap::ArgGroup::new("form").required(true).multiple(false)
     .args(["selector", "scope_image"]))]
-#[allow(dead_code)] // read by the body T4 builds
 pub struct Args {
     #[arg(value_name = "SELECTOR")]
     pub selector: Option<String>,
@@ -31,6 +35,132 @@ pub struct Args {
     pub allow_partial: bool,
 }
 
-pub fn run(_g: &Global, _a: Args) -> Outcome {
-    not_implemented("restore")
+pub fn run(g: &Global, a: Args) -> Outcome {
+    match restore(g, a) {
+        Ok(o) => o,
+        Err(mut e) => {
+            e.operation = OP.to_string();
+            Outcome::refuse(e)
+        }
+    }
+}
+
+fn err(e: Error) -> ErrorEnv {
+    ErrorEnv::from_store(OP, e)
+}
+
+fn item(target: String, status: Status) -> Item {
+    Item {
+        target,
+        status,
+        tree: None,
+        policy: None,
+        dependencies: Vec::new(),
+    }
+}
+
+/// Stages with `fill`, then publishes with a no-replace rename; a refusal
+/// discards the staging and publishes nothing. §FS-restore.3 §FS-restore.5
+fn staged<T>(to: &std::path::Path, fill: impl FnOnce(&std::path::Path) -> Result<T, Error>) -> Result<T, ErrorEnv> {
+    let stage = publish::staging(to).map_err(err)?;
+    match fill(&stage).and_then(|t| publish::publish(&stage, to).map(|()| t)) {
+        Ok(t) => Ok(t),
+        Err(e) => {
+            publish::discard(&stage);
+            Err(err(e))
+        }
+    }
+}
+
+fn restore(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
+    if a.scope_image {
+        return scope_image(g, &a);
+    }
+    let text = a.selector.clone().unwrap_or_default();
+    let pre = prepare(&text, None, None)?;
+    let probe = |s: &Store| {
+        let Ok((_, chain)) = cut(OP, s, a.at.as_deref()) else {
+            return false;
+        };
+        let mut w = Walk::new(Some(s), &chain);
+        match resolve(&pre, &w) {
+            Ok(q) => {
+                w.start(&q.seeds);
+                w.reached_any()
+            }
+            Err(_) => false,
+        }
+    };
+    let target = resolve_read(g, OP, Some(&probe))?
+        .ok_or_else(|| ErrorEnv::new(OP, "bytes_missing", format!("no scope recorded {text}")))?;
+    let store = target.open(OP)?;
+    let (start, chain) = cut(OP, &store, a.at.as_deref())?;
+    let full = store.chain(&store.head().map_err(err)?).map_err(err)?;
+    let mut w = Walk::new(Some(&store), &chain);
+    let q = resolve(&pre, &w)?;
+    w.start(&q.seeds);
+    let scope = chain.last().map(|(_, r)| r.scope.hex().to_string());
+    let answer = trace::answer(
+        &w,
+        &q,
+        Some(&start),
+        trace::erasure_head(&full),
+        scope.as_deref(),
+        true,
+    );
+    if answer.status == "no_record" {
+        return Err(ErrorEnv::new(
+            OP,
+            "bytes_missing",
+            format!("nothing recorded reaches {text}"),
+        ));
+    }
+    let opts = Options {
+        code_bases: &a.code_base,
+        allow_partial: a.allow_partial,
+    };
+    let out = staged(&a.to, |stage| restore::tree(&w, &answer, &opts, stage))?;
+    // A gap of the export is a finding; the query is held when none is.
+    let findings: Vec<Finding> = out
+        .gaps
+        .iter()
+        .map(|g| {
+            let code = match g["code"].as_str() {
+                Some("erased") => "erased",
+                _ => "object_missing",
+            };
+            let record = g["evidence"]["record"].as_str().and_then(RecordId::parse);
+            let object = g["subject"].as_str().and_then(ObjectId::parse);
+            let detail = g["detail"].as_str().unwrap_or_default().to_string();
+            Finding::new(code, record.as_ref(), object.as_ref(), detail)
+        })
+        .collect();
+    let status = match (findings.is_empty(), out.dependent) {
+        (false, _) => Status::Unheld,
+        (true, true) => Status::HeldDependent,
+        (true, false) => Status::Held,
+    };
+    let id = answer.value["query"]["id"]
+        .as_str()
+        .map_or_else(|| text.clone(), str::to_string);
+    let r = ResultEnv::noop(OP, Some(start), vec![item(id, status)], findings);
+    Ok(Outcome::changed(g, &r, None))
+}
+
+/// The prefix through the later of the cut and the last erasure, without
+/// tombstoned bytes. §FS-restore.6
+fn scope_image(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
+    let target = resolve_read(g, OP, None)?
+        .ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
+    let store = target.open(OP)?;
+    let (start, _) = cut(OP, &store, a.at.as_deref())?;
+    let (head, _) = staged(&a.to, |stage| image::write(&store, &start, stage))?;
+    let scope = store.scope_id().map_err(err)?;
+    let r = ResultEnv::noop(
+        OP,
+        Some(head),
+        vec![item(format!("scope:{}", scope.hex()), Status::Held)],
+        vec![],
+    );
+    Ok(Outcome::changed(g, &r, None))
 }

@@ -1,0 +1,236 @@
+//! Container-aware erasure: the registered closure, the intent that
+//! withholds it at once, the deletion and the completion. §FS-erase
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+
+use serde_json::Value;
+
+use super::chain::{self, Draft, Plan};
+use super::records::{ErasureHeader, Kind, Record};
+use super::{canonical, fsync_dir, objects, Error, Store};
+use crate::model::ids::{ObjectId, RecordId, WorkId};
+
+/// What erasing one object reaches: the closure, the records that reference
+/// a closure object (the blast radius) and their works. §FS-erase.4
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Closure {
+    pub objects: BTreeSet<ObjectId>,
+    pub radius: BTreeSet<RecordId>,
+    pub works: BTreeSet<WorkId>,
+}
+
+/// The registered containment and derived-copy closure of `target` over a
+/// chain: every container of a member in it, whole, and both sides of every
+/// derived copy that touches it. §FS-erase.2 step 1 §FS-erase.4
+pub fn closure<F>(chain: &[(RecordId, Record)], read: F, target: &ObjectId) -> Closure
+where
+    F: Fn(&ObjectId) -> Option<Vec<u8>>,
+{
+    let mut contains: Vec<(ObjectId, ObjectId)> = Vec::new();
+    let mut derived: Vec<(ObjectId, ObjectId)> = Vec::new();
+    for (_, r) in chain {
+        let Some(body) = r.body.as_ref().and_then(&read) else {
+            continue;
+        };
+        let Ok(v) = canonical::parse(&body) else {
+            continue;
+        };
+        let pairs = |key: &str, a: &str, b: &str| -> Vec<(ObjectId, ObjectId)> {
+            v.get("details")
+                .and_then(|d| d.get(key))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|row| {
+                    let id = |k| row.get(k).and_then(Value::as_str).and_then(ObjectId::parse);
+                    Some((id(a)?, id(b)?))
+                })
+                .collect()
+        };
+        contains.extend(pairs("contains", "container", "member"));
+        derived.extend(pairs("derived", "from", "to"));
+    }
+    let mut set = BTreeSet::from([target.clone()]);
+    loop {
+        let before = set.len();
+        for (c, m) in &contains {
+            if set.contains(m) {
+                set.insert(c.clone());
+            }
+        }
+        for (f, t) in &derived {
+            if set.contains(f) || set.contains(t) {
+                set.insert(f.clone());
+                set.insert(t.clone());
+            }
+        }
+        if set.len() == before {
+            break;
+        }
+    }
+    let mut out = Closure {
+        objects: set,
+        ..Closure::default()
+    };
+    for (id, r) in chain {
+        if r.objects.iter().any(|o| out.objects.contains(o)) {
+            out.radius.insert(id.clone());
+            out.works.extend(r.work.iter().cloned());
+        }
+    }
+    out
+}
+
+/// The outcome of [`erase`]: the intent and, once the bytes are gone, the
+/// completion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Erased {
+    pub closure: Closure,
+    pub intent: RecordId,
+    pub intent_new: bool,
+    pub complete: Result<(RecordId, bool), Error>,
+}
+
+/// Runs the sequence: under the lock the closure and a durable
+/// `erase-intent`, which withholds the closure from every reader at once;
+/// then, under the lock again, the deletion with fsync and `erase-complete`.
+/// A pending intent for the target is resumed rather than repeated.
+/// §FS-erase.2 §FS-erase.3 item 1
+pub fn erase(
+    store: &Store,
+    target: &ObjectId,
+    reason_code: &str,
+    body: impl FnOnce(&ObjectId) -> Value,
+    reason: &[u8],
+) -> Result<Erased, Error> {
+    let mut found = Closure::default();
+    let intent = chain::append(store, |txn| {
+        let pending = txn
+            .erasures()
+            .pending()
+            .find(|(_, t)| t.contains(target))
+            .map(|(id, _)| id.clone());
+        if let Some(id) = pending {
+            let r = txn.find(|i, _| *i == id)?;
+            if let Some(id) = r {
+                found = intent_closure(store, &id)?;
+                return Ok::<_, Error>(Plan::Reuse(id));
+            }
+        }
+        let mut all = Vec::new();
+        txn.find(|id, r| {
+            all.push((id.clone(), r.clone()));
+            false
+        })?;
+        found = closure(&all, |o| txn.read_object(o).ok(), target);
+        let reason = txn.put_object(reason)?;
+        let mut d = Draft::new(Kind::EraseIntent);
+        d.work = found.works.iter().cloned().collect();
+        d.body = Some(txn.put_json(&body(&reason))?);
+        d.objects.push(reason);
+        d.erasure = Some(ErasureHeader {
+            targets: found.objects.iter().cloned().collect(),
+            reason_code: reason_code.to_string(),
+            authority_ref: None,
+            intent: None,
+        });
+        Ok(Plan::Append(d))
+    })?
+    .ok_or_else(|| Error::new("io_failed", "the erase-intent was not appended"))?;
+    let complete = complete(store, &intent.record, &found);
+    Ok(Erased {
+        closure: found,
+        intent: intent.record,
+        intent_new: intent.new,
+        complete,
+    })
+}
+
+/// The closure an existing intent names, from its header and the radius.
+fn intent_closure(store: &Store, intent: &RecordId) -> Result<Closure, Error> {
+    let r = store.record(intent)?;
+    let targets: BTreeSet<ObjectId> = r
+        .erasure
+        .map(|h| h.targets.into_iter().collect())
+        .unwrap_or_default();
+    let mut out = Closure {
+        objects: targets,
+        ..Closure::default()
+    };
+    for (id, rec) in store.chain(&store.head()?)? {
+        if rec.objects.iter().any(|o| out.objects.contains(o)) {
+            out.radius.insert(id);
+            out.works.extend(rec.work.iter().cloned());
+        }
+    }
+    Ok(out)
+}
+
+/// Deletes the closure's bytes with fsync and appends `erase-complete`.
+/// §FS-erase.2 steps 4-5
+fn complete(store: &Store, intent: &RecordId, c: &Closure) -> Result<(RecordId, bool), Error> {
+    let header = store
+        .record(intent)?
+        .erasure
+        .ok_or_else(|| Error::new("record_invalid", "an erase-intent without its header"))?;
+    let appended = chain::append(store, |txn| {
+        if let Some((done, _)) = txn.erasures().completions.iter().find(|(_, i)| i == intent) {
+            return Ok::<_, Error>(Plan::Reuse(done.clone()));
+        }
+        for o in &header.targets {
+            let p = objects::path(&store.vault, o);
+            match fs::remove_file(&p) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(Error::io("delete erased bytes", e)),
+            }
+            if let Some(dir) = p.parent() {
+                fsync_dir(dir)?;
+            }
+        }
+        let mut d = Draft::new(Kind::EraseComplete);
+        d.work = c.works.iter().cloned().collect();
+        d.erasure = Some(ErasureHeader {
+            intent: Some(intent.clone()),
+            ..header.clone()
+        });
+        Ok(Plan::Append(d))
+    })?
+    .ok_or_else(|| Error::new("io_failed", "the erase-complete was not appended"))?;
+    Ok((appended.record, appended.new))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn oid(c: char) -> ObjectId {
+        ObjectId::from_hex(&c.to_string().repeat(64)).unwrap()
+    }
+
+    #[test]
+    fn the_closure_takes_whole_containers_and_derived_copies() {
+        let body = json!({"details": {
+            "contains": [{"container": oid('a').to_string(), "member": oid('b').to_string()}],
+            "derived": [{"from": oid('b').to_string(), "to": oid('c').to_string()}],
+        }});
+        let bytes = canonical::to_bytes(&body).unwrap();
+        let rid = RecordId::from_hex(&"1".repeat(64)).unwrap();
+        let mut r = Record::genesis(crate::model::ids::ScopeId::from_hex(&"0".repeat(32)).unwrap());
+        r.body = Some(oid('f'));
+        r.objects = vec![oid('a'), oid('f')];
+        let chain = vec![(rid.clone(), r)];
+        let c = closure(&chain, |_| Some(bytes.clone()), &oid('c'));
+        assert_eq!(
+            c.objects,
+            BTreeSet::from([oid('a'), oid('b'), oid('c')]),
+            "the member's container and the copy's origin join"
+        );
+        assert_eq!(c.radius, BTreeSet::from([rid]));
+        let c = closure(&chain, |_| Some(bytes.clone()), &oid('a'));
+        assert_eq!(c.objects, BTreeSet::from([oid('a')]), "a container's members stay");
+    }
+}

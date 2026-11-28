@@ -9,6 +9,7 @@ mod git;
 // so a test build still reports anything neither used nor tested.
 #[cfg_attr(not(test), allow(dead_code))]
 mod model;
+mod restore;
 #[cfg_attr(not(test), allow(dead_code))]
 mod store;
 mod trace;
