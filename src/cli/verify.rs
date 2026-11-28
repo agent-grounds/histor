@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use super::log::{mentions, resolve};
 use super::{emit, parse_selector, resolve_read, resolve_record, ErrorEnv, Global, Outcome};
+use crate::git::{bundle_header, cli as git};
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
 use crate::model::trees::Tree;
 use crate::store::chain::{self, Erasures};
@@ -36,7 +37,6 @@ pub struct Args {
     pub require_witness: bool,
     /// A repository holding the base of a thin bundle.
     #[arg(long, value_name = "REPO")]
-    #[allow(dead_code)] // bundle dependencies are checked once capture (T3) writes bundles
     pub code_base: Vec<PathBuf>,
 }
 
@@ -114,6 +114,68 @@ fn check_objects(
                         "a tree entry is missing from objects",
                     ));
                 }
+            }
+        }
+    }
+}
+
+/// Bundle prerequisites: a tip of another retained bundle, or a commit in a
+/// supplied `--code-base`; without one they are unchecked. §FS-verify.2 item 3
+fn check_bundles(
+    vault: &Vault,
+    cut: &[(RecordId, Record)],
+    closure: &BTreeMap<ObjectId, RecordId>,
+    erasures: &Erasures,
+    code_bases: &[PathBuf],
+    findings: &mut Vec<Finding>,
+) {
+    let mut bundles = Vec::new();
+    for (id, r) in cut {
+        let Some(tree) = r.tree.as_ref().filter(|t| closure.contains_key(t)) else {
+            continue;
+        };
+        let Ok(bytes) = objects::read(vault, tree) else {
+            continue;
+        };
+        let Ok(t) = canonical::parse(&bytes).and_then(|v| Tree::from_value(&v)) else {
+            continue;
+        };
+        for e in t.entries.iter().filter(|e| e.kind == "bundle") {
+            let Some(o) = e.object.as_ref().filter(|o| !erasures.targets.contains(o)) else {
+                continue;
+            };
+            if let Some(h) = objects::read(vault, o).ok().and_then(|b| bundle_header::parse(&b)) {
+                bundles.push((id.clone(), o.clone(), h));
+            }
+        }
+    }
+    let tips: BTreeSet<String> = bundles
+        .iter()
+        .flat_map(|(_, _, h)| h.refs.iter().map(|(o, _)| o.clone()))
+        .collect();
+    for (id, o, h) in &bundles {
+        for p in h.prerequisites.iter().filter(|p| !tips.contains(*p)) {
+            let dep = format!("git:{}:{p}", h.format);
+            if code_bases.is_empty() {
+                findings.push(Finding::new(
+                    "external_dependency_unchecked",
+                    Some(id),
+                    Some(o),
+                    format!("{dep}: no --code-base"),
+                ));
+                continue;
+            }
+            let spec = format!("{p}^{{commit}}");
+            if !code_bases
+                .iter()
+                .any(|cb| git::run(cb, &["cat-file", "-e", &spec]).is_ok())
+            {
+                findings.push(Finding::new(
+                    "dependency_missing",
+                    Some(id),
+                    Some(o),
+                    format!("{dep} is in no --code-base"),
+                ));
             }
         }
     }
@@ -212,6 +274,10 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         .as_ref()
         .map_or("off", |f| f.witness_mode.as_str())
         .to_string();
+    let verifier = target
+        .file
+        .as_ref()
+        .and_then(|f| f.witness_verifier.as_deref());
     let mut findings = Vec::new();
     let report = |findings: Vec<Finding>,
                   scope: Option<&ScopeId>,
@@ -296,6 +362,7 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     };
     let closure = closure(&store, &cut, wanted.as_ref());
     check_objects(&vault, &cut, &closure, &erasures, &mut findings);
+    check_bundles(&vault, &cut, &closure, &erasures, &a.code_base, &mut findings);
     check_erasures(&erasures, &mut findings);
     if a.at.is_none() && sel.is_none() {
         check_leftovers(&vault, &full, &erasures, &mut findings);
@@ -304,7 +371,7 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         findings.extend(index::check(&vault, &full));
     }
     let witness = match &scope {
-        Some(s) => checkpoint::compare(a.witness_file.as_deref(), &mode, s, &full),
+        Some(s) => checkpoint::compare(a.witness_file.as_deref(), verifier, &mode, s, &full),
         None => checkpoint::State::unchecked(&mode),
     };
     findings.extend(witness.finding());
@@ -324,8 +391,8 @@ fn finish(
 ) -> Outcome {
     sort_findings(&mut findings);
     let failing = findings.iter().find(|f| f.failing()).cloned();
-    // No authenticated, independent verifier exists yet, so nothing passes it.
-    let witness_short = require_witness;
+    // Only an authenticated equal satisfies it. §FS-witness.4
+    let witness_short = require_witness && !(witness.state == "equal" && witness.authenticated);
     let failed = failing.is_some() || witness_short;
     let doc = json!({
         "schema": "histor.verify.v1",

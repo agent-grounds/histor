@@ -31,6 +31,8 @@ pub struct State {
     pub state: &'static str,
     pub seq: Option<u64>,
     pub head: Option<RecordId>,
+    /// The pinned verifier accepted the checkpoint. §FS-witness.4
+    pub authenticated: bool,
 }
 
 impl State {
@@ -39,6 +41,7 @@ impl State {
             state,
             seq: None,
             head: None,
+            authenticated: false,
         }
     }
 
@@ -77,10 +80,12 @@ impl State {
 }
 
 /// Compares the last checkpoint in `file` with the local chain, given newest
-/// first. Without a file the state is `not_configured` when the witness is
+/// first, authenticating it with the pinned verifier when one is configured.
+/// Without a file the state is `not_configured` when the witness is
 /// off and `unavailable` otherwise. §FS-witness.4
 pub fn compare(
     file: Option<&Path>,
+    verifier: Option<&str>,
     mode: &str,
     scope: &ScopeId,
     chain: &[(RecordId, Record)],
@@ -112,6 +117,7 @@ pub fn compare(
         state: s,
         seq: Some(seq),
         head: Some(head.clone()),
+        authenticated: false,
     };
     let Some((_, local_head)) = chain.first() else {
         return state("unavailable");
@@ -123,9 +129,53 @@ pub fn compare(
         return state("ahead");
     }
     let at = (local_head.seq - seq) as usize;
-    match chain.get(at) {
+    let mut out = match chain.get(at) {
         Some((id, _)) if *id == head && at == 0 => state("equal"),
         Some((id, _)) if *id == head => state("behind"),
         _ => state("conflict"),
+    };
+    match verifier.map(|v| authenticate(v, file)) {
+        None => {}
+        Some(Auth::Unpinned) => out.state = "unavailable",
+        Some(Auth::Rejected) => out.state = "invalid_signature",
+        Some(Auth::Accepted) => out.authenticated = true,
+    }
+    out
+}
+
+enum Auth {
+    Unpinned,
+    Rejected,
+    Accepted,
+}
+
+/// Runs the pinned verifier `<program>@sha256:<64hex>` with the checkpoint
+/// file as its one argument, no shell and no input: a pin mismatch leaves
+/// the state unavailable, exit 0 authenticates, anything else rejects.
+/// §FS-witness.4
+fn authenticate(verifier: &str, file: &Path) -> Auth {
+    use sha2::{Digest, Sha256};
+    let Some((program, pin)) = verifier.rsplit_once("@sha256:") else {
+        return Auth::Unpinned;
+    };
+    let Ok(bytes) = std::fs::read(program) else {
+        return Auth::Unpinned;
+    };
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if digest != pin {
+        return Auth::Unpinned;
+    }
+    let status = std::process::Command::new(program)
+        .arg(file)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    match status {
+        Ok(s) if s.success() => Auth::Accepted,
+        _ => Auth::Rejected,
     }
 }
