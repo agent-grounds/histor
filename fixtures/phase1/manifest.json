@@ -1,0 +1,66 @@
+{
+  "build": {
+    "driver": "61f8cd20da120f8b1fc049dccc6c1a9d674ef5839cd50ffdd40e044b845a50b3",
+    "histor": "dfa52e2f5e50ba914123fcafd6ea4e6619daceea130cec3cb498156beb92217d"
+  },
+  "files": {
+    "encoding/pr-del.json": "1d8c8f15bc51d5797e925d1f0f5792a9f07999e60fd1b3aef7909d4dc28f47d5",
+    "expected/answer_equality.txt": "30670c4ae89522a13a725614fc714c38ed3c47ace487b19d3416657f509d6ace",
+    "expected/archive_digest.txt": "64abb6af4e3bbd7d9cfe1864addc7264226859afe740400539dee668438ddcaa",
+    "expected/binding_launches_hooks.txt": "195ff74dfa3a93e4b2de18f9afd5ce5c77db93b1bc9a21756cc2e97244eb092a",
+    "expected/crash_integrity_index.txt": "fc634d02c1a1f236fe3a9702458a84d4b4b23a99a29e634e04b6907f7ff24579",
+    "expected/disposal.txt": "187bd9d04147ebee508554ff5a92a006cc99c7e9641538cdcce2e6e01412efa0",
+    "expected/erasure_witness_scope.txt": "8cb3e18cb0594db4f734f3276e69889bc2f2f3ed961a55cf48714c2d52d2347e",
+    "expected/ingest_idempotency.txt": "ce136c4a6a9e617257d0cf53f788d6bb0407ee202af5a1a784067df57f2a6e34",
+    "expected/legacy_answers.txt": "a66bcf5802a51fc757ae7a482bb18d6d64e039a70104ef3c62cd08d2b35ad963",
+    "expected/native_custody_recovery.txt": "45335df30c799dcc0560327e071de264c628f34b0109b20053efb6831fb6eeb2",
+    "expected/rewrites.txt": "543345cc1170ba621ae689a77ebb1dc07d58efbeb0297fbd308fa4150faafc2f",
+    "expected/topologies.txt": "d0905237e0691f132151f8751c92222b44c8869d0e6bf86d810f1ab8d4686e80",
+    "legacy/forge/pr-5.json": "911663d10c0102984fa6ebaf121ac706d35dae5e3f5b5c397f7216dec4a803d4",
+    "legacy/history.sh": "52e288322f7c9dfbd11c3ad134fd55cfed6f3cf879bec7b6771aee06f3c9fbda",
+    "legacy/plans/issue-4/.rhei/owner": "18c4f85a180cf29ddc1f8e3a3143ff54d643d1c306dbe610f4f70482632071d4",
+    "legacy/plans/issue-4/legacy.rhei.md": "9e7bb2687ab22c6ae74a0b3bc3cb98061949c42564fa85239ebeb4f89bf6f7cb",
+    "legacy/plans/issue-4/runtime/accounting/invocations/inv-01.json": "99d08305a3ab0815b3cf851feb0c801b269d0f94607d9a1a2171716bba65bdec",
+    "legacy/plans/issue-4/runtime/accounting/invocations/inv-02.json": "1efa5d7a0bd9698b00221455c06865897df25e4c7c263ee675b613539c64537c",
+    "legacy/plans/issue-4/runtime/accounting/invocations/inv-03.json": "dc5ff9d9271eda3b15c9bb5a16ae3e1b294a321d772fbb898dbc766020c11e57",
+    "legacy/plans/issue-4/runtime/runs/run-a.json": "65bbe956df2c3e728c1f2066c8a7629e6fbf9a147bf7d6af4ab86a697d5df92c",
+    "legacy/plans/issue-4/runtime/runs/run-b.json": "1e7979d5afbd78422ac0a6097cd1efe812257ac848080d2750fc4dc4af92facf",
+    "legacy/plans/issue-4/states.yaml": "30838998d4138faf309728b77cbdd9378edd06926231af857edef8d1a9398d70",
+    "legacy/plans/issue-4/tasks/legacy.1.md": "dc0966b0fb0fe06f91b1c8b73cb714504f2f8118c436c74007fd1197a71906b8",
+    "legacy/sessions/claude-code/s-cld-1.jsonl": "a87e4a77762ce5f54ff01f62b2c1faf6721e11599e41b2705470c674cdb6352e",
+    "legacy/sessions/codex/s-cdx-1.jsonl": "e10fda29677eafcd1c80ef389b0d5d1a50bd9c23b355df096a3026fc20d6e39f",
+    "legacy/sessions/codex/s-cdx-2.jsonl": "37ce1bd8f5068ad9e4667ff06cbd74a60dca3875367e2dae1dbf23390f3f5807",
+    "native/archive/run-1.tar": "3d6150a0b18b5fbbc20370413d3a5d492bd58fef742fdd89961b3ca313d835d3",
+    "native/bin/rhei": "d550c610452afaca015cc3eb1d421ab2e537d5197537f3103dac1d523a3297e3",
+    "native/history.sh": "91a62c011368c89cb206a8e01413e6ac7eed324781d556ab487c926975cadc50",
+    "native/plans/native-7/.rhei/owner": "18c4f85a180cf29ddc1f8e3a3143ff54d643d1c306dbe610f4f70482632071d4",
+    "native/plans/native-7/native.rhei.md": "2085aca96639f303b6f8d8604122db4ef227a16984ded929f7eb21a1654ff5fc",
+    "native/plans/native-7/native.rhei.md.lock": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "native/plans/native-7/runtime/accounting/invocations/inv-01.json": "b0cb7fdeafb3456190360340af0b48c97a9406d845cd8798783431d5ee45d201",
+    "native/plans/native-7/runtime/dashboard.html": "b38555b75b11507429483e24df1783bfd7f5eee4a635c75da7abec8f62ffa8d6",
+    "native/plans/native-7/runtime/evidence/manifest.json": "87898df0b2aeef72ff5f6f2c15fbd445cdfdfd888a73f15ecaef2479b1b76032",
+    "native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268": "7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268",
+    "native/plans/native-7/runtime/evidence/objects/sha256/8a0461cbabe44080f5c6c95c3cb45ea12719be77954adff75b74462342ec2121": "8a0461cbabe44080f5c6c95c3cb45ea12719be77954adff75b74462342ec2121",
+    "native/plans/native-7/runtime/evidence/runs/run-1/k1.start.json": "6f2d2e4039448917062ebe9970b28ed9a610c39743def6ac25f80f041139580d",
+    "native/plans/native-7/states.yaml": "30838998d4138faf309728b77cbdd9378edd06926231af857edef8d1a9398d70",
+    "native/plans/native-7/tasks/native.1.md": "71904b5200b63f1e048d2be359d8c4a42c02f4d741bca41ceb1b3313a0868373",
+    "native/producer.json": "207c8d23af635f26a73695e71f7e775dae42f2fa8b285c9e0a0ce61184b3c6e9",
+    "native/sessions/claude-code/s-nat-1.jsonl": "4ec94e0657e12b2b3ecb7fa11b23c4c467cfcfda79334f9acae41779b17e736b"
+  },
+  "pins": {
+    "git": {
+      "semantics": "8ea66ced608a019c7cebbfa6485816f42d51ad6f65045240304d2c888afff775",
+      "version": "2.43.0"
+    },
+    "rhei": {
+      "commit": "a4f5f872a410c407bbfb2afff2f54e60098e5e3f",
+      "producer": "deferred: the packs are hand-written; no rhei was built or run"
+    },
+    "zstd": {
+      "zstd": "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45",
+      "zstd-safe": "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281",
+      "zstd-sys": "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
+    }
+  },
+  "schema": "histor.phase1.manifest.v1"
+}

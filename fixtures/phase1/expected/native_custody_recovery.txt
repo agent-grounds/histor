@@ -1,0 +1,117 @@
+# unpacked the native pack
+$ [.] sh $W/native/history.sh
+-> exit 0
+$ [.] histor init native --sources both --plan-root $W/native/plans --repo $W/app
+-> exit 0
+| operation init
+| receipt null
+| record record:<H#1>
+| schema histor.result.v1
+| status unheld
+$ [.] histor --json keep --scope native $W/native/plans/native-7 --work histor:v1:<h#1>
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+$ [.] histor --json keep --scope native session:local/claude-code/s-nat-1 --work histor:v1:<h#1>
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-nat-1","tree":"object:<H#5>"}],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"held"}
+$ [.] histor --json keep --scope native --repo $W/app <fx:A> --as reviewed --review local/native-7/native.1/1 --work histor:v1:<h#1>
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<fx:A>","tree":"object:<H#7>"}],"operation":"keep","receipt":"record:<H#8>","record":"record:<H#8>","schema":"histor.result.v1","status":"held"}
+$ [.] histor --json keep --scope native --repo $W/app <fx:C> --work histor:v1:<h#1>
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<fx:C>","tree":"object:<H#9>"}],"operation":"keep","receipt":"record:<H#10>","record":"record:<H#10>","schema":"histor.result.v1","status":"held"}
+$ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope native --archive $W/native/archive/run-1.tar --run run-1 --digest <fx:native/plans/native-7/runtime/evidence/manifest.json>
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"object:<fx:native/archive/run-1.tar>","tree":"object:<H#11>"}],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"held"}
+ok   the archive is held under its manifest digest
+# scope native: "bundle     = \"self-contained\"" -> "bundle     = \"thin\""
+# scope native: "custodians = []" -> "custodians = [\"origin\"]"
+# scope native: the custodian origin retains main
+# the custodian keeps a bare copy of the repository
+$ [.] histor --json keep --scope native --repo $W/app <fx:D> --work histor:v1:<h#3>
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[{"base":"git:sha256:<H#13>","custodian":"origin","repository":"local:<h#4>"}],"policy":"object:<H#14>","status":"held_dependent","target":"git:sha256:<fx:D>","tree":"object:<H#15>"}],"operation":"keep","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"held_dependent"}
+# originals hidden: native/plans, native/sessions, native/archive, app
+$ [.] histor --json restore --scope native histor:v1:<h#1> --to rec
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"held","target":"histor:v1:<h#1>","tree":null}],"operation":"restore","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"noop"}
+ok   the work restores from the vault alone
+# restored files:
+#   BUILD.json
+#   bundles/local-<h#4>/<H#17>.bundle
+#   bundles/local-<h#4>/<H#18>.bundle
+#   configs/<fx:native/plans/native-7/runtime/evidence/objects/sha256/8a0461cbabe44080f5c6c95c3cb45ea12719be77954adff75b74462342ec2121>.json
+#   manifest.json
+#   prompts/<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>.md
+#   repo/local-<h#4>/.git/HEAD
+#   repo/local-<h#4>/.git/config
+#   repo/local-<h#4>/.git/description
+#   repo/local-<h#4>/.git/hooks/applypatch-msg.sample
+#   repo/local-<h#4>/.git/hooks/commit-msg.sample
+#   repo/local-<h#4>/.git/hooks/fsmonitor-watchman.sample
+#   repo/local-<h#4>/.git/hooks/post-update.sample
+#   repo/local-<h#4>/.git/hooks/pre-applypatch.sample
+#   repo/local-<h#4>/.git/hooks/pre-commit.sample
+#   repo/local-<h#4>/.git/hooks/pre-merge-commit.sample
+#   repo/local-<h#4>/.git/hooks/pre-push.sample
+#   repo/local-<h#4>/.git/hooks/pre-rebase.sample
+#   repo/local-<h#4>/.git/hooks/pre-receive.sample
+#   repo/local-<h#4>/.git/hooks/prepare-commit-msg.sample
+#   repo/local-<h#4>/.git/hooks/push-to-checkout.sample
+#   repo/local-<h#4>/.git/hooks/sendemail-validate.sample
+#   repo/local-<h#4>/.git/hooks/update.sample
+#   repo/local-<h#4>/.git/info/exclude
+#   repo/local-<h#4>/.git/objects/pack/pack-<H#19>.idx
+#   repo/local-<h#4>/.git/objects/pack/pack-<H#19>.pack
+#   repo/local-<h#4>/.git/objects/pack/pack-<H#19>.rev
+#   repo/local-<h#4>/.git/objects/pack/pack-<H#20>.idx
+#   repo/local-<h#4>/.git/objects/pack/pack-<H#20>.pack
+#   repo/local-<h#4>/.git/objects/pack/pack-<H#20>.rev
+#   repo/local-<h#4>/.git/refs/bundles/c8e7d5889577/histor/revision
+#   repo/local-<h#4>/.git/refs/bundles/d3b405b2315f/histor/revision
+#   transcripts/claude-code/<fx:native/sessions/claude-code/s-nat-1.jsonl>
+#   workspace/latest/native.rhei.md
+#   workspace/latest/runtime/accounting/invocations/inv-01.json
+#   workspace/latest/runtime/evidence/manifest.json
+#   workspace/latest/runtime/evidence/runs/run-1/k1.start.json
+#   workspace/latest/states.yaml
+#   workspace/latest/tasks/native.1.md
+#   workspace/observations/<H#4>/rhei:local%2Fa4da154b3fda2c40d636a3235d31b393/native.rhei.md
+#   workspace/observations/<H#4>/rhei:local%2Fa4da154b3fda2c40d636a3235d31b393/runtime/accounting/invocations/inv-01.json
+#   workspace/observations/<H#4>/rhei:local%2Fa4da154b3fda2c40d636a3235d31b393/runtime/evidence/manifest.json
+#   workspace/observations/<H#4>/rhei:local%2Fa4da154b3fda2c40d636a3235d31b393/runtime/evidence/runs/run-1/k1.start.json
+#   workspace/observations/<H#4>/rhei:local%2Fa4da154b3fda2c40d636a3235d31b393/states.yaml
+#   workspace/observations/<H#4>/rhei:local%2Fa4da154b3fda2c40d636a3235d31b393/tasks/native.1.md
+FAIL the restored tar has the archive's hash
+ok   the recorded prompts entry <fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268> is byte-equal
+ok   the recorded configs entry <fx:native/plans/native-7/runtime/evidence/objects/sha256/8a0461cbabe44080f5c6c95c3cb45ea12719be77954adff75b74462342ec2121> is byte-equal
+ok   every exported file is named by its own hash
+FAIL the root's inventory is restored byte-equal
+$ [.] $W/native/bin/rhei verify $W/rec/archives/<fx:native/archive/run-1.tar>.tar --digest <fx:native/plans/native-7/runtime/evidence/manifest.json> --json
+-> exit 1
+| {"findings":[{"reason_code":"archive_unreadable"}]}
+FAIL the native findings of the restored archive are clean
+$ [rec/repo/local-<h#4>] git diff <fx:A> <fx:C>
+-> exit 0
+| diff --git a/hello.txt b/hello.txt
+| index b907a3d..9e5a677 100644
+| --- a/hello.txt
+| +++ b/hello.txt
+| @@ -1,2 +1,2 @@
+|  hello
+| -wave
+| +wave, politely
+ok   diff A against C in the restored repository equals the original
+$ [.] histor --json restore --scope native histor:v1:<h#3> --to rec2
+-> exit 1
+! {"candidates":[],"code":"bytes_missing","detail":"object:<H#21>: prerequisite git:sha256:<H#13> is in no supplied --code-base (--allow-partial exports the rest)","exit_code":1,"operation":"restore","schema":"histor.error.v1"}
+ok   a missing base refuses and publishes nothing
+$ [.] histor --json restore --scope native histor:v1:<h#3> --to rec3 --allow-partial
+-> exit 0
+| {"findings":[{"code":"object_missing","detail":"prerequisite git:sha256:<H#13> is in no supplied --code-base","object":"object:<H#21>","record":null}],"items":[{"dependencies":[],"policy":null,"status":"unheld","target":"histor:v1:<h#3>","tree":null}],"operation":"restore","receipt":null,"record":"record:<H#16>","schema":"histor.result.v1","status":"noop"}
+ok   --allow-partial exports what is there
+$ [.] histor --json restore --scope native histor:v1:<h#3> --to rec4 --code-base $W/custodian.git
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"held_dependent","target":"histor:v1:<h#3>","tree":null}],"operation":"restore","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"noop"}
+ok   the custodian's repository supplies the base
+ok   the partial export lists its gaps

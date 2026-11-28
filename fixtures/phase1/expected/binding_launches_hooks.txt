@@ -1,0 +1,54 @@
+# unpacked the native pack
+# app: a sha1 repository, main at aaee6270fd0a06f34fc024180e3c36526aac498f
+# app256: a sha256 repository, main at <H#1>
+$ [.] histor init bind --sources both --plan-root $W/native/plans --repo $W/app --repo $W/app256
+-> exit 0
+| operation init
+| receipt null
+| record record:<H#2>
+| schema histor.result.v1
+| status unheld
+$ [app] histor --scope bind begin
+-> exit 0
+| histor:v1:<h#1>
+ok   bind only mints and prints a work
+$ [app] histor --scope bind begin --work histor:v1:<h#2> -- sh -c exit 7
+-> exit 7
+ok   the child's exit takes precedence
+$ [app] histor --scope bind begin --work histor:v1:<h#2> -- sh -c echo "$HISTOR_WORK"
+-> exit 0
+| histor:v1:<h#2>
+ok   the child runs under HISTOR_WORK
+$ [app] histor --scope bind begin --rhei $W/native/plans/native-7
+-> exit 0
+| histor:v1:<h#3>
+$ [app] histor --scope bind begin --rhei $W/native/plans/native-7
+-> exit 0
+| histor:v1:<h#3>
+ok   a reused root keeps its one work
+$ [app] histor --scope bind begin --rhei $W/native/plans/native-7 --work histor:v1:<h#4>
+-> exit 2
+! {"candidates":[],"code":"identity_conflict","detail":"the root is bound to histor:v1:<h#3>, not histor:v1:<h#4>","exit_code":2,"operation":"begin","schema":"histor.error.v1"}
+ok   a root bound to one work refuses another
+$ HISTOR_WORK=histor:v1:<h#2> HISTOR_WORKTREE=$W/app [app] histor --scope bind hook commit-msg $W/MSG
+-> exit 0
+| Subject
+| 
+| Body.
+| 
+| Histor-Work: histor:v1:<h#2>
+ok   commit-msg adds the trailer under a matching binding
+$ HISTOR_WORK=histor:v1:<h#2> HISTOR_WORKTREE=$W/app256 [app] histor --scope bind hook commit-msg $W/MSG
+-> exit 0
+| Subject
+| 
+| Body.
+ok   another tree's binding adds nothing
+$ HISTOR_WORK=histor:v1:<h#2> HISTOR_WORKTREE=$W/app [app] histor --json --scope bind hook pre-push origin https://forge.example/acme/app
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha1:aaee6270fd0a06f34fc024180e3c36526aac498f","tree":"object:<H#4>"},{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha1:c5c8028b3cc72bb5bd1e700bff9bbbd1f58c8a36","tree":"object:<H#4>"}],"operation":"hook","receipt":"record:<H#5>","record":"record:<H#5>","schema":"histor.result.v1","status":"held"}
+ok   sha1: pre-push keeps the replaced and the deleted head, once each
+$ HISTOR_WORK=histor:v1:<h#2> HISTOR_WORKTREE=$W/app256 [app256] histor --json --scope bind hook pre-push origin https://forge.example/acme/app
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha256:<H#6>","tree":"object:<H#7>"},{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha256:<H#1>","tree":"object:<H#7>"}],"operation":"hook","receipt":"record:<H#8>","record":"record:<H#8>","schema":"histor.result.v1","status":"held"}
+ok   sha256: pre-push keeps the replaced and the deleted head, once each
