@@ -1,0 +1,349 @@
+//! `histor verify [SELECTOR] [--at RECORD] [--witness-file FILE]
+//! [--require-witness] [--code-base REPO]...`: check a vault, read-only and
+//! local-only. Its answer is a pure function of local bytes. §FS-verify
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+
+use super::log::{mentions, resolve};
+use super::{emit, parse_selector, resolve_read, resolve_record, ErrorEnv, Global, Outcome};
+use crate::model::ids::{ObjectId, RecordId, ScopeId};
+use crate::model::trees::Tree;
+use crate::store::chain::{self, Erasures};
+use crate::store::records::{self, Record};
+use crate::store::vault::{Vault, VAULT_FORMAT};
+use crate::store::{canonical, index, objects, sort_findings, Finding, Store};
+use crate::witness::checkpoint;
+
+const OP: &str = "verify";
+
+#[derive(clap::Args, Debug)]
+pub struct Args {
+    /// Restrict the object checks to this entity's closure.
+    #[arg(value_name = "SELECTOR")]
+    pub selector: Option<String>,
+    /// Check the chain from this record instead of `HEAD`.
+    #[arg(long, value_name = "RECORD")]
+    pub at: Option<String>,
+    /// A witness checkpoint fetched by the caller.
+    #[arg(long, value_name = "FILE")]
+    pub witness_file: Option<PathBuf>,
+    /// Fail unless the witness is an authenticated, independent `equal`.
+    #[arg(long)]
+    pub require_witness: bool,
+    /// A repository holding the base of a thin bundle.
+    #[arg(long, value_name = "REPO")]
+    #[allow(dead_code)] // bundle dependencies are checked once capture (T3) writes bundles
+    pub code_base: Vec<PathBuf>,
+}
+
+pub fn run(g: &Global, a: Args) -> Outcome {
+    match verify(g, a) {
+        Ok(o) => o,
+        Err(e) => Outcome::refuse(e),
+    }
+}
+
+/// The objects to check and, for each, the newest record naming it.
+fn closure(
+    store: &Store,
+    cut: &[(RecordId, Record)],
+    wanted: Option<&super::log::Wanted>,
+) -> BTreeMap<ObjectId, RecordId> {
+    let mut out = BTreeMap::new();
+    for (id, r) in cut {
+        if wanted.is_some_and(|w| !mentions(store, id, r, w)) {
+            continue;
+        }
+        for o in &r.objects {
+            out.entry(o.clone()).or_insert_with(|| id.clone());
+        }
+    }
+    out
+}
+
+/// Objects: presence and hash, and each tree's entries inside its record's
+/// `objects`. Erased objects are informational. §FS-verify.2 item 3
+fn check_objects(
+    vault: &Vault,
+    cut: &[(RecordId, Record)],
+    closure: &BTreeMap<ObjectId, RecordId>,
+    erasures: &Erasures,
+    findings: &mut Vec<Finding>,
+) {
+    for (o, rec) in closure {
+        if erasures.targets.contains(o) {
+            continue;
+        }
+        if let Err((code, detail)) = objects::read(vault, o) {
+            findings.push(Finding::new(code, Some(rec), Some(o), detail));
+        }
+    }
+    for (id, r) in cut {
+        let Some(tree) = r
+            .tree
+            .as_ref()
+            .filter(|t| closure.contains_key(t) && !erasures.targets.contains(t))
+        else {
+            continue;
+        };
+        let Ok(bytes) = objects::read(vault, tree) else {
+            continue;
+        };
+        let parsed = canonical::parse(&bytes).and_then(|v| Tree::from_value(&v));
+        match parsed {
+            Err(d) => findings.push(Finding::new(
+                "record_invalid",
+                Some(id),
+                Some(tree),
+                format!("tree: {d}"),
+            )),
+            Ok(t) => {
+                for o in t
+                    .objects()
+                    .iter()
+                    .filter(|o| r.objects.binary_search(o).is_err())
+                {
+                    findings.push(Finding::new(
+                        "record_invalid",
+                        Some(id),
+                        Some(o),
+                        "a tree entry is missing from objects",
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Erasures: an intent no completion names is pending and fails; a
+/// completed erasure informs. §FS-verify.2 item 4
+fn check_erasures(erasures: &Erasures, findings: &mut Vec<Finding>) {
+    for (intent, targets) in erasures.pending() {
+        for t in targets {
+            findings.push(Finding::new(
+                "erase_pending",
+                Some(intent),
+                Some(t),
+                "erase-intent without erase-complete",
+            ));
+        }
+    }
+    for (complete, intent) in &erasures.completions {
+        let targets = erasures
+            .intents
+            .iter()
+            .find(|(i, _)| i == intent)
+            .map(|(_, t)| t.clone());
+        for t in targets.unwrap_or_default() {
+            findings.push(Finding::new("erased", Some(complete), Some(&t), "erased"));
+        }
+    }
+}
+
+/// Leftovers that confer nothing: staged files in `tmp/`, record files the
+/// chain does not reach, and objects no record references.
+/// §FS-append.2 item 1
+fn check_leftovers(
+    vault: &Vault,
+    full: &[(RecordId, Record)],
+    erasures: &Erasures,
+    findings: &mut Vec<Finding>,
+) {
+    for e in fs::read_dir(vault.tmp()).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        findings.push(Finding::new(
+            "orphan_staging",
+            None,
+            None,
+            format!("tmp/{name}"),
+        ));
+    }
+    let reached: BTreeSet<&RecordId> = full.iter().map(|(id, _)| id).collect();
+    for id in records::list(vault)
+        .iter()
+        .filter(|id| !reached.contains(id))
+    {
+        findings.push(Finding::new(
+            "orphan_staging",
+            Some(id),
+            None,
+            "a record HEAD does not reach",
+        ));
+    }
+    let referenced = Store::referenced(full);
+    for o in objects::list(vault) {
+        if !referenced.contains(&o) && !erasures.targets.contains(&o) {
+            findings.push(Finding::new(
+                "unreferenced_object",
+                None,
+                Some(&o),
+                "no record references it",
+            ));
+        }
+    }
+}
+
+fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
+    let sel = a
+        .selector
+        .as_deref()
+        .map(|s| parse_selector(OP, s))
+        .transpose()?;
+    let target =
+        resolve_read(g, OP, None)?.ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
+    if !target.root.exists() {
+        return Err(ErrorEnv::new(
+            OP,
+            "scope_unknown",
+            format!("no vault at {}", target.root.display()),
+        ));
+    }
+    let vault = Vault::at(&target.root);
+    let expected = target
+        .file
+        .as_ref()
+        .and_then(|f| ScopeId::from_hex(&f.scope_id));
+    let mode = target
+        .file
+        .as_ref()
+        .map_or("off", |f| f.witness_mode.as_str())
+        .to_string();
+    let mut findings = Vec::new();
+    let report = |findings: Vec<Finding>,
+                  scope: Option<&ScopeId>,
+                  head: Option<&RecordId>,
+                  witness: checkpoint::State| {
+        finish(g, findings, scope, head, witness, a.require_witness)
+    };
+
+    // §FS-verify.2 item 2: the format first; another version is not read on.
+    if fs::read(vault.format_file()).ok().as_deref() != Some(VAULT_FORMAT.as_bytes()) {
+        findings.push(Finding::new(
+            "unsupported_version",
+            None,
+            None,
+            "VAULT_FORMAT is not histor.vault.v1",
+        ));
+        return Ok(report(
+            findings,
+            expected.as_ref(),
+            None,
+            checkpoint::State::unchecked(&mode),
+        ));
+    }
+    let head = match chain::read_head(&vault) {
+        Ok(h) => h,
+        Err(e) => {
+            findings.push(Finding::new("head_missing", None, None, e.detail));
+            return Ok(report(
+                findings,
+                expected.as_ref(),
+                None,
+                checkpoint::State::unchecked(&mode),
+            ));
+        }
+    };
+
+    // §FS-verify.2 item 1: the chain from HEAD, or from the --at cut.
+    let (full, chain_findings) = chain::check(&vault, &head, expected.as_ref());
+    let scope = expected
+        .clone()
+        .or_else(|| full.last().map(|(_, r)| r.scope.clone()));
+    let cut = match &a.at {
+        None => {
+            findings.extend(chain_findings);
+            full.clone()
+        }
+        Some(at) => {
+            let crate::model::selectors::Selector::Record(h) = parse_selector(OP, at)? else {
+                return Err(ErrorEnv::new(
+                    OP,
+                    "selector_invalid",
+                    "--at takes a record id",
+                ));
+            };
+            let start = resolve_record(OP, &h, &full)?.ok_or_else(|| {
+                ErrorEnv::new(OP, "selector_invalid", "--at names no record of the chain")
+            })?;
+            let (cut, at_findings) = chain::check(&vault, &start, scope.as_ref());
+            findings.extend(at_findings);
+            cut
+        }
+    };
+
+    let store = target.open(OP)?;
+    let erasures = Erasures::of(&full);
+    // §FS-verify.2 item 3: with a selector, only that entity's closure.
+    let wanted = match &sel {
+        Some(s) => Some(resolve(OP, s, &cut)?.ok_or_else(|| {
+            ErrorEnv::new(
+                OP,
+                "bytes_missing",
+                "nothing in the chain matches the selector",
+            )
+        })?),
+        None => None,
+    };
+    let closure = closure(&store, &cut, wanted.as_ref());
+    check_objects(&vault, &cut, &closure, &erasures, &mut findings);
+    check_erasures(&erasures, &mut findings);
+    if a.at.is_none() && sel.is_none() {
+        check_leftovers(&vault, &full, &erasures, &mut findings);
+    }
+    if a.at.is_none() {
+        findings.extend(index::check(&vault, &full));
+    }
+    let witness = match &scope {
+        Some(s) => checkpoint::compare(a.witness_file.as_deref(), &mode, s, &full),
+        None => checkpoint::State::unchecked(&mode),
+    };
+    findings.extend(witness.finding());
+    Ok(report(findings, scope.as_ref(), Some(&head), witness))
+}
+
+/// `histor.verify.v1` on stdout; status `failed` and exit 1 when a failing
+/// finding exists, or when `--require-witness` lacks an authenticated,
+/// independent `equal`. §FS-verify.4 §FS-output.4
+fn finish(
+    g: &Global,
+    mut findings: Vec<Finding>,
+    scope: Option<&ScopeId>,
+    head: Option<&RecordId>,
+    witness: checkpoint::State,
+    require_witness: bool,
+) -> Outcome {
+    sort_findings(&mut findings);
+    let failing = findings.iter().find(|f| f.failing()).cloned();
+    // No authenticated, independent verifier exists yet, so nothing passes it.
+    let witness_short = require_witness;
+    let failed = failing.is_some() || witness_short;
+    let doc = json!({
+        "schema": "histor.verify.v1",
+        "scope": scope.map(|s| s.hex().to_string()),
+        "head": head.map(ToString::to_string),
+        "status": if failed { "failed" } else { "ok" },
+        "findings": findings.iter().map(Finding::to_value).collect::<Vec<Value>>(),
+        "witness": witness.to_value(),
+    });
+    let error = match (failing, witness_short) {
+        (Some(f), _) => Some(ErrorEnv::new(OP, f.code, f.detail)),
+        (None, true) => Some(ErrorEnv::new(
+            OP,
+            "witness_failed",
+            format!(
+                "--require-witness: the witness is {}, not an authenticated, independent equal",
+                witness.state
+            ),
+        )),
+        (None, false) => None,
+    };
+    Outcome {
+        exit: if failed { 1 } else { 0 },
+        stdout: emit(g, &doc),
+        error,
+    }
+}

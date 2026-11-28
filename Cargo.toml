@@ -1,0 +1,21 @@
+[package]
+name = "histor"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "The witness of how each change was made: sessions, rheis and exact prompts, per pull request"
+license = "MIT"
+repository = "https://github.com/agent-grounds/histor"
+publish = false
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+libc = "0.2"
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.8"
+zstd = "0.13"
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"

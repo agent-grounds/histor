@@ -234,8 +234,8 @@ The `code` of an error is one of: `usage`, `selector_invalid`,
 `selector_ambiguous`, `path_missing`, `scope_forbidden`, `scope_unknown`,
 `identity_conflict`, `destination_exists`, `custody_refused`,
 `ownership_unknown`, `inventory_changed`, `bytes_missing`, `disk_full`,
-`loss_write_failed`, `lock_failed`, `source_unavailable`, `witness_failed`,
-`not_implemented`, or a verify finding code ([§FS-verify.3](requirements.md#3-findings)) when a finding
+`io_failed`, `loss_write_failed`, `lock_failed`, `source_unavailable`,
+`witness_failed`, `not_implemented`, or a verify finding code ([§FS-verify.3](requirements.md#3-findings)) when a finding
 caused the error. A new code is added here before code emits it.
 
 ### 7. What is not there

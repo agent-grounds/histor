@@ -1,0 +1,566 @@
+//! `HEAD`, walking parents, the durable append and idempotent reuse.
+//! Every append goes through [`append`]; no other code writes `HEAD`.
+//! §FS-append §AR-store
+
+use std::collections::{BTreeSet, HashSet};
+use std::fs;
+
+use super::records::{self, ErasureHeader, Kind, Record};
+use super::vault::Vault;
+use super::{canonical, index, lock, objects, publish_file, Error, Finding, Store};
+use crate::model::ids::{ObjectId, RecordId, ScopeId, WorkId};
+use crate::model::trees::Tree;
+
+/// Reads `HEAD`: exactly `record:<64hex>` and a LF, else `head_missing`.
+/// §FS-vault.1
+pub fn read_head(vault: &Vault) -> Result<RecordId, Error> {
+    let bytes = fs::read(vault.head_file())
+        .map_err(|e| Error::new("head_missing", format!("HEAD: {e}")))?;
+    std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|s| s.strip_suffix('\n'))
+        .and_then(RecordId::parse)
+        .ok_or_else(|| Error::new("head_missing", "HEAD is not record:<64hex> and a LF"))
+}
+
+/// Walks from a record to genesis, newest first, checking each record and
+/// that every `seq` is its parent's plus one. §FS-records.3
+pub struct Walk<'a> {
+    vault: &'a Vault,
+    next: Option<RecordId>,
+    first: bool,
+    expect_seq: Option<u64>,
+}
+
+pub fn walk<'a>(vault: &'a Vault, from: &RecordId) -> Walk<'a> {
+    Walk {
+        vault,
+        next: Some(from.clone()),
+        first: true,
+        expect_seq: None,
+    }
+}
+
+impl Iterator for Walk<'_> {
+    type Item = Result<(RecordId, Record), Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let id = self.next.take()?;
+        let first = std::mem::replace(&mut self.first, false);
+        match records::read(self.vault, &id) {
+            Ok((r, _)) => {
+                if self.expect_seq.is_some_and(|s| s != r.seq) {
+                    return Some(Err(Error::new(
+                        "sequence_invalid",
+                        format!("{id}: seq is not its child's minus one"),
+                    )));
+                }
+                self.expect_seq = r.seq.checked_sub(1);
+                self.next = r.parent.clone();
+                Some(Ok((id, r)))
+            }
+            Err(("record_missing", d)) => {
+                let code = if first {
+                    "bytes_missing"
+                } else {
+                    "parent_missing"
+                };
+                Some(Err(Error::new(code, d)))
+            }
+            Err((code, d)) => Some(Err(Error::new(code, d))),
+        }
+    }
+}
+
+/// The erasures recorded up to a head. §FS-erase.3
+#[derive(Clone, Debug, Default)]
+pub struct Erasures {
+    /// Every `erase-intent` target: withheld from every reader.
+    pub targets: BTreeSet<ObjectId>,
+    /// Each `erase-intent` and its targets, newest first.
+    pub intents: Vec<(RecordId, Vec<ObjectId>)>,
+    /// Each `erase-complete` and the intent it completes.
+    pub completions: Vec<(RecordId, RecordId)>,
+}
+
+impl Erasures {
+    /// Collects the erasures of a chain given newest first.
+    pub fn of(chain: &[(RecordId, Record)]) -> Erasures {
+        let mut e = Erasures::default();
+        for (id, r) in chain {
+            match (r.kind, &r.erasure) {
+                (Kind::EraseIntent, Some(h)) => {
+                    e.targets.extend(h.targets.iter().cloned());
+                    e.intents.push((id.clone(), h.targets.clone()));
+                }
+                (
+                    Kind::EraseComplete,
+                    Some(ErasureHeader {
+                        intent: Some(i), ..
+                    }),
+                ) => {
+                    e.completions.push((id.clone(), i.clone()));
+                }
+                _ => {}
+            }
+        }
+        e
+    }
+
+    /// The intents no `erase-complete` names: pending erasures.
+    pub fn pending(&self) -> impl Iterator<Item = &(RecordId, Vec<ObjectId>)> {
+        self.intents
+            .iter()
+            .filter(|(i, _)| !self.completions.iter().any(|(_, c)| c == i))
+    }
+}
+
+/// The erasures of the chain ending at `head`.
+pub fn erasures(vault: &Vault, head: &RecordId) -> Result<Erasures, Error> {
+    let chain: Vec<_> = walk(vault, head).collect::<Result<_, _>>()?;
+    Ok(Erasures::of(&chain))
+}
+
+/// Writes a fresh vault's genesis record and `HEAD`. §FS-init.1 item 1
+pub fn genesis(vault: &Vault, scope: &ScopeId) -> Result<RecordId, Error> {
+    let _lock = lock::exclusive(vault)?;
+    if vault.head_file().exists() {
+        return Err(Error::new(
+            "identity_conflict",
+            "the vault already has a HEAD",
+        ));
+    }
+    let record = Record::genesis(scope.clone());
+    let (id, bytes) = record.encode();
+    publish_file(vault, &records::path(vault, &id), &bytes)?;
+    publish_file(vault, &vault.head_file(), format!("{id}\n").as_bytes())?;
+    index::after_append(vault, None, &id, &record);
+    Ok(id)
+}
+
+/// What a caller asks the chain to append. The chain fills `scope`, `seq`
+/// and `parent`, sorts the arrays, and adds `policy`, `tree`, `body` and the
+/// tree's entries to `objects`. §FS-records.4
+#[derive(Clone, Debug)]
+pub struct Draft {
+    pub kind: Kind,
+    pub work: Vec<WorkId>,
+    pub policy: Option<ObjectId>,
+    pub tree: Option<ObjectId>,
+    pub body: Option<ObjectId>,
+    /// Any further dependency the body references.
+    pub objects: Vec<ObjectId>,
+    pub erasure: Option<ErasureHeader>,
+}
+
+impl Draft {
+    pub fn new(kind: Kind) -> Draft {
+        Draft {
+            kind,
+            work: Vec::new(),
+            policy: None,
+            tree: None,
+            body: None,
+            objects: Vec::new(),
+            erasure: None,
+        }
+    }
+}
+
+/// The caller's decision under the lock.
+pub enum Plan {
+    /// Publish a new record.
+    Append(Draft),
+    /// The same observation is already recorded: reuse its receipt.
+    /// §FS-append.3
+    Reuse(RecordId),
+    /// Append nothing (a dry run, or nothing to hold).
+    Nothing,
+}
+
+/// The appended or reused record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Appended {
+    pub record: RecordId,
+    /// False when an existing record was reused.
+    pub new: bool,
+}
+
+/// The state an append decides on, under the lock.
+pub struct Txn<'a> {
+    vault: &'a Vault,
+    head: RecordId,
+    head_record: Record,
+    erasures: Erasures,
+}
+
+impl Txn<'_> {
+    pub fn head(&self) -> &RecordId {
+        &self.head
+    }
+
+    pub fn head_record(&self) -> &Record {
+        &self.head_record
+    }
+
+    pub fn erasures(&self) -> &Erasures {
+        &self.erasures
+    }
+
+    /// Stages, hashes and stores an object durably. Erased bytes are never
+    /// re-imported. §FS-append.1 steps 4-5 §FS-append.3 item 2
+    pub fn put_object(&mut self, bytes: &[u8]) -> Result<ObjectId, Error> {
+        let id = objects::hash(bytes);
+        if self.erasures.targets.contains(&id) {
+            return Err(Error::new(
+                "erased",
+                format!("{id} is erased and is not re-imported"),
+            ));
+        }
+        objects::put(self.vault, bytes)
+    }
+
+    /// Stores a structured object in its canonical bytes.
+    pub fn put_json(&mut self, value: &serde_json::Value) -> Result<ObjectId, Error> {
+        let bytes = canonical::to_bytes(value).map_err(|d| Error::new("record_invalid", d))?;
+        self.put_object(&bytes)
+    }
+
+    /// Reads an object, withholding erased bytes.
+    pub fn read_object(&self, id: &ObjectId) -> Result<Vec<u8>, Error> {
+        if self.erasures.targets.contains(id) {
+            return Err(Error::new("erased", format!("{id} is erased")));
+        }
+        objects::read(self.vault, id).map_err(|(c, d)| Error::new(c, d))
+    }
+
+    /// The newest record in the chain that `pred` accepts: how a caller finds
+    /// a repeat of the same observation. §FS-append.3
+    pub fn find<F>(&self, mut pred: F) -> Result<Option<RecordId>, Error>
+    where
+        F: FnMut(&RecordId, &Record) -> bool,
+    {
+        for item in walk(self.vault, &self.head) {
+            let (id, r) = item?;
+            if pred(&id, &r) {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    /// A receipt is reused only when its record is in the chain and its
+    /// whole object closure is present, sound and not erased.
+    /// §FS-append.3 item 1
+    fn verify_reuse(&self, id: &RecordId) -> Result<(), Error> {
+        let record = self
+            .find(|r, _| r == id)?
+            .map(|_| ())
+            .ok_or_else(|| Error::new("bytes_missing", format!("{id} is not in the chain")));
+        record?;
+        let (r, _) = records::read(self.vault, id).map_err(|(c, d)| Error::new(c, d))?;
+        for o in &r.objects {
+            self.read_object(o)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Stops an append after its record is published and before `HEAD`.
+    pub static CRASH_BEFORE_HEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The durable append. Takes the lock, reads and verifies `HEAD` and the
+/// effective erasures, lets the caller stage objects and decide, publishes
+/// and fsyncs the record, then atomically publishes and fsyncs `HEAD`. Only
+/// then is a receipt returned; `refs/` and `index/` follow. A crash before
+/// `HEAD` leaves an orphan that confers nothing. §FS-append.1 §FS-append.2
+pub fn append<E, F>(store: &Store, plan: F) -> Result<Option<Appended>, E>
+where
+    E: From<Error>,
+    F: FnOnce(&mut Txn<'_>) -> Result<Plan, E>,
+{
+    let vault = &store.vault;
+    let _lock = lock::exclusive(vault)?;
+    let head = read_head(vault)?;
+    let (head_record, _) = records::read(vault, &head).map_err(|(c, d)| Error::new(c, d))?;
+    let erasures = erasures(vault, &head)?;
+    let mut txn = Txn {
+        vault,
+        head,
+        head_record,
+        erasures,
+    };
+    let draft = match plan(&mut txn)? {
+        Plan::Nothing => return Ok(None),
+        Plan::Reuse(id) => {
+            txn.verify_reuse(&id)?;
+            return Ok(Some(Appended {
+                record: id,
+                new: false,
+            }));
+        }
+        Plan::Append(d) => d,
+    };
+    let record = build(&txn, draft)?;
+    let (id, bytes) = record.encode();
+    publish_file(vault, &records::path(vault, &id), &bytes)?;
+    #[cfg(test)]
+    if CRASH_BEFORE_HEAD.with(|c| c.get()) {
+        return Err(Error::new("io_failed", "simulated crash before HEAD").into());
+    }
+    publish_file(vault, &vault.head_file(), format!("{id}\n").as_bytes())?;
+    index::after_append(vault, Some(&txn.head), &id, &record);
+    Ok(Some(Appended {
+        record: id,
+        new: true,
+    }))
+}
+
+/// Builds and validates the record a draft describes, checking that every
+/// object it depends on is present, sound and not erased.
+fn build(txn: &Txn<'_>, d: Draft) -> Result<Record, Error> {
+    let mut objects: BTreeSet<ObjectId> = d.objects.into_iter().collect();
+    objects.extend([&d.policy, &d.tree, &d.body].into_iter().flatten().cloned());
+    if let Some(tree) = &d.tree {
+        let bytes = txn.read_object(tree)?;
+        let v = canonical::parse(&bytes).map_err(|e| Error::new("record_invalid", e))?;
+        let t = Tree::from_value(&v).map_err(|e| Error::new("record_invalid", e))?;
+        objects.extend(t.objects());
+    }
+    for o in &objects {
+        txn.read_object(o)?;
+    }
+    let work: BTreeSet<WorkId> = d.work.into_iter().collect();
+    let record = Record {
+        scope: txn.head_record.scope.clone(),
+        seq: txn.head_record.seq + 1,
+        parent: Some(txn.head.clone()),
+        kind: d.kind,
+        work: work.into_iter().collect(),
+        policy: d.policy,
+        tree: d.tree,
+        body: d.body,
+        objects: objects.into_iter().collect(),
+        erasure: d.erasure,
+    };
+    Record::from_value(&record.to_value()).map_err(|e| Error::new("record_invalid", e))
+}
+
+/// The chain checks of verify, from `start` to genesis: hash, canonical
+/// bytes, shape, scope, parent and `seq`. Returns the records it could read,
+/// newest first, and its findings. §FS-verify.2 item 1
+pub fn check(
+    vault: &Vault,
+    start: &RecordId,
+    expected_scope: Option<&ScopeId>,
+) -> (Vec<(RecordId, Record)>, Vec<Finding>) {
+    let mut out = Vec::new();
+    let mut findings = Vec::new();
+    let mut seen = HashSet::new();
+    let mut next = Some(start.clone());
+    let mut child: Option<(RecordId, u64)> = None;
+    let mut scope = expected_scope.cloned();
+    while let Some(id) = next.take() {
+        if !seen.insert(id.clone()) {
+            findings.push(Finding::new(
+                "record_invalid",
+                Some(&id),
+                None,
+                "the chain loops",
+            ));
+            break;
+        }
+        let bytes = match fs::read(records::path(vault, &id)) {
+            Ok(b) => b,
+            Err(e) => {
+                let (code, at) = match &child {
+                    None => ("head_missing", &id),
+                    Some((c, _)) => ("parent_missing", c),
+                };
+                findings.push(Finding::new(code, Some(at), None, format!("{id}: {e}")));
+                break;
+            }
+        };
+        if records::id_of(&bytes) != id {
+            findings.push(Finding::new(
+                "record_hash_mismatch",
+                Some(&id),
+                None,
+                "bytes do not hash to the name",
+            ));
+        }
+        let value = match canonical::parse(&bytes) {
+            Ok(v) => v,
+            Err(d) => {
+                findings.push(Finding::new("record_noncanonical", Some(&id), None, d));
+                match serde_json::from_slice(&bytes) {
+                    Ok(v) => v,
+                    Err(_) => break,
+                }
+            }
+        };
+        let r = match Record::from_value(&value) {
+            Ok(r) => r,
+            Err(d) => {
+                findings.push(Finding::new("record_invalid", Some(&id), None, d));
+                break;
+            }
+        };
+        let expected = scope.get_or_insert_with(|| r.scope.clone());
+        if &r.scope != expected {
+            findings.push(Finding::new(
+                "scope_mismatch",
+                Some(&id),
+                None,
+                format!("scope {}", r.scope),
+            ));
+        }
+        if let Some((c, cseq)) = &child {
+            if r.seq.checked_add(1) != Some(*cseq) {
+                findings.push(Finding::new(
+                    "sequence_invalid",
+                    Some(c),
+                    None,
+                    "seq is not its parent's plus one",
+                ));
+            }
+        }
+        child = Some((id.clone(), r.seq));
+        next = r.parent.clone();
+        out.push((id, r));
+    }
+    (out, findings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::testing::TempDir;
+    use crate::store::vault::Vault;
+
+    fn fresh(tag: &str) -> (TempDir, Store, RecordId) {
+        let t = TempDir::new(tag);
+        let v = Vault::create(&t.0.join("v")).unwrap();
+        let g = genesis(&v, &ScopeId::from_hex(&"7".repeat(32)).unwrap()).unwrap();
+        let s = Store::open(v.root()).unwrap();
+        (t, s, g)
+    }
+
+    fn work() -> WorkId {
+        WorkId::from_hex(&"9".repeat(32)).unwrap()
+    }
+
+    /// Appends a capture of `bytes`, reusing an earlier record with the same body.
+    fn capture(s: &Store, bytes: &[u8]) -> Result<Option<Appended>, Error> {
+        append(s, |t| {
+            let body = t.put_object(bytes)?;
+            if let Some(id) = t.find(|_, r| r.body.as_ref() == Some(&body))? {
+                return Ok(Plan::Reuse(id));
+            }
+            let mut d = Draft::new(Kind::Capture);
+            d.work = vec![work()];
+            d.body = Some(body);
+            Ok(Plan::Append(d))
+        })
+    }
+
+    #[test]
+    fn append_publishes_head_and_repeats_reuse_the_receipt() {
+        let (_t, s, g) = fresh("append");
+        let a = capture(&s, b"one").unwrap().unwrap();
+        assert!(a.new);
+        assert_eq!(s.head().unwrap(), a.record);
+        let r = s.record(&a.record).unwrap();
+        assert_eq!((r.seq, r.parent.clone()), (1, Some(g)));
+        assert_eq!(r.objects, vec![objects::hash(b"one")]);
+        let again = capture(&s, b"one").unwrap().unwrap();
+        assert_eq!(
+            again,
+            Appended {
+                record: a.record.clone(),
+                new: false
+            }
+        );
+        assert_eq!(s.head().unwrap(), a.record, "a repeat appends nothing");
+        let refs = s.vault.refs_work().join(work().hex());
+        assert_eq!(fs::read_to_string(refs).unwrap(), format!("{}\n", a.record));
+    }
+
+    #[test]
+    fn a_crash_before_head_confers_nothing_and_a_retry_recovers() {
+        let (_t, s, g) = fresh("crash");
+        CRASH_BEFORE_HEAD.with(|c| c.set(true));
+        let err = capture(&s, b"torn").unwrap_err();
+        CRASH_BEFORE_HEAD.with(|c| c.set(false));
+        assert_eq!(err.code, "io_failed");
+        assert_eq!(s.head().unwrap(), g, "HEAD did not move");
+        assert_eq!(records::list(&s.vault).len(), 2, "an orphan record exists");
+        assert_eq!(s.chain(&g).unwrap().len(), 1);
+        let a = capture(&s, b"torn").unwrap().unwrap();
+        assert!(a.new, "the orphan was no receipt");
+        assert_eq!(s.head().unwrap(), a.record);
+    }
+
+    #[test]
+    fn missing_dependencies_and_erased_bytes_refuse() {
+        let (_t, s, _) = fresh("refuse");
+        let err = append::<Error, _>(&s, |_| {
+            let mut d = Draft::new(Kind::Capture);
+            d.body = Some(objects::hash(b"never stored"));
+            Ok(Plan::Append(d))
+        })
+        .unwrap_err();
+        assert_eq!(err.code, "object_missing");
+
+        let target = capture(&s, b"secret").unwrap().unwrap();
+        let secret = objects::hash(b"secret");
+        append::<Error, _>(&s, |_| {
+            let mut d = Draft::new(Kind::EraseIntent);
+            d.erasure = Some(ErasureHeader {
+                targets: vec![secret.clone()],
+                reason_code: "owner_request".into(),
+                authority_ref: None,
+                intent: None,
+            });
+            Ok(Plan::Append(d))
+        })
+        .unwrap();
+        let s = Store::open(s.vault.root()).unwrap();
+        assert_eq!(s.object(&secret).unwrap_err().code, "erased");
+        let err = capture(&s, b"secret").unwrap_err();
+        assert_eq!(err.code, "erased", "erased bytes are not re-imported");
+        assert!(s.record(&target.record).is_ok());
+    }
+
+    #[test]
+    fn a_transaction_sees_head_and_may_append_nothing() {
+        let (_t, s, g) = fresh("txn");
+        let none = append::<Error, _>(&s, |t| {
+            assert_eq!(t.head(), &g);
+            assert_eq!(t.head_record().kind, Kind::Genesis);
+            assert!(t.erasures().targets.is_empty());
+            let id = t.put_json(&serde_json::json!({"schema": "histor.test.v1"}))?;
+            assert_eq!(t.read_object(&id)?, b"{\"schema\":\"histor.test.v1\"}\n");
+            Ok(Plan::Nothing)
+        })
+        .unwrap();
+        assert_eq!(none, None);
+        assert_eq!(s.head().unwrap(), g);
+        assert_eq!(s.scope_id().unwrap().hex(), "7".repeat(32));
+    }
+
+    #[test]
+    fn check_reports_a_broken_chain() {
+        let (_t, s, g) = fresh("check");
+        let a = capture(&s, b"x").unwrap().unwrap();
+        let (chain, findings) = check(&s.vault, &a.record, None);
+        assert_eq!(chain.len(), 2);
+        assert!(findings.is_empty());
+        fs::remove_file(records::path(&s.vault, &g)).unwrap();
+        let (_, findings) = check(&s.vault, &a.record, None);
+        assert_eq!(findings[0].code, "parent_missing");
+    }
+}

@@ -1,0 +1,861 @@
+//! The shared surface every verb uses: global options and the format rules,
+//! the authorized-scope view, the outcome type with its exit code, and the
+//! `histor.result.v1` and `histor.error.v1` envelopes with their text form.
+//! §AR-cli §FS-cli §FS-output
+
+pub mod begin;
+pub mod erase;
+pub mod hook;
+pub mod init;
+pub mod keep;
+pub mod link;
+pub mod log;
+pub mod reindex;
+pub mod restore;
+pub mod show;
+pub mod trace;
+pub mod verify;
+
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::PathBuf;
+
+use clap::{ColorChoice, Parser, Subcommand, ValueEnum};
+use serde_json::{json, Value};
+
+use crate::model::ids::{match_prefix, Match, ObjectId, RecordId};
+use crate::model::policy::{self, valid_scope_name, ScopeFile};
+use crate::model::selectors::{self, HexRef, Selector};
+use crate::store::records::Record;
+use crate::store::vault::{config_home, default_root};
+use crate::store::{canonical, Error, Finding, Store};
+
+/// `histor`: twelve verbs and four global options. §FS-cli
+#[derive(Parser, Debug)]
+#[command(name = "histor", version, color = ColorChoice::Never)]
+#[command(about = "The witness of how each change was made")]
+pub struct Cli {
+    /// The scope, by name. §FS-cli.2 item 1
+    #[arg(long, global = true, value_name = "S")]
+    pub scope: Option<String>,
+    /// A vault directory, such as a replica. §FS-cli.2 item 2
+    #[arg(long, global = true, value_name = "DIR")]
+    pub store: Option<PathBuf>,
+    /// Forbid every network access. §FS-cli.2 item 3
+    #[arg(long, global = true)]
+    pub offline: bool,
+    /// The output form; `pr` is accepted only by `trace`. §FS-cli.2 item 4
+    #[arg(long, global = true, value_enum)]
+    pub format: Option<Format>,
+    /// The same as `--format json`; giving both is exit 2.
+    #[arg(long, global = true)]
+    pub json: bool,
+    #[command(subcommand)]
+    pub verb: Verb,
+}
+
+/// The output forms. §FS-output
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Format {
+    Text,
+    Json,
+    Pr,
+}
+
+/// The twelve verbs. §FS-cli.1
+#[derive(Subcommand, Debug)]
+pub enum Verb {
+    Init(init::Args),
+    Begin(begin::Args),
+    Keep(keep::Args),
+    Link(link::Args),
+    Trace(trace::Args),
+    Log(log::Args),
+    Show(show::Args),
+    Restore(restore::Args),
+    Verify(verify::Args),
+    Erase(erase::Args),
+    Reindex(reindex::Args),
+    Hook(hook::Args),
+}
+
+impl Verb {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Verb::Init(_) => "init",
+            Verb::Begin(_) => "begin",
+            Verb::Keep(_) => "keep",
+            Verb::Link(_) => "link",
+            Verb::Trace(_) => "trace",
+            Verb::Log(_) => "log",
+            Verb::Show(_) => "show",
+            Verb::Restore(_) => "restore",
+            Verb::Verify(_) => "verify",
+            Verb::Erase(_) => "erase",
+            Verb::Reindex(_) => "reindex",
+            Verb::Hook(_) => "hook",
+        }
+    }
+}
+
+const VERBS: [&str; 12] = [
+    "init", "begin", "keep", "link", "trace", "log", "show", "restore", "verify", "erase",
+    "reindex", "hook",
+];
+
+/// The resolved global options a verb runs with.
+#[derive(Clone, Debug)]
+pub struct Global {
+    pub scope: Option<String>,
+    pub store: Option<PathBuf>,
+    #[allow(dead_code)] // read by the forge capture of T3
+    pub offline: bool,
+    pub format: Format,
+}
+
+impl Global {
+    pub fn json(&self) -> bool {
+        self.format == Format::Json
+    }
+}
+
+/// Parses the command line. A clap refusal is exit 2 with `usage`;
+/// `--help` and `--version` print and exit 0. §FS-cli.4
+#[allow(clippy::result_large_err)] // called once per process
+pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Cli, Outcome> {
+    let args: Vec<OsString> = args.into_iter().collect();
+    Cli::try_parse_from(&args).map_err(|e| {
+        use clap::error::ErrorKind;
+        if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+            return Outcome::answer(e.render().to_string().into_bytes());
+        }
+        let op = args
+            .iter()
+            .skip(1)
+            .filter_map(|a| a.to_str())
+            .find(|a| VERBS.contains(a))
+            .unwrap_or("histor");
+        let rendered = e.render().to_string();
+        let detail = rendered
+            .lines()
+            .next()
+            .unwrap_or("usage error")
+            .trim_start_matches("error: ");
+        Outcome::refuse(ErrorEnv::new(op, "usage", detail))
+    })
+}
+
+/// Resolves the global options and runs the selected verb.
+pub fn dispatch(cli: Cli) -> Outcome {
+    let op = cli.verb.name();
+    let format = match (cli.json, cli.format) {
+        (true, Some(_)) => {
+            return Outcome::refuse(ErrorEnv::new(
+                op,
+                "usage",
+                "--json and --format are exclusive",
+            ))
+        }
+        (true, None) => Format::Json,
+        (false, f) => f.unwrap_or(Format::Text),
+    };
+    if format == Format::Pr && op != "trace" {
+        return Outcome::refuse(ErrorEnv::new(
+            op,
+            "usage",
+            "--format pr is accepted only by trace",
+        ));
+    }
+    let g = Global {
+        scope: cli.scope,
+        store: cli.store,
+        offline: cli.offline,
+        format,
+    };
+    match cli.verb {
+        Verb::Init(a) => init::run(&g, a),
+        Verb::Begin(a) => begin::run(&g, a),
+        Verb::Keep(a) => keep::run(&g, a),
+        Verb::Link(a) => link::run(&g, a),
+        Verb::Trace(a) => trace::run(&g, a),
+        Verb::Log(a) => log::run(&g, a),
+        Verb::Show(a) => show::run(&g, a),
+        Verb::Restore(a) => restore::run(&g, a),
+        Verb::Verify(a) => verify::run(&g, a),
+        Verb::Erase(a) => erase::run(&g, a),
+        Verb::Reindex(a) => reindex::run(&g, a),
+        Verb::Hook(a) => hook::run(&g, a),
+    }
+}
+
+/// The error codes of §FS-cli.6, besides verify finding codes.
+pub const ERROR_CODES: [&str; 19] = [
+    "usage",
+    "selector_invalid",
+    "selector_ambiguous",
+    "path_missing",
+    "scope_forbidden",
+    "scope_unknown",
+    "identity_conflict",
+    "destination_exists",
+    "custody_refused",
+    "ownership_unknown",
+    "inventory_changed",
+    "bytes_missing",
+    "disk_full",
+    "io_failed",
+    "loss_write_failed",
+    "lock_failed",
+    "source_unavailable",
+    "witness_failed",
+    "not_implemented",
+];
+
+/// The usage codes, exit 2; every other error is exit 1. §FS-cli.4
+pub fn exit_for(code: &str) -> i32 {
+    match code {
+        "usage" | "selector_invalid" | "selector_ambiguous" | "path_missing"
+        | "scope_forbidden" | "scope_unknown" | "identity_conflict" | "destination_exists" => 2,
+        _ => 1,
+    }
+}
+
+/// `histor.error.v1`: `{schema, operation, exit_code, code, detail,
+/// candidates}`, on stderr in canonical JSON whatever `--format` says.
+/// §FS-output.5
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ErrorEnv {
+    pub operation: String,
+    pub exit_code: i32,
+    pub code: &'static str,
+    pub detail: String,
+    pub candidates: Vec<String>,
+}
+
+impl ErrorEnv {
+    pub fn new(operation: &str, code: &'static str, detail: impl Into<String>) -> ErrorEnv {
+        debug_assert!(
+            ERROR_CODES.contains(&code)
+                || crate::store::FAILING.contains(&code)
+                || crate::store::INFORMATIONAL.contains(&code),
+            "unknown error code {code}"
+        );
+        ErrorEnv {
+            operation: operation.to_string(),
+            exit_code: exit_for(code),
+            code,
+            detail: detail.into(),
+            candidates: Vec::new(),
+        }
+    }
+
+    pub fn from_store(operation: &str, e: Error) -> ErrorEnv {
+        ErrorEnv::new(operation, e.code, e.detail)
+    }
+
+    /// Authorized typed selectors for an ambiguous or malformed selector.
+    pub fn with_candidates(mut self, mut candidates: Vec<String>) -> ErrorEnv {
+        candidates.sort();
+        candidates.dedup();
+        self.candidates = candidates;
+        self
+    }
+
+    pub fn to_value(&self) -> Value {
+        json!({
+            "schema": "histor.error.v1",
+            "operation": self.operation,
+            "exit_code": self.exit_code,
+            "code": self.code,
+            "detail": self.detail,
+            "candidates": self.candidates,
+        })
+    }
+}
+
+/// The status of a result or of one item. §FS-output.3 item 2
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(not(test), allow(dead_code))] // the holding statuses come with keep (T3)
+pub enum Status {
+    // Declared weakest first, so the minimum is the weakest.
+    Loss,
+    Unheld,
+    HeldDependent,
+    Held,
+    Noop,
+}
+
+impl Status {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Loss => "loss",
+            Status::Unheld => "unheld",
+            Status::HeldDependent => "held_dependent",
+            Status::Held => "held",
+            Status::Noop => "noop",
+        }
+    }
+
+    fn holds(self) -> bool {
+        matches!(self, Status::Held | Status::HeldDependent)
+    }
+}
+
+/// A dependency row `{custodian, repository, base}`. §FS-output.3 item 5
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dependency {
+    pub custodian: String,
+    pub repository: String,
+    pub base: String,
+}
+
+/// An item row `{target, status, tree, policy, dependencies}`.
+/// §FS-output.3 item 5
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub target: String,
+    pub status: Status,
+    pub tree: Option<ObjectId>,
+    pub policy: Option<ObjectId>,
+    pub dependencies: Vec<Dependency>,
+}
+
+/// `histor.result.v1`: `{schema, operation, status, record, receipt, items,
+/// findings}`. §FS-output.3
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResultEnv {
+    pub operation: String,
+    pub status: Status,
+    pub record: Option<RecordId>,
+    pub receipt: Option<RecordId>,
+    pub items: Vec<Item>,
+    pub findings: Vec<Finding>,
+}
+
+impl ResultEnv {
+    /// A call that appended `record`: the weakest item status, or `unheld`
+    /// when no item holds bytes; the receipt only when every item holds.
+    /// §FS-output.3 items 2-4 §DF-receipt-is-a-record
+    pub fn appended(
+        op: &str,
+        record: RecordId,
+        items: Vec<Item>,
+        findings: Vec<Finding>,
+    ) -> ResultEnv {
+        let status = items
+            .iter()
+            .map(|i| i.status)
+            .min()
+            .unwrap_or(Status::Unheld);
+        let receipt = (status.holds()).then(|| record.clone());
+        ResultEnv::build(op, status, Some(record), receipt, items, findings)
+    }
+
+    /// A call that appended nothing: `record` and `receipt` name the existing
+    /// record it matched, if any. §FS-output.3 item 2
+    pub fn noop(
+        op: &str,
+        matched: Option<RecordId>,
+        items: Vec<Item>,
+        findings: Vec<Finding>,
+    ) -> ResultEnv {
+        let receipt = matched
+            .clone()
+            .filter(|_| items.iter().all(|i| i.status.holds()));
+        ResultEnv::build(op, Status::Noop, matched, receipt, items, findings)
+    }
+
+    fn build(
+        op: &str,
+        status: Status,
+        record: Option<RecordId>,
+        receipt: Option<RecordId>,
+        mut items: Vec<Item>,
+        mut findings: Vec<Finding>,
+    ) -> ResultEnv {
+        items.sort_by(|a, b| a.target.cmp(&b.target));
+        crate::store::sort_findings(&mut findings);
+        ResultEnv {
+            operation: op.to_string(),
+            status,
+            record,
+            receipt,
+            items,
+            findings,
+        }
+    }
+
+    pub fn to_value(&self) -> Value {
+        let id = |o: &Option<ObjectId>| o.as_ref().map(ToString::to_string);
+        let items: Vec<Value> = self
+            .items
+            .iter()
+            .map(|i| {
+                json!({
+                    "target": i.target,
+                    "status": i.status.as_str(),
+                    "tree": id(&i.tree),
+                    "policy": id(&i.policy),
+                    "dependencies": i.dependencies.iter().map(|d| json!({
+                        "custodian": d.custodian, "repository": d.repository, "base": d.base,
+                    })).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        json!({
+            "schema": "histor.result.v1",
+            "operation": self.operation,
+            "status": self.status.as_str(),
+            "record": self.record.as_ref().map(ToString::to_string),
+            "receipt": self.receipt.as_ref().map(ToString::to_string),
+            "items": items,
+            "findings": self.findings.iter().map(Finding::to_value).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// What a verb returns: an exit code, the stdout bytes and an optional
+/// error envelope for stderr. §AR-cli.2 item 3
+#[derive(Debug)]
+pub struct Outcome {
+    pub exit: i32,
+    pub stdout: Vec<u8>,
+    pub error: Option<ErrorEnv>,
+}
+
+impl Outcome {
+    /// An answered read, exit 0.
+    pub fn answer(stdout: Vec<u8>) -> Outcome {
+        Outcome {
+            exit: 0,
+            stdout,
+            error: None,
+        }
+    }
+
+    /// An error with nothing changed: stdout stays empty. §FS-cli.5 item 2
+    pub fn refuse(e: ErrorEnv) -> Outcome {
+        Outcome {
+            exit: e.exit_code,
+            stdout: Vec::new(),
+            error: Some(e),
+        }
+    }
+
+    /// A call that changed the store always prints its result, receipt
+    /// included, even when a later step failed. §FS-cli.5 item 1
+    pub fn changed(g: &Global, result: &ResultEnv, later: Option<ErrorEnv>) -> Outcome {
+        Outcome {
+            exit: later.as_ref().map_or(0, |e| e.exit_code.max(1)),
+            stdout: emit(g, &result.to_value()),
+            error: later,
+        }
+    }
+
+    /// Writes stdout, then the error envelope to stderr, and returns the exit.
+    pub fn emit(self) -> i32 {
+        let mut out = std::io::stdout().lock();
+        let wrote = out.write_all(&self.stdout).and_then(|_| out.flush());
+        if let Some(e) = &self.error {
+            let bytes = canonical::to_bytes(&e.to_value()).unwrap_or_default();
+            let _ = std::io::stderr().write_all(&bytes);
+        }
+        if wrote.is_err() && self.exit == 0 {
+            return 1;
+        }
+        self.exit
+    }
+}
+
+/// A verb whose body a later build task fills. §AR-crate.4 §FS-cli.6
+pub fn not_implemented(op: &str) -> Outcome {
+    Outcome::refuse(ErrorEnv::new(
+        op,
+        "not_implemented",
+        format!("{op} is not implemented yet"),
+    ))
+}
+
+/// Serializes a document in the selected form. §FS-output.1 §FS-output.2
+pub fn emit(g: &Global, v: &Value) -> Vec<u8> {
+    match g.format {
+        Format::Json => canonical::to_bytes(v).expect("histor documents serialize canonically"),
+        _ => render_text(v),
+    }
+}
+
+/// An envelope as text: one `<field> <value>` line per scalar field in key
+/// order, then one line per array row, the array's name and the row's
+/// canonical JSON. §FS-output.1
+pub fn render_text(v: &Value) -> Vec<u8> {
+    let mut out = String::new();
+    let Some(m) = v.as_object() else {
+        out.push_str(&scalar(v));
+        out.push('\n');
+        return out.into_bytes();
+    };
+    let mut keys: Vec<&String> = m.keys().collect();
+    keys.sort();
+    for k in keys.iter().filter(|k| !m[k.as_str()].is_array()) {
+        out.push_str(&format!("{k} {}\n", scalar(&m[k.as_str()])));
+    }
+    for k in keys.iter().filter(|k| m[k.as_str()].is_array()) {
+        for row in m[k.as_str()].as_array().into_iter().flatten() {
+            out.push_str(&format!(
+                "{k} {}\n",
+                canonical::to_line(row).unwrap_or_default()
+            ));
+        }
+    }
+    out.into_bytes()
+}
+
+/// A string prints as itself unless it holds a control character; anything
+/// else prints as canonical JSON.
+fn scalar(v: &Value) -> String {
+    match v {
+        Value::String(s) if !s.chars().any(char::is_control) => s.clone(),
+        _ => canonical::to_line(v).unwrap_or_default(),
+    }
+}
+
+/// `${XDG_CONFIG_HOME:-~/.config}/histor/scopes/<name>.toml`. §FS-scope-file.1
+pub fn scope_file_path(name: &str) -> Option<PathBuf> {
+    config_home().map(|c| c.join("histor").join("scopes").join(format!("{name}.toml")))
+}
+
+/// The authorized scopes: `HISTOR_SCOPES`, comma-separated, or every scope
+/// file when it is unset. Routing, not confinement. §FS-cli.3 item 1
+pub fn authorized_scopes() -> Vec<String> {
+    let mut out: Vec<String> = match std::env::var("HISTOR_SCOPES") {
+        Ok(list) => list
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Err(_) => config_home()
+            .map(|c| c.join("histor").join("scopes"))
+            .and_then(|d| std::fs::read_dir(d).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.strip_suffix(".toml").map(str::to_string)
+            })
+            .filter(|n| valid_scope_name(n))
+            .collect(),
+    };
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// One resolved scope: its name, vault root and scope file, when known.
+#[derive(Clone, Debug)]
+pub struct Target {
+    #[allow(dead_code)] // read by the verbs that need the scope file (T3)
+    pub name: Option<String>,
+    pub root: PathBuf,
+    pub file: Option<ScopeFile>,
+}
+
+impl Target {
+    pub fn open(&self, op: &str) -> Result<Store, ErrorEnv> {
+        Store::open(&self.root).map_err(|e| ErrorEnv::from_store(op, e))
+    }
+}
+
+fn named_target(g: &Global, op: &str, name: &str) -> Result<Target, ErrorEnv> {
+    if !valid_scope_name(name) {
+        return Err(ErrorEnv::new(
+            op,
+            "usage",
+            format!("invalid scope name {name:?}"),
+        ));
+    }
+    if !authorized_scopes().iter().any(|s| s == name) {
+        return Err(ErrorEnv::new(
+            op,
+            "scope_forbidden",
+            format!("scope {name} is not authorized"),
+        ));
+    }
+    let file = match scope_file_path(name).map(std::fs::read_to_string) {
+        Some(Ok(text)) => Some(
+            policy::parse(&text)
+                .map_err(|d| ErrorEnv::new(op, "usage", format!("scope file {name}: {d}")))?,
+        ),
+        _ => None,
+    };
+    let root = match &g.store {
+        Some(s) => s.clone(),
+        None => default_root(name)
+            .ok_or_else(|| ErrorEnv::new(op, "usage", "no data home: set HOME"))?,
+    };
+    Ok(Target {
+        name: Some(name.to_string()),
+        root,
+        file,
+    })
+}
+
+/// Resolves the one scope a read answers from. `--scope` names it, `--store`
+/// names a vault directly; otherwise exactly one authorized scope must
+/// match, and `probe` (when given) decides which scopes match. `Ok(None)`
+/// means no authorized scope matched. §FS-cli.3 §FS-identifiers.7
+pub fn resolve_read(
+    g: &Global,
+    op: &str,
+    probe: Option<&dyn Fn(&Store) -> bool>,
+) -> Result<Option<Target>, ErrorEnv> {
+    if let Some(name) = &g.scope {
+        return named_target(g, op, name).map(Some);
+    }
+    if let Some(store) = &g.store {
+        return Ok(Some(Target {
+            name: None,
+            root: store.clone(),
+            file: None,
+        }));
+    }
+    let scopes = authorized_scopes();
+    match (scopes.len(), probe) {
+        (0, _) => Err(ErrorEnv::new(
+            op,
+            "scope_unknown",
+            "no authorized scope; run histor init",
+        )),
+        (1, _) => named_target(g, op, &scopes[0]).map(Some),
+        (_, None) => Err(ErrorEnv::new(
+            op,
+            "usage",
+            "several authorized scopes: name one with --scope",
+        )),
+        (_, Some(probe)) => {
+            let mut hits = Vec::new();
+            for name in &scopes {
+                let t = named_target(g, op, name)?;
+                if t.open(op).is_ok_and(|s| probe(&s)) {
+                    hits.push(t);
+                }
+            }
+            match hits.len() {
+                0 => Ok(None),
+                1 => Ok(hits.pop()),
+                _ => Err(ErrorEnv::new(
+                    op,
+                    "selector_ambiguous",
+                    "the selector matches in several scopes",
+                )),
+            }
+        }
+    }
+}
+
+/// Parses a selector, refusing with exit 2 and typed candidates.
+pub fn parse_selector(op: &str, s: &str) -> Result<Selector, ErrorEnv> {
+    selectors::parse(s)
+        .map_err(|r| ErrorEnv::new(op, "selector_invalid", r.detail).with_candidates(r.candidates))
+}
+
+/// Resolves a record selector within a chain, newest first: a full id or a
+/// unique abbreviation. `Ok(None)` when nothing matches. §FS-identifiers.3
+pub fn resolve_record(
+    op: &str,
+    h: &HexRef,
+    chain: &[(RecordId, Record)],
+) -> Result<Option<RecordId>, ErrorEnv> {
+    let ids = chain.iter().map(|(id, _)| id.hex());
+    match match_prefix(h.digits(), ids) {
+        Match::One(hex) => Ok(RecordId::from_hex(&hex)),
+        Match::Nothing => Ok(None),
+        Match::Ambiguous(all) => Err(ambiguous(
+            op,
+            all.iter().map(|h| format!("record:{h}")).collect(),
+        )),
+    }
+}
+
+/// Resolves an object selector among the objects a chain references.
+pub fn resolve_object(
+    op: &str,
+    h: &HexRef,
+    chain: &[(RecordId, Record)],
+) -> Result<Option<ObjectId>, ErrorEnv> {
+    let referenced = Store::referenced(chain);
+    match match_prefix(h.digits(), referenced.iter().map(ObjectId::hex)) {
+        Match::One(hex) => Ok(ObjectId::from_hex(&hex)),
+        Match::Nothing => Ok(None),
+        Match::Ambiguous(all) => Err(ambiguous(
+            op,
+            all.iter().map(|h| format!("object:{h}")).collect(),
+        )),
+    }
+}
+
+fn ambiguous(op: &str, candidates: Vec<String>) -> ErrorEnv {
+    ErrorEnv::new(
+        op,
+        "selector_ambiguous",
+        "the abbreviation matches several ids",
+    )
+    .with_candidates(candidates)
+}
+
+/// The chain a read answers from: `HEAD`, or the `--at` cut, which must be
+/// a record of the chain. Returns the start and the chain, newest first.
+/// §FS-trace.3
+pub fn cut(
+    op: &str,
+    store: &Store,
+    at: Option<&str>,
+) -> Result<(RecordId, Vec<(RecordId, Record)>), ErrorEnv> {
+    let head = store.head().map_err(|e| ErrorEnv::from_store(op, e))?;
+    let chain = store
+        .chain(&head)
+        .map_err(|e| ErrorEnv::from_store(op, e))?;
+    let Some(at) = at else {
+        return Ok((head, chain));
+    };
+    let Selector::Record(h) = parse_selector(op, at)? else {
+        return Err(ErrorEnv::new(
+            op,
+            "selector_invalid",
+            "--at takes a record id",
+        ));
+    };
+    let start = resolve_record(op, &h, &chain)?.ok_or_else(|| {
+        ErrorEnv::new(op, "selector_invalid", "--at names no record of the chain")
+    })?;
+    let pos = chain.iter().position(|(id, _)| id == &start).unwrap_or(0);
+    Ok((start, chain[pos..].to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rid(c: char) -> RecordId {
+        RecordId::from_hex(&c.to_string().repeat(64)).unwrap()
+    }
+
+    fn item(t: &str, status: Status) -> Item {
+        Item {
+            target: t.into(),
+            status,
+            tree: None,
+            policy: None,
+            dependencies: vec![],
+        }
+    }
+
+    #[test]
+    fn result_status_is_the_weakest_item_and_receipt_needs_custody() {
+        let r = ResultEnv::appended(
+            "keep",
+            rid('a'),
+            vec![item("b", Status::Held), item("a", Status::HeldDependent)],
+            vec![],
+        );
+        assert_eq!(
+            (r.status, r.receipt.clone()),
+            (Status::HeldDependent, Some(rid('a')))
+        );
+        assert_eq!(r.items[0].target, "a", "items sort by target");
+        let r = ResultEnv::appended(
+            "keep",
+            rid('a'),
+            vec![item("a", Status::Held), item("b", Status::Loss)],
+            vec![],
+        );
+        assert_eq!((r.status, r.receipt), (Status::Loss, None));
+        let r = ResultEnv::appended("init", rid('a'), vec![], vec![]);
+        assert_eq!((r.status, r.receipt), (Status::Unheld, None));
+        let r = ResultEnv::noop("reindex", Some(rid('b')), vec![], vec![]);
+        assert_eq!(
+            (r.status, r.receipt.clone()),
+            (Status::Noop, Some(rid('b')))
+        );
+        let v = r.to_value();
+        assert_eq!(v["schema"], "histor.result.v1");
+        assert_eq!(v["record"], json!(rid('b').to_string()));
+    }
+
+    #[test]
+    fn exit_codes_follow_the_error_class() {
+        for c in [
+            "usage",
+            "selector_invalid",
+            "selector_ambiguous",
+            "identity_conflict",
+            "scope_forbidden",
+        ] {
+            assert_eq!(exit_for(c), 2, "{c}");
+        }
+        for c in [
+            "not_implemented",
+            "bytes_missing",
+            "record_hash_mismatch",
+            "lock_failed",
+        ] {
+            assert_eq!(exit_for(c), 1, "{c}");
+        }
+        let e = ErrorEnv::new("show", "selector_invalid", "x")
+            .with_candidates(vec!["pr:#1".into(), "issue:#1".into()]);
+        assert_eq!(
+            String::from_utf8(canonical::to_bytes(&e.to_value()).unwrap()).unwrap(),
+            "{\"candidates\":[\"issue:#1\",\"pr:#1\"],\"code\":\"selector_invalid\",\"detail\":\"x\",\"exit_code\":2,\"operation\":\"show\",\"schema\":\"histor.error.v1\"}\n"
+        );
+    }
+
+    #[test]
+    fn text_prints_scalars_then_array_rows() {
+        let v = json!({"b": [{"x": 1}, "y"], "a": "plain", "c": null, "d": "line\nbreak"});
+        assert_eq!(
+            String::from_utf8(render_text(&v)).unwrap(),
+            "a plain\nc null\nd \"line\\nbreak\"\nb {\"x\":1}\nb \"y\"\n"
+        );
+    }
+
+    #[test]
+    fn a_changed_store_prints_its_result_even_on_error() {
+        let g = Global {
+            scope: None,
+            store: None,
+            offline: false,
+            format: Format::Json,
+        };
+        let r = ResultEnv::appended("keep", rid('c'), vec![item("t", Status::Held)], vec![]);
+        let o = Outcome::changed(&g, &r, Some(ErrorEnv::new("keep", "witness_failed", "x")));
+        assert_eq!(o.exit, 1);
+        assert!(!o.stdout.is_empty());
+        assert!(Outcome::refuse(ErrorEnv::new("keep", "usage", "x"))
+            .stdout
+            .is_empty());
+    }
+
+    #[test]
+    fn global_format_rules() {
+        let run = |args: &[&str]| match parse(args.iter().map(OsString::from)) {
+            Ok(cli) => dispatch(cli),
+            Err(o) => o,
+        };
+        let o = run(&["histor", "--json", "--format", "json", "reindex"]);
+        assert_eq!((o.exit, o.error.unwrap().code), (2, "usage"));
+        let o = run(&["histor", "log", "--format", "pr"]);
+        assert_eq!((o.exit, o.error.unwrap().code), (2, "usage"));
+        let o = run(&["histor", "log", "--kind", "capture"]);
+        assert_eq!((o.exit, o.error.clone().unwrap().code), (2, "usage"));
+        assert_eq!(o.error.unwrap().operation, "log");
+        let o = run(&[
+            "histor",
+            "erase",
+            &format!("object:{}", "a".repeat(64)),
+            "--reason",
+            "x",
+        ]);
+        assert_eq!((o.exit, o.error.unwrap().code), (1, "not_implemented"));
+    }
+}
