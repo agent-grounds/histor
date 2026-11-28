@@ -4,6 +4,7 @@
 //! §AR-cli §FS-cli §FS-output
 
 pub mod begin;
+mod capture;
 pub mod erase;
 pub mod hook;
 pub mod init;
@@ -108,7 +109,6 @@ const VERBS: [&str; 12] = [
 pub struct Global {
     pub scope: Option<String>,
     pub store: Option<PathBuf>,
-    #[allow(dead_code)] // read by the forge capture of T3
     pub offline: bool,
     pub format: Format,
 }
@@ -275,7 +275,6 @@ impl ErrorEnv {
 
 /// The status of a result or of one item. §FS-output.3 item 2
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(not(test), allow(dead_code))] // the holding statuses come with keep (T3)
 pub enum Status {
     // Declared weakest first, so the minimum is the weakest.
     Loss,
@@ -467,15 +466,6 @@ impl Outcome {
     }
 }
 
-/// A verb whose body a later build task fills. §AR-crate.4 §FS-cli.6
-pub fn not_implemented(op: &str) -> Outcome {
-    Outcome::refuse(ErrorEnv::new(
-        op,
-        "not_implemented",
-        format!("{op} is not implemented yet"),
-    ))
-}
-
 /// Serializes a document in the selected form. §FS-output.1 §FS-output.2
 pub fn emit(g: &Global, v: &Value) -> Vec<u8> {
     match g.format {
@@ -567,7 +557,7 @@ impl Target {
     }
 }
 
-fn named_target(g: &Global, op: &str, name: &str) -> Result<Target, ErrorEnv> {
+pub fn named_target(g: &Global, op: &str, name: &str) -> Result<Target, ErrorEnv> {
     if !valid_scope_name(name) {
         return Err(ErrorEnv::new(
             op,

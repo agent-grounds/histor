@@ -10,6 +10,7 @@ mod git;
 #[cfg_attr(not(test), allow(dead_code))]
 mod model;
 mod restore;
+mod sources;
 #[cfg_attr(not(test), allow(dead_code))]
 mod store;
 mod trace;

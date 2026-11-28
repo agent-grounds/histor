@@ -1,0 +1,116 @@
+//! Revision capture for `keep` and `hook pre-push`: canonical top-levels,
+//! full oids, the presence of an object closure, and git's ref-update
+//! tuples. Every call here only reads the source repository.
+//! §FS-revisions §FS-hook.2 §AR-git
+
+use std::path::{Path, PathBuf};
+
+use super::cli;
+
+/// The canonical top-level of the checkout holding `dir`. §FS-begin.1 item 1
+pub fn toplevel(dir: &Path) -> Result<PathBuf, String> {
+    let top = cli::text(dir, &["rev-parse", "--show-toplevel"])?;
+    if top.is_empty() {
+        return Err(format!("{} has no git top-level", dir.display()));
+    }
+    std::fs::canonicalize(&top).map_err(|e| format!("{top}: {e}"))
+}
+
+/// The canonical common git directory: equal for every worktree of one
+/// repository, which is how an enrolled path is recognized.
+pub fn common_dir(dir: &Path) -> Result<PathBuf, String> {
+    let d = cli::text(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    std::fs::canonicalize(&d).map_err(|e| format!("{d}: {e}"))
+}
+
+/// Resolves a revision or local ref to the full oid of its commit, or `None`
+/// when the repository does not have it. A spec starting with `-` is never
+/// passed to git as an option.
+pub fn resolve(dir: &Path, spec: &str) -> Result<Option<String>, String> {
+    if spec.is_empty() || spec.starts_with('-') {
+        return Err(format!("{spec:?} is not a revision"));
+    }
+    let peeled = format!("{spec}^{{commit}}");
+    match cli::text(dir, &["rev-parse", "--verify", "--quiet", &peeled]) {
+        Ok(oid) if !oid.is_empty() => Ok(Some(oid)),
+        _ => Ok(None),
+    }
+}
+
+/// Whether every object reachable from `oid`, down to `base` when given, is
+/// present locally. Missing objects refuse before any rewrite.
+/// §FS-revisions.3 item 4
+pub fn has_closure(dir: &Path, oid: &str, base: Option<&str>) -> bool {
+    let not = base.map(|b| format!("^{b}"));
+    let mut args = vec!["rev-list", "--objects", "--quiet", oid];
+    if let Some(n) = &not {
+        args.push(n);
+    }
+    cli::run(dir, &args).is_ok()
+}
+
+/// An all-zeros oid of either object format. §FS-hook.2 item 1
+pub fn is_zero(oid: &str) -> bool {
+    matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b == b'0')
+}
+
+/// Whether `s` is a full lowercase oid of either format.
+pub fn is_full_oid(s: &str) -> bool {
+    matches!(s.len(), 40 | 64)
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// One pre-push ref-update tuple. §FS-hook.2
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tuple {
+    pub local_ref: String,
+    pub local_oid: String,
+    pub remote_ref: String,
+    pub remote_oid: String,
+}
+
+/// Parses git's raw pre-push stdin: `<local-ref> <local-oid> <remote-ref>
+/// <remote-oid>` per line. §FS-hook.2 item 2
+pub fn parse_tuples(input: &[u8]) -> Result<Vec<Tuple>, String> {
+    let text = std::str::from_utf8(input).map_err(|_| "pre-push input is not UTF-8")?;
+    let mut out = Vec::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let f: Vec<&str> = line.split(' ').collect();
+        if f.len() != 4 || !is_full_oid(f[1]) || !is_full_oid(f[3]) {
+            return Err(format!("malformed pre-push line {line:?}"));
+        }
+        out.push(Tuple {
+            local_ref: f[0].into(),
+            local_oid: f[1].into(),
+            remote_ref: f[2].into(),
+            remote_oid: f[3].into(),
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_oids_of_both_formats() {
+        assert!(is_zero(&"0".repeat(40)) && is_zero(&"0".repeat(64)));
+        assert!(!is_zero(&"0".repeat(39)) && !is_zero(&format!("1{}", "0".repeat(39))));
+    }
+
+    #[test]
+    fn tuples_parse_and_refuse_malformed_lines() {
+        let a = "a".repeat(40);
+        let z = "0".repeat(40);
+        let input = format!("refs/heads/x {a} refs/heads/x {z}\n(delete) {z} refs/heads/y {a}\n");
+        let t = parse_tuples(input.as_bytes()).unwrap();
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[1].local_ref, "(delete)");
+        assert!(parse_tuples(b"refs/heads/x abc refs/heads/x def\n").is_err());
+    }
+}

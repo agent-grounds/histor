@@ -14,7 +14,6 @@ pub const WITNESS_SCHEMA: &str = "histor.witness.v1";
 
 /// `{schema, scope, seq, head, previous}`: no content, labels, paths or
 /// times. §FS-witness.1
-#[allow(dead_code)] // published by `keep --publish-witness`, which T3 builds
 pub fn payload(scope: &ScopeId, seq: u64, head: &RecordId, previous: Option<&RecordId>) -> Value {
     json!({
         "schema": WITNESS_SCHEMA,

@@ -1,11 +1,21 @@
 //! `histor hook commit-msg MSGFILE` and `histor hook pre-push REMOTE URL`.
-//! §FS-hook. The bodies land with capture (T3).
+//! §FS-hook
 
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
+use serde_json::json;
 
-use super::{not_implemented, Global, Outcome};
+use super::capture::{commit, resolve, result, Batch};
+use super::keep::{ask, git_part, Role};
+use super::{ErrorEnv, Global, Outcome};
+use crate::git;
+use crate::model::ids::WorkId;
+use crate::sources::revisions;
+use crate::sources::scope::Declarations;
+
+const OP: &str = "hook";
 
 #[derive(clap::Args, Debug)]
 pub struct Args {
@@ -14,7 +24,6 @@ pub struct Args {
 }
 
 #[derive(Subcommand, Debug)]
-#[allow(dead_code)] // read by the bodies T3 builds
 pub enum Hook {
     /// Print the whole proposed message, with the trailer when bound.
     CommitMsg {
@@ -30,6 +39,111 @@ pub enum Hook {
     },
 }
 
-pub fn run(_g: &Global, _a: Args) -> Outcome {
-    not_implemented("hook")
+pub fn run(g: &Global, a: Args) -> Outcome {
+    match a.hook {
+        Hook::CommitMsg { msgfile } => commit_msg(g, &msgfile),
+        Hook::PrePush { remote, url: _ } => match pre_push(g, &remote) {
+            Ok(o) => o,
+            Err(e) => Outcome::refuse(e),
+        },
+    }
+}
+
+/// The bound work, when `HISTOR_WORK` is well formed and `HISTOR_WORKTREE`
+/// is this commit's canonical git top-level. §FS-hook.1 item 1
+fn bound(top: &Path) -> Option<WorkId> {
+    let wk = WorkId::parse(&std::env::var("HISTOR_WORK").ok()?)?;
+    let tree = std::env::var_os("HISTOR_WORKTREE")?;
+    let tree = std::fs::canonicalize(tree).ok()?;
+    (tree == top).then_some(wk)
+}
+
+fn here() -> Option<PathBuf> {
+    git::revision::toplevel(&std::env::current_dir().ok()?).ok()
+}
+
+fn enrolled(top: &Path) -> impl Fn(&Declarations) -> bool + '_ {
+    move |d: &Declarations| revisions::enrolled(d, top).is_some()
+}
+
+/// The trailer to add, if every condition of §FS-hook.1 item 1 holds.
+fn trailer(g: &Global) -> Option<(PathBuf, WorkId)> {
+    let top = here()?;
+    let wk = bound(&top)?;
+    let on = {
+        let owns = enrolled(&top);
+        resolve(g, OP, Some(&owns)).ok()??.decl.commit_trailer
+    };
+    on.then_some((top, wk))
+}
+
+/// Prints the whole proposed message, with `Histor-Work: W` added by
+/// `git interpret-trailers --if-exists addIfDifferent` when bound. Writes
+/// nothing. §FS-hook.1
+fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
+    let msg = match std::fs::read(msgfile) {
+        Ok(m) => m,
+        Err(e) => {
+            return Outcome::refuse(ErrorEnv::new(
+                OP,
+                "io_failed",
+                format!("{}: {e}", msgfile.display()),
+            ))
+        }
+    };
+    let Some((top, wk)) = trailer(g) else {
+        return Outcome::answer(msg);
+    };
+    let line = format!("Histor-Work: {wk}");
+    let args = [
+        "interpret-trailers",
+        "--if-exists",
+        "addIfDifferent",
+        "--trailer",
+        &line,
+    ];
+    match git::cli::run_input(&top, &args, &msg) {
+        Ok(out) => Outcome::answer(out),
+        Err(d) => Outcome::refuse(ErrorEnv::new(OP, "io_failed", d)),
+    }
+}
+
+/// Keeps every replaced or deleted remote head as `superseded`, with the
+/// bound work, in one record; never pushes. A repository no scope enrolls is
+/// not histor's. §FS-hook.2
+fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
+    let mut input = Vec::new();
+    std::io::stdin()
+        .read_to_end(&mut input)
+        .map_err(|e| ErrorEnv::new(OP, "io_failed", format!("stdin: {e}")))?;
+    let tuples = git::revision::parse_tuples(&input).map_err(|d| ErrorEnv::new(OP, "usage", d))?;
+    let Some(top) = here() else {
+        return Ok(Outcome::answer(Vec::new()));
+    };
+    let owns = enrolled(&top);
+    let Some(w) = resolve(g, OP, Some(&owns))? else {
+        return Ok(Outcome::answer(Vec::new()));
+    };
+    let mut oids: Vec<&str> = tuples
+        .iter()
+        .map(|t| t.remote_oid.as_str())
+        .filter(|o| !git::revision::is_zero(o))
+        .collect();
+    oids.sort();
+    oids.dedup();
+    if oids.is_empty() {
+        return Ok(Outcome::answer(Vec::new()));
+    }
+    let k = ask(&w.decl, &top, Role::Superseded)?;
+    let mut b = Batch::new(k.repository.clone());
+    b.work = bound(&top).into_iter().collect();
+    b.details.insert("remote".into(), json!(remote));
+    for oid in oids {
+        match git_part(&w.decl, &k, oid, false)? {
+            Ok(p) => b.parts.push(p),
+            Err(f) => b.failures.push(f),
+        }
+    }
+    let c = commit(OP, &w, b)?;
+    Ok(Outcome::changed(g, &result(OP, &c), None))
 }

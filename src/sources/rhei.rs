@@ -1,0 +1,524 @@
+//! Rhei roots: where they are, who they are, and the explicit inventory of
+//! what each keeps — the plan, tasks, machine, scripts, lay records, results,
+//! transitions, accounting, captures, logs, recorded prompts and configs —
+//! with every omission's reason. Also the call to the native verifier.
+//! §FS-workspace.1 §FS-keep.6 §FS-sources.5 §DF-root-identity
+
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use super::capture::{coverage, File};
+use super::scope::{Declarations, Origin};
+use crate::model::ids::{encode_component, hex};
+use crate::model::trees::Mode;
+use crate::store::{canonical, Error};
+
+/// One enrolled rhei root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Root {
+    pub origin: String,
+    pub origin_id: String,
+    pub id: String,
+    pub path: PathBuf,
+    /// The plan-root pattern it was found under.
+    pub locator: String,
+}
+
+impl Root {
+    /// `rhei:<origin>/<root-id>`. §FS-identifiers.1
+    pub fn selector(&self) -> String {
+        format!("rhei:{}/{}", encode_component(&self.origin), self.id)
+    }
+}
+
+/// `*` and `?` within one path component.
+fn wildcard(pat: &[u8], s: &[u8]) -> bool {
+    match (pat.first(), s.first()) {
+        (None, None) => true,
+        (Some(b'*'), _) => wildcard(&pat[1..], s) || (!s.is_empty() && wildcard(pat, &s[1..])),
+        (Some(b'?'), Some(_)) => wildcard(&pat[1..], &s[1..]),
+        (Some(a), Some(b)) if a == b => wildcard(&pat[1..], &s[1..]),
+        _ => false,
+    }
+}
+
+fn path_matches(pattern: &str, path: &Path) -> bool {
+    let p: Vec<&str> = pattern.split('/').filter(|c| !c.is_empty()).collect();
+    let s: Vec<&[u8]> = path
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(n) => Some(n.as_bytes()),
+            _ => None,
+        })
+        .collect();
+    p.len() == s.len() && p.iter().zip(&s).all(|(a, b)| wildcard(a.as_bytes(), b))
+}
+
+fn sorted_dir(dir: &Path) -> Vec<fs::DirEntry> {
+    let mut v: Vec<fs::DirEntry> = fs::read_dir(dir).into_iter().flatten().flatten().collect();
+    v.sort_by(|a, b| a.file_name().as_bytes().cmp(b.file_name().as_bytes()));
+    v
+}
+
+/// Expands a plan-root pattern into existing directories, in byte order.
+/// §FS-scope-file.4 item 1
+pub fn expand(pattern: &str) -> Vec<PathBuf> {
+    let mut cur = vec![PathBuf::from(if pattern.starts_with('/') {
+        "/"
+    } else {
+        "."
+    })];
+    for comp in pattern.split('/').filter(|c| !c.is_empty()) {
+        let mut next = Vec::new();
+        for dir in &cur {
+            if comp.contains(['*', '?']) {
+                for e in sorted_dir(dir) {
+                    if wildcard(comp.as_bytes(), e.file_name().as_bytes()) {
+                        next.push(e.path());
+                    }
+                }
+            } else {
+                next.push(dir.join(comp));
+            }
+        }
+        cur = next;
+    }
+    let mut out: Vec<PathBuf> = cur
+        .into_iter()
+        .filter(|p| p.is_dir())
+        .filter_map(|p| fs::canonicalize(p).ok())
+        .collect();
+    out.sort_by(|a, b| a.as_os_str().as_bytes().cmp(b.as_os_str().as_bytes()));
+    out.dedup();
+    out
+}
+
+/// A root directly holds a `*.rhei.md` plan. §FS-workspace.1
+pub fn is_root(dir: &Path) -> bool {
+    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+        e.file_name().as_bytes().ends_with(b".rhei.md") && e.file_type().is_ok_and(|t| t.is_file())
+    })
+}
+
+const SKIP: [&[u8]; 4] = [b"runtime", b"target", b"node_modules", b".git"];
+
+/// The roots under `dir`, not entering a root. Depth-limited.
+pub fn find_roots(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if is_root(dir) {
+        out.push(dir.to_path_buf());
+        return;
+    }
+    if depth == 0 {
+        return;
+    }
+    for e in sorted_dir(dir) {
+        let name = e.file_name();
+        let skip = name.as_bytes().starts_with(b".") || SKIP.contains(&name.as_bytes());
+        if !skip && e.file_type().is_ok_and(|t| t.is_dir()) {
+            find_roots(&e.path(), depth - 1, out);
+        }
+    }
+}
+
+/// The root id: 32 hex digits of the SHA-256 of the origin id and the
+/// directory's inode and birth time. §DF-root-identity
+pub fn root_id(origin_id: &str, dir: &Path) -> Result<String, String> {
+    let m = fs::metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let born = m
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos().to_string())
+        .unwrap_or_default();
+    let text = format!("histor.rhei-root.v1\n{origin_id}\n{}\n{born}\n", m.ino());
+    Ok(hex(&Sha256::digest(text.as_bytes()))[..32].to_string())
+}
+
+fn excluded(origin: &Origin, path: &Path) -> bool {
+    origin.exclude.iter().any(|x| path_matches(x, path))
+}
+
+/// Every enrolled root of the scope: each origin's plan roots, expanded in
+/// byte order. §FS-keep.7 item 1
+pub fn roots(decl: &Declarations) -> Vec<Root> {
+    let mut out = Vec::new();
+    for o in &decl.origins {
+        for pattern in &o.plan_roots {
+            for plan_root in expand(pattern) {
+                let mut found = Vec::new();
+                find_roots(&plan_root, 4, &mut found);
+                for path in found.into_iter().filter(|p| !excluded(o, p)) {
+                    if let Ok(id) = root_id(&o.id, &path) {
+                        out.push(Root {
+                            origin: o.name.clone(),
+                            origin_id: o.id.clone(),
+                            id,
+                            path,
+                            locator: pattern.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The enrolled root at a local path, if it is one. §FS-keep.2 item 1
+pub fn at_path(decl: &Declarations, path: &Path) -> Option<Root> {
+    let path = fs::canonicalize(path).ok()?;
+    if !is_root(&path) {
+        return None;
+    }
+    for o in &decl.origins {
+        for pattern in &o.plan_roots {
+            if expand(pattern).iter().any(|r| path.starts_with(r)) && !excluded(o, &path) {
+                return Some(Root {
+                    origin: o.name.clone(),
+                    origin_id: o.id.clone(),
+                    id: root_id(&o.id, &path).ok()?,
+                    path,
+                    locator: pattern.clone(),
+                });
+            }
+        }
+    }
+    None
+}
+
+/// The enrolled root `rhei:<origin>/<id>`.
+pub fn by_id(decl: &Declarations, origin: &str, id: &str) -> Option<Root> {
+    roots(decl)
+        .into_iter()
+        .find(|r| r.origin == origin && r.id == id)
+}
+
+/// A session an invocation record names. §FS-sources.3
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub harness: String,
+    pub native_id: String,
+    pub store_path: Option<PathBuf>,
+    /// The naming invocation record, relative to the root.
+    pub invocation: String,
+    pub invocation_sha: String,
+}
+
+impl Session {
+    /// `session:<origin>/<harness>/<native-id>`. §FS-identifiers.1
+    pub fn selector(&self, origin: &str) -> String {
+        format!(
+            "session:{}/{}/{}",
+            encode_component(origin),
+            encode_component(&self.harness),
+            encode_component(&self.native_id)
+        )
+    }
+}
+
+/// The sessions a root's accounting names, from
+/// `runtime/accounting/invocations/*.json`: `agent`, `cli_session.id` and
+/// `cli_session.store_path`. §FS-sources.3
+pub fn accounting_sessions(root: &Path) -> Vec<Session> {
+    let dir = root.join("runtime/accounting/invocations");
+    let mut out: Vec<Session> = Vec::new();
+    for e in sorted_dir(&dir) {
+        let name = e.file_name();
+        if !name.as_bytes().ends_with(b".json") {
+            continue;
+        }
+        let Ok(bytes) = fs::read(e.path()) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let (Some(harness), Some(id)) = (v["agent"].as_str(), v["cli_session"]["id"].as_str())
+        else {
+            continue;
+        };
+        if out
+            .iter()
+            .any(|s| s.harness == harness && s.native_id == id)
+        {
+            continue;
+        }
+        out.push(Session {
+            harness: harness.into(),
+            native_id: id.into(),
+            store_path: v["cli_session"]["store_path"].as_str().map(PathBuf::from),
+            invocation: format!(
+                "runtime/accounting/invocations/{}",
+                String::from_utf8_lossy(name.as_bytes())
+            ),
+            invocation_sha: hex(&Sha256::digest(&bytes)),
+        });
+    }
+    out
+}
+
+/// A root's held files, omissions and coverage.
+#[derive(Clone, Debug, Default)]
+pub struct Inventory {
+    pub files: Vec<File>,
+    pub omitted: Vec<(Vec<u8>, String)>,
+    pub coverage: Vec<Value>,
+    pub latest: Option<SystemTime>,
+}
+
+/// Why a path is left out, or `None` to hold it. §FS-workspace.1
+pub fn omit_reason(rel: &[u8], is_dir: bool) -> Option<&'static str> {
+    let name = rel.rsplit(|b| *b == b'/').next().unwrap_or(rel);
+    let under_runtime = rel.starts_with(b"runtime/");
+    Some(match name {
+        b".git" => "git-repository",
+        _ if rel == b".rhei" => "coordination-state",
+        _ if name.ends_with(b".lock") => "lock",
+        b"target" | b"node_modules" | b"__pycache__" if is_dir => "build-output",
+        _ if under_runtime && name.ends_with(b".html") => "rendered-dashboard",
+        b"scratch" | b"repro" if is_dir => "repro-scratch",
+        _ if is_secret(name) => "secret",
+        _ => return None,
+    })
+}
+
+/// Credentials and secrets files are never taken. §FS-privacy.3
+pub fn is_secret(name: &[u8]) -> bool {
+    name == b".env"
+        || name.starts_with(b".env.")
+        || name.ends_with(b".pem")
+        || name.ends_with(b".key")
+        || name.starts_with(b"id_rsa")
+        || name.starts_with(b"id_ed25519")
+        || name.windows(11).any(|w| w == b"credentials")
+}
+
+/// Reads one file or symlink as a tree file. §FS-objects.2 item 3
+pub fn read_file(path: &Path, rel: Vec<u8>) -> Result<File, Error> {
+    let m = fs::symlink_metadata(path).map_err(|e| Error::io(&path.display().to_string(), e))?;
+    if m.file_type().is_symlink() {
+        let target = fs::read_link(path).map_err(|e| Error::io("readlink", e))?;
+        return Ok(File {
+            path: rel,
+            kind: "symlink",
+            mode: Mode::Symlink,
+            bytes: target.as_os_str().as_bytes().to_vec(),
+        });
+    }
+    let bytes = fs::read(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            Error::new("bytes_missing", format!("{} vanished", path.display()))
+        } else {
+            Error::io(&path.display().to_string(), e)
+        }
+    })?;
+    let exec = m.permissions().mode() & 0o111 != 0;
+    Ok(File {
+        path: rel,
+        kind: "file",
+        mode: if exec { Mode::Executable } else { Mode::File },
+        bytes,
+    })
+}
+
+fn walk(dir: &Path, rel: &[u8], inv: &mut Inventory) -> Result<(), Error> {
+    for e in sorted_dir(dir) {
+        let mut r = rel.to_vec();
+        if !r.is_empty() {
+            r.push(b'/');
+        }
+        r.extend_from_slice(e.file_name().as_bytes());
+        let ft = e.file_type().map_err(|e| Error::io("file type", e))?;
+        if let Some(reason) = omit_reason(&r, ft.is_dir()) {
+            inv.omitted.push((r, reason.into()));
+        } else if ft.is_dir() {
+            walk(&e.path(), &r, inv)?;
+        } else if ft.is_file() || ft.is_symlink() {
+            if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
+                inv.latest = inv.latest.max(Some(m));
+            }
+            inv.files.push(read_file(&e.path(), r)?);
+        } else {
+            inv.omitted.push((r, "special-file".into()));
+        }
+    }
+    Ok(())
+}
+
+/// Marks the recorded prompts and configs among the evidence objects, by the
+/// hashes rhei's start records name, and grades `rhei-prompts`.
+/// §FS-sources.5 §FS-workspace.1
+fn prompts(target: &str, inv: &mut Inventory) {
+    let mut expected: Vec<(String, &'static str)> = Vec::new();
+    for f in &inv.files {
+        let p = &f.path;
+        if p.starts_with(b"runtime/evidence/runs/") && p.ends_with(b".start.json") {
+            if let Ok(v) = serde_json::from_slice::<Value>(&f.bytes) {
+                for (key, kind) in [("prompt", "prompt"), ("config", "config")] {
+                    let r = &v[key];
+                    if r["stored"] == "original" {
+                        if let Some(h) = r["sha256"].as_str() {
+                            expected.push((h.to_string(), kind));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut missing = 0usize;
+    for (h, kind) in &expected {
+        let path = format!("runtime/evidence/objects/sha256/{h}");
+        match inv.files.iter_mut().find(|f| f.path == path.as_bytes()) {
+            Some(f) if hex(&Sha256::digest(&f.bytes)) == *h => f.kind = kind,
+            _ => missing += 1,
+        }
+    }
+    let state = match (expected.is_empty(), missing) {
+        (true, _) => coverage(
+            target,
+            "rhei-prompts",
+            "not_applicable",
+            "no evidence start records",
+        ),
+        (false, 0) => coverage(target, "rhei-prompts", "present", ""),
+        (false, n) => coverage(
+            target,
+            "rhei-prompts",
+            "gap",
+            &format!("{n} recorded bytes missing"),
+        ),
+    };
+    inv.coverage.push(state);
+}
+
+/// The explicit inventory of a root. §FS-workspace.1
+pub fn inventory(root: &Root) -> Result<Inventory, Error> {
+    let target = root.selector();
+    let mut inv = Inventory::default();
+    walk(&root.path, b"", &mut inv)?;
+    prompts(&target, &mut inv);
+    inv.coverage
+        .push(coverage(&target, "workspace", "present", ""));
+    let accounting = inv
+        .files
+        .iter()
+        .any(|f| f.path.starts_with(b"runtime/accounting/invocations/"));
+    inv.coverage.push(if accounting {
+        coverage(&target, "accounting", "present", "")
+    } else {
+        coverage(
+            &target,
+            "accounting",
+            "not_applicable",
+            "no invocation records",
+        )
+    });
+    Ok(inv)
+}
+
+/// What the native verifier said about an archive. §FS-keep.6
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Native {
+    Verified,
+    Unsupported(String),
+    Failed(String),
+}
+
+fn reason_codes(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                match (k.as_str(), x) {
+                    ("reason_code", Value::String(s)) => out.push(s.clone()),
+                    _ => reason_codes(x, out),
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| reason_codes(x, out)),
+        _ => {}
+    }
+}
+
+/// Runs `rhei verify TAR --digest DIGEST --json`. No verifier installed, a
+/// verifier that refuses the invocation, or one that cannot read the archive
+/// is `unsupported`, never verified; any other rejection is a failure.
+/// §FS-keep.6 items 2-3
+pub fn verify_archive(tar: &Path, digest: &str) -> Native {
+    let out = Command::new("rhei")
+        .arg("verify")
+        .arg(tar)
+        .args(["--digest", digest, "--json"])
+        .stdin(Stdio::null())
+        .output();
+    let out = match out {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Native::Unsupported("no native verifier is installed".into())
+        }
+        Err(e) => return Native::Failed(format!("rhei verify: {e}")),
+    };
+    match out.status.code() {
+        Some(0) => Native::Verified,
+        Some(2) => Native::Unsupported("the native verifier refused the invocation".into()),
+        Some(1) => {
+            let mut codes = Vec::new();
+            if let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) {
+                reason_codes(&v, &mut codes);
+            }
+            if !codes.is_empty() && codes.iter().all(|c| c == "archive_unreadable") {
+                Native::Unsupported("the native verifier cannot read this archive".into())
+            } else {
+                codes.sort();
+                codes.dedup();
+                Native::Failed(format!(
+                    "rhei verify rejected the archive: {}",
+                    codes.join(" ")
+                ))
+            }
+        }
+        _ => Native::Failed("rhei verify ended abnormally".into()),
+    }
+}
+
+/// The source's own latest modification time, as a canonical time.
+pub fn source_time(t: Option<SystemTime>) -> Value {
+    t.map_or(Value::Null, |t| Value::String(canonical::utc_time(t)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wildcards_stay_within_a_component() {
+        assert!(wildcard(b"*", b"abc") && wildcard(b"a?c", b"abc") && wildcard(b"*.md", b"x.md"));
+        assert!(!wildcard(b"a*", b"bcd"));
+        assert!(path_matches("/srv/*/panta", Path::new("/srv/app/panta")));
+        assert!(!path_matches("/srv/*/panta", Path::new("/srv/a/b/panta")));
+    }
+
+    #[test]
+    fn omissions_carry_a_reason() {
+        assert_eq!(omit_reason(b"index.rhei.md.lock", false), Some("lock"));
+        assert_eq!(omit_reason(b".rhei", true), Some("coordination-state"));
+        assert_eq!(
+            omit_reason(b"runtime/dashboard.html", false),
+            Some("rendered-dashboard")
+        );
+        assert_eq!(omit_reason(b"sub/target", true), Some("build-output"));
+        assert_eq!(omit_reason(b".env", false), Some("secret"));
+        assert_eq!(omit_reason(b"runtime/run.log", false), None);
+        assert_eq!(
+            omit_reason(b"tasks/target", false),
+            None,
+            "a file named target is held"
+        );
+    }
+}

@@ -1,0 +1,139 @@
+//! Publishing a checkpoint outward: appended as one canonical line under
+//! `append-only`, committed as `histor-witness.json` under `git-backup`, and
+//! recorded in `witness/last-published.json`. A failure is reported after
+//! custody, never instead of it. §FS-witness.3 §AR-witness
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+use serde_json::Value;
+
+use super::checkpoint::{payload, State};
+use crate::git;
+use crate::model::ids::RecordId;
+use crate::model::trees::parse_decimal;
+use crate::store::{canonical, publish_file, Store};
+
+/// The file a `git-backup` witness repository holds.
+pub const GIT_FILE: &str = "histor-witness.json";
+
+fn last_line(text: &str) -> Option<(u64, String)> {
+    let line = text.lines().rev().find(|l| !l.is_empty())?;
+    let v: Value = serde_json::from_str(line).ok()?;
+    Some((
+        v["seq"].as_str().and_then(parse_decimal)?,
+        v["head"].as_str()?.to_string(),
+    ))
+}
+
+/// An endpoint rejects a decreasing sequence and a conflicting head.
+/// Returns whether the checkpoint is new. §FS-witness.2 item 3
+fn admit(existing: Option<(u64, String)>, seq: u64, head: &str) -> Result<bool, String> {
+    match existing {
+        Some((s, _)) if s > seq => Err(format!("the witness is at seq {s}, beyond {seq}")),
+        Some((s, h)) if s == seq && h != head => Err(format!("the witness holds {h} at seq {s}")),
+        Some((s, _)) if s == seq => Ok(false),
+        _ => Ok(true),
+    }
+}
+
+fn append_only(path: &Path, line: &[u8], seq: u64, head: &str) -> Result<(), String> {
+    let existing = fs::read_to_string(path).ok().and_then(|t| last_line(&t));
+    if !admit(existing, seq, head)? {
+        return Ok(());
+    }
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    f.write_all(line)
+        .and_then(|_| f.sync_all())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn git_backup(repo: &Path, line: &[u8], seq: u64, head: &str) -> Result<(), String> {
+    let file = repo.join(GIT_FILE);
+    let existing = fs::read_to_string(&file).ok().and_then(|t| last_line(&t));
+    if !admit(existing, seq, head)? {
+        return Ok(());
+    }
+    fs::write(&file, line).map_err(|e| format!("{}: {e}", file.display()))?;
+    git::cli::run(repo, &["add", "--", GIT_FILE])?;
+    let msg = format!("histor witness {seq}");
+    git::cli::run(
+        repo,
+        &[
+            "-c",
+            "user.name=histor",
+            "-c",
+            "user.email=histor@localhost",
+            "commit",
+            "-q",
+            "--no-verify",
+            "-m",
+            &msg,
+            "--",
+            GIT_FILE,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Publishes the checkpoint of the current `HEAD`. With the witness off the
+/// state is `not_configured`. §FS-witness.3
+pub fn publish(store: &Store, mode: &str, path: Option<&str>) -> Result<State, String> {
+    if mode == "off" {
+        return Ok(State {
+            state: "not_configured",
+            seq: None,
+            head: None,
+            authenticated: false,
+        });
+    }
+    let path = path.ok_or_else(|| format!("witness mode {mode} needs a path"))?;
+    let head = store.head().map_err(|e| e.detail)?;
+    let record = store.record(&head).map_err(|e| e.detail)?;
+    let scope = store.scope_id().map_err(|e| e.detail)?;
+    let last_file = store
+        .vault
+        .root()
+        .join("witness")
+        .join("last-published.json");
+    let previous = fs::read(&last_file)
+        .ok()
+        .and_then(|b| canonical::parse(&b).ok())
+        .and_then(|v| v["head"].as_str().and_then(RecordId::parse))
+        .filter(|p| *p != head);
+    let v = payload(&scope, record.seq, &head, previous.as_ref());
+    let line = canonical::to_bytes(&v)?;
+    let h = head.to_string();
+    match mode {
+        "append-only" => append_only(Path::new(path), &line, record.seq, &h)?,
+        "git-backup" => git_backup(Path::new(path), &line, record.seq, &h)?,
+        other => return Err(format!("unknown witness mode {other}")),
+    }
+    publish_file(&store.vault, &last_file, &line).map_err(|e| e.detail)?;
+    Ok(State {
+        state: "published",
+        seq: Some(record.seq),
+        head: Some(head),
+        authenticated: false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoints_refuse_going_back_or_forking() {
+        let h = "record:a".to_string();
+        assert_eq!(admit(None, 1, &h), Ok(true));
+        assert_eq!(admit(Some((1, h.clone())), 1, &h), Ok(false));
+        assert!(admit(Some((2, h.clone())), 1, &h).is_err());
+        assert!(admit(Some((1, "record:b".into())), 1, &h).is_err());
+        assert_eq!(admit(Some((1, h.clone())), 2, "record:c"), Ok(true));
+    }
+}

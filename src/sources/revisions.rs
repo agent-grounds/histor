@@ -1,0 +1,212 @@
+//! Git revisions as keep parts: the full oid, the role and review, the
+//! custodian base under `bundle = "thin"`, and the bundle job the append
+//! runs only for a new observation. The source repository is only read.
+//! §FS-revisions §FS-keep.3 §AR-sources
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use super::capture::{coverage, evidence, relation, BundleJob, Dep, Hold, Part};
+use super::scope::Declarations;
+use crate::git::{bundle, revision};
+use crate::model::ids::{decode_component, encode_component};
+use crate::store::Error;
+
+/// What a caller asks of one revision.
+#[derive(Clone, Debug)]
+pub struct Ask {
+    pub repo: PathBuf,
+    /// The enrolled repository's `local:<32hex>` id.
+    pub repository: String,
+    pub format: String,
+    pub role: &'static str,
+    /// The review identity `<origin>/<root-id>/<task-id>/<attempt>`.
+    pub review: Option<String>,
+    /// The predecessor's canonical selector, for `--supersedes`.
+    pub supersedes: Option<String>,
+}
+
+/// A revision part, or why its bytes cannot be held.
+#[derive(Clone, Debug)]
+pub enum Revision {
+    Part(Box<Part>),
+    Missing { target: String, detail: String },
+}
+
+/// `rhei:<origin>/<root-id>/review/<task-id>/<attempt>` from a review
+/// identity, or `None` when it is not four valid components.
+/// §FS-identifiers.1
+pub fn review_selector(review: &str) -> Option<String> {
+    let c: Vec<&str> = review.split('/').collect();
+    if c.len() != 4 || c.iter().any(|x| decode_component(x).is_err()) {
+        return None;
+    }
+    Some(format!("rhei:{}/{}/review/{}/{}", c[0], c[1], c[2], c[3]))
+}
+
+/// The canonical selector of a full oid. §FS-identifiers.1
+pub fn selector(format: &str, oid: &str) -> String {
+    format!("git:{format}:{oid}")
+}
+
+/// A label for a revision that does not resolve.
+pub fn label(format: &str, spec: &str) -> String {
+    if revision::is_full_oid(spec) {
+        selector(format, spec)
+    } else {
+        format!("git:{format}:{}", encode_component(spec))
+    }
+}
+
+fn base_choice(
+    decl: &Declarations,
+    ask: &Ask,
+    oid: &str,
+) -> Result<(Option<bundle::Base>, Vec<Value>), Error> {
+    let custodians: Vec<(String, Vec<String>)> = decl
+        .custodians
+        .iter()
+        .filter(|c| c.repository == ask.repository)
+        .map(|c| (c.name.clone(), c.refs.clone()))
+        .collect();
+    if !decl.thin || custodians.is_empty() {
+        return Ok((None, Vec::new()));
+    }
+    let tips = bundle::tips(&ask.repo, &custodians).map_err(|d| Error::new("io_failed", d))?;
+    let observed = tips
+        .iter()
+        .map(|t| json!({"custodian": t.custodian, "ref": t.refname, "tip": t.oid}))
+        .collect();
+    let candidates =
+        bundle::candidates(&ask.repo, oid, &tips).map_err(|d| Error::new("io_failed", d))?;
+    Ok((bundle::choose(candidates), observed))
+}
+
+/// Builds the part for `spec` in the asked repository. §FS-revisions.4-6
+pub fn revision(decl: &Declarations, ask: &Ask, spec: &str) -> Result<Revision, Error> {
+    let Some(oid) = revision::resolve(&ask.repo, spec).map_err(|d| Error::new("usage", d))? else {
+        return Ok(Revision::Missing {
+            target: label(&ask.format, spec),
+            detail: format!("the repository does not have {spec}"),
+        });
+    };
+    let target = selector(&ask.format, &oid);
+    let (base, observed) = base_choice(decl, ask, &oid)?;
+    if !revision::has_closure(&ask.repo, &oid, base.as_ref().map(|b| b.base.as_str())) {
+        return Ok(Revision::Missing {
+            target,
+            detail: format!("objects of {oid} are missing locally"),
+        });
+    }
+    let hold = if base.is_some() {
+        Hold::Dependent
+    } else {
+        Hold::Held
+    };
+    let mut p = Part::new(target.clone(), hold);
+    if let Some(b) = &base {
+        p.dependencies.push(Dep {
+            custodian: b.tip.custodian.clone(),
+            repository: ask.repository.clone(),
+            base: selector(&ask.format, &b.base),
+        });
+    }
+    // At zero distance the delta is omitted. §FS-revisions.5
+    if base.as_ref().is_none_or(|b| b.distance > 0) {
+        p.bundle = Some(BundleJob {
+            repo: ask.repo.clone(),
+            oid: oid.clone(),
+            base: base.as_ref().map(|b| b.base.clone()),
+            format: ask.format.clone(),
+        });
+    }
+    let base_sel = base.as_ref().map(|b| selector(&ask.format, &b.base));
+    p.inventory = json!({
+        "repository": ask.repository, "format": ask.format, "oid": oid,
+        "role": ask.role, "review": ask.review, "base": base_sel,
+        "custodian": base.as_ref().map(|b| b.tip.custodian.clone()),
+    });
+    describe(&mut p, ask, Some(&oid));
+    p.details.insert("base".into(), json!(base_sel));
+    p.details.insert(
+        "distance".into(),
+        json!(base.as_ref().map(|b| b.distance.to_string())),
+    );
+    p.details
+        .insert("custodian_tips".into(), Value::Array(observed));
+    p.coverage.push(coverage(
+        &target,
+        &format!("{}-code", ask.role),
+        "present",
+        "",
+    ));
+    Ok(Revision::Part(Box::new(p)))
+}
+
+/// The role, review and supersedes facts every revision part carries.
+fn describe(p: &mut Part, ask: &Ask, oid: Option<&str>) {
+    p.details.insert("kind".into(), json!("git"));
+    p.details.insert("role".into(), json!(ask.role));
+    p.details.insert("review".into(), json!(ask.review));
+    p.details.insert("repository".into(), json!(ask.repository));
+    p.details.insert("format".into(), json!(ask.format));
+    p.details.insert("oid".into(), json!(oid));
+    let none = || evidence(None, None);
+    if let Some(r) = ask.review.as_deref().and_then(review_selector) {
+        p.relations
+            .push(relation(&r, "reviews", &p.target, "declared", none()));
+    }
+    if let Some(b) = &ask.supersedes {
+        p.relations
+            .push(relation(&p.target, "supersedes", b, "declared", none()));
+    }
+}
+
+/// The durable unheld observation of a revision whose bytes cannot be held,
+/// under `on_failure = "warn"`. §FS-keep.5
+pub fn unheld(ask: &Ask, target: &str, detail: &str) -> Part {
+    let mut p = Part::new(target, Hold::Unheld);
+    p.inventory = json!({
+        "repository": ask.repository, "format": ask.format,
+        "role": ask.role, "review": ask.review, "unheld": detail,
+    });
+    describe(&mut p, ask, None);
+    p.details.insert("unheld".into(), json!(detail));
+    p.coverage.push(coverage(
+        target,
+        &format!("{}-code", ask.role),
+        "gap",
+        detail,
+    ));
+    p
+}
+
+/// The repository a checkout belongs to, by its common git directory.
+pub fn enrolled(decl: &Declarations, repo: &Path) -> Option<String> {
+    super::workspace::owning_repository(decl, repo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_review_identity_names_a_review_selector() {
+        assert_eq!(
+            review_selector("plans/abc/plan.3/2").as_deref(),
+            Some("rhei:plans/abc/review/plan.3/2")
+        );
+        assert_eq!(review_selector("plans/abc/plan.3"), None);
+        assert_eq!(review_selector("a/b/c/d:e"), None);
+    }
+
+    #[test]
+    fn unresolved_revisions_are_labeled() {
+        assert_eq!(
+            label("sha1", &"a".repeat(40)),
+            format!("git:sha1:{}", "a".repeat(40))
+        );
+        assert_eq!(label("sha1", "feat/x"), "git:sha1:feat%2Fx");
+    }
+}
