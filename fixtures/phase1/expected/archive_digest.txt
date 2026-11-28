@@ -15,5 +15,5 @@ ok   --digest MANIFEST passes
 ok   the tar is held under its own hash
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope arch --archive $W/native/archive/run-1.tar --run run-1 --digest <fx:native/archive/run-1.tar>
 -> exit 1
-! {"candidates":[],"code":"native_verify_failed","detail":"rhei verify rejected the archive: manifest_digest_mismatch","exit_code":1,"operation":"keep","schema":"histor.error.v1"}
+! {"candidates":[],"code":"native_verify_failed","detail":"--digest is the tar's own hash, not its evidence-manifest digest","exit_code":1,"operation":"keep","schema":"histor.error.v1"}
 ok   --digest TARHASH fails native_verify_failed, exit 1
