@@ -201,6 +201,19 @@ pub fn verify(m: &Value, repo: &Path, fixtures: &Path, probe: &Path) -> Vec<Stri
         40,
         Some(RHEI),
     );
+    if m["pins"]["git"]["version"] != GIT_VERSION {
+        errs.push(format!("pins.git.version: not {GIT_VERSION}"));
+    }
+    let found = Command::new("git")
+        .arg("--version")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    if found != format!("git version {GIT_VERSION}") {
+        errs.push(format!(
+            "pins.git.version: pinned {GIT_VERSION}, found {found:?}"
+        ));
+    }
     let git = git_semantics(probe);
     need(
         &mut errs,
