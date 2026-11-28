@@ -142,35 +142,6 @@ fn init_bare(tmp: &Path, name: String, format: &str) -> Result<Scratch, String> 
     Ok(Scratch(dir))
 }
 
-/// A bundle header: its `(oid, ref)` heads and its prerequisite oids.
-pub type Header = (Vec<(String, String)>, Vec<String>);
-
-/// Reads a bundle's header.
-pub fn header(bytes: &[u8]) -> Result<Header, String> {
-    let end = bytes
-        .windows(2)
-        .position(|w| w == b"\n\n")
-        .ok_or("bundle has no header end")?;
-    let text = std::str::from_utf8(&bytes[..end]).map_err(|_| "bundle header is not UTF-8")?;
-    let mut lines = text.lines();
-    match lines.next() {
-        Some("# v2 git bundle" | "# v3 git bundle") => {}
-        other => return Err(format!("not a git bundle: {other:?}")),
-    }
-    let (mut heads, mut prereqs) = (Vec::new(), Vec::new());
-    for l in lines {
-        if l.starts_with('@') {
-            continue;
-        }
-        if let Some(p) = l.strip_prefix('-') {
-            prereqs.push(p.split(' ').next().unwrap_or_default().to_string());
-        } else if let Some((oid, name)) = l.split_once(' ') {
-            heads.push((oid.to_string(), name.to_string()));
-        }
-    }
-    Ok((heads, prereqs))
-}
-
 /// Builds the bundle of `oid`, thin against `base` when given, in a scratch
 /// bare repository whose only link to the source is a read-only alternate,
 /// then verifies it in a clean repository given only its prerequisites.
@@ -201,7 +172,8 @@ pub fn build(
     }
     cli::run(s, &args)?;
     let bytes = fs::read(&file).map_err(|e| format!("bundle: {e}"))?;
-    let (heads, prerequisites) = header(&bytes)?;
+    let h = super::bundle_header::parse(&bytes).ok_or("the bundle has no valid header")?;
+    let (heads, prerequisites) = (h.refs, h.prerequisites);
     if heads != [(oid.to_string(), HEAD_REF.to_string())] {
         return Err(format!("unexpected bundle heads {heads:?}"));
     }
@@ -319,16 +291,5 @@ mod tests {
             "the base oid last"
         );
         assert_eq!(pick(vec![]), None);
-    }
-
-    #[test]
-    fn headers_name_heads_and_prerequisites() {
-        let a = "a".repeat(40);
-        let b = "b".repeat(40);
-        let bytes = format!("# v2 git bundle\n-{b} parent\n{a} {HEAD_REF}\n\nPACK");
-        let (heads, pre) = header(bytes.as_bytes()).unwrap();
-        assert_eq!(heads, vec![(a, HEAD_REF.to_string())]);
-        assert_eq!(pre, vec![b]);
-        assert!(header(b"# v9 git bundle\n\n").is_err());
     }
 }
