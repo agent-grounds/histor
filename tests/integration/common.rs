@@ -1,0 +1,193 @@
+//! A temporary home per test and a hand-written append, so a test can build
+//! the chains histor's own verbs do not write yet.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+pub struct Env {
+    pub dir: PathBuf,
+}
+
+pub struct Run {
+    pub code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+impl Run {
+    pub fn out(&self) -> String {
+        String::from_utf8(self.stdout.clone()).unwrap()
+    }
+
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.stdout)
+            .unwrap_or_else(|e| panic!("stdout {:?}: {e}", self.out()))
+    }
+
+    /// The `histor.error.v1` envelope on stderr.
+    pub fn error(&self) -> Value {
+        let v: Value = serde_json::from_slice(&self.stderr).unwrap();
+        assert_eq!(v["schema"], "histor.error.v1");
+        v
+    }
+}
+
+pub fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Canonical JSON for the ASCII, control-free values these tests write:
+/// serde_json's map is sorted and its compact form has no whitespace.
+pub fn canonical(v: &Value) -> Vec<u8> {
+    let mut out = serde_json::to_vec(v).unwrap();
+    out.push(b'\n');
+    out
+}
+
+impl Env {
+    pub fn new(tag: &str) -> Env {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("histor-it-{tag}-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("home")).unwrap();
+        Env { dir }
+    }
+
+    pub fn histor(&self, args: &[&str]) -> Run {
+        self.histor_with(args, &[])
+    }
+
+    pub fn histor_with(&self, args: &[&str], env: &[(&str, &str)]) -> Run {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_histor"));
+        cmd.args(args)
+            .current_dir(&self.dir)
+            .env("HOME", self.dir.join("home"))
+            .env("XDG_DATA_HOME", self.dir.join("data"))
+            .env("XDG_CONFIG_HOME", self.dir.join("config"))
+            .env_remove("HISTOR_SCOPES");
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().unwrap();
+        Run {
+            code: out.status.code().unwrap_or(-1),
+            stdout: out.stdout,
+            stderr: out.stderr,
+        }
+    }
+
+    pub fn vault(&self, scope: &str) -> PathBuf {
+        self.dir.join("data").join("histor").join(scope)
+    }
+
+    pub fn scope_file(&self, scope: &str) -> PathBuf {
+        self.dir
+            .join("config")
+            .join("histor")
+            .join("scopes")
+            .join(format!("{scope}.toml"))
+    }
+
+    /// `histor init <scope>`, asserted to succeed.
+    pub fn init(&self, scope: &str) -> PathBuf {
+        let r = self.histor(&["init", scope]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        self.vault(scope)
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+pub fn head(vault: &Path) -> String {
+    fs::read_to_string(vault.join("HEAD"))
+        .unwrap()
+        .trim_end()
+        .to_string()
+}
+
+pub fn set_head(vault: &Path, record: &str) {
+    fs::write(vault.join("HEAD"), format!("{record}\n")).unwrap();
+}
+
+pub fn record_path(vault: &Path, record: &str) -> PathBuf {
+    let h = record.strip_prefix("record:").unwrap();
+    vault
+        .join("records/sha256")
+        .join(&h[..2])
+        .join(format!("{}.json", &h[2..]))
+}
+
+pub fn object_path(vault: &Path, object: &str) -> PathBuf {
+    let h = object.strip_prefix("object:").unwrap();
+    vault
+        .join("objects/sha256")
+        .join(&h[..2])
+        .join(format!("{}.zst", &h[2..]))
+}
+
+pub fn read_record(vault: &Path, record: &str) -> Value {
+    serde_json::from_slice(&fs::read(record_path(vault, record)).unwrap()).unwrap()
+}
+
+/// Stores an object as one zstd frame, as histor does, and returns its id.
+pub fn put_object(vault: &Path, bytes: &[u8]) -> String {
+    let id = format!("object:{}", sha256(bytes));
+    let p = object_path(vault, &id);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, zstd::stream::encode_all(bytes, 3).unwrap()).unwrap();
+    id
+}
+
+/// Writes a record file by hand, after `parent`, without moving `HEAD`.
+pub fn write_record(vault: &Path, parent: &str, work: &[&str], body: Option<&str>) -> String {
+    let p = read_record(vault, parent);
+    let seq: u64 = p["seq"].as_str().unwrap().parse().unwrap();
+    let objects: Vec<&str> = body.into_iter().collect();
+    let v = json!({
+        "schema": "histor.record.v1",
+        "scope": p["scope"],
+        "seq": (seq + 1).to_string(),
+        "parent": parent,
+        "kind": "capture",
+        "work": work,
+        "policy": null,
+        "tree": null,
+        "body": body,
+        "objects": objects,
+        "erasure": null,
+    });
+    write_bytes(vault, &canonical(&v))
+}
+
+/// Stores record bytes under their own hash.
+pub fn write_bytes(vault: &Path, bytes: &[u8]) -> String {
+    let id = format!("record:{}", sha256(bytes));
+    let p = record_path(vault, &id);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, bytes).unwrap();
+    id
+}
+
+/// A hand append: the record, then `HEAD`, as a completed append leaves them.
+pub fn append(vault: &Path, work: &[&str], body: Option<&[u8]>) -> String {
+    let body = body.map(|b| put_object(vault, b));
+    let id = write_record(vault, &head(vault), work, body.as_deref());
+    set_head(vault, &id);
+    id
+}
+
+pub const WORK_A: &str = "histor:v1:0123456789abcdef0123456789abcdef";
+pub const WORK_B: &str = "histor:v1:fedcba9876543210fedcba9876543210";

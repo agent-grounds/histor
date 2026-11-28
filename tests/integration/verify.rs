@@ -1,0 +1,234 @@
+//! `histor verify` (§FS-verify) and `histor reindex` (§FS-reindex): a clean
+//! vault, tamper detection and the index findings.
+
+use std::fs;
+
+use serde_json::Value;
+
+use crate::common::{
+    append, canonical, head, object_path, read_record, record_path, set_head, write_bytes, Env,
+    WORK_A,
+};
+
+fn codes(v: &Value) -> Vec<String> {
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn verify(env: &Env) -> (i32, Value) {
+    let r = env.histor(&["verify", "--json"]);
+    let doc = r.json();
+    assert_eq!(doc["schema"], "histor.verify.v1");
+    if r.code == 1 {
+        assert_eq!(
+            r.error()["code"],
+            doc["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| {
+                    ![
+                        "erased",
+                        "orphan_staging",
+                        "unreferenced_object",
+                        "index_missing",
+                        "index_stale",
+                    ]
+                    .contains(&f["code"].as_str().unwrap())
+                })
+                .unwrap()["code"]
+        );
+    }
+    (r.code, doc)
+}
+
+/// §FS-verify.4 §FS-output.4 §FS-witness.4
+#[test]
+fn a_clean_vault_verifies() {
+    let env = Env::new("clean");
+    let vault = env.init("demo");
+    let (code, doc) = verify(&env);
+    assert_eq!(code, 0);
+    assert_eq!(doc["status"], "ok");
+    assert_eq!(doc["head"], head(&vault).as_str());
+    assert_eq!(doc["scope"], read_record(&vault, &head(&vault))["scope"]);
+    assert_eq!(doc["witness"]["state"], "not_configured");
+    assert!(codes(&doc).is_empty());
+}
+
+/// §FS-verify.2 item 1 §FS-verify.3: chain tampering always fails.
+#[test]
+fn tampered_records_fail() {
+    let env = Env::new("tamper");
+    let vault = env.init("demo");
+    let a = append(&vault, &[WORK_A], Some(b"held"));
+    fs::remove_dir_all(vault.join("index")).unwrap();
+    fs::create_dir(vault.join("index")).unwrap();
+
+    let p = record_path(&vault, &a);
+    let good = fs::read(&p).unwrap();
+    fs::write(
+        &p,
+        String::from_utf8(good.clone())
+            .unwrap()
+            .replace("capture", "observe"),
+    )
+    .unwrap();
+    let (code, doc) = verify(&env);
+    assert_eq!((code, doc["status"].as_str()), (1, Some("failed")));
+    assert!(codes(&doc).contains(&"record_hash_mismatch".to_string()));
+    fs::write(&p, &good).unwrap();
+
+    // Bytes stored under their own hash but not canonical.
+    let mut v = read_record(&vault, &a);
+    v["kind"] = "observe".into();
+    let pretty = serde_json::to_vec_pretty(&v).unwrap();
+    let noncanonical = write_bytes(&vault, &pretty);
+    set_head(&vault, &noncanonical);
+    assert!(codes(&verify(&env).1).contains(&"record_noncanonical".to_string()));
+
+    // A canonical record with a second parent is invalid.
+    v["parent"] = serde_json::json!([a, a]);
+    set_head(&vault, &write_bytes(&vault, &canonical(&v)));
+    assert!(codes(&verify(&env).1).contains(&"record_invalid".to_string()));
+
+    // A skipped sequence number.
+    let mut v = read_record(&vault, &a);
+    v["seq"] = "5".into();
+    set_head(&vault, &write_bytes(&vault, &canonical(&v)));
+    assert!(codes(&verify(&env).1).contains(&"sequence_invalid".to_string()));
+
+    // A parent that is not there.
+    let mut v = read_record(&vault, &a);
+    v["parent"] = format!("record:{}", "e".repeat(64)).into();
+    set_head(&vault, &write_bytes(&vault, &canonical(&v)));
+    assert!(codes(&verify(&env).1).contains(&"parent_missing".to_string()));
+
+    set_head(&vault, &format!("record:{}", "f".repeat(64)));
+    assert_eq!(codes(&verify(&env).1), vec!["head_missing"]);
+    fs::write(vault.join("HEAD"), "garbage").unwrap();
+    assert_eq!(codes(&verify(&env).1), vec!["head_missing"]);
+
+    set_head(&vault, &a);
+    fs::write(vault.join("VAULT_FORMAT"), "histor.vault.v2\n").unwrap();
+    assert_eq!(codes(&verify(&env).1), vec!["unsupported_version"]);
+}
+
+/// §FS-verify.2 item 3: object presence and hash.
+#[test]
+fn tampered_objects_fail() {
+    let env = Env::new("objects");
+    let vault = env.init("demo");
+    let a = append(&vault, &[WORK_A], Some(b"held bytes"));
+    let body = read_record(&vault, &a)["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let p = object_path(&vault, &body);
+    let good = fs::read(&p).unwrap();
+
+    fs::write(&p, zstd::stream::encode_all(&b"swapped"[..], 3).unwrap()).unwrap();
+    let (code, doc) = verify(&env);
+    assert_eq!(code, 1);
+    let f = &doc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["code"] == "object_mismatch")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (f["record"].as_str(), f["object"].as_str()),
+        (Some(a.as_str()), Some(body.as_str()))
+    );
+
+    fs::remove_file(&p).unwrap();
+    assert!(codes(&verify(&env).1).contains(&"object_missing".to_string()));
+    fs::write(&p, &good).unwrap();
+    // The selector form checks only that entity's closure.
+    let scoped = env.histor(&["verify", WORK_A, "--json"]);
+    assert_eq!(scoped.code, 0, "{}", scoped.out());
+}
+
+/// §FS-reindex §FS-verify.3 §FS-append.3 item 3
+#[test]
+fn reindex_rebuilds_what_verify_finds_stale_missing_or_inconsistent() {
+    let env = Env::new("index");
+    let vault = env.init("demo");
+    let a = append(&vault, &[WORK_A], None);
+    let (code, doc) = verify(&env);
+    assert_eq!(code, 0, "a stale index is informational");
+    assert_eq!(codes(&doc), vec!["index_stale"]);
+
+    let r = env.histor(&["reindex", "--json"]);
+    assert_eq!(r.code, 0);
+    let result = r.json();
+    assert_eq!(
+        (result["status"].as_str(), result["record"].as_str()),
+        (Some("noop"), Some(a.as_str()))
+    );
+    assert_eq!(head(&vault), a, "reindex never touches HEAD");
+    let work_ref = vault
+        .join("refs/work")
+        .join(WORK_A.strip_prefix("histor:v1:").unwrap());
+    assert_eq!(fs::read_to_string(&work_ref).unwrap(), format!("{a}\n"));
+    assert!(codes(&verify(&env).1).is_empty());
+
+    fs::write(
+        &work_ref,
+        format!("{}\n", read_record(&vault, &a)["parent"].as_str().unwrap()),
+    )
+    .unwrap();
+    let (code, doc) = verify(&env);
+    assert_eq!(
+        (code, codes(&doc)),
+        (1, vec!["index_inconsistent".to_string()])
+    );
+
+    fs::remove_file(vault.join("index/head")).unwrap();
+    let (code, doc) = verify(&env);
+    assert_eq!((code, codes(&doc)), (0, vec!["index_missing".to_string()]));
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    assert!(codes(&verify(&env).1).is_empty());
+    assert_eq!(fs::read_to_string(&work_ref).unwrap(), format!("{a}\n"));
+}
+
+/// §FS-witness.4 §FS-verify.4
+#[test]
+fn a_witness_file_is_compared_locally() {
+    let env = Env::new("witness");
+    let vault = env.init("demo");
+    let g = head(&vault);
+    let a = append(&vault, &[WORK_A], None);
+    env.histor(&["reindex"]);
+    let scope = read_record(&vault, &g)["scope"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let checkpoint = |seq: &str, head: &str| {
+        let v = serde_json::json!({"schema": "histor.witness.v1", "scope": scope, "seq": seq, "head": head, "previous": null});
+        let p = env.dir.join("witness.json");
+        fs::write(&p, canonical(&v)).unwrap();
+        let r = env.histor(&["verify", "--json", "--witness-file", p.to_str().unwrap()]);
+        (
+            r.code,
+            r.json()["witness"]["state"].as_str().unwrap().to_string(),
+        )
+    };
+    assert_eq!(checkpoint("1", &a), (0, "equal".into()));
+    assert_eq!(checkpoint("0", &g), (0, "behind".into()));
+    assert_eq!(checkpoint("2", &a), (1, "ahead".into()));
+    assert_eq!(checkpoint("0", &a), (1, "conflict".into()));
+    let missing = env.histor(&["verify", "--witness-file", "absent.json", "--json"]);
+    assert_eq!(missing.json()["witness"]["state"], "unavailable");
+    let required = env.histor(&["verify", "--require-witness", "--json"]);
+    assert_eq!(
+        required.code, 1,
+        "no authenticated, independent witness exists"
+    );
+    assert_eq!(required.error()["code"], "witness_failed");
+}
