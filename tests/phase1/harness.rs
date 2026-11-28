@@ -165,7 +165,8 @@ impl Ctx {
     }
 
     fn record(&mut self, shown: &str, out: &Out) {
-        self.log.push_str(&format!("$ {shown}\n-> exit {}\n", out.code));
+        self.log
+            .push_str(&format!("$ {shown}\n-> exit {}\n", out.code));
         for (tag, bytes) in [("|", &out.stdout), ("!", &out.stderr)] {
             for line in String::from_utf8_lossy(bytes).lines() {
                 self.log.push_str(&format!("{tag} {line}\n"));
@@ -179,7 +180,30 @@ impl Ctx {
 
     /// Runs histor in `cwd` (relative to the check's directory) with the
     /// check's own home, data and config directories.
-    pub fn histor_env(&mut self, cwd: &str, args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Out {
+    pub fn histor_env(
+        &mut self,
+        cwd: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+        stdin: &[u8],
+    ) -> Out {
+        self.histor_full(cwd, args, env, stdin, true)
+    }
+
+    /// Like `histor`, but logs only the command and its exit, for outputs
+    /// whose order rests on capture-time ids; the caller logs a summary.
+    pub fn histor_brief(&mut self, cwd: &str, args: &[&str]) -> Out {
+        self.histor_full(cwd, args, &[], b"", false)
+    }
+
+    fn histor_full(
+        &mut self,
+        cwd: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+        stdin: &[u8],
+        full: bool,
+    ) -> Out {
         let mut cmd = Command::new(&self.histor);
         cmd.args(args)
             .current_dir(self.p(cwd))
@@ -198,7 +222,12 @@ impl Ctx {
             shown.push_str(&format!("{k}={v} "));
         }
         shown.push_str(&format!("[{cwd}] histor {}", args.join(" ")));
-        self.record(&shown, &out);
+        if full {
+            self.record(&shown, &out);
+        } else {
+            self.log
+                .push_str(&format!("$ {shown}\n-> exit {}\n", out.code));
+        }
         out
     }
 
@@ -241,7 +270,12 @@ impl Ctx {
 
     /// `histor init` for a scope with the given plan roots and checkouts.
     pub fn init(&mut self, scope: &str, plans: &[&str], repos: &[&str]) {
-        let mut args: Vec<String> = vec!["init".into(), scope.into(), "--sources".into(), "both".into()];
+        let mut args: Vec<String> = vec![
+            "init".into(),
+            scope.into(),
+            "--sources".into(),
+            "both".into(),
+        ];
         for p in plans {
             args.extend(["--plan-root".into(), self.s(p)]);
         }
@@ -265,7 +299,10 @@ impl Ctx {
     pub fn edit_scope(&mut self, scope: &str, old: &str, new: &str) {
         let f = self.scope_file(scope);
         let text = fs::read_to_string(&f).unwrap();
-        assert!(text.contains(old), "{old:?} is not in the {scope} scope file");
+        assert!(
+            text.contains(old),
+            "{old:?} is not in the {scope} scope file"
+        );
         fs::write(&f, text.replacen(old, new, 1)).unwrap();
         self.note(&format!("scope {scope}: {old:?} -> {new:?}"));
     }
@@ -346,7 +383,11 @@ pub fn normalize(text: &str, labels: &HashMap<String, String>) -> String {
             i += n;
             continue;
         }
-        let boundary = i == 0 || !chars[i - 1].is_ascii_alphanumeric();
+        let escaped = i >= 3
+            && chars[i - 3] == '%'
+            && chars[i - 2].is_ascii_hexdigit()
+            && chars[i - 1].is_ascii_hexdigit();
+        let boundary = i == 0 || !chars[i - 1].is_ascii_alphanumeric() || escaped;
         if boundary && is_hex(chars[i]) {
             let mut j = i;
             while j < chars.len() && is_hex(chars[j]) {
@@ -362,6 +403,14 @@ pub fn normalize(text: &str, labels: &HashMap<String, String>) -> String {
                     let k = *long.entry(tok).or_insert(n);
                     out.push_str(&format!("<H#{k}>"));
                 }
+                i = j;
+                continue;
+            }
+            let after_id = ["record:", "object:"]
+                .iter()
+                .any(|p| i >= p.len() && chars[i - p.len()..i].iter().collect::<String>() == *p);
+            if end_ok && after_id && (4..64).contains(&tok.len()) && tok.len() != 40 {
+                out.push_str("<abbrev>");
                 i = j;
                 continue;
             }

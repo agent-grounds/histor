@@ -13,7 +13,16 @@ pub const W2: &str = "histor:v1:b1d0b1d0b1d0b1d0b1d0b1d0b1d0b102";
 /// A new repository in `dir` with one commit on `main`; returns its oid.
 pub fn repo(c: &mut Ctx, dir: &str, format: &str) -> String {
     fs::create_dir_all(c.p(dir)).unwrap();
-    c.git(dir, &["init", "-q", "-b", "main", &format!("--object-format={format}")]);
+    c.git(
+        dir,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            &format!("--object-format={format}"),
+        ],
+    );
     let oid = commit(c, dir, "a.txt", "one\n", "first");
     c.note(&format!("{dir}: a {format} repository, main at {oid}"));
     oid
@@ -34,7 +43,15 @@ fn hook_push(c: &mut Ctx, dir: &str, scope: &str, stdin: &str, bound: bool) -> c
     } else {
         Vec::new()
     };
-    let args = ["--json", "--scope", scope, "hook", "pre-push", "origin", "https://forge.example/acme/app"];
+    let args = [
+        "--json",
+        "--scope",
+        scope,
+        "hook",
+        "pre-push",
+        "origin",
+        "https://forge.example/acme/app",
+    ];
     c.histor_env(dir, &args, &env, stdin.as_bytes())
 }
 
@@ -52,11 +69,26 @@ pub fn binding_launches_hooks(c: &mut Ctx) {
         minted.code == 0 && minted.text().starts_with("histor:v1:"),
         "bind only mints and prints a work",
     );
-    let seven = c.histor("app", &["--scope", "bind", "begin", "--work", W1, "--", "sh", "-c", "exit 7"]);
+    let seven = c.histor(
+        "app",
+        &[
+            "--scope", "bind", "begin", "--work", W1, "--", "sh", "-c", "exit 7",
+        ],
+    );
     c.check(seven.code == 7, "the child's exit takes precedence");
     let echo = c.histor(
         "app",
-        &["--scope", "bind", "begin", "--work", W1, "--", "sh", "-c", "echo \"$HISTOR_WORK\""],
+        &[
+            "--scope",
+            "bind",
+            "begin",
+            "--work",
+            W1,
+            "--",
+            "sh",
+            "-c",
+            "echo \"$HISTOR_WORK\"",
+        ],
     );
     c.check(echo.text() == W1, "the child runs under HISTOR_WORK");
     let root = c.s("native/plans/native-7");
@@ -66,22 +98,40 @@ pub fn binding_launches_hooks(c: &mut Ctx) {
         first.code == 0 && first.text() == second.text(),
         "a reused root keeps its one work",
     );
-    let clash = c.histor("app", &["--scope", "bind", "begin", "--rhei", &root, "--work", W_NATIVE]);
+    let clash = c.histor(
+        "app",
+        &[
+            "--scope", "bind", "begin", "--rhei", &root, "--work", W_NATIVE,
+        ],
+    );
     c.check(clash.code != 0, "a root bound to one work refuses another");
 
     fs::write(c.p("MSG"), "Subject\n\nBody.\n").unwrap();
     let msg = c.s("MSG");
     let tree = c.s("app");
     let bound = [("HISTOR_WORK", W1), ("HISTOR_WORKTREE", tree.as_str())];
-    let t = c.histor_env("app", &["--scope", "bind", "hook", "commit-msg", &msg], &bound, b"");
+    let t = c.histor_env(
+        "app",
+        &["--scope", "bind", "hook", "commit-msg", &msg],
+        &bound,
+        b"",
+    );
     c.check(
         t.text().ends_with(&format!("Histor-Work: {W1}")),
         "commit-msg adds the trailer under a matching binding",
     );
     let other = c.s("app256");
     let wrong = [("HISTOR_WORK", W1), ("HISTOR_WORKTREE", other.as_str())];
-    let u = c.histor_env("app", &["--scope", "bind", "hook", "commit-msg", &msg], &wrong, b"");
-    c.check(u.text() == "Subject\n\nBody.", "another tree's binding adds nothing");
+    let u = c.histor_env(
+        "app",
+        &["--scope", "bind", "hook", "commit-msg", &msg],
+        &wrong,
+        b"",
+    );
+    c.check(
+        u.text() == "Subject\n\nBody.",
+        "another tree's binding adds nothing",
+    );
 
     for (dir, format) in [("app", "sha1"), ("app256", "sha256")] {
         let old = c.git(dir, &["rev-parse", "HEAD"]);
@@ -96,10 +146,17 @@ pub fn binding_launches_hooks(c: &mut Ctx) {
         let v = r.json();
         let mut targets: Vec<String> = v["items"]
             .as_array()
-            .map(|a| a.iter().map(|i| i["target"].as_str().unwrap_or("").to_string()).collect())
+            .map(|a| {
+                a.iter()
+                    .map(|i| i["target"].as_str().unwrap_or("").to_string())
+                    .collect()
+            })
             .unwrap_or_default();
         targets.sort();
-        let mut want = vec![format!("git:{format}:{old}"), format!("git:{format}:{gone}")];
+        let mut want = vec![
+            format!("git:{format}:{old}"),
+            format!("git:{format}:{gone}"),
+        ];
         want.sort();
         c.check(
             r.code == 0 && targets == want,
@@ -117,13 +174,30 @@ pub fn rewrites(c: &mut Ctx) {
     let a = commit(c, "app", "b.txt", "two\n", "A");
     c.init("rw", &[], &["app"]);
     let app = c.s("app");
-    let start = keep(c, "rw", &["--repo", &app, &a, "--as", "produced", "--work", W1]);
-    c.check(start.json()["status"] == "held", "review start holds A before the reviewer runs");
+    let start = keep(
+        c,
+        "rw",
+        &["--repo", &app, &a, "--as", "produced", "--work", W1],
+    );
+    c.check(
+        start.json()["status"] == "held",
+        "review start holds A before the reviewer runs",
+    );
     let b = commit(c, "app", "c.txt", "three\n", "B");
     let done = keep(
         c,
         "rw",
-        &["--repo", &app, &a, "--as", "reviewed", "--review", "local/r1/t.1/1", "--work", W1],
+        &[
+            "--repo",
+            &app,
+            &a,
+            "--as",
+            "reviewed",
+            "--review",
+            "local/r1/t.1/1",
+            "--work",
+            W1,
+        ],
     );
     c.check(
         done.code == 0 && done.json()["items"][0]["target"] == format!("git:sha1:{a}"),
@@ -131,11 +205,25 @@ pub fn rewrites(c: &mut Ctx) {
     );
     c.git("app", &["commit", "-q", "--amend", "-m", "C"]);
     let cc = c.git("app", &["rev-parse", "HEAD"]);
-    let rw = keep(c, "rw", &["--repo", &app, &cc, "--supersedes", &b, "--work", W1]);
+    let rw = keep(
+        c,
+        "rw",
+        &["--repo", &app, &cc, "--supersedes", &b, "--work", W1],
+    );
     let n = rw.json()["items"].as_array().map_or(0, Vec::len);
-    c.check(rw.code == 0 && n == 2, "C and its predecessor B are held in one append");
-    let old = keep(c, "rw", &["--repo", &app, &b, "--as", "superseded", "--work", W1]);
-    c.check(old.json()["status"] == "held", "OLD equal to B is still captured");
+    c.check(
+        rw.code == 0 && n == 2,
+        "C and its predecessor B are held in one append",
+    );
+    let old = keep(
+        c,
+        "rw",
+        &["--repo", &app, &b, "--as", "superseded", "--work", W1],
+    );
+    c.check(
+        old.json()["status"] == "held",
+        "OLD equal to B is still captured",
+    );
     let before = c.head("rw");
     let missing = "1".repeat(40);
     let atomic = keep(c, "rw", &["--repo", &app, &cc, "--supersedes", &missing]);
@@ -145,7 +233,10 @@ pub fn rewrites(c: &mut Ctx) {
     );
     let unknown = format!("refs/heads/main {cc} refs/heads/main {missing}\n");
     let push = hook_push(c, "app", "rw", &unknown, false);
-    c.check(push.code == 1, "a replaced head that cannot be held stops the push");
+    c.check(
+        push.code == 1,
+        "a replaced head that cannot be held stops the push",
+    );
 }
 
 /// Topologies: self-contained and custodian-dependent bundles, the
@@ -160,12 +251,20 @@ pub fn topologies(c: &mut Ctx) {
     let o = commit(c, "app", "o.txt", "orphan\n", "O");
     c.git("app", &["checkout", "-q", "main"]);
     c.init("topo", &[], &["app"]);
-    c.edit_scope("topo", "aliases       = []", "aliases       = [\"forge.example/acme/app\"]");
+    c.edit_scope(
+        "topo",
+        "aliases       = []",
+        "aliases       = [\"forge.example/acme/app\"]",
+    );
     let app = c.s("app");
     let own = keep(c, "topo", &["--repo", &app, &f, "--work", W1]);
     c.check(own.json()["status"] == "held", "self-contained by default");
     let id = c.repo_id("topo");
-    c.edit_scope("topo", "bundle     = \"self-contained\"", "bundle     = \"thin\"");
+    c.edit_scope(
+        "topo",
+        "bundle     = \"self-contained\"",
+        "bundle     = \"thin\"",
+    );
     c.edit_scope("topo", "custodians = []", "custodians = [\"origin\"]");
     let file = c.scope_file("topo");
     let text = fs::read_to_string(&file).unwrap();
@@ -188,17 +287,39 @@ pub fn topologies(c: &mut Ctx) {
         "a zero-distance receipt holds no bundle",
     );
     let orphan = keep(c, "topo", &["--repo", &app, &o]);
-    c.check(orphan.json()["status"] == "held", "an orphan falls back to self-contained");
-    let refused = c.histor(".", &["--json", "restore", "--scope", "topo", W2, "--to", "r1"]);
+    c.check(
+        orphan.json()["status"] == "held",
+        "an orphan falls back to self-contained",
+    );
+    let refused = c.histor(
+        ".",
+        &["--json", "restore", "--scope", "topo", W2, "--to", "r1"],
+    );
     c.check(refused.code == 1, "a missing base refuses the restore");
     let with = c.histor(
         ".",
-        &["--json", "restore", "--scope", "topo", W2, "--to", "r2", "--code-base", &app],
+        &[
+            "--json",
+            "restore",
+            "--scope",
+            "topo",
+            W2,
+            "--to",
+            "r2",
+            "--code-base",
+            &app,
+        ],
     );
-    c.check(with.code == 0, "the custodian's repository supplies the base");
+    c.check(
+        with.code == 0,
+        "the custodian's repository supplies the base",
+    );
 
     c.git("app", &["checkout", "-q", "main"]);
-    c.git("app", &["merge", "-q", "--no-ff", "-m", "Merge feature", "feature"]);
+    c.git(
+        "app",
+        &["merge", "-q", "--no-ff", "-m", "Merge feature", "feature"],
+    );
     let merge = c.git("app", &["rev-parse", "HEAD"]);
     let mk = keep(c, "topo", &["--repo", &app, &merge]);
     c.check(mk.code == 0, "a merge commit with two parents is held");
@@ -211,12 +332,26 @@ pub fn topologies(c: &mut Ctx) {
     );
     fs::write(c.p("pr-9.json"), pr).unwrap();
     let pj = c.s("pr-9.json");
-    keep(c, "topo", &["pr:forge.example/acme/app#9", "--from-json", &pj, "--work", W2]);
+    keep(
+        c,
+        "topo",
+        &[
+            "pr:forge.example/acme/app#9",
+            "--from-json",
+            &pj,
+            "--work",
+            W2,
+        ],
+    );
     let t = crate::packs::trace(c, "topo", &["pr:forge.example/acme/app#9", "--json"]);
     let lands = t.json()["relations"].as_array().is_some_and(|a| {
-        a.iter().any(|r| r["type"] == "lands" && r["from"] == format!("git:sha1:{s}"))
+        a.iter()
+            .any(|r| r["type"] == "lands" && r["from"] == format!("git:sha1:{s}"))
     });
-    c.check(lands, "the squash commit observed by the forge lands the pull request");
+    c.check(
+        lands,
+        "the squash commit observed by the forge lands the pull request",
+    );
 }
 
 /// Disposal: two roots and an uncommitted output held as one boundary with
@@ -231,7 +366,11 @@ pub fn disposal(c: &mut Ctx) {
     for name in ["p", "q"] {
         let r = format!("wt/panta/{name}");
         fs::create_dir_all(c.p(&format!("{r}/tasks"))).unwrap();
-        fs::write(c.p(&format!("{r}/{name}.rhei.md")), format!("# Plan {name}\n")).unwrap();
+        fs::write(
+            c.p(&format!("{r}/{name}.rhei.md")),
+            format!("# Plan {name}\n"),
+        )
+        .unwrap();
         fs::write(c.p(&format!("{r}/tasks/{name}.1.md")), "task\n").unwrap();
     }
     fs::write(c.p("wt/out.txt"), "an uncommitted output\n").unwrap();
@@ -241,13 +380,28 @@ pub fn disposal(c: &mut Ctx) {
     let r = keep(c, "disp", &["--dispose", &wt, "--require-held"]);
     let targets: Vec<String> = r.json()["items"]
         .as_array()
-        .map(|a| a.iter().map(|i| i["target"].as_str().unwrap_or("").to_string()).collect())
+        .map(|a| {
+            a.iter()
+                .map(|i| i["target"].as_str().unwrap_or("").to_string())
+                .collect()
+        })
         .unwrap_or_default();
     let roots = targets.iter().filter(|t| t.starts_with("rhei:")).count();
     let ws = targets.iter().any(|t| t.starts_with("workspace:"));
-    c.check(r.code == 0 && roots == 2 && ws, "two roots and the workspace are held as one boundary");
-    let all = ["wt/out.txt", "wt/target/debug/x", "wt/panta/p/p.rhei.md", "wt/panta/q/q.rhei.md"];
-    c.check(all.iter().all(|p| c.p(p).exists()), "disposal custody deletes nothing");
+    c.check(
+        r.code == 0 && roots == 2 && ws,
+        "two roots and the workspace are held as one boundary",
+    );
+    let all = [
+        "wt/out.txt",
+        "wt/target/debug/x",
+        "wt/panta/p/p.rhei.md",
+        "wt/panta/q/q.rhei.md",
+    ];
+    c.check(
+        all.iter().all(|p| c.p(p).exists()),
+        "disposal custody deletes nothing",
+    );
     let before = c.head("disp");
     fs::create_dir_all(c.p("stray")).unwrap();
     let stray = c.s("stray");
@@ -258,7 +412,17 @@ pub fn disposal(c: &mut Ctx) {
     );
     let app = c.s("app");
     let missing = "2".repeat(40);
-    let loss = keep(c, "disp", &["--repo", &app, &missing, "--allow-loss", "the branch is gone"]);
+    let loss = keep(
+        c,
+        "disp",
+        &[
+            "--repo",
+            &app,
+            &missing,
+            "--allow-loss",
+            "the branch is gone",
+        ],
+    );
     c.check(
         loss.json()["status"] == "loss" && loss.json()["receipt"].is_null(),
         "bytes that cannot be held are a durable loss without a receipt",
@@ -275,7 +439,10 @@ fn deletion_sites(c: &mut Ctx) {
     for f in crate::harness::files_under(&src) {
         let text = fs::read_to_string(src.join(&f)).unwrap_or_default();
         for line in text.lines() {
-            if ["remove_file(", "remove_dir(", "remove_dir_all("].iter().any(|k| line.contains(k)) {
+            if ["remove_file(", "remove_dir(", "remove_dir_all("]
+                .iter()
+                .any(|k| line.contains(k))
+            {
                 sites.push(format!("src/{f}: {}", line.trim()));
             }
         }
