@@ -1,0 +1,82 @@
+//! A git bundle's header, read without git: its object format, the
+//! prerequisite commits a thin bundle needs, and the refs it carries.
+//! §FS-trace.9 item 5 §FS-restore.5
+
+/// The parsed header of a v2 or v3 bundle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub format: &'static str,
+    pub prerequisites: Vec<String>,
+    pub refs: Vec<(String, String)>,
+}
+
+impl Header {
+    /// Each prerequisite as a typed git id, `git:<format>:<oid>`.
+    pub fn dependencies(&self) -> Vec<String> {
+        self.prerequisites
+            .iter()
+            .map(|p| format!("git:{}:{p}", self.format))
+            .collect()
+    }
+}
+
+/// Reads the header, or `None` when the bytes are not a git bundle.
+pub fn parse(bytes: &[u8]) -> Option<Header> {
+    let end = bytes.windows(2).position(|w| w == b"\n\n")?;
+    let text = std::str::from_utf8(&bytes[..end]).ok()?;
+    let mut lines = text.lines();
+    let v3 = match lines.next()? {
+        "# v2 git bundle" => false,
+        "# v3 git bundle" => true,
+        _ => return None,
+    };
+    let mut h = Header {
+        format: "sha1",
+        prerequisites: Vec::new(),
+        refs: Vec::new(),
+    };
+    let oid = |s: &str| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit());
+    for line in lines {
+        if let Some(cap) = line.strip_prefix('@') {
+            if !v3 {
+                return None;
+            }
+            if cap == "object-format=sha256" {
+                h.format = "sha256";
+            }
+        } else if let Some(rest) = line.strip_prefix('-') {
+            let o = rest.split(' ').next()?;
+            if !oid(o) {
+                return None;
+            }
+            h.prerequisites.push(o.to_string());
+        } else {
+            let (o, name) = line.split_once(' ')?;
+            if !oid(o) {
+                return None;
+            }
+            h.refs.push((o.to_string(), name.to_string()));
+        }
+    }
+    h.prerequisites.sort();
+    h.prerequisites.dedup();
+    Some(h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_prerequisites_and_refs() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let bytes = format!("# v2 git bundle\n-{b} base\n{a} refs/heads/x\n\nPACK");
+        let h = parse(bytes.as_bytes()).unwrap();
+        assert_eq!(h.dependencies(), vec![format!("git:sha1:{b}")]);
+        assert_eq!(h.refs, vec![(a, "refs/heads/x".to_string())]);
+        let v3 = format!("# v3 git bundle\n@object-format=sha256\n{} HEAD\n\n", "c".repeat(64));
+        assert_eq!(parse(v3.as_bytes()).unwrap().format, "sha256");
+        assert!(parse(b"not a bundle\n\n").is_none());
+    }
+}

@@ -1,0 +1,906 @@
+//! The walk, and the one answer its three renderings print. It reads
+//! authoritative records and objects of the cut only, under every erasure up
+//! to `HEAD`; never the index, the scope file, the clock or the network.
+//! §AR-trace §FS-trace.1 §FS-trace.8
+
+pub mod render;
+
+use std::cell::RefCell;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::git::bundle_header;
+use crate::model::ids::{decode_component, hex, ObjectId, RecordId};
+use crate::model::trees::{Entry, Tree};
+use crate::store::records::{Kind, Record};
+use crate::store::{canonical, objects, Store};
+
+fn missing() -> crate::store::Error {
+    crate::store::Error::new("object_missing", "no store")
+}
+
+pub const SCHEMA: &str = "histor.trace.v1";
+pub const PROJECTION: &str = "1.0";
+
+/// The seven relation types. §FS-model.4 item 1
+pub const RELATION_TYPES: [&str; 7] = [
+    "part-of",
+    "authored",
+    "lands",
+    "rewrites",
+    "reviews",
+    "supersedes",
+    "answers",
+];
+
+/// The three bases of a relation. §FS-coverage.2
+pub const BASES: [&str; 3] = ["recorded", "observed", "declared"];
+
+/// The coverage states. §FS-coverage.1
+pub const STATES: [&str; 6] = [
+    "present",
+    "not_enrolled",
+    "not_applicable",
+    "gap",
+    "unsupported",
+    "erased",
+];
+
+/// The gap codes, each added to the spec before it is emitted. §FS-trace.6
+pub const GAP_CODES: [&str; 9] = [
+    "missing_required",
+    "erased",
+    "unsupported",
+    "review_absent",
+    "no_target",
+    "no_landing_observed",
+    "cause_unknown",
+    "editor_unavailable",
+    "retired_plan_unindexed_phase1",
+];
+
+/// The node kind an entity id names, or `None` for anything that is not a
+/// node. §FS-trace.5
+pub fn node_kind(id: &str) -> Option<&'static str> {
+    let (prefix, rest) = id.split_once(':')?;
+    Some(match prefix {
+        "histor" if rest.starts_with("v1:") => "work",
+        "git" => "revision",
+        "pr" => "pr",
+        "issue" => "issue",
+        "rhei" if rest.contains("/run/") => "run",
+        "rhei" if rest.contains("/review/") => "review",
+        "rhei" => "root",
+        "session" => "session",
+        "matter" => "matter",
+        "mail" => "mail",
+        _ => return None,
+    })
+}
+
+/// The resolved query: its canonical identity and the entities the walk
+/// starts from. §FS-trace.10
+#[derive(Clone, Debug, Default)]
+pub struct Query {
+    pub id: String,
+    pub kind: String,
+    pub lines: Option<(u32, u32)>,
+    pub path: Option<String>,
+    pub repository: Option<String>,
+    pub revision: Option<String>,
+    pub seeds: Vec<String>,
+    /// The revisions a line query resolved to. §FS-coverage.5
+    pub blamed: Vec<String>,
+    /// Coverage rows and gaps the resolution itself contributes.
+    pub coverage: Vec<Value>,
+    pub gaps: Vec<Value>,
+}
+
+impl Query {
+    pub fn to_value(&self) -> Value {
+        json!({
+            "id": self.id,
+            "kind": self.kind,
+            "lines": self.lines.map(|(s, e)| json!({"end": e, "start": s})),
+            "path": self.path,
+            "repository": self.repository,
+            "revision": self.revision,
+        })
+    }
+}
+
+/// A gap row `{subject, code, detail, evidence}`. §FS-trace.5
+pub fn gap(subject: &str, code: &'static str, detail: &str, evidence: Value) -> Value {
+    debug_assert!(GAP_CODES.contains(&code), "unknown gap code {code}");
+    json!({"subject": subject, "code": code, "detail": detail, "evidence": evidence})
+}
+
+/// Evidence `{record, object, locator}`. §FS-coverage.2
+pub fn evidence(record: Option<&RecordId>, object: Option<&ObjectId>, locator: Value) -> Value {
+    json!({
+        "record": record.map(ToString::to_string),
+        "object": object.map(ToString::to_string),
+        "locator": locator,
+    })
+}
+
+/// One relation as its body holds it, with its content id.
+#[derive(Clone, Debug)]
+pub struct Rel {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub ty: String,
+    pub basis: String,
+    /// The evidence as written, for the id.
+    pub written: Value,
+}
+
+/// The id of an assertion: the SHA-256 of canonical
+/// `{basis, evidence, from, to, type}`. §FS-trace.9 item 4
+pub fn relation_id(from: &str, ty: &str, to: &str, basis: &str, evidence: &Value) -> String {
+    let v = json!({"basis": basis, "evidence": evidence, "from": from, "to": to, "type": ty});
+    let bytes = canonical::to_bytes(&v).unwrap_or_default();
+    hex(&Sha256::digest(&bytes))
+}
+
+/// Parses the well-formed relations of a body; anything else is skipped.
+pub fn relations_of(body: &Value) -> Vec<Rel> {
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    body.get("relations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let (from, ty, to, basis) = (s(r, "from")?, s(r, "type")?, s(r, "to")?, s(r, "basis")?);
+            if !RELATION_TYPES.contains(&ty.as_str()) || !BASES.contains(&basis.as_str()) {
+                return None;
+            }
+            let written = r.get("evidence").cloned().unwrap_or(Value::Null);
+            Some(Rel {
+                id: relation_id(&from, &ty, &to, &basis, &written),
+                from,
+                to,
+                ty,
+                basis,
+                written,
+            })
+        })
+        .collect()
+}
+
+/// A body's state: absent, readable, erased or missing.
+#[derive(Clone, Debug)]
+pub enum Body {
+    None,
+    Ok(Value),
+    Erased,
+    Missing,
+}
+
+/// One record of the cut, its body read once.
+pub struct Loaded<'a> {
+    pub id: &'a RecordId,
+    pub rec: &'a Record,
+    pub body: Body,
+    pub relations: Vec<Rel>,
+    pub tree: Option<Tree>,
+    /// The entities its tree's top-level directories name.
+    pub targets: BTreeSet<String>,
+}
+
+impl Loaded<'_> {
+    pub fn details(&self, key: &str) -> Vec<&Value> {
+        match &self.body {
+            Body::Ok(b) => b
+                .get("details")
+                .and_then(|d| d.get(key))
+                .and_then(Value::as_array)
+                .map(|a| a.iter().collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn source(&self) -> Value {
+        match &self.body {
+            Body::Ok(b) => b.get("source").cloned().unwrap_or(Value::Null),
+            _ => Value::Null,
+        }
+    }
+
+    /// The default evidence of a row of this record. §FS-trace.9 item 3
+    fn own_evidence(&self) -> Value {
+        evidence(Some(self.id), self.rec.body.as_ref(), Value::Null)
+    }
+
+    /// A written evidence object, its missing record and body filled in.
+    fn fill(&self, written: Option<&Value>) -> Value {
+        let Some(Value::Object(m)) = written else {
+            return self.own_evidence();
+        };
+        let get = |k: &str| m.get(k).cloned().unwrap_or(Value::Null);
+        let (record, object) = match (get("record"), get("object")) {
+            (Value::Null, Value::Null) => (
+                Value::String(self.id.to_string()),
+                self.rec
+                    .body
+                    .as_ref()
+                    .map_or(Value::Null, |b| Value::String(b.to_string())),
+            ),
+            (Value::Null, o) => (Value::String(self.id.to_string()), o),
+            (r, o) => (r, o),
+        };
+        json!({"record": record, "object": object, "locator": get("locator")})
+    }
+}
+
+/// The top-level directory of a tree path, decoded: the target it holds.
+/// §FS-keep.4
+pub fn top_level(path: &[u8]) -> Option<String> {
+    let first = path.split(|b| *b == b'/').next()?;
+    decode_component(std::str::from_utf8(first).ok()?).ok()
+}
+
+/// The walk over one cut: its records, the component and what it reached.
+pub struct Walk<'a> {
+    /// `None` for the empty walk of a query no authorized scope matched.
+    pub store: Option<&'a Store>,
+    /// The cut, oldest first.
+    pub records: Vec<Loaded<'a>>,
+    pub component: BTreeSet<String>,
+    pub reached: Vec<bool>,
+    states: RefCell<BTreeMap<ObjectId, &'static str>>,
+}
+
+impl<'a> Walk<'a> {
+    /// Loads the cut, given newest first, reading each body once.
+    pub fn new(store: Option<&'a Store>, cut: &'a [(RecordId, Record)]) -> Walk<'a> {
+        let mut records = Vec::with_capacity(cut.len());
+        for (id, rec) in cut.iter().rev() {
+            let body = match &rec.body {
+                None => Body::None,
+                Some(o) => match store.map_or_else(|| Err(missing()), |s| s.object(o)) {
+                    Ok(bytes) => match canonical::parse(&bytes) {
+                        Ok(v) if v.get("schema").and_then(Value::as_str) == Some("histor.event.v1") => {
+                            Body::Ok(v)
+                        }
+                        _ => Body::Missing,
+                    },
+                    Err(e) if e.code == "erased" => Body::Erased,
+                    Err(_) => Body::Missing,
+                },
+            };
+            let relations = match &body {
+                Body::Ok(v) => relations_of(v),
+                _ => Vec::new(),
+            };
+            let tree = rec.tree.as_ref().and_then(|t| {
+                let bytes = store?.object(t).ok()?;
+                Tree::from_value(&canonical::parse(&bytes).ok()?).ok()
+            });
+            let targets = tree
+                .iter()
+                .flat_map(|t| t.entries.iter())
+                .filter_map(|e| top_level(&e.path))
+                .filter(|t| node_kind(t).is_some())
+                .collect();
+            records.push(Loaded {
+                id,
+                rec,
+                body,
+                relations,
+                tree,
+                targets,
+            });
+        }
+        Walk {
+            store,
+            reached: vec![false; records.len()],
+            records,
+            component: BTreeSet::new(),
+            states: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    /// Walks from the seeds to the fixed point. §FS-trace.9 items 1-2
+    pub fn start(&mut self, seeds: &[String]) {
+        self.component = seeds.iter().cloned().collect();
+        self.reached = vec![false; self.records.len()];
+        self.close();
+    }
+
+    /// Every entity the cut names: relation endpoints, tree targets and
+    /// works. Abbreviations resolve within it. §FS-identifiers.3
+    pub fn namespace(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for l in &self.records {
+            for r in &l.relations {
+                out.insert(r.from.clone());
+                out.insert(r.to.clone());
+            }
+            out.extend(l.targets.iter().cloned());
+            out.extend(l.rec.work.iter().map(ToString::to_string));
+        }
+        out
+    }
+
+    /// The entities one record names: its works, relation endpoints and
+    /// tree targets.
+    pub fn named_by(&self, l: &Loaded<'_>) -> Vec<String> {
+        let mut out: Vec<String> = l.rec.work.iter().map(ToString::to_string).collect();
+        for r in &l.relations {
+            out.push(r.from.clone());
+            out.push(r.to.clone());
+        }
+        out.extend(l.targets.iter().cloned());
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn close(&mut self) {
+        loop {
+            let mut changed = false;
+            for (i, l) in self.records.iter().enumerate() {
+                let touches = l
+                    .relations
+                    .iter()
+                    .any(|r| self.component.contains(&r.from) || self.component.contains(&r.to));
+                let named = l.rec.work.iter().any(|w| self.component.contains(&w.to_string()))
+                    || l.targets.iter().any(|t| self.component.contains(t));
+                if !self.reached[i] && (touches || named) {
+                    self.reached[i] = true;
+                    changed = true;
+                }
+            }
+            let mut add = Vec::new();
+            for l in self.records.iter() {
+                for r in &l.relations {
+                    let (f, t) = (self.component.contains(&r.from), self.component.contains(&r.to));
+                    if f && !t {
+                        add.push(r.to.clone());
+                    } else if t && !f {
+                        add.push(r.from.clone());
+                    }
+                }
+            }
+            for a in add {
+                changed |= self.component.insert(a);
+            }
+            if !changed {
+                return;
+            }
+        }
+    }
+
+    /// The reached records, oldest first.
+    pub fn reached(&self) -> impl Iterator<Item = &Loaded<'a>> {
+        self.records
+            .iter()
+            .zip(&self.reached)
+            .filter(|(_, r)| **r)
+            .map(|(l, _)| l)
+    }
+
+    pub fn reached_any(&self) -> bool {
+        self.reached.iter().any(|r| *r)
+    }
+
+    /// Whether a row naming `subject` belongs to the answer. §FS-trace.9 item 3
+    fn admits(&self, row: &Value) -> bool {
+        match row.get("subject").and_then(Value::as_str) {
+            Some(s) => self.component.contains(s),
+            None => true,
+        }
+    }
+
+    /// The tree entries of a reached record that belong to the answer: those
+    /// whose target is in the component or that name no entity.
+    pub fn entries<'b>(&self, l: &'b Loaded<'_>) -> Vec<&'b Entry> {
+        l.tree
+            .iter()
+            .flat_map(|t| t.entries.iter())
+            .filter(|e| match top_level(&e.path) {
+                Some(t) if node_kind(&t).is_some() => self.component.contains(&t),
+                _ => true,
+            })
+            .collect()
+    }
+
+    /// `present`, `erased` or `missing`, read once per object.
+    pub fn state(&self, o: &ObjectId) -> &'static str {
+        if let Some(s) = self.states.borrow().get(o) {
+            return s;
+        }
+        let Some(store) = self.store else {
+            return "missing";
+        };
+        let erased = store
+            .erasures()
+            .map(|e| e.targets.contains(o))
+            .unwrap_or(false);
+        let s = if erased {
+            "erased"
+        } else if objects::read(&store.vault, o).is_ok() {
+            "present"
+        } else {
+            "missing"
+        };
+        self.states.borrow_mut().insert(o.clone(), s);
+        s
+    }
+
+    /// The works the answer reaches: works of the component that a reached
+    /// record names, sorted. A queried work nothing retains is not one.
+    pub fn works(&self) -> Vec<String> {
+        let named: BTreeSet<String> = self.reached().flat_map(|l| self.named_by(l)).collect();
+        self.component
+            .iter()
+            .filter(|c| node_kind(c) == Some("work") && named.contains(*c))
+            .cloned()
+            .collect()
+    }
+
+    /// The policy retained by the newest reached record that names one of
+    /// `works` and has a policy, parsed. §FS-trace.9 item 6
+    pub fn policy(&self, works: &[String]) -> Option<(&Loaded<'a>, Value)> {
+        let l = self
+            .reached()
+            .filter(|l| l.rec.policy.is_some())
+            .filter(|l| l.rec.work.iter().any(|w| works.contains(&w.to_string())))
+            .last()?;
+        let bytes = self.store?.object(l.rec.policy.as_ref()?).ok()?;
+        Some((l, canonical::parse(&bytes).ok()?))
+    }
+}
+
+/// The links policy the PR block follows. §FS-trace.7
+#[derive(Clone, Copy, Debug)]
+pub struct Links {
+    pub pr_description: bool,
+    pub pr_models: bool,
+    pub pr_cost: bool,
+}
+
+/// The computed answer: its JSON projection and what the renderings need.
+pub struct Answer {
+    pub value: Value,
+    pub status: &'static str,
+    pub works: Vec<String>,
+    pub links: Links,
+}
+
+/// Sorts rows by their key, `null` before any value, then by canonical row
+/// bytes; identical rows collapse. §FS-trace.5
+fn sort_rows(rows: &mut Vec<Value>, key: &[&[&str]]) {
+    let k = |row: &Value| -> Vec<Option<String>> {
+        key.iter()
+            .map(|path| {
+                let mut v = row;
+                for p in *path {
+                    v = v.get(*p).unwrap_or(&Value::Null);
+                }
+                match v {
+                    Value::Null => None,
+                    Value::String(s) => Some(s.clone()),
+                    other => Some(canonical::to_line(other).unwrap_or_default()),
+                }
+            })
+            .collect()
+    };
+    let bytes = |row: &Value| canonical::to_bytes(row).unwrap_or_default();
+    rows.sort_by(|a, b| match k(a).cmp(&k(b)) {
+        Ordering::Equal => bytes(a).cmp(&bytes(b)),
+        o => o,
+    });
+    rows.dedup();
+}
+
+fn field(row: &Value, k: &str) -> Value {
+    row.get(k).cloned().unwrap_or(Value::Null)
+}
+
+fn shaped(row: &Value, keys: &[&str], ev: Value) -> Value {
+    let mut m = Map::new();
+    for k in keys {
+        m.insert((*k).to_string(), field(row, k));
+    }
+    m.insert("evidence".into(), ev);
+    Value::Object(m)
+}
+
+/// Computes the answer of a walk. `head` is the cut, `erasure_head` the
+/// newest erasure record up to `HEAD`, `scope` the chain's scope id; an
+/// unqualified query that reached nothing discloses none of them.
+/// §FS-trace.2 §FS-trace.5 §FS-trace.9
+pub fn answer(
+    w: &Walk<'_>,
+    q: &Query,
+    head: Option<&RecordId>,
+    erasure_head: Option<&RecordId>,
+    scope: Option<&str>,
+    qualified: bool,
+) -> Answer {
+    let mut relations: BTreeMap<String, Value> = BTreeMap::new();
+    let mut coverage: Vec<Value> = q.coverage.clone();
+    let mut gaps: Vec<Value> = q.gaps.clone();
+    let mut models: Vec<Value> = Vec::new();
+    let mut reviews: Vec<Value> = Vec::new();
+    let mut candidates: Vec<Value> = Vec::new();
+    let mut artifacts: BTreeMap<(String, String), Value> = BTreeMap::new();
+    let mut attributes: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    let mut retired: Vec<(String, usize, &Loaded<'_>)> = Vec::new();
+    let mut seen_gaps: BTreeSet<(String, String, String)> = BTreeSet::new();
+    let mut push_gap = |gaps: &mut Vec<Value>, g: Value| {
+        let key = (
+            g["subject"].as_str().unwrap_or_default().to_string(),
+            g["code"].as_str().unwrap_or_default().to_string(),
+            g["detail"].as_str().unwrap_or_default().to_string(),
+        );
+        if seen_gaps.insert(key) {
+            gaps.push(g);
+        }
+    };
+
+    for (i, l) in w.records.iter().enumerate() {
+        if !w.reached[i] {
+            continue;
+        }
+        for r in &l.relations {
+            if !(w.component.contains(&r.from) || w.component.contains(&r.to)) {
+                continue;
+            }
+            relations.entry(r.id.clone()).or_insert_with(|| {
+                json!({"id": r.id, "from": r.from, "to": r.to, "type": r.ty,
+                       "basis": r.basis, "evidence": l.fill(Some(&r.written))})
+            });
+        }
+        // The record's own objects: a missing or erased one is a gap.
+        let entries = w.entries(l);
+        let mut needed: Vec<&ObjectId> = [&l.rec.policy, &l.rec.tree, &l.rec.body]
+            .into_iter()
+            .flatten()
+            .collect();
+        needed.extend(entries.iter().filter_map(|e| e.object.as_ref()));
+        for o in needed {
+            let ev = evidence(Some(l.id), Some(o), Value::Null);
+            match w.state(o) {
+                "erased" => push_gap(&mut gaps, gap(&o.to_string(), "erased", "erased", ev)),
+                "missing" => push_gap(
+                    &mut gaps,
+                    gap(&o.to_string(), "missing_required", "the bytes are missing", ev),
+                ),
+                _ => {}
+            }
+        }
+        for e in entries {
+            let Some(o) = &e.object else { continue };
+            let state = w.state(o);
+            let deps: Vec<String> = if e.kind == "bundle" && state == "present" {
+                w.store
+                    .and_then(|s| s.object(o).ok())
+                    .and_then(|b| bundle_header::parse(&b))
+                    .map(|h| h.dependencies())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            artifacts
+                .entry((o.to_string(), e.kind.clone()))
+                .or_insert_with(|| {
+                    json!({"object": o.to_string(), "kind": e.kind,
+                           "bytes": canonical::decimal(e.bytes), "state": state,
+                           "dependencies": deps})
+                });
+        }
+        let Body::Ok(body) = &l.body else {
+            continue;
+        };
+        for row in body
+            .get("coverage")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let state = row.get("state").and_then(Value::as_str).unwrap_or_default();
+            if STATES.contains(&state) && w.admits(row) {
+                let keys = ["subject", "profile", "source", "state", "reason"];
+                coverage.push(shaped(row, &keys, l.fill(row.get("evidence"))));
+            }
+        }
+        if let Some(Value::Object(a)) = body.get("details").and_then(|d| d.get("attributes")) {
+            for (id, attrs) in a {
+                if let (true, Value::Object(m)) = (w.component.contains(id), attrs) {
+                    let slot = attributes.entry(id.clone()).or_default();
+                    for (k, v) in m {
+                        slot.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        for row in l.details("models").into_iter().filter(|r| w.admits(r)) {
+            let keys = [
+                "model",
+                "harness",
+                "role",
+                "invocations",
+                "source_unit",
+                "known_micro_usd",
+                "unknown_count",
+            ];
+            let mut m = shaped(row, &keys, l.fill(row.get("evidence")));
+            for k in ["prompts", "transcripts"] {
+                let refs = row.get(k).filter(|v| v.is_array()).cloned();
+                m[k] = refs.unwrap_or_else(|| json!([]));
+            }
+            models.push(m);
+        }
+        for row in l.details("reviews").into_iter().filter(|r| w.admits(r)) {
+            let keys = ["review_id", "reviewed_oid", "verdict", "landed_oid"];
+            reviews.push(shaped(row, &keys, l.fill(row.get("evidence"))));
+        }
+        for row in l.details("candidates").into_iter().filter(|r| w.admits(r)) {
+            let keys = ["kind", "id", "reason"];
+            candidates.push(shaped(row, &keys, l.fill(row.get("evidence"))));
+        }
+        for root in l.details("retired").into_iter().filter_map(Value::as_str) {
+            if w.component.contains(root) {
+                retired.push((root.to_string(), i, l));
+            }
+        }
+    }
+    let relations: Vec<Value> = relations.into_values().collect();
+    let rel = |r: &Value, k: &str| r[k].as_str().unwrap_or_default().to_string();
+
+    // A review row keeps the reviewed oid apart from the landed one; with no
+    // landed oid of its own it takes the one revision that lands. §FS-trace.5
+    let landed: BTreeSet<String> = relations
+        .iter()
+        .filter(|r| rel(r, "type") == "lands" && node_kind(&rel(r, "from")) == Some("revision"))
+        .map(|r| rel(r, "from"))
+        .collect();
+    for r in &mut reviews {
+        if r["landed_oid"].is_null() && landed.len() == 1 {
+            r["landed_oid"] = json!(landed.iter().next());
+        }
+        if r["reviewed_oid"].is_null() {
+            let subject = r["review_id"].as_str().unwrap_or("review").to_string();
+            let ev = r["evidence"].clone();
+            push_gap(
+                &mut gaps,
+                gap(&subject, "no_target", "the review names no reviewed oid", ev),
+            );
+        }
+    }
+
+    // Requirements come from each work's retained policy. §FS-trace.9 item 6
+    let works = w.works();
+    for work in &works {
+        let Some((pl, policy)) = w.policy(std::slice::from_ref(work)) else {
+            continue;
+        };
+        let profile = policy
+            .get("coverage")
+            .and_then(|c| c.get("profile"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let require: Vec<String> = policy
+            .get("coverage")
+            .and_then(|c| c.get("require"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect();
+        for s in require {
+            let rows: Vec<&Value> = coverage
+                .iter()
+                .filter(|r| r["source"].as_str() == Some(&s))
+                .collect();
+            let covered = rows.iter().any(|r| {
+                matches!(r["state"].as_str(), Some("present") | Some("not_applicable"))
+            });
+            if covered {
+                continue;
+            }
+            let recorded = rows.iter().find_map(|r| r["state"].as_str().map(str::to_string));
+            let ev = evidence(Some(pl.id), pl.rec.policy.as_ref(), Value::Null);
+            let state = recorded.clone().unwrap_or_else(|| "gap".to_string());
+            if recorded.is_none() {
+                coverage.push(json!({
+                    "subject": work, "profile": profile, "source": s, "state": "gap",
+                    "reason": "no retained observation covers it", "evidence": ev,
+                }));
+            }
+            let code = match state.as_str() {
+                "erased" => "erased",
+                "unsupported" => "unsupported",
+                _ if s == "reviewed-code" => "review_absent",
+                _ => "missing_required",
+            };
+            let detail = format!("required source {s} is {state}");
+            push_gap(&mut gaps, gap(work, code, &detail, ev));
+        }
+    }
+
+    // A merged pull request without a landing revision. §FS-trace.9 item 7
+    for (id, a) in &attributes {
+        let merged = a.get("state").and_then(Value::as_str) == Some("merged")
+            || a.get("merged") == Some(&Value::Bool(true));
+        let lands = relations
+            .iter()
+            .any(|r| rel(r, "type") == "lands" && &rel(r, "to") == id);
+        if node_kind(id) == Some("pr") && merged && !lands {
+            let d = "the pull request merged and no landing revision is retained";
+            push_gap(&mut gaps, gap(id, "no_landing_observed", d, Value::Null));
+        }
+    }
+
+    // A line's editor needs a recorded or observed authored relation.
+    // §FS-coverage.5
+    for rev in &q.blamed {
+        let known = relations.iter().any(|r| {
+            rel(r, "type") == "authored"
+                && &rel(r, "to") == rev
+                && matches!(rel(r, "basis").as_str(), "recorded" | "observed")
+        });
+        if !known {
+            let d = "no recorded or observed authored relation";
+            push_gap(&mut gaps, gap(rev, "editor_unavailable", d, Value::Null));
+        }
+    }
+
+    // A retired root with no later capture. §FS-workspace.5 item 1
+    for (root, at, l) in &retired {
+        let later = w.records.iter().skip(at + 1).any(|o| {
+            o.rec.kind == Kind::Capture
+                && (o.targets.contains(root)
+                    || o.relations.iter().any(|r| &r.from == root || &r.to == root))
+        });
+        if !later {
+            let d = "retired after its last capture; later edits stay in ephor's archive";
+            let ev = evidence(Some(l.id), l.rec.body.as_ref(), Value::Null);
+            push_gap(&mut gaps, gap(root, "retired_plan_unindexed_phase1", d, ev));
+        }
+    }
+
+    let reached_any = w.reached_any();
+    if works.is_empty() {
+        let d = "no retained record reaches a work";
+        push_gap(&mut gaps, gap(&q.id, "cause_unknown", d, Value::Null));
+    }
+    let status = if works.is_empty() {
+        "no_record"
+    } else if gaps.is_empty() {
+        "complete"
+    } else {
+        "partial"
+    };
+
+    let mut nodes: Vec<Value> = w
+        .component
+        .iter()
+        .filter_map(|id| {
+            let kind = node_kind(id)?;
+            let attrs = attributes.get(id).cloned().unwrap_or_default();
+            Some(json!({"id": id, "kind": kind, "attributes": attrs}))
+        })
+        .collect();
+    let mut relations = relations;
+    let mut artifacts: Vec<Value> = artifacts.into_values().collect();
+    sort_rows(&mut nodes, &[&["id"]]);
+    sort_rows(
+        &mut relations,
+        &[&["from"], &["type"], &["to"], &["basis"], &["id"]],
+    );
+    sort_rows(&mut coverage, &[&["subject"], &["source"]]);
+    sort_rows(&mut gaps, &[&["subject"], &["code"], &["detail"]]);
+    sort_rows(
+        &mut models,
+        &[&["role"], &["model"], &["harness"], &["source_unit"]],
+    );
+    sort_rows(
+        &mut reviews,
+        &[&["review_id"], &["reviewed_oid"], &["evidence", "record"]],
+    );
+    sort_rows(&mut artifacts, &[&["object"], &["kind"]]);
+    sort_rows(&mut candidates, &[&["kind"], &["id"]]);
+
+    let disclose = qualified || reached_any;
+    let links = links(w, &works);
+    let value = json!({
+        "artifacts": artifacts,
+        "candidates": candidates,
+        "coverage": coverage,
+        "erasure_head": if disclose { erasure_head.map(ToString::to_string) } else { None },
+        "gaps": gaps,
+        "head": if disclose { head.map(ToString::to_string) } else { None },
+        "models": models,
+        "nodes": nodes,
+        "projection": PROJECTION,
+        "query": q.to_value(),
+        "relations": relations,
+        "reviews": reviews,
+        "schema": SCHEMA,
+        "scope": if disclose { scope } else { None },
+        "status": status,
+    });
+    Answer {
+        value,
+        status,
+        works,
+        links,
+    }
+}
+
+/// The retained `[links]` policy: both carriers on and models and cost off
+/// unless a retained policy says otherwise. §FS-scope-file.2 item 4
+fn links(w: &Walk<'_>, works: &[String]) -> Links {
+    let policy = w.policy(works).map(|(_, p)| p);
+    let flag = |k: &str, default: bool| {
+        policy
+            .as_ref()
+            .and_then(|p| p.get("links"))
+            .and_then(|l| l.get(k))
+            .and_then(Value::as_bool)
+            .unwrap_or(default)
+    };
+    Links {
+        pr_description: flag("pr_description", true),
+        pr_models: flag("pr_models", false),
+        pr_cost: flag("pr_cost", false),
+    }
+}
+
+/// The newest erasure record of a chain given newest first.
+pub fn erasure_head(full: &[(RecordId, Record)]) -> Option<&RecordId> {
+    full.iter()
+        .find(|(_, r)| matches!(r.kind, Kind::EraseIntent | Kind::EraseComplete))
+        .map(|(id, _)| id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn node_kinds_follow_the_selector_prefix() {
+        assert_eq!(node_kind("histor:v1:00"), Some("work"));
+        assert_eq!(node_kind("git:sha1:ab"), Some("revision"));
+        assert_eq!(node_kind("rhei:o/r/run/x"), Some("run"));
+        assert_eq!(node_kind("rhei:o/r/review/t/1"), Some("review"));
+        assert_eq!(node_kind("rhei:o/r"), Some("root"));
+        assert_eq!(node_kind("object:aa"), None);
+    }
+
+    #[test]
+    fn rows_sort_null_first_then_by_bytes() {
+        let mut rows = vec![
+            json!({"a": "y", "b": 1}),
+            json!({"a": null, "b": 2}),
+            json!({"a": "x", "b": 3}),
+            json!({"a": "x", "b": 3}),
+        ];
+        sort_rows(&mut rows, &[&["a"]]);
+        assert_eq!(
+            rows,
+            vec![
+                json!({"a": null, "b": 2}),
+                json!({"a": "x", "b": 3}),
+                json!({"a": "y", "b": 1})
+            ]
+        );
+    }
+
+    #[test]
+    fn a_relation_id_ignores_nothing_but_time() {
+        let a = relation_id("x", "lands", "y", "declared", &Value::Null);
+        assert_eq!(a, relation_id("x", "lands", "y", "declared", &Value::Null));
+        assert_ne!(a, relation_id("x", "lands", "y", "observed", &Value::Null));
+        assert_eq!(a.len(), 64);
+    }
+}

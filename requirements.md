@@ -522,7 +522,7 @@ nowhere answers `no_record` with the gap `cause_unknown`. [§DF-no-backfill](doc
 
 ## FS-link: declare a missing association
 
-`histor link FROM TO --as TYPE [--evidence SELECTOR]`
+`histor link FROM TO --as TYPE [--repo DIR] [--evidence SELECTOR]`
 
 1. TYPE is one of the seven relation types ([§FS-model.4](requirements.md#4-relations)); anything else is
    exit 2.
@@ -534,6 +534,9 @@ nowhere answers `no_record` with the gap `cause_unknown`. [§DF-no-backfill](doc
    `declared` and the optional evidence. An identical assertion is `noop`.
 4. A declaration is never retroactive producer evidence, and it rewrites no
    history.
+5. `--evidence` names a record (`{record, object: null, locator: null}`), an
+   object (`{record: null, object, locator: null}`) or any other selector,
+   kept as the locator. A record or object must be in the chain.
 
 ## FS-trace: walk back from anything to how it was made
 
@@ -640,6 +643,64 @@ Histor-Work: histor:v1:<32hex>
 4. A future byte-changing projection must add `--projection` and keep
    producing `1.0` on request. [§DF-small-surface](docs/decisions/functional/small-surface.md#df-small-surface-the-smallest-option-set-plus-one)
 
+### 9. What the walk reads
+
+1. **The component.** The walk starts from the query's entities and adds both
+   endpoints of every relation, of any basis, that touches what it holds,
+   until nothing changes. A record's `work` array joins nothing by itself:
+   one keep record may hold many works ([§FS-keep.4](requirements.md#4-one-call-one-record)).
+2. **Reached records.** A record of the cut is reached when a relation of its
+   body touches the component, its `work` array names a work in it, or a
+   top-level directory of its tree names an entity in it.
+3. **Bodies.** From each reached body the walk reads `relations`, the
+   `coverage` rows, and in `details`: `attributes` (`{<selector>: {...}}`,
+   merged oldest first), `models`, `reviews`, `candidates`, and `retired`
+   (the roots an ephor ledger entry retired). A row that names a `subject`
+   outside the component is left out, as is a tree entry whose top-level
+   directory names an entity outside it. A row without `evidence` gets
+   `{record, object, locator}` naming its record and body.
+4. **Relation ids.** A relation's id is the SHA-256, in 64 hex digits, of the
+   canonical `{basis, evidence, from, to, type}` its body holds. The same
+   assertion from several records is one row, with the oldest evidence.
+5. **Artifacts.** Every tree entry with an object is an artifact whose state is
+   `present`, `erased` or `missing`; a bundle's dependencies are its
+   prerequisite oids.
+6. **Requirements.** Each work's requirements are the `coverage.require` list
+   of the policy object retained by the newest reached record that names the
+   work and has a policy. A required source is covered by a row of that source
+   in state `present` or `not_applicable`. An uncovered one adds a coverage
+   row in state `gap` unless a row records why.
+7. **Gaps.** `missing_required`: a reached record's object is missing or a
+   required source is uncovered; `erased`: such an object is erased;
+   `unsupported`: a required source is unsupported, or no resolver can answer
+   a line query; `review_absent`: `reviewed-code` is uncovered; `no_target`: a
+   review row has no reviewed oid; `no_landing_observed`: a pull request
+   whose attributes say `merged` has no `lands` relation;
+   `editor_unavailable`: a revision a line query resolved to has no recorded
+   or observed `authored` relation ([§FS-coverage.5](requirements.md#5-line-editors));
+   `retired_plan_unindexed_phase1`: a retired root has no later capture
+   ([§FS-workspace.5](requirements.md#5-retirement)); `cause_unknown`: the answer reaches no work.
+8. **Status.** `no_record` when the answer reaches no work, whatever facts it
+   lists; otherwise `partial` when any gap exists, else `complete`. An
+   unqualified query that reached no record answers with `scope`, `head` and
+   `erasure_head` all `null`. [§FS-identifiers.7](requirements.md#7-ambiguity-and-absence)
+
+### 10. Resolving the query
+
+1. A git id resolves within the retained revisions, or with a readable
+   `--repo` checkout through `git rev-parse`; the query names the full oid.
+2. A forge id without a host, and `pr:#N`, resolve among the retained forge
+   ids; several matches are `selector_ambiguous` with the candidates.
+3. A line query blames in a readable checkout, `--repo DIR` or the current
+   directory, at `--rev` or the checkout's `HEAD`; its seeds are the blamed
+   revisions. A path missing at the revision is `path_missing` and a range
+   beyond the file is `selector_invalid`, both exit 2. A logical repository id
+   never invents a `HEAD`.
+4. A record query starts from the endpoints and works of that record; an
+   object query from those of every record that names the object.
+5. A `mail:` query answers `no_record` with the coverage `not_enrolled` while
+   akoe is not enrolled. [§FS-sources.7](requirements.md#7-mail)
+
 ## FS-log: the records, newest first
 
 `histor log [SELECTOR] [--at RECORD] [--limit N]`
@@ -703,6 +764,21 @@ recovered/
    latest is ambiguous across roots.
 3. `BUILD.json` records the known instruction-file observations, never a whole
    home directory. [§FS-sources.5](requirements.md#5-prompts)
+
+4. **Placement.** A tree entry's kind places it: `archive` under `archives/`,
+   `prompt` under `prompts/`, `config` under `configs/`, `transcript` under
+   `transcripts/<harness>/` and `bundle` under `bundles/<repo-key>/`, where
+   the harness and the repo-key are the entry's second path component (the
+   first is its target). `file`, `symlink` and `directory` entries are
+   workspace observations. An absolute or escaping symlink target is unsafe.
+5. **Manifest.** `manifest.json` is canonical `histor.restore.v1`
+   `{schema, scope, head, query, files, omitted, gaps, repositories}`: one
+   file row `{path, object, bytes, kind, record, source, run, harness,
+   original_path}` per exported file, the omitted parts with their reasons,
+   the gap rows of [§FS-trace.5](requirements.md#5-json), and per repo-key its bundles, prerequisites
+   and whether `repo/` was materialized.
+6. **BUILD.json** is canonical `histor.build.v1` `{schema, histor, scope,
+   head, sources, adapters, models, code, instruction_files}`.
 
 ### 3. Publication
 
@@ -827,6 +903,16 @@ Both records carry the erasure header ([§FS-records.6](requirements.md#6-erasur
 4. Unknown copies, producer stores and other scopes are outside the claimed
    closure. An external copy counts as erased only with a registered deletion
    acknowledgement.
+
+### 4. Registered containment
+
+A body registers containment in `details.contains`, rows `{container,
+member}`, and derived copies in `details.derived`, rows `{from, to}`. The
+closure starts at the target and adds every container of a member in it and
+both sides of every derived copy touching it, until nothing changes. Both
+erasure records name the works of every record that references a closure
+object. `--dry-run` answers `noop` with one item per closure object and per
+record that references one, its blast radius.
 
 ## FS-reindex: rebuild what is derived
 
@@ -1439,6 +1525,13 @@ caller's step.
 | `invalid_signature` | The checkpoint fails its verifier. | `witness_invalid_signature` |
 
 `ahead`, `conflict` and `invalid_signature` always fail.
+
+**The verifier.** `[witness] verifier` is `<program>@sha256:<64hex>`: the
+program's own SHA-256 pins it. Verify runs it with the checkpoint file as its
+one argument, no shell and no input; exit 0 authenticates the checkpoint,
+anything else is `invalid_signature`. A program whose bytes differ from the
+pin leaves the state `unavailable`. Only an authenticated `equal` satisfies
+`--require-witness`.
 
 ## FS-privacy: the record is private to whoever runs histor
 

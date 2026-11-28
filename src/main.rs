@@ -11,6 +11,7 @@ mod git;
 mod model;
 #[cfg_attr(not(test), allow(dead_code))]
 mod store;
+mod trace;
 mod witness;
 
 fn main() {
