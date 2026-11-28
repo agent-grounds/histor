@@ -4,8 +4,8 @@
 use serde_json::{json, Map, Value};
 
 use super::{
-    cut, emit, parse_selector, render_text, resolve_object, resolve_read, resolve_record, ErrorEnv,
-    Global, Outcome,
+    ambiguous_in, cut, emit, parse_selector, render_text, resolve_object, resolve_read,
+    resolve_record, ErrorEnv, Global, Outcome,
 };
 use crate::model::selectors::Selector;
 use crate::store::records::{self, display_map};
@@ -54,8 +54,12 @@ fn show(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             return false;
         };
         match &sel {
-            Selector::Record(h) => matches!(resolve_record(OP, h, &chain), Ok(Some(_))),
-            Selector::Object(h) => matches!(resolve_object(OP, h, &chain), Ok(Some(_))),
+            Selector::Record(h) => {
+                resolve_record(OP, h, &chain).map_or_else(|e| ambiguous_in(&e), |f| f.is_some())
+            }
+            Selector::Object(h) => {
+                resolve_object(OP, h, &chain).map_or_else(|e| ambiguous_in(&e), |f| f.is_some())
+            }
             _ => false,
         }
     };

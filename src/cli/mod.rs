@@ -644,6 +644,13 @@ pub fn resolve_read(
     }
 }
 
+/// Whether a read probe's refusal still names the scope: a selector that is
+/// ambiguous there must be refused with its candidates, exit 2, not read as
+/// absent because several scopes are authorized. §FS-identifiers.7 item 1
+pub fn ambiguous_in(e: &ErrorEnv) -> bool {
+    e.code == "selector_ambiguous"
+}
+
 /// Parses a selector, refusing with exit 2 and typed candidates.
 pub fn parse_selector(op: &str, s: &str) -> Result<Selector, ErrorEnv> {
     selectors::parse(s)
