@@ -49,6 +49,8 @@ pub struct ScopeFile {
     pub plan_roots: Vec<String>,
     pub repositories: Vec<Repository>,
     pub witness_mode: String,
+    /// `[witness] verifier`, `<program>@sha256:<64hex>`. §FS-witness.4
+    pub witness_verifier: Option<String>,
 }
 
 /// `S` is lowercase ASCII letters, digits and `-`, starting with a letter.
@@ -255,6 +257,11 @@ pub fn parse(text: &str) -> Result<ScopeFile, String> {
         .and_then(Value::as_str)
         .unwrap_or("off")
         .to_string();
+    let witness_verifier = table
+        .get("witness")
+        .and_then(|w| w.get("verifier"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
     Ok(ScopeFile {
         scope_id,
         name,
@@ -262,6 +269,7 @@ pub fn parse(text: &str) -> Result<ScopeFile, String> {
         plan_roots,
         repositories,
         witness_mode,
+        witness_verifier,
     })
 }
 

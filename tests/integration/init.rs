@@ -187,15 +187,6 @@ fn global_rules_dropped_options_and_unbuilt_verbs() {
     for verb in [
         &["begin"][..],
         &["keep", "rhei:o/r"],
-        &["link", "pr:#1", "pr:#2", "--as", "answers"],
-        &["trace", "pr:#1"],
-        &["restore", "pr:#1", "--to", "out"],
-        &[
-            "erase",
-            "object:0000000000000000000000000000000000000000000000000000000000000000",
-            "--reason",
-            "x",
-        ],
         &["hook", "commit-msg", "MSG"],
     ] {
         let r = env.histor(verb);

@@ -852,10 +852,11 @@ mod tests {
         let o = run(&[
             "histor",
             "erase",
-            &format!("object:{}", "a".repeat(64)),
+            &format!("record:{}", "a".repeat(64)),
             "--reason",
             "x",
         ]);
-        assert_eq!((o.exit, o.error.unwrap().code), (1, "not_implemented"));
+        // Refused before any scope is read. §FS-erase.1 item 1
+        assert_eq!((o.exit, o.error.unwrap().code), (2, "selector_invalid"));
     }
 }
