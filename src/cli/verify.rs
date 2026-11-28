@@ -250,6 +250,12 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
 
     // §FS-verify.2 item 1: the chain from HEAD, or from the --at cut.
     let (full, chain_findings) = chain::check(&vault, &head, expected.as_ref());
+    if full.is_empty() {
+        // HEAD names no readable record, so nothing is reachable to judge leftovers by.
+        findings.extend(chain_findings);
+        let state = checkpoint::State::unchecked(&mode);
+        return Ok(report(findings, expected.as_ref(), None, state));
+    }
     let scope = expected
         .clone()
         .or_else(|| full.last().map(|(_, r)| r.scope.clone()));

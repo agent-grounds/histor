@@ -1,0 +1,158 @@
+//! `histor log` (§FS-log) and `histor show` (§FS-show) over a hand-built
+//! chain, and a torn append that confers nothing (§FS-append.2).
+
+use std::fs;
+
+use crate::common::{
+    append, head, object_path, put_object, record_path, set_head, write_record, Env, WORK_A, WORK_B,
+};
+
+/// §FS-log.1 §FS-log.2
+#[test]
+fn log_lists_records_newest_first_and_filters_by_work() {
+    let env = Env::new("log");
+    let vault = env.init("demo");
+    let g = head(&vault);
+    let a = append(&vault, &[WORK_A], Some(b"first"));
+    let b = append(&vault, &[WORK_A, WORK_B], None);
+
+    let r = env.histor(&["log", "--json"]);
+    assert_eq!(r.code, 0);
+    let doc = r.json();
+    assert_eq!(doc["schema"], "histor.log.v1");
+    assert_eq!(doc["head"], b.as_str());
+    let ids: Vec<&str> = doc["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["record"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![b.as_str(), a.as_str(), g.as_str()]);
+    assert_eq!(doc["records"][1]["seq"], "1");
+    assert_eq!(doc["records"][1]["parent"], g.as_str());
+    assert_eq!(
+        doc["records"][0]["work"],
+        serde_json::json!([WORK_A, WORK_B])
+    );
+
+    let text = env.histor(&["log"]).out();
+    assert_eq!(
+        text,
+        format!("{b} 2 capture {WORK_A},{WORK_B}\n{a} 1 capture {WORK_A}\n{g} 0 genesis -\n")
+    );
+    assert_eq!(
+        env.histor(&["log", "--limit", "1"]).out().lines().count(),
+        1
+    );
+    assert_eq!(
+        env.histor(&["log", "--limit", "0"]).out().lines().count(),
+        3
+    );
+    assert_eq!(env.histor(&["log", WORK_B]).out().lines().count(), 1);
+    let at = env.histor(&["log", "--at", &a[..19]]);
+    assert_eq!(at.out().lines().count(), 2, "an abbreviated --at cut");
+    let none = env.histor(&[
+        "log",
+        "histor:v1:00000000000000000000000000000000",
+        "--json",
+    ]);
+    assert_eq!(none.code, 0, "an empty list succeeds");
+    assert_eq!(none.json()["records"], serde_json::json!([]));
+}
+
+/// §FS-show
+#[test]
+fn show_prints_records_and_objects_and_refuses_missing_bytes() {
+    let env = Env::new("show");
+    let vault = env.init("demo");
+    let a = append(&vault, &[WORK_A], Some(b"body \x7f bytes"));
+    let body = crate::common::read_record(&vault, &a)["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // §FS-show item 1: --json prints the record file's exact bytes.
+    let r = env.histor(&["show", &a, "--json"]);
+    assert_eq!(r.code, 0);
+    assert_eq!(r.stdout, fs::read(record_path(&vault, &a)).unwrap());
+    let text = env.histor(&["show", &a[..19]]).out();
+    assert!(text.contains(&format!("record {a}\n")));
+    assert!(text.contains("kind capture\n"));
+    assert!(text.contains(&format!("work \"{WORK_A}\"\n")));
+
+    // §FS-show items 2-3
+    let raw = env.histor(&["show", &body, "--raw"]);
+    assert_eq!(
+        (raw.code, raw.stdout.as_slice()),
+        (0, &b"body \x7f bytes"[..])
+    );
+    let refused = env.histor(&["show", &body, "--raw", "--json"]);
+    assert_eq!(refused.code, 2);
+    assert_eq!(refused.error()["code"], "usage");
+    let meta = env.histor(&["show", &body, "--json"]).json();
+    assert_eq!(meta["bytes"], "12");
+    assert_eq!(meta["state"], "held");
+
+    // §FS-show item 5: missing or corrupt bytes refuse, exit 1.
+    fs::write(
+        object_path(&vault, &body),
+        zstd::stream::encode_all(&b"other"[..], 3).unwrap(),
+    )
+    .unwrap();
+    let corrupt = env.histor(&["show", &body, "--raw"]);
+    assert_eq!(
+        (corrupt.code, corrupt.error()["code"].as_str()),
+        (1, Some("object_mismatch"))
+    );
+    assert!(corrupt.stdout.is_empty());
+    fs::remove_file(object_path(&vault, &body)).unwrap();
+    let missing = env.histor(&["show", &body]);
+    assert_eq!(
+        (missing.code, missing.error()["code"].as_str()),
+        (1, Some("bytes_missing"))
+    );
+
+    // §FS-identifiers.2 §FS-identifiers.4: malformed selectors are exit 2.
+    let bad = env.histor(&["show", "acme/app#7"]);
+    assert_eq!(bad.code, 2);
+    assert_eq!(
+        bad.error()["candidates"],
+        serde_json::json!(["issue:acme/app#7", "pr:acme/app#7"])
+    );
+    assert_eq!(env.histor(&["show", "record:0123456789a"]).code, 2);
+}
+
+/// §FS-append.2 item 1: a record published without its HEAD update is an
+/// orphan; readers never see it and it confers no receipt.
+#[test]
+fn a_torn_append_confers_nothing() {
+    let env = Env::new("torn");
+    let vault = env.init("demo");
+    let g = head(&vault);
+    let body = put_object(&vault, b"torn body");
+    let orphan = write_record(&vault, &g, &[WORK_A], Some(&body));
+    assert!(record_path(&vault, &orphan).is_file());
+
+    assert_eq!(head(&vault), g);
+    assert_eq!(env.histor(&["log"]).out().lines().count(), 1);
+    let show = env.histor(&["show", &orphan]);
+    assert_eq!(
+        (show.code, show.error()["code"].as_str()),
+        (1, Some("bytes_missing"))
+    );
+    assert_eq!(env.histor(&["log", WORK_A]).out(), "");
+
+    let v = env.histor(&["verify", "--json"]);
+    assert_eq!(v.code, 0, "an orphan is informational");
+    let codes: Vec<String> = v.json()["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(codes, vec!["orphan_staging", "unreferenced_object"]);
+
+    // A retry publishes HEAD and only then confers the record.
+    set_head(&vault, &orphan);
+    assert_eq!(env.histor(&["log", WORK_A]).out().lines().count(), 1);
+}
