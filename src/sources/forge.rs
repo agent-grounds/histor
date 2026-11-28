@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
-use super::capture::{File, Hold, Part};
+use super::capture::{evidence, relation, File, Hold, Part};
 use crate::model::trees::Mode;
 use crate::store::Error;
 
@@ -90,6 +90,27 @@ pub fn part(target: &str, bytes: Vec<u8>) -> Result<Part, Error> {
         .map(Value::String)
         .collect();
     p.details.insert("works".into(), Value::Array(named));
+    // The node's state in the trace's lowercase vocabulary, and the merge
+    // commit observed to land the pull request. §FS-revisions.7 §FS-trace.9
+    let state = v["state"].as_str().map(str::to_ascii_lowercase);
+    p.attributes.insert("state".into(), json!(state));
+    for key in ["base_ref", "head_ref", "merge_oid"] {
+        p.attributes.insert(key.into(), p.details[key].clone());
+    }
+    let merge = v["mergeCommit"]["oid"]
+        .as_str()
+        .filter(|o| crate::git::revision::is_full_oid(o) && state.as_deref() == Some("merged"));
+    if let Some(oid) = merge {
+        let format = if oid.len() == 64 { "sha256" } else { "sha1" };
+        let ev = evidence(None, Some("pull.json"));
+        p.relations.push(relation(
+            &format!("git:{format}:{oid}"),
+            "lands",
+            target,
+            "observed",
+            ev,
+        ));
+    }
     p.files.push(File {
         path: b"pull.json".to_vec(),
         kind: "forge",
@@ -115,6 +136,13 @@ mod tests {
         assert_eq!(p.details["state"], "MERGED");
         assert_eq!(p.details["merge_oid"], json!("c".repeat(40)));
         assert_eq!(p.details["works"], json!([w]));
+        assert_eq!(p.attributes["state"], "merged");
+        let lands = &p.relations[0];
+        assert_eq!(lands["from"], json!(format!("git:sha1:{}", "c".repeat(40))));
+        assert_eq!(
+            (lands["type"].as_str(), lands["to"].as_str()),
+            (Some("lands"), Some("pr:forge.example/acme/app#7"))
+        );
         assert!(part("pr:x/y/z#1", b"{".to_vec()).is_err());
     }
 }

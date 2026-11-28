@@ -62,6 +62,9 @@ pub struct Dep {
 #[derive(Clone, Debug)]
 pub struct BundleJob {
     pub repo: PathBuf,
+    /// The bundle's directory under the target, its repo-key.
+    /// §FS-keep.9 item 3 §FS-restore.2
+    pub key: String,
     pub oid: String,
     pub base: Option<String>,
     pub format: String,
@@ -85,6 +88,9 @@ pub struct Part {
     pub details: Map<String, Value>,
     pub coverage: Vec<Value>,
     pub relations: Vec<Value>,
+    /// Facts about the target as a node, merged into `details.attributes`
+    /// under its selector. §FS-trace.9 item 3
+    pub attributes: Map<String, Value>,
 }
 
 impl Part {
@@ -100,13 +106,16 @@ impl Part {
             details: Map::new(),
             coverage: Vec::new(),
             relations: Vec::new(),
+            attributes: Map::new(),
         }
     }
 }
 
-/// A coverage row `{target, name, state, detail}`. §FS-coverage.1
-pub fn coverage(target: &str, name: &str, state: &str, detail: &str) -> Value {
-    json!({"target": target, "name": name, "state": state, "detail": detail})
+/// A coverage row `{subject, source, state, reason}`; the append adds the
+/// scope's `profile`. §FS-coverage.1 §FS-trace.5
+pub fn coverage(subject: &str, source: &str, state: &str, reason: &str) -> Value {
+    let reason = (!reason.is_empty()).then_some(reason);
+    json!({"subject": subject, "source": source, "state": state, "reason": reason})
 }
 
 /// A relation `{from, type, to, basis, evidence}`. §FS-model.2 §FS-coverage.2
@@ -152,6 +161,24 @@ pub struct Committed {
 /// `/` and `%` percent-encoded. §FS-keep.4
 pub fn top(target: &str) -> String {
     target.replace('%', "%25").replace('/', "%2F")
+}
+
+/// The target a top-level directory names, the inverse of [`top`]: only
+/// `%2F` and `%25` are escapes there; anything else is no target.
+pub fn untop(dir: &str) -> Option<String> {
+    let mut out = String::with_capacity(dir.len());
+    let mut rest = dir;
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        match rest.get(i..i + 3) {
+            Some("%2F") => out.push('/'),
+            Some("%25") => out.push('%'),
+            _ => return None,
+        }
+        rest = &rest[i + 3..];
+    }
+    out.push_str(rest);
+    (!out.is_empty()).then_some(out)
 }
 
 fn sha(bytes: &[u8]) -> String {
@@ -257,7 +284,7 @@ fn build_bundles(store: &Store, parts: &mut [Part]) -> Result<(), Error> {
         let pre: Vec<Value> = built.prerequisites.iter().map(|o| json!(o)).collect();
         p.details.insert("prerequisites".into(), Value::Array(pre));
         p.files.push(File {
-            path: b"bundle".to_vec(),
+            path: format!("{}/bundle", job.key).into_bytes(),
             kind: "bundle",
             mode: Mode::File,
             bytes: built.bytes,
@@ -269,6 +296,20 @@ fn build_bundles(store: &Store, parts: &mut [Part]) -> Result<(), Error> {
 /// Appends the request as one record, or reuses the record of the same
 /// observation. §FS-keep.4 §FS-append.1 §FS-append.3
 pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
+    // Each item is `part-of` the works the call associates, the assertion
+    // trace and restore reach it by. §FS-keep.3 item 5 §FS-trace.9 item 1
+    for p in &mut req.parts {
+        for w in &req.work {
+            let w = w.to_string();
+            p.relations.push(relation(
+                &p.target,
+                "part-of",
+                &w,
+                "declared",
+                evidence(None, None),
+            ));
+        }
+    }
     let policy = objects::hash(&canonical_bytes(&req.policy)?);
     let identity = identity(store, &req, &policy)?;
     let items: Vec<(String, Hold, Vec<Dep>)> = req
@@ -317,6 +358,15 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
             "items".into(),
             Value::Array(req.parts.iter().map(item_row).collect()),
         );
+        let attributes: Map<String, Value> = req
+            .parts
+            .iter()
+            .filter(|p| !p.attributes.is_empty())
+            .map(|p| (p.target.clone(), Value::Object(p.attributes.clone())))
+            .collect();
+        if !attributes.is_empty() {
+            details.insert("attributes".into(), Value::Object(attributes));
+        }
         let body = json!({
             "schema": "histor.event.v1",
             "source": {
@@ -326,7 +376,10 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
             "observed_at": canonical::utc_time(SystemTime::now()),
             "source_event_id": req.observation,
             "relations": sorted(req.parts.iter().flat_map(|p| p.relations.clone()).collect()),
-            "coverage": sorted(req.parts.iter().flat_map(|p| p.coverage.clone()).collect()),
+            "coverage": sorted(req.parts.iter().flat_map(|p| p.coverage.clone()).map(|mut c| {
+                c["profile"] = req.policy["scope"]["coverage"]["profile"].clone();
+                c
+            }).collect()),
             "omitted": sorted(omitted.iter().map(|(p, r)| omission(p, r)).collect()),
             "details": Value::Object(details),
         });
@@ -357,5 +410,14 @@ mod tests {
         assert_eq!(top("rhei:local/abc"), "rhei:local%2Fabc");
         assert_eq!(top("session:o/h/a%2Fb"), "session:o%2Fh%2Fa%252Fb");
         assert_eq!(top("git:sha1:ab"), "git:sha1:ab");
+        for t in [
+            "rhei:local/abc",
+            "session:o/h/a%2Fb",
+            "pr:h/o/r#7",
+            "workspace:%2Fsrv%2Fx",
+        ] {
+            assert_eq!(untop(&top(t)).as_deref(), Some(t));
+        }
+        assert_eq!(untop("a%3Ab"), None);
     }
 }

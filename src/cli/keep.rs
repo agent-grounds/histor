@@ -624,7 +624,7 @@ fn all_batch(d: &Declarations) -> Batch {
                     if let Some(rp) = b.parts.iter_mut().find(|p| p.target == root.selector()) {
                         rp.coverage.push(coverage(
                             &target,
-                            "session-transcript",
+                            "accounting-transcripts",
                             "gap",
                             "its accounting names no transcript path",
                         ));

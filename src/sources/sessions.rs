@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 
 use serde_json::json;
 
-use super::capture::{evidence, relation, File, Hold, Part};
+use super::capture::{coverage, evidence, relation, File, Hold, Part};
 use super::rhei::{Root, Session};
 use crate::model::ids::ObjectId;
 use crate::model::trees::Mode;
@@ -30,10 +30,13 @@ pub fn part(root: &Root, s: &Session) -> Result<Option<Part>, Error> {
             ),
         )
     })?;
-    let name = path
-        .file_name()
-        .map(|n| n.as_bytes().to_vec())
-        .unwrap_or_else(|| b"transcript".to_vec());
+    // Under the harness, the second path component restore places it by.
+    // §FS-keep.9 item 3 §FS-restore.2
+    let mut name = format!("{}/", s.harness).into_bytes();
+    name.extend(
+        path.file_name()
+            .map_or(&b"transcript"[..], |n| n.as_bytes()),
+    );
     let mut p = Part::new(target.clone(), Hold::Held);
     p.files.push(File {
         path: name,
@@ -47,6 +50,8 @@ pub fn part(root: &Root, s: &Session) -> Result<Option<Part>, Error> {
     p.details.insert("native_id".into(), json!(s.native_id));
     p.details
         .insert("path".into(), json!(path.to_string_lossy()));
+    p.coverage
+        .push(coverage(&target, "accounting-transcripts", "present", ""));
     let object = ObjectId::from_hex(&s.invocation_sha);
     p.relations.push(relation(
         &target,
