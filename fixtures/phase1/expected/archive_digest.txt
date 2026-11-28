@@ -1,0 +1,19 @@
+# unpacked the native pack
+$ [.] histor init arch --sources both --plan-root $W/native/plans
+-> exit 0
+| operation init
+| receipt null
+| record record:<H#1>
+| schema histor.result.v1
+| status unheld
+ok   the fixture tar has its pinned hash
+ok   the tar's hash differs from its manifest digest
+$ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope arch --archive $W/native/archive/run-1.tar --run run-1 --digest <fx:native/plans/native-7/runtime/evidence/manifest.json>
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"object:<fx:native/archive/run-1.tar>","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+ok   --digest MANIFEST passes
+ok   the tar is held under its own hash
+$ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope arch --archive $W/native/archive/run-1.tar --run run-1 --digest <fx:native/archive/run-1.tar>
+-> exit 1
+! {"candidates":[],"code":"native_verify_failed","detail":"rhei verify rejected the archive: manifest_digest_mismatch","exit_code":1,"operation":"keep","schema":"histor.error.v1"}
+ok   --digest TARHASH fails native_verify_failed, exit 1

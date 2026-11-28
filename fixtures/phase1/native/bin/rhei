@@ -1,0 +1,17 @@
+#!/bin/sh
+# A synthetic stand-in for `rhei verify TAR --digest DIGEST --json`. It is not
+# rhei: it checks DIGEST against the SHA-256 of the archive's evidence
+# manifest (`manifest.json`), never against the tar's own hash, which is the
+# contract histor relies on. The real rhei v0.7.0 producer slice is deferred.
+[ "$#" -eq 5 ] && [ "$1" = verify ] && [ "$3" = --digest ] && [ "$5" = --json ] || exit 2
+if ! tar -tf "$2" manifest.json >/dev/null 2>&1; then
+  echo '{"findings":[{"reason_code":"archive_unreadable"}]}'
+  exit 1
+fi
+got=$(tar -xOf "$2" manifest.json | sha256sum | cut -d' ' -f1)
+if [ "$got" = "$4" ]; then
+  echo '{"findings":[]}'
+  exit 0
+fi
+echo '{"findings":[{"reason_code":"manifest_digest_mismatch"}]}'
+exit 1

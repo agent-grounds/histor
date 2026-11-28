@@ -1,0 +1,33 @@
+# app: a sha1 repository, main at aaee6270fd0a06f34fc024180e3c36526aac498f
+$ [.] histor init disp --sources both --plan-root $W/wt/panta --repo $W/app
+-> exit 0
+| operation init
+| receipt null
+| record record:<H#1>
+| schema histor.result.v1
+| status unheld
+$ [.] histor --json keep --scope disp --dispose $W/wt --require-held
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#1>","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"workspace:$W%2Fwt","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+ok   two roots and the workspace are held as one boundary
+ok   disposal custody deletes nothing
+$ [.] histor --json keep --scope disp --dispose $W/stray
+-> exit 1
+! {"candidates":[],"code":"ownership_unknown","detail":"no authorized scope owns $W/stray","exit_code":1,"operation":"keep","schema":"histor.error.v1"}
+ok   an unowned boundary is refused and nothing is appended
+$ [.] histor --json keep --scope disp --repo $W/app 2222222222222222222222222222222222222222 --allow-loss the branch is gone
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"loss","target":"git:sha1:2222222222222222222222222222222222222222","tree":null}],"operation":"keep","receipt":null,"record":"record:<H#5>","schema":"histor.result.v1","status":"loss"}
+ok   bytes that cannot be held are a durable loss without a receipt
+# deletion sites in histor (11):
+#   src/cli/init.rs: let _ = fs::remove_file(&staged);
+#   src/git/bundle.rs: let _ = fs::remove_dir_all(&self.0);
+#   src/restore/publish.rs: let _ = fs::remove_dir_all(staged);
+#   src/store/chain.rs: fs::remove_file(records::path(&s.vault, &g)).unwrap();
+#   src/store/erasure.rs: match fs::remove_file(&p) {
+#   src/store/index.rs: let _ = fs::remove_file(head_file(vault));
+#   src/store/index.rs: fs::remove_file(vault.refs_work().join(name)).map_err(|e| Error::io("reindex", e))?;
+#   src/store/index.rs: let _ = fs::remove_file(head_file(vault));
+#   src/store/mod.rs: let _ = fs::remove_file(&staged);
+#   src/store/mod.rs: let _ = std::fs::remove_dir_all(&self.0);
+#   src/store/objects.rs: fs::remove_file(&p).unwrap();

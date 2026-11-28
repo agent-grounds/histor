@@ -19,3 +19,11 @@ zstd = "0.13"
 [[test]]
 name = "integration"
 path = "tests/integration/main.rs"
+
+# The phase-1 acceptance proof. It is not part of `cargo test`: it runs only
+# isolated, as `cargo test --test phase1 -- --manifest fixtures/phase1/manifest.json`.
+[[test]]
+name = "phase1"
+path = "tests/phase1/main.rs"
+harness = false
+test = false

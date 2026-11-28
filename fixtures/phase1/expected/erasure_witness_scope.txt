@@ -1,0 +1,98 @@
+# unpacked the native pack
+$ [.] histor init era --sources both --plan-root $W/native/plans
+-> exit 0
+| operation init
+| receipt null
+| record record:<H#1>
+| schema histor.result.v1
+| status unheld
+$ [.] histor --scope era log
+-> exit 0
+| record:<H#1> 0 genesis -
+ok   the log of a new scope answers
+$ [.] histor --json keep --scope era $W/native/plans/native-7 --work histor:v1:<h#1>
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+$ [.] histor --json keep --scope era session:local/claude-code/s-nat-1 --work histor:v1:<h#1>
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-nat-1","tree":"object:<H#5>"}],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"held"}
+$ [.] histor --scope era show --raw object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>
+-> exit 0
+| You are a synthetic agent. Teach hello to wave.
+ok   raw show emits exactly the recorded prompt
+$ [.] histor --scope era show record:f03263dcd65c
+-> exit 0
+| body object:<H#7>
+| erasure null
+| kind capture
+| parent record:<H#1>
+| policy object:<H#2>
+| record record:<H#4>
+| schema histor.record.v1
+| scope <h#3>
+| seq 1
+| tree object:<H#3>
+| objects "object:<fx:native/plans/native-7/native.rhei.md>"
+| objects "object:<H#2>"
+| objects "object:<fx:native/plans/native-7/states.yaml>"
+| objects "object:<fx:native/plans/native-7/runtime/evidence/runs/run-1/k1.start.json>"
+| objects "object:<fx:native/plans/native-7/tasks/native.1.md>"
+| objects "object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>"
+| objects "object:<fx:native/plans/native-7/runtime/accounting/invocations/inv-01.json>"
+| objects "object:<fx:native/plans/native-7/runtime/evidence/manifest.json>"
+| objects "object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/8a0461cbabe44080f5c6c95c3cb45ea12719be77954adff75b74462342ec2121>"
+| objects "object:<H#3>"
+| objects "object:<H#7>"
+| work "histor:v1:<h#1>"
+ok   an unambiguous abbreviated record selects it
+$ [.] histor --scope era show record:zz
+-> exit 2
+! {"candidates":[],"code":"selector_invalid","detail":"record id must be lowercase hex","exit_code":2,"operation":"show","schema":"histor.error.v1"}
+ok   a malformed selector is a usage error
+# an erase intent for object:<fx:native/sessions/claude-code/s-nat-1.jsonl> without its completion
+$ [.] histor --json --scope era verify
+-> exit 1
+| {"findings":[{"code":"erase_pending","detail":"erase-intent without erase-complete","object":"object:<fx:native/sessions/claude-code/s-nat-1.jsonl>","record":"record:<H#8>"},{"code":"index_stale","detail":"the index was built for an older HEAD","object":null,"record":"record:<H#6>"}],"head":"record:<H#8>","schema":"histor.verify.v1","scope":"<h#3>","status":"failed","witness":{"head":null,"seq":null,"state":"not_configured"}}
+! {"candidates":[],"code":"erase_pending","detail":"erase-intent without erase-complete","exit_code":1,"operation":"verify","schema":"histor.error.v1"}
+ok   a pending erasure fails verify
+$ [.] histor trace --scope era histor:v1:<h#1> --json
+-> exit 0
+| {"artifacts":[{"bytes":"94","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/native.rhei.md>","state":"present"},{"bytes":"26","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/states.yaml>","state":"present"},{"bytes":"69","dependencies":[],"kind":"transcript","object":"object:<fx:native/sessions/claude-code/s-nat-1.jsonl>","state":"erased"},{"bytes":"216","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/runtime/evidence/runs/run-1/k1.start.json>","state":"present"},{"bytes":"27","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/tasks/native.1.md>","state":"present"},{"bytes":"48","dependencies":[],"kind":"prompt","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","state":"present"},{"bytes":"238","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/runtime/accounting/invocations/inv-01.json>","state":"present"},{"bytes":"220","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/runtime/evidence/manifest.json>","state":"present"},{"bytes":"45","dependencies":[],"kind":"config","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/8a0461cbabe44080f5c6c95c3cb45ea12719be77954adff75b74462342ec2121>","state":"present"}],"candidates":[],"coverage":[{"evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"profile":"combined-v1","reason":null,"source":"accounting","state":"present","subject":"rhei:local/<h#2>"},{"evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"profile":"combined-v1","reason":null,"source":"rhei-prompts","state":"present","subject":"rhei:local/<h#2>"},{"evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"profile":"combined-v1","reason":null,"source":"workspace","state":"present","subject":"rhei:local/<h#2>"},{"evidence":{"locator":null,"object":"object:<H#9>","record":"record:<H#6>"},"profile":"combined-v1","reason":null,"source":"accounting-transcripts","state":"present","subject":"session:local/claude-code/s-nat-1"}],"erasure_head":"record:<H#8>","gaps":[{"code":"erased","detail":"erased","evidence":{"locator":null,"object":"object:<fx:native/sessions/claude-code/s-nat-1.jsonl>","record":"record:<H#6>"},"subject":"object:<fx:native/sessions/claude-code/s-nat-1.jsonl>"}],"head":"record:<H#8>","models":[],"nodes":[{"attributes":{},"id":"histor:v1:<h#1>","kind":"work"},{"attributes":{},"id":"rhei:local/<h#2>","kind":"root"},{"attributes":{},"id":"session:local/claude-code/s-nat-1","kind":"session"}],"projection":"1.0","query":{"id":"histor:v1:<h#1>","kind":"work","lines":null,"path":null,"repository":null,"revision":null},"relations":[{"basis":"declared","evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"from":"rhei:local/<h#2>","id":"<H#10>","to":"histor:v1:<h#1>","type":"part-of"},{"basis":"declared","evidence":{"locator":null,"object":"object:<H#9>","record":"record:<H#6>"},"from":"session:local/claude-code/s-nat-1","id":"<H#11>","to":"histor:v1:<h#1>","type":"part-of"},{"basis":"recorded","evidence":{"locator":"runtime/accounting/invocations/inv-01.json","object":"object:<fx:native/plans/native-7/runtime/accounting/invocations/inv-01.json>","record":"record:<H#6>"},"from":"session:local/claude-code/s-nat-1","id":"<H#12>","to":"rhei:local/<h#2>","type":"part-of"}],"reviews":[],"schema":"histor.trace.v1","scope":"<h#3>","status":"partial"}
+ok   the intent already withholds the bytes
+$ [.] histor --json --scope era erase object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268> --dry-run
+-> exit 2
+! {"candidates":[],"code":"usage","detail":"the following required arguments were not provided:","exit_code":2,"operation":"erase","schema":"histor.error.v1"}
+FAIL a dry run prints the closure and changes nothing
+$ [.] histor --json --scope era erase object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268> --reason synthetic
+-> exit 0
+| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"unheld","target":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","tree":null}],"operation":"erase","receipt":null,"record":"record:<H#13>","schema":"histor.result.v1","status":"unheld"}
+ok   the erasure completes
+$ [.] histor trace --scope era histor:v1:<h#1> --json
+-> exit 0
+| {"artifacts":[{"bytes":"94","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/native.rhei.md>","state":"present"},{"bytes":"26","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/states.yaml>","state":"present"},{"bytes":"69","dependencies":[],"kind":"transcript","object":"object:<fx:native/sessions/claude-code/s-nat-1.jsonl>","state":"erased"},{"bytes":"216","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/runtime/evidence/runs/run-1/k1.start.json>","state":"present"},{"bytes":"27","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/tasks/native.1.md>","state":"present"},{"bytes":"48","dependencies":[],"kind":"prompt","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","state":"erased"},{"bytes":"238","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/runtime/accounting/invocations/inv-01.json>","state":"present"},{"bytes":"220","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/runtime/evidence/manifest.json>","state":"present"},{"bytes":"45","dependencies":[],"kind":"config","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/8a0461cbabe44080f5c6c95c3cb45ea12719be77954adff75b74462342ec2121>","state":"present"}],"candidates":[],"coverage":[{"evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"profile":"combined-v1","reason":null,"source":"accounting","state":"present","subject":"rhei:local/<h#2>"},{"evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"profile":"combined-v1","reason":null,"source":"rhei-prompts","state":"present","subject":"rhei:local/<h#2>"},{"evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"profile":"combined-v1","reason":null,"source":"workspace","state":"present","subject":"rhei:local/<h#2>"},{"evidence":{"locator":null,"object":"object:<H#9>","record":"record:<H#6>"},"profile":"combined-v1","reason":null,"source":"accounting-transcripts","state":"present","subject":"session:local/claude-code/s-nat-1"}],"erasure_head":"record:<H#13>","gaps":[{"code":"erased","detail":"erased","evidence":{"locator":null,"object":"object:<fx:native/sessions/claude-code/s-nat-1.jsonl>","record":"record:<H#6>"},"subject":"object:<fx:native/sessions/claude-code/s-nat-1.jsonl>"},{"code":"erased","detail":"erased","evidence":{"locator":null,"object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","record":"record:<H#4>"},"subject":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>"}],"head":"record:<H#13>","models":[],"nodes":[{"attributes":{},"id":"histor:v1:<h#1>","kind":"work"},{"attributes":{},"id":"rhei:local/<h#2>","kind":"root"},{"attributes":{},"id":"session:local/claude-code/s-nat-1","kind":"session"}],"projection":"1.0","query":{"id":"histor:v1:<h#1>","kind":"work","lines":null,"path":null,"repository":null,"revision":null},"relations":[{"basis":"declared","evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"from":"rhei:local/<h#2>","id":"<H#10>","to":"histor:v1:<h#1>","type":"part-of"},{"basis":"declared","evidence":{"locator":null,"object":"object:<H#9>","record":"record:<H#6>"},"from":"session:local/claude-code/s-nat-1","id":"<H#11>","to":"histor:v1:<h#1>","type":"part-of"},{"basis":"recorded","evidence":{"locator":"runtime/accounting/invocations/inv-01.json","object":"object:<fx:native/plans/native-7/runtime/accounting/invocations/inv-01.json>","record":"record:<H#6>"},"from":"session:local/claude-code/s-nat-1","id":"<H#12>","to":"rhei:local/<h#2>","type":"part-of"}],"reviews":[],"schema":"histor.trace.v1","scope":"<h#3>","status":"partial"}
+ok   the trace after an erasure is partial
+$ [.] histor trace --scope era histor:v1:<h#1> --at record:<H#4> --json
+-> exit 0
+| {"artifacts":[{"bytes":"94","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/native.rhei.md>","state":"present"},{"bytes":"26","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/states.yaml>","state":"present"},{"bytes":"216","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/runtime/evidence/runs/run-1/k1.start.json>","state":"present"},{"bytes":"27","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/tasks/native.1.md>","state":"present"},{"bytes":"48","dependencies":[],"kind":"prompt","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","state":"erased"},{"bytes":"238","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/runtime/accounting/invocations/inv-01.json>","state":"present"},{"bytes":"220","dependencies":[],"kind":"file","object":"object:<fx:native/plans/native-7/runtime/evidence/manifest.json>","state":"present"},{"bytes":"45","dependencies":[],"kind":"config","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/8a0461cbabe44080f5c6c95c3cb45ea12719be77954adff75b74462342ec2121>","state":"present"}],"candidates":[],"coverage":[{"evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"profile":"combined-v1","reason":null,"source":"accounting","state":"present","subject":"rhei:local/<h#2>"},{"evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"profile":"combined-v1","reason":null,"source":"rhei-prompts","state":"present","subject":"rhei:local/<h#2>"},{"evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"profile":"combined-v1","reason":null,"source":"workspace","state":"present","subject":"rhei:local/<h#2>"}],"erasure_head":"record:<H#13>","gaps":[{"code":"erased","detail":"erased","evidence":{"locator":null,"object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","record":"record:<H#4>"},"subject":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>"}],"head":"record:<H#4>","models":[],"nodes":[{"attributes":{},"id":"histor:v1:<h#1>","kind":"work"},{"attributes":{},"id":"rhei:local/<h#2>","kind":"root"}],"projection":"1.0","query":{"id":"histor:v1:<h#1>","kind":"work","lines":null,"path":null,"repository":null,"revision":null},"relations":[{"basis":"declared","evidence":{"locator":null,"object":"object:<H#7>","record":"record:<H#4>"},"from":"rhei:local/<h#2>","id":"<H#10>","to":"histor:v1:<h#1>","type":"part-of"}],"reviews":[],"schema":"histor.trace.v1","scope":"<h#3>","status":"partial"}
+ok   an older cut does not resurrect erased bytes
+$ [.] histor --scope era show --raw object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>
+-> exit 1
+! {"candidates":[],"code":"erased","detail":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268> is erased","exit_code":1,"operation":"show","schema":"histor.error.v1"}
+ok   raw show of erased bytes emits nothing
+$ [.] histor --json keep --scope era $W/native/plans/native-7 --publish-witness
+-> exit 2
+! {"candidates":[],"code":"usage","detail":"the keep forms are exclusive","exit_code":2,"operation":"keep","schema":"histor.error.v1"}
+FAIL publishing with the witness off still keeps
+$ [.] histor --json --scope era verify --require-witness
+-> exit 1
+| {"findings":[{"code":"erase_pending","detail":"erase-intent without erase-complete","object":"object:<fx:native/sessions/claude-code/s-nat-1.jsonl>","record":"record:<H#8>"},{"code":"erased","detail":"erased","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","record":"record:<H#13>"},{"code":"index_stale","detail":"the index was built for an older HEAD","object":null,"record":"record:<H#6>"}],"head":"record:<H#13>","schema":"histor.verify.v1","scope":"<h#3>","status":"failed","witness":{"head":null,"seq":null,"state":"not_configured"}}
+! {"candidates":[],"code":"erase_pending","detail":"erase-intent without erase-complete","exit_code":1,"operation":"verify","schema":"histor.error.v1"}
+ok   --require-witness fails without an authenticated equal witness
+$ [.] histor init era --plan-root $W/elsewhere
+-> exit 2
+! {"candidates":[],"code":"identity_conflict","detail":"scope era exists with other settings","exit_code":2,"operation":"init","schema":"histor.error.v1"}
+ok   init of an existing scope with other declarations conflicts
+$ HISTOR_SCOPES=other [.] histor --scope era log
+-> exit 2
+! {"candidates":[],"code":"scope_forbidden","detail":"scope era is not authorized","exit_code":2,"operation":"log","schema":"histor.error.v1"}
+ok   a scope outside HISTOR_SCOPES is hidden
