@@ -75,7 +75,10 @@ mod tests {
         let h = parse(bytes.as_bytes()).unwrap();
         assert_eq!(h.dependencies(), vec![format!("git:sha1:{b}")]);
         assert_eq!(h.refs, vec![(a, "refs/heads/x".to_string())]);
-        let v3 = format!("# v3 git bundle\n@object-format=sha256\n{} HEAD\n\n", "c".repeat(64));
+        let v3 = format!(
+            "# v3 git bundle\n@object-format=sha256\n{} HEAD\n\n",
+            "c".repeat(64)
+        );
         assert_eq!(parse(v3.as_bytes()).unwrap().format, "sha256");
         assert!(parse(b"not a bundle\n\n").is_none());
     }

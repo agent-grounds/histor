@@ -129,12 +129,13 @@ fn line_query(
     if co.is_none() {
         q.repository = repo.map(str::to_string);
     }
-    let rev = match rev {
-        Some(r) => Some(git_parts(&parse_selector(OP, r)?).ok_or_else(|| {
-            ErrorEnv::new(OP, "selector_invalid", "--rev takes a git revision")
-        })?),
-        None => None,
-    };
+    let rev =
+        match rev {
+            Some(r) => Some(git_parts(&parse_selector(OP, r)?).ok_or_else(|| {
+                ErrorEnv::new(OP, "selector_invalid", "--rev takes a git revision")
+            })?),
+            None => None,
+        };
     let unsupported = |q: &mut Query, revision: Option<String>| {
         q.revision = revision;
         q.coverage.push(json!({
@@ -261,8 +262,11 @@ pub(super) fn resolve(pre: &Pre, w: &Walk<'_>) -> Result<Query, ErrorEnv> {
             }
         }
         Selector::Object(h) => {
-            let refs: std::collections::BTreeSet<&ObjectId> =
-                w.records.iter().flat_map(|l| l.rec.objects.iter()).collect();
+            let refs: std::collections::BTreeSet<&ObjectId> = w
+                .records
+                .iter()
+                .flat_map(|l| l.rec.objects.iter())
+                .collect();
             let hit = one(h, refs.iter().map(|o| o.hex()))?;
             if let Some(o) = hit.and_then(|x| ObjectId::from_hex(&x)) {
                 q.id = o.to_string();
@@ -278,7 +282,9 @@ pub(super) fn resolve(pre: &Pre, w: &Walk<'_>) -> Result<Query, ErrorEnv> {
             let resolved = match &pre.checkout {
                 Some(dir) => blame::resolve(dir, &hex)
                     .map(|(oid, f)| Some(format!("git:{f}:{oid}")))
-                    .map_err(|_| ErrorEnv::new(OP, "selector_invalid", "--repo names no such revision"))?,
+                    .map_err(|_| {
+                        ErrorEnv::new(OP, "selector_invalid", "--repo names no such revision")
+                    })?,
                 None => {
                     if let Selector::BareHex(_) = sel {
                         return Err(ErrorEnv::new(
@@ -288,8 +294,12 @@ pub(super) fn resolve(pre: &Pre, w: &Walk<'_>) -> Result<Query, ErrorEnv> {
                         ));
                     }
                     pick(&|s: &str| {
-                        let Some(rest) = s.strip_prefix("git:") else { return false };
-                        let Some((f, h)) = rest.split_once(':') else { return false };
+                        let Some(rest) = s.strip_prefix("git:") else {
+                            return false;
+                        };
+                        let Some((f, h)) = rest.split_once(':') else {
+                            return false;
+                        };
                         format.is_none_or(|want| want == f) && h.starts_with(&hex)
                     })?
                 }

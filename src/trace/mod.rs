@@ -265,7 +265,10 @@ impl<'a> Walk<'a> {
                 None => Body::None,
                 Some(o) => match store.map_or_else(|| Err(missing()), |s| s.object(o)) {
                     Ok(bytes) => match canonical::parse(&bytes) {
-                        Ok(v) if v.get("schema").and_then(Value::as_str) == Some("histor.event.v1") => {
+                        Ok(v)
+                            if v.get("schema").and_then(Value::as_str)
+                                == Some("histor.event.v1") =>
+                        {
                             Body::Ok(v)
                         }
                         _ => Body::Missing,
@@ -350,7 +353,11 @@ impl<'a> Walk<'a> {
                     .relations
                     .iter()
                     .any(|r| self.component.contains(&r.from) || self.component.contains(&r.to));
-                let named = l.rec.work.iter().any(|w| self.component.contains(&w.to_string()))
+                let named = l
+                    .rec
+                    .work
+                    .iter()
+                    .any(|w| self.component.contains(&w.to_string()))
                     || l.targets.iter().any(|t| self.component.contains(t));
                 if !self.reached[i] && (touches || named) {
                     self.reached[i] = true;
@@ -360,7 +367,10 @@ impl<'a> Walk<'a> {
             let mut add = Vec::new();
             for l in self.records.iter() {
                 for r in &l.relations {
-                    let (f, t) = (self.component.contains(&r.from), self.component.contains(&r.to));
+                    let (f, t) = (
+                        self.component.contains(&r.from),
+                        self.component.contains(&r.to),
+                    );
                     if f && !t {
                         add.push(r.to.clone());
                     } else if t && !f {
@@ -572,7 +582,12 @@ pub fn answer(
                 "erased" => push_gap(&mut gaps, gap(&o.to_string(), "erased", "erased", ev)),
                 "missing" => push_gap(
                     &mut gaps,
-                    gap(&o.to_string(), "missing_required", "the bytes are missing", ev),
+                    gap(
+                        &o.to_string(),
+                        "missing_required",
+                        "the bytes are missing",
+                        ev,
+                    ),
                 ),
                 _ => {}
             }
@@ -672,7 +687,12 @@ pub fn answer(
             let ev = r["evidence"].clone();
             push_gap(
                 &mut gaps,
-                gap(&subject, "no_target", "the review names no reviewed oid", ev),
+                gap(
+                    &subject,
+                    "no_target",
+                    "the review names no reviewed oid",
+                    ev,
+                ),
             );
         }
     }
@@ -702,12 +722,17 @@ pub fn answer(
                 .filter(|r| r["source"].as_str() == Some(&s))
                 .collect();
             let covered = rows.iter().any(|r| {
-                matches!(r["state"].as_str(), Some("present") | Some("not_applicable"))
+                matches!(
+                    r["state"].as_str(),
+                    Some("present") | Some("not_applicable")
+                )
             });
             if covered {
                 continue;
             }
-            let recorded = rows.iter().find_map(|r| r["state"].as_str().map(str::to_string));
+            let recorded = rows
+                .iter()
+                .find_map(|r| r["state"].as_str().map(str::to_string));
             let ev = evidence(Some(pl.id), pl.rec.policy.as_ref(), Value::Null);
             let state = recorded.clone().unwrap_or_else(|| "gap".to_string());
             if recorded.is_none() {

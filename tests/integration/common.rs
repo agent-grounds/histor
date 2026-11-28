@@ -191,3 +191,57 @@ pub fn append(vault: &Path, work: &[&str], body: Option<&[u8]>) -> String {
 
 pub const WORK_A: &str = "histor:v1:0123456789abcdef0123456789abcdef";
 pub const WORK_B: &str = "histor:v1:fedcba9876543210fedcba9876543210";
+
+/// A hand append of any kind: `objects` is the sorted union of the tree, the
+/// body and `extra`, as histor writes it.
+pub fn append_record(
+    vault: &Path,
+    kind: &str,
+    work: &[&str],
+    tree: Option<&str>,
+    body: Option<&str>,
+    extra: &[&str],
+    erasure: Value,
+) -> String {
+    let parent = head(vault);
+    let p = read_record(vault, &parent);
+    let seq: u64 = p["seq"].as_str().unwrap().parse().unwrap();
+    let mut objects: Vec<&str> = tree
+        .into_iter()
+        .chain(body)
+        .chain(extra.iter().copied())
+        .collect();
+    objects.sort();
+    objects.dedup();
+    let v = json!({
+        "schema": "histor.record.v1",
+        "scope": p["scope"],
+        "seq": (seq + 1).to_string(),
+        "parent": parent,
+        "kind": kind,
+        "work": work,
+        "policy": null,
+        "tree": tree,
+        "body": body,
+        "objects": objects,
+        "erasure": erasure,
+    });
+    let id = write_bytes(vault, &canonical(&v));
+    set_head(vault, &id);
+    id
+}
+
+/// A synthetic `histor.event.v1` body.
+pub fn event(relations: Value, details: Value) -> Value {
+    json!({
+        "schema": "histor.event.v1",
+        "source": {"origin": "rhei", "kind": "run", "native_id": null,
+                   "adapter_version": "test-v1"},
+        "observed_at": "2026-01-01T00:00:00Z",
+        "source_event_id": null,
+        "relations": relations,
+        "coverage": [],
+        "omitted": [],
+        "details": details,
+    })
+}

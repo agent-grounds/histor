@@ -3,5 +3,6 @@
 
 mod common;
 mod init;
+mod query;
 mod read;
 mod verify;

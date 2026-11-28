@@ -144,7 +144,10 @@ fn check_bundles(
             let Some(o) = e.object.as_ref().filter(|o| !erasures.targets.contains(o)) else {
                 continue;
             };
-            if let Some(h) = objects::read(vault, o).ok().and_then(|b| bundle_header::parse(&b)) {
+            if let Some(h) = objects::read(vault, o)
+                .ok()
+                .and_then(|b| bundle_header::parse(&b))
+            {
                 bundles.push((id.clone(), o.clone(), h));
             }
         }
@@ -362,7 +365,14 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     };
     let closure = closure(&store, &cut, wanted.as_ref());
     check_objects(&vault, &cut, &closure, &erasures, &mut findings);
-    check_bundles(&vault, &cut, &closure, &erasures, &a.code_base, &mut findings);
+    check_bundles(
+        &vault,
+        &cut,
+        &closure,
+        &erasures,
+        &a.code_base,
+        &mut findings,
+    );
     check_erasures(&erasures, &mut findings);
     if a.at.is_none() && sel.is_none() {
         check_leftovers(&vault, &full, &erasures, &mut findings);

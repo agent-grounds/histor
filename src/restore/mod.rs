@@ -23,6 +23,10 @@ use crate::model::trees::{path_field, Entry, Mode};
 use crate::store::{canonical, Error};
 use crate::trace::{evidence, gap, node_kind, top_level, Answer, Loaded, Walk};
 
+/// One step of materializing a repository: a code base and the commits to
+/// fetch from it, or a staged bundle with no commits.
+type Step = (PathBuf, Vec<String>);
+
 /// What restore was asked for besides the selector.
 pub struct Options<'a> {
     pub code_bases: &'a [PathBuf],
@@ -51,11 +55,13 @@ struct Planned {
 fn key(path: &[u8]) -> String {
     let second = path.split(|b| *b == b'/').nth(1).unwrap_or_default();
     match std::str::from_utf8(second) {
-        Ok(s) if !s.is_empty()
-            && s.len() <= 64
-            && s != "."
-            && s != ".."
-            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) =>
+        Ok(s)
+            if !s.is_empty()
+                && s.len() <= 64
+                && s != "."
+                && s != ".."
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) =>
         {
             s.to_string()
         }
@@ -123,7 +129,10 @@ pub fn tree(
     let mut observations: Vec<(&Loaded<'_>, Vec<&Entry>)> = Vec::new();
     let mut add = |p: PathBuf, planned: Planned| -> Result<(), Error> {
         if !representable(&p) {
-            return Err(Error::new("io_failed", format!("unrepresentable name {}", p.display())));
+            return Err(Error::new(
+                "io_failed",
+                format!("unrepresentable name {}", p.display()),
+            ));
         }
         let same = match (plan.get(&p).map(|x| &x.content), &planned.content) {
             (None, _) => None,
@@ -132,7 +141,10 @@ pub fn tree(
             _ => Some(false),
         };
         match same {
-            Some(false) => Err(Error::new("io_failed", format!("collision at {}", p.display()))),
+            Some(false) => Err(Error::new(
+                "io_failed",
+                format!("collision at {}", p.display()),
+            )),
             Some(true) => Ok(()),
             None => {
                 plan.insert(p, planned);
@@ -149,29 +161,40 @@ pub fn tree(
                 match w.state(o) {
                     "present" => None,
                     "erased" => Some(gap(&o.to_string(), "erased", "erased", ev)),
-                    _ => Some(gap(&o.to_string(), "missing_required", "the bytes are missing", ev)),
+                    _ => Some(gap(
+                        &o.to_string(),
+                        "missing_required",
+                        "the bytes are missing",
+                        ev,
+                    )),
                 }
             };
             if let Some(g) = e.object.as_ref().and_then(hold) {
                 gaps.push(g);
                 continue;
             }
-            let hex = e.object.as_ref().map(|o| o.hex().to_string()).unwrap_or_default();
+            let hex = e
+                .object
+                .as_ref()
+                .map(|o| o.hex().to_string())
+                .unwrap_or_default();
             let target = match e.kind.as_str() {
                 "archive" => Some(PathBuf::from(format!("archives/{hex}.tar"))),
                 "prompt" => Some(PathBuf::from(format!("prompts/{hex}.md"))),
                 "config" => Some(PathBuf::from(format!("configs/{hex}.json"))),
-                "transcript" => Some(PathBuf::from(format!(
-                    "transcripts/{}/{hex}",
-                    key(&e.path)
-                ))),
+                "transcript" => Some(PathBuf::from(format!("transcripts/{}/{hex}", key(&e.path)))),
                 "bundle" => {
                     let k = key(&e.path);
                     let p = PathBuf::from(format!("bundles/{k}/{hex}.bundle"));
                     let o = e.object.clone().expect("a bundle entry has an object");
-                    let bytes = w.store.map(|s| s.object(&o)).transpose()?.unwrap_or_default();
-                    let h = bundle_header::parse(&bytes)
-                        .ok_or_else(|| Error::new("io_failed", format!("{o} is not a git bundle")))?;
+                    let bytes = w
+                        .store
+                        .map(|s| s.object(&o))
+                        .transpose()?
+                        .unwrap_or_default();
+                    let h = bundle_header::parse(&bytes).ok_or_else(|| {
+                        Error::new("io_failed", format!("{o} is not a git bundle"))
+                    })?;
                     let list = bundles.entry(k).or_default();
                     if !list.iter().any(|(x, _, _)| *x == o) {
                         list.push((o, h, p.clone()));
@@ -185,8 +208,17 @@ pub fn tree(
                 _ => None,
             };
             if let (Some(p), Some(o)) = (target, &e.object) {
-                add(p.clone(), Planned { content: Content::Object(o.clone()), exec: false })?;
-                rows.insert(p.to_string_lossy().into_owned(), file_row(&p, o, e, l, &e.path));
+                add(
+                    p.clone(),
+                    Planned {
+                        content: Content::Object(o.clone()),
+                        exec: false,
+                    },
+                )?;
+                rows.insert(
+                    p.to_string_lossy().into_owned(),
+                    file_row(&p, o, e, l, &e.path),
+                );
             }
         }
         for e in &workspace {
@@ -204,7 +236,9 @@ pub fn tree(
         .flat_map(|(_, es)| es.iter().filter_map(|e| top_level(&e.path)))
         .collect();
     match (roots.len(), observations.last()) {
-        (0, _) | (_, None) => omitted.push(json!({"path": "workspace/latest", "reason": "no workspace observation"})),
+        (0, _) | (_, None) => {
+            omitted.push(json!({"path": "workspace/latest", "reason": "no workspace observation"}))
+        }
         (1, Some((l, es))) => {
             for e in es {
                 let rest: Vec<&[u8]> = e.path.splitn(2, |b| *b == b'/').collect();
@@ -220,7 +254,7 @@ pub fn tree(
     // Bundle prerequisites: in a supplied code base, or a tip of another
     // bundle of the same repository. §FS-restore.5
     let mut repos: Vec<Value> = Vec::new();
-    let mut materialize: Vec<(String, Vec<(PathBuf, Vec<String>)>)> = Vec::new();
+    let mut materialize: Vec<(String, Vec<Step>)> = Vec::new();
     let mut dependent = false;
     for (k, list) in &bundles {
         let tips: BTreeSet<&str> = list
@@ -249,7 +283,12 @@ pub fn tree(
             let detail = format!("prerequisite git:{format}:{p} is in no supplied --code-base");
             for (o, h, _) in list.iter().filter(|(_, h, _)| h.prerequisites.contains(p)) {
                 let _ = h;
-                gaps.push(gap(&o.to_string(), "missing_required", &detail, Value::Null));
+                gaps.push(gap(
+                    &o.to_string(),
+                    "missing_required",
+                    &detail,
+                    Value::Null,
+                ));
             }
         }
         dependent |= !fetch.is_empty();
@@ -261,7 +300,7 @@ pub fn tree(
             "materialized": ok,
         }));
         if ok {
-            let mut bases: Vec<(PathBuf, Vec<String>)> = fetch.into_iter().collect();
+            let mut bases: Vec<Step> = fetch.into_iter().collect();
             bases.extend(list.iter().map(|(_, _, p)| (p.clone(), Vec::new())));
             materialize.push((k.clone(), bases));
         }
@@ -288,7 +327,6 @@ pub fn tree(
     }
     let scope = answer.value["scope"].clone();
     let head = answer.value["head"].clone();
-    let mut gaps = gaps;
     gaps.sort_by_key(|g| canonical::to_bytes(g).unwrap_or_default());
     gaps.dedup();
     let manifest = json!({
@@ -316,22 +354,47 @@ fn place(
     p: &Path,
 ) -> Result<(), Error> {
     let Some(o) = &e.object else {
-        return add(p.to_path_buf(), Planned { content: Content::Dir, exec: false });
+        return add(
+            p.to_path_buf(),
+            Planned {
+                content: Content::Dir,
+                exec: false,
+            },
+        );
     };
     if e.mode == Mode::Symlink {
-        let target = w.store.map(|s| s.object(o)).transpose()?.unwrap_or_default();
+        let target = w
+            .store
+            .map(|s| s.object(o))
+            .transpose()?
+            .unwrap_or_default();
         if !safe_link(&e.path, &target) {
             return Err(Error::new(
                 "io_failed",
                 format!("unsafe symlink {}", String::from_utf8_lossy(&e.path)),
             ));
         }
-        add(p.to_path_buf(), Planned { content: Content::Link(target), exec: false })?;
+        add(
+            p.to_path_buf(),
+            Planned {
+                content: Content::Link(target),
+                exec: false,
+            },
+        )?;
     } else {
         let exec = e.mode == Mode::Executable;
-        add(p.to_path_buf(), Planned { content: Content::Object(o.clone()), exec })?;
+        add(
+            p.to_path_buf(),
+            Planned {
+                content: Content::Object(o.clone()),
+                exec,
+            },
+        )?;
     }
-    rows.insert(p.to_string_lossy().into_owned(), file_row(p, o, e, l, &e.path));
+    rows.insert(
+        p.to_string_lossy().into_owned(),
+        file_row(p, o, e, l, &e.path),
+    );
     Ok(())
 }
 
@@ -339,7 +402,11 @@ fn place(
 /// §FS-restore.2 item 5
 fn file_row(p: &Path, o: &ObjectId, e: &Entry, l: &Loaded<'_>, original: &[u8]) -> Value {
     let (k, v) = path_field(original);
-    let harness = if e.kind == "transcript" { json!(key(&e.path)) } else { Value::Null };
+    let harness = if e.kind == "transcript" {
+        json!(key(&e.path))
+    } else {
+        Value::Null
+    };
     json!({
         "path": p.to_string_lossy(),
         "object": o.to_string(),
@@ -362,7 +429,9 @@ fn write_one(w: &Walk<'_>, staged: &Path, p: &Path, planned: &Planned) -> Result
         Content::Link(target) => std::os::unix::fs::symlink(OsStr::from_bytes(target), &full)
             .map_err(|e| Error::io("stage symlink", e)),
         Content::Object(o) => {
-            let store = w.store.ok_or_else(|| Error::new("bytes_missing", "no store"))?;
+            let store = w
+                .store
+                .ok_or_else(|| Error::new("bytes_missing", "no store"))?;
             let bytes = store.object(o)?;
             let mut f = fs::File::create(&full).map_err(|e| Error::io("stage", e))?;
             f.write_all(&bytes).map_err(|e| Error::io("stage", e))?;
@@ -383,12 +452,16 @@ fn write_doc(staged: &Path, name: &str, v: &Value) -> Result<(), Error> {
 
 /// `repo/<repo-key>/`: a fresh repository holding the prerequisites fetched
 /// from the code bases, then every bundle of the key unbundled, until no
-/// bundle is left or none can proceed. §FS-restore.5 §AR-restore.2
-fn materialize_repo(staged: &Path, k: &str, steps: &[(PathBuf, Vec<String>)]) -> Result<(), Error> {
+/// bundle is left or none can proceed. §FS-restore.5
+fn materialize_repo(staged: &Path, k: &str, steps: &[Step]) -> Result<(), Error> {
     let fail = |d: String| Error::new("io_failed", format!("repo/{k}: {d}"));
     let dir = staged.join("repo").join(k);
     fs::create_dir_all(&dir).map_err(|e| Error::io("stage", e))?;
-    let bundles: Vec<&PathBuf> = steps.iter().filter(|(_, o)| o.is_empty()).map(|(p, _)| p).collect();
+    let bundles: Vec<&PathBuf> = steps
+        .iter()
+        .filter(|(_, o)| o.is_empty())
+        .map(|(p, _)| p)
+        .collect();
     let format = bundles
         .first()
         .and_then(|p| fs::read(staged.join(p)).ok())
@@ -419,7 +492,9 @@ fn materialize_repo(staged: &Path, k: &str, steps: &[(PathBuf, Vec<String>)]) ->
                 .map(|s| s.to_string_lossy().chars().take(12).collect())
                 .unwrap_or_default();
             for line in String::from_utf8_lossy(&out).lines() {
-                let Some((oid, name)) = line.split_once(' ') else { continue };
+                let Some((oid, name)) = line.split_once(' ') else {
+                    continue;
+                };
                 let name = name.strip_prefix("refs/").unwrap_or(name);
                 let r = format!("refs/bundles/{tag}/{name}");
                 git(&dir, &["update-ref", &r, oid]).map_err(fail)?;

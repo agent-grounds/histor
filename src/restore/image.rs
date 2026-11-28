@@ -23,15 +23,18 @@ pub fn write(store: &Store, cut: &RecordId, staged: &Path) -> Result<(RecordId, 
     let erased = &store.erasures()?.targets;
     let dst = Vault::create(staged)?;
     for (id, _) in &chain {
-        let bytes = fs::read(records::path(&store.vault, id))
-            .map_err(|e| Error::io("read record", e))?;
+        let bytes =
+            fs::read(records::path(&store.vault, id)).map_err(|e| Error::io("read record", e))?;
         publish_file(&dst, &records::path(&dst, id), &bytes)?;
     }
     let mut n = 0;
-    for o in Store::referenced(&chain).iter().filter(|o| !erased.contains(o)) {
+    for o in Store::referenced(&chain)
+        .iter()
+        .filter(|o| !erased.contains(o))
+    {
         objects::read(&store.vault, o).map_err(|(_, d)| Error::new("bytes_missing", d))?;
-        let frame = fs::read(objects::path(&store.vault, o))
-            .map_err(|e| Error::io("read object", e))?;
+        let frame =
+            fs::read(objects::path(&store.vault, o)).map_err(|e| Error::io("read object", e))?;
         publish_file(&dst, &objects::path(&dst, o), &frame)?;
         n += 1;
     }
