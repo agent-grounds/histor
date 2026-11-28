@@ -523,6 +523,15 @@ fn archive(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
         .map_err(|e| ErrorEnv::new(OP, "bytes_missing", format!("{}: {e}", tar.display())))?;
     let id = objects::hash(&bytes);
     let target = id.to_string();
+    // The tar's own hash is never its manifest digest, verifier or not.
+    // §FS-keep.6 item 2
+    if digest == id.hex() {
+        return Err(ErrorEnv::new(
+            OP,
+            "native_verify_failed",
+            "--digest is the tar's own hash, not its evidence-manifest digest",
+        ));
+    }
     let native = match rhei::verify_archive(tar, &digest) {
         Native::Failed(d) => return Err(ErrorEnv::new(OP, "native_verify_failed", d)),
         n => n,

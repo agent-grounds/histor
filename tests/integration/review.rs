@@ -131,3 +131,33 @@ fn a_partial_clone_is_never_fetched_from() {
     assert_eq!(r.code, 1, "{}", r.out());
     assert_eq!(r.error()["code"], "custody_refused");
 }
+
+/// §FS-keep.6 item 2: `--digest` is the evidence-manifest digest, never the
+/// tar's own hash. Passing the tar's hash fails with `native_verify_failed`
+/// even when no native verifier is installed to reject it.
+#[test]
+fn an_archive_keep_refuses_the_tars_own_hash_without_a_verifier() {
+    let env = Env::new("rv-digest");
+    env.init("demo");
+    let tar = env.dir.join("run.tar");
+    let bytes = b"synthetic archive bytes\n";
+    fs::write(&tar, bytes).unwrap();
+    let empty = env.dir.join("no-tools");
+    fs::create_dir_all(&empty).unwrap();
+    let r = env.histor_with(
+        &[
+            "--json",
+            "keep",
+            "--archive",
+            tar.to_str().unwrap(),
+            "--run",
+            "r1",
+            "--digest",
+            &sha256(bytes),
+        ],
+        &[("PATH", empty.to_str().unwrap())],
+    );
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "native_verify_failed");
+    assert!(r.stdout.is_empty(), "nothing was appended");
+}
