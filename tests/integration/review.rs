@@ -1,0 +1,133 @@
+//! Regressions found by the phase-1 review: each test failed on the merged
+//! phase 1 before its fix. Synthetic data only.
+
+use std::fs;
+use std::process::Command;
+
+use serde_json::{json, Value};
+
+use crate::common::*;
+use crate::fixture::{commit, git, has_git, repo};
+
+/// §FS-begin.5 item 2 §FS-canonical-json.3: the report's `child_exit` is an
+/// exit value, so a JSON integer, never a decimal string.
+#[test]
+fn the_begin_report_writes_the_child_exit_as_an_integer() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("rv-report");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let report = env.dir.join("report.json");
+    let r = env.histor_in(
+        &app,
+        &[
+            "begin",
+            "--report",
+            report.to_str().unwrap(),
+            "--",
+            "sh",
+            "-c",
+            "exit 5",
+        ],
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 5, "{}", String::from_utf8_lossy(&r.stderr));
+    let v: Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    assert_eq!(v["child_exit"], json!(5), "{v}");
+}
+
+/// §FS-identifiers.7 item 1 §FS-trace.10 item 2: a selector ambiguous in the
+/// one scope that matches is exit 2 with its candidates, whether or not other
+/// scopes are authorized; it never turns into `no_record`.
+#[test]
+fn an_ambiguous_selector_refuses_when_several_scopes_are_authorized() {
+    let env = Env::new("rv-ambiguous");
+    let vault = env.init("demo");
+    env.init("other");
+    let none = json!({"record": null, "object": null, "locator": null});
+    let body = event(
+        json!([
+            {"from": "pr:github.com/o/a#7", "type": "part-of", "to": WORK_A,
+             "basis": "declared", "evidence": none},
+            {"from": "pr:github.com/o/b#7", "type": "part-of", "to": WORK_A,
+             "basis": "declared", "evidence": none},
+        ]),
+        json!({}),
+    );
+    append(&vault, &[WORK_A], Some(&canonical(&body)));
+
+    let scoped = env.histor(&["trace", "--scope", "demo", "pr:#7", "--format", "json"]);
+    assert_eq!(scoped.code, 2, "{}", scoped.out());
+    assert_eq!(scoped.error()["code"], "selector_ambiguous");
+
+    let r = env.histor(&["trace", "pr:#7", "--format", "json"]);
+    assert_eq!(r.code, 2, "{}", r.out());
+    let e = r.error();
+    assert_eq!(e["code"], "selector_ambiguous");
+    assert_eq!(
+        e["candidates"],
+        json!(["pr:github.com/o/a#7", "pr:github.com/o/b#7"])
+    );
+    assert!(r.stdout.is_empty());
+}
+
+/// Whether a partial clone holds `oid` locally, asked without a lazy fetch.
+fn has_locally(dir: &std::path::Path, oid: &str) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["cat-file", "-e", oid])
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+/// §FS-cli.2 item 3 §FS-revisions.3: histor never fetches from git. In a
+/// partial clone, a revision whose blobs were never fetched is not held: the
+/// keep refuses rather than pull the blobs from the promisor remote.
+#[test]
+fn a_partial_clone_is_never_fetched_from() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("rv-lazy");
+    let src = repo(&env.dir.join("src"), "sha1");
+    commit(&src, "b.txt", "a synthetic blob\n", "second");
+    git(&src, &["config", "uploadpack.allowFilter", "true"]);
+    git(&src, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    let blob = git(&src, &["rev-parse", "HEAD:b.txt"]);
+    let url = format!("file://{}", src.display());
+    git(
+        &env.dir,
+        &[
+            "clone",
+            "-q",
+            "--no-local",
+            "--no-checkout",
+            "--filter=blob:none",
+            &url,
+            "clone",
+        ],
+    );
+    let clone = fs::canonicalize(env.dir.join("clone")).unwrap();
+    assert!(
+        !has_locally(&clone, &blob),
+        "the clone starts without the blob"
+    );
+    env.scope("demo", &[], &[&clone], &[]);
+
+    let r = env.histor(&["--json", "keep", "--repo", clone.to_str().unwrap(), "HEAD"]);
+    assert!(
+        !has_locally(&clone, &blob),
+        "histor fetched the blob from the promisor remote"
+    );
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "custody_refused");
+}

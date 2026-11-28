@@ -4,8 +4,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    cut, emit, parse_selector, resolve_object, resolve_read, resolve_record, ErrorEnv, Global,
-    Outcome,
+    ambiguous_in, cut, emit, parse_selector, resolve_object, resolve_read, resolve_record,
+    ErrorEnv, Global, Outcome,
 };
 use crate::model::ids::RecordId;
 use crate::model::selectors::{HexRef, Selector};
@@ -108,7 +108,8 @@ fn log(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         };
         match resolve(OP, sel, &chain) {
             Ok(Some(w)) => chain.iter().any(|(id, r)| mentions(s, id, r, &w)),
-            _ => false,
+            Ok(None) => false,
+            Err(e) => ambiguous_in(&e),
         }
     };
     let Some(target) = resolve_read(

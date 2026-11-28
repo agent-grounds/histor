@@ -8,5 +8,6 @@ mod init;
 mod launch;
 mod query;
 mod read;
+mod review;
 mod roots;
 mod verify;

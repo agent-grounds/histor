@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::{cut, parse_selector, resolve_read, ErrorEnv, Format, Global, Outcome};
+use super::{ambiguous_in, cut, parse_selector, resolve_read, ErrorEnv, Format, Global, Outcome};
 use crate::git::blame::{self, Refused, RESOLVER};
 use crate::model::ids::{match_prefix, Match, ObjectId, RecordId};
 use crate::model::selectors::{ForgeKind, HexRef, Selector};
@@ -383,7 +383,7 @@ fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
                 w.start(&q.seeds);
                 w.reached_any()
             }
-            Err(_) => false,
+            Err(e) => ambiguous_in(&e),
         }
     };
     let target = resolve_read(g, OP, Some(&probe))?;

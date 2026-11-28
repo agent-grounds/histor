@@ -136,7 +136,7 @@ fn a_root_keeps_its_work_and_keep_on_exit_reports() {
     let v: serde_json::Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
     assert_eq!(v["schema"], "histor.begin.v1");
     assert_eq!(v["work"], w.as_str());
-    assert_eq!(v["child_exit"], "0");
+    assert_eq!(v["child_exit"], 0);
     assert_eq!(v["capture_status"], "held");
     assert_eq!(v["loss_record"], serde_json::Value::Null);
     let again = env.histor_in(

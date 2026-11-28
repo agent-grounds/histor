@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use super::trace::{prepare, resolve};
-use super::{cut, resolve_read, ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
+use super::{ambiguous_in, cut, resolve_read, ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
 use crate::model::ids::{ObjectId, RecordId};
 use crate::restore::{self, image, publish, Options};
 use crate::store::{Error, Finding, Store};
@@ -91,7 +91,7 @@ fn restore(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
                 w.start(&q.seeds);
                 w.reached_any()
             }
-            Err(_) => false,
+            Err(e) => ambiguous_in(&e),
         }
     };
     let target = resolve_read(g, OP, Some(&probe))?

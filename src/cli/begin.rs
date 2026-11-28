@@ -316,7 +316,7 @@ fn exec(
             "schema": "histor.begin.v1",
             "work": wk.to_string(),
             "record": record.to_string(),
-            "child_exit": canonical::decimal(child_exit as u64),
+            "child_exit": child_exit,
             "capture_status": capture_status,
             "loss_record": Value::Null,
         });

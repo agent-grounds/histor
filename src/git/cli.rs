@@ -1,5 +1,6 @@
 //! One runner for every git call: system and global config ignored, replace
-//! objects and grafts off, `LC_ALL=C`, an argument vector and never a shell.
+//! objects, grafts and lazy fetches off, `LC_ALL=C`, an argument vector and
+//! never a shell.
 //! §AR-git §FS-trace.8
 
 use std::io::Write;
@@ -17,6 +18,9 @@ fn command(dir: &Path) -> Command {
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_GRAFT_FILE", "/dev/null")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // A partial clone would fetch a missing object from its promisor
+        // remote; histor never fetches. §FS-cli.2 item 3
+        .env("GIT_NO_LAZY_FETCH", "1")
         .env("LC_ALL", "C");
     for v in [
         "GIT_DIR",
