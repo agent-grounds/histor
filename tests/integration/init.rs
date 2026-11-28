@@ -166,7 +166,7 @@ fn init_enrolls_plan_roots_repositories_and_sources() {
 
 /// §FS-cli.2 item 4 §FS-cli.7 §FS-identifiers.6 §FS-cli.6
 #[test]
-fn global_rules_dropped_options_and_unbuilt_verbs() {
+fn global_rules_and_dropped_options() {
     let env = Env::new("globals");
     env.init("demo");
     for args in [
@@ -183,17 +183,6 @@ fn global_rules_dropped_options_and_unbuilt_verbs() {
         assert_eq!(r.code, 2, "{args:?}");
         assert!(r.stdout.is_empty());
         assert_eq!(r.error()["code"], "usage", "{args:?}");
-    }
-    for verb in [
-        &["begin"][..],
-        &["keep", "rhei:o/r"],
-        &["hook", "commit-msg", "MSG"],
-    ] {
-        let r = env.histor(verb);
-        assert_eq!(r.code, 1, "{verb:?}");
-        let e = r.error();
-        assert_eq!(e["code"], "not_implemented");
-        assert_eq!(e["operation"], verb[0]);
     }
 }
 

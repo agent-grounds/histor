@@ -1,0 +1,272 @@
+//! What `keep`, `begin` and `hook` share: the one scope a write lands in, and
+//! the append of a call's parts as one capture, or as one durable loss.
+//! §FS-cli.3 item 3 §FS-scope-file.5 §FS-keep.4 §FS-workspace.3
+
+use serde_json::{json, Map, Value};
+
+use super::{authorized_scopes, named_target, scope_file_path, Global, Target};
+use super::{Dependency, ErrorEnv, Item, ResultEnv, Status};
+use crate::model::ids::WorkId;
+use crate::sources::capture::{self, Committed, Hold, Part, Request};
+use crate::sources::scope::{self, Declarations};
+use crate::store::records::Kind;
+use crate::store::{random_hex, Error, Store};
+
+/// The scope a write lands in, opened.
+pub struct Writer {
+    pub decl: Declarations,
+    pub store: Store,
+}
+
+fn load(g: &Global, op: &str, name: &str) -> Result<(Target, Declarations), ErrorEnv> {
+    let target = named_target(g, op, name)?;
+    let text = scope_file_path(name)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .ok_or_else(|| {
+            ErrorEnv::new(
+                op,
+                "scope_unknown",
+                format!("scope {name} has no scope file"),
+            )
+        })?;
+    let decl = scope::parse(&text)
+        .map_err(|d| ErrorEnv::new(op, "usage", format!("scope file {name}: {d}")))?;
+    Ok((target, decl))
+}
+
+fn open(op: &str, (target, decl): (Target, Declarations)) -> Result<Writer, ErrorEnv> {
+    Ok(Writer {
+        store: target.open(op)?,
+        decl,
+    })
+}
+
+/// Resolves the one scope a write lands in. A verb that needs the scope file
+/// needs `--scope` beside `--store`. With `owns`, the scope is the one whose
+/// declarations own the target: an explicit scope never overrides another
+/// known owner, and two implicit owners refuse. `Ok(None)` means no
+/// authorized scope owns it. Without `owns`, the scope is the named one or
+/// the only authorized one. §FS-cli.2 item 2 §FS-cli.3 §FS-scope-file.5
+pub fn resolve(
+    g: &Global,
+    op: &str,
+    owns: Option<&dyn Fn(&Declarations) -> bool>,
+) -> Result<Option<Writer>, ErrorEnv> {
+    if g.store.is_some() && g.scope.is_none() {
+        return Err(ErrorEnv::new(
+            op,
+            "usage",
+            format!("{op} with --store needs --scope"),
+        ));
+    }
+    let Some(owns) = owns else {
+        let name = match (&g.scope, authorized_scopes().as_slice()) {
+            (Some(n), _) => n.clone(),
+            (None, [one]) => one.clone(),
+            (None, []) => {
+                return Err(ErrorEnv::new(
+                    op,
+                    "scope_unknown",
+                    "no authorized scope; run histor init",
+                ))
+            }
+            (None, _) => {
+                return Err(ErrorEnv::new(
+                    op,
+                    "usage",
+                    "several authorized scopes: name one with --scope",
+                ))
+            }
+        };
+        return open(op, load(g, op, &name)?).map(Some);
+    };
+    let explicit = match &g.scope {
+        Some(n) => Some(load(g, op, n)?),
+        None => None,
+    };
+    let mut owners: Vec<(Target, Declarations)> = Vec::new();
+    for name in authorized_scopes() {
+        if explicit.as_ref().is_some_and(|(_, d)| d.name == name) {
+            continue;
+        }
+        if let Ok(loaded) = load(g, op, &name) {
+            if owns(&loaded.1) {
+                owners.push(loaded);
+            }
+        }
+    }
+    let names = |o: &[(Target, Declarations)]| o.iter().map(|(_, d)| d.name.clone()).collect();
+    if let Some(e) = explicit {
+        if owns(&e.1) {
+            return open(op, e).map(Some);
+        }
+        if !owners.is_empty() {
+            return Err(ErrorEnv::new(
+                op,
+                "scope_forbidden",
+                format!(
+                    "scope {} does not own the target; another scope does",
+                    e.1.name
+                ),
+            )
+            .with_candidates(names(&owners)));
+        }
+        return Ok(None);
+    }
+    match owners.len() {
+        0 => Ok(None),
+        1 => open(op, owners.pop().expect("one owner")).map(Some),
+        _ => Err(ErrorEnv::new(
+            op,
+            "identity_conflict",
+            "several scopes declare the target: name one with --scope",
+        )
+        .with_candidates(names(&owners))),
+    }
+}
+
+/// A `histor:v1:` work id, or exit 2.
+pub fn work(op: &str, s: &str) -> Result<WorkId, ErrorEnv> {
+    WorkId::parse(s)
+        .ok_or_else(|| ErrorEnv::new(op, "selector_invalid", format!("{s:?} is not a work id")))
+}
+
+/// A fresh work id. §FS-begin.2
+pub fn mint(op: &str) -> Result<WorkId, ErrorEnv> {
+    random_hex(16)
+        .ok()
+        .and_then(|h| WorkId::from_hex(&h))
+        .ok_or_else(|| ErrorEnv::new(op, "io_failed", "no randomness for a work id"))
+}
+
+fn status(h: Hold) -> Status {
+    match h {
+        Hold::Held => Status::Held,
+        Hold::Dependent => Status::HeldDependent,
+        Hold::Unheld => Status::Unheld,
+        Hold::Loss => Status::Loss,
+    }
+}
+
+/// The result of an appended or reused record. Every item names the
+/// record's tree and policy. §FS-output.3
+pub fn result(op: &str, c: &Committed) -> ResultEnv {
+    let items = c
+        .items
+        .iter()
+        .map(|(target, hold, deps)| Item {
+            target: target.clone(),
+            status: status(*hold),
+            tree: c.tree.clone(),
+            policy: Some(c.policy.clone()),
+            dependencies: deps
+                .iter()
+                .map(|d| Dependency {
+                    custodian: d.custodian.clone(),
+                    repository: d.repository.clone(),
+                    base: d.base.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+    if c.new {
+        ResultEnv::appended(op, c.record.clone(), items, Vec::new())
+    } else {
+        ResultEnv::noop(op, Some(c.record.clone()), items, Vec::new())
+    }
+}
+
+/// A target whose bytes cannot be held, and why.
+#[derive(Clone, Debug)]
+pub struct Failure {
+    pub target: String,
+    pub code: &'static str,
+    pub detail: String,
+}
+
+/// What one keep call asks to hold.
+pub struct Batch {
+    pub origin: String,
+    pub observation: Option<String>,
+    pub work: Vec<WorkId>,
+    pub parts: Vec<Part>,
+    pub failures: Vec<Failure>,
+    pub details: Map<String, Value>,
+    pub allow_loss: Option<String>,
+    pub stable: Option<Box<dyn Fn() -> Result<(), Error>>>,
+}
+
+impl Batch {
+    pub fn new(origin: impl Into<String>) -> Batch {
+        Batch {
+            origin: origin.into(),
+            observation: None,
+            work: Vec::new(),
+            parts: Vec::new(),
+            failures: Vec::new(),
+            details: Map::new(),
+            allow_loss: None,
+            stable: None,
+        }
+    }
+}
+
+/// Appends the batch as one record. A failure refuses the whole call and
+/// publishes nothing, unless `--allow-loss` turns it into one durable `loss`
+/// record holding what could be held. §FS-keep.4 §FS-keep.5 §FS-workspace.3
+pub fn commit(op: &'static str, w: &Writer, mut b: Batch) -> Result<Committed, ErrorEnv> {
+    let mut kind = Kind::Capture;
+    if !b.failures.is_empty() {
+        let Some(reason) = b.allow_loss.take() else {
+            let f = &b.failures[0];
+            let mut detail = f.detail.clone();
+            if b.failures.len() > 1 {
+                detail = format!("{detail}; and {} more", b.failures.len() - 1);
+            }
+            let targets = b.failures.iter().map(|f| f.target.clone()).collect();
+            return Err(ErrorEnv::new(op, f.code, detail).with_candidates(targets));
+        };
+        kind = Kind::Loss;
+        b.details.insert("reason".into(), json!(reason));
+        for f in &b.failures {
+            let at = b.parts.iter().position(|p| p.target == f.target);
+            let p = match at {
+                Some(i) => &mut b.parts[i],
+                None => {
+                    b.parts.push(Part::new(f.target.clone(), Hold::Loss));
+                    b.parts.last_mut().expect("pushed")
+                }
+            };
+            p.hold = Hold::Loss;
+            let mut lost = p
+                .details
+                .get("loss")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            lost.push(json!({"code": f.code, "detail": f.detail}));
+            p.details.insert("loss".into(), Value::Array(lost.clone()));
+            p.inventory = json!({"inventory": p.inventory, "loss": lost});
+        }
+    }
+    b.parts.sort_by(|x, y| x.target.cmp(&y.target));
+    let req = Request {
+        kind,
+        operation: op,
+        origin: b.origin,
+        observation: b.observation,
+        work: b.work,
+        policy: w.decl.policy.clone(),
+        parts: b.parts,
+        details: b.details,
+        reuse: true,
+        stable: b.stable,
+    };
+    capture::commit(&w.store, req).map_err(|e| {
+        if kind == Kind::Loss && !matches!(e.code, "inventory_changed" | "lock_failed") {
+            ErrorEnv::new(op, "loss_write_failed", e.detail)
+        } else {
+            ErrorEnv::from_store(op, e)
+        }
+    })
+}

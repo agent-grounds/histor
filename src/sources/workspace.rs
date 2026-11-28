@@ -1,0 +1,246 @@
+//! The disposal boundary: who owns it, its contained rhei roots, its
+//! authorized uncommitted files with path, mode and bytes, and the
+//! rebuildable caches left out as omissions. Nothing here deletes.
+//! §FS-workspace.2 §AR-sources
+
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+use super::capture::File;
+use super::rhei::{self, is_secret, read_file, Root};
+use super::scope::Declarations;
+use crate::git;
+use crate::store::Error;
+
+/// Rebuildable caches: omitted, never held. §FS-workspace.2 item 1
+pub const CACHES: [&[u8]; 13] = [
+    b"target",
+    b"node_modules",
+    b"__pycache__",
+    b".venv",
+    b"venv",
+    b".cache",
+    b".pytest_cache",
+    b".mypy_cache",
+    b".gradle",
+    b"build",
+    b"dist",
+    b".next",
+    b".tox",
+];
+
+/// What a disposal holds.
+#[derive(Clone, Debug, Default)]
+pub struct Boundary {
+    pub dir: PathBuf,
+    /// The enrolled repository owning the boundary, if a git worktree.
+    pub repository: Option<String>,
+    pub roots: Vec<Root>,
+    /// Uncommitted files, relative to `dir`.
+    pub files: Vec<File>,
+    pub omitted: Vec<(Vec<u8>, String)>,
+    /// Listed files whose bytes could not be read.
+    pub missing: Vec<String>,
+}
+
+fn unknown(detail: String) -> Error {
+    Error::new("ownership_unknown", detail)
+}
+
+fn is_cache(rel: &[u8]) -> bool {
+    rel.split(|b| *b == b'/').any(|c| CACHES.contains(&c))
+}
+
+/// The enrolled repository whose common git directory `dir` shares.
+pub fn owning_repository(decl: &Declarations, dir: &Path) -> Option<String> {
+    let common = git::revision::common_dir(dir).ok()?;
+    decl.repositories
+        .iter()
+        .find(|r| {
+            r.paths
+                .iter()
+                .any(|p| git::revision::common_dir(Path::new(p)).ok().as_ref() == Some(&common))
+        })
+        .map(|r| r.id.clone())
+}
+
+/// A scope owns a boundary its repositories or plan roots declare.
+/// §FS-scope-file.5
+pub fn owns(decl: &Declarations, dir: &Path) -> bool {
+    owning_repository(decl, dir).is_some() || under_plan_root(decl, dir)
+}
+
+fn under_plan_root(decl: &Declarations, dir: &Path) -> bool {
+    decl.origins
+        .iter()
+        .flat_map(|o| o.plan_roots.iter())
+        .any(|p| rhei::expand(p).iter().any(|r| dir.starts_with(r)))
+}
+
+fn push_file(b: &mut Boundary, path: &Path, rel: Vec<u8>) -> Result<(), Error> {
+    match read_file(path, rel) {
+        Ok(f) => b.files.push(f),
+        Err(e) if e.code == "bytes_missing" => b.missing.push(path.display().to_string()),
+        Err(e) => return Err(e),
+    }
+    Ok(())
+}
+
+fn in_root(b: &Boundary, path: &Path) -> bool {
+    b.roots.iter().any(|r| path.starts_with(&r.path))
+}
+
+/// Walks files under `path` (relative `rel` to the boundary), skipping
+/// contained roots and leaving caches and secrets out.
+fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>) -> Result<(), Error> {
+    if in_root(b, path) {
+        return Ok(());
+    }
+    let name = rel.rsplit(|c| *c == b'/').next().unwrap_or(&rel).to_vec();
+    let m = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(_) => {
+            b.missing.push(path.display().to_string());
+            return Ok(());
+        }
+    };
+    if m.is_dir() {
+        if is_cache(&rel) {
+            b.omitted.push((rel, "rebuildable-cache".into()));
+            return Ok(());
+        }
+        if name == b".git" {
+            return Ok(());
+        }
+        let mut entries: Vec<_> = fs::read_dir(path).into_iter().flatten().flatten().collect();
+        entries.sort_by(|x, y| x.file_name().as_bytes().cmp(y.file_name().as_bytes()));
+        for e in entries {
+            let mut r = rel.clone();
+            if !r.is_empty() {
+                r.push(b'/');
+            }
+            r.extend_from_slice(e.file_name().as_bytes());
+            walk(b, &e.path(), r)?;
+        }
+        return Ok(());
+    }
+    if is_cache(&rel) {
+        b.omitted.push((rel, "rebuildable-cache".into()));
+    } else if is_secret(&name) {
+        b.omitted.push((rel, "secret".into()));
+    } else if m.is_file() || m.file_type().is_symlink() {
+        push_file(b, path, rel)?;
+    } else {
+        b.omitted.push((rel, "special-file".into()));
+    }
+    Ok(())
+}
+
+/// The uncommitted files of a git boundary: untracked, modified and ignored
+/// paths under `dir`, from `git status`, never an invented oid.
+fn uncommitted(b: &mut Boundary) -> Result<(), Error> {
+    let top = git::revision::toplevel(&b.dir).map_err(|d| Error::new("io_failed", d))?;
+    let rel_dir = b
+        .dir
+        .strip_prefix(&top)
+        .unwrap_or(Path::new(""))
+        .to_path_buf();
+    let spec = if rel_dir.as_os_str().is_empty() {
+        ".".to_string()
+    } else {
+        rel_dir.to_string_lossy().to_string()
+    };
+    let raw = git::cli::run(
+        &top,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignored=matching",
+            "--",
+            &spec,
+        ],
+    )
+    .map_err(|d| Error::new("io_failed", d))?;
+    let prefix: Vec<u8> = if rel_dir.as_os_str().is_empty() {
+        Vec::new()
+    } else {
+        let mut p = rel_dir.as_os_str().as_bytes().to_vec();
+        p.push(b'/');
+        p
+    };
+    for entry in raw.split(|c| *c == 0).filter(|e| e.len() > 3) {
+        let (xy, path) = (&entry[..2], &entry[3..]);
+        if xy.contains(&b'D') {
+            continue;
+        }
+        let dir_entry = path.ends_with(b"/");
+        let path = path.strip_suffix(b"/").unwrap_or(path);
+        let rel = path
+            .strip_prefix(prefix.as_slice())
+            .unwrap_or(path)
+            .to_vec();
+        let abs = top.join(std::ffi::OsStr::from_bytes(path));
+        if xy == b"??" && dir_entry {
+            return Err(unknown(format!(
+                "{} is a nested repository no scope declares",
+                abs.display()
+            )));
+        }
+        walk(b, &abs, rel)?;
+    }
+    Ok(())
+}
+
+/// Inventories a disposal boundary. Unknown ownership refuses before a byte
+/// is read. §FS-workspace.2
+pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
+    let dir = fs::canonicalize(dir)
+        .map_err(|e| Error::new("bytes_missing", format!("{}: {e}", dir.display())))?;
+    let repository = owning_repository(decl, &dir);
+    if repository.is_none() && !under_plan_root(decl, &dir) {
+        return Err(unknown(format!(
+            "no declaration of scope {} owns {}",
+            decl.name,
+            dir.display()
+        )));
+    }
+    let mut found = Vec::new();
+    rhei::find_roots(&dir, 6, &mut found);
+    let mut b = Boundary {
+        dir: dir.clone(),
+        repository,
+        ..Boundary::default()
+    };
+    for path in found {
+        let root = rhei::at_path(decl, &path).ok_or_else(|| {
+            unknown(format!(
+                "{} is a rhei root no origin enrolls",
+                path.display()
+            ))
+        })?;
+        b.roots.push(root);
+    }
+    if b.repository.is_some() {
+        uncommitted(&mut b)?;
+    } else {
+        walk(&mut b, &dir.clone(), Vec::new())?;
+    }
+    b.files.sort_by(|x, y| x.path.cmp(&y.path));
+    b.omitted.sort();
+    b.omitted.dedup();
+    Ok(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caches_are_recognized_by_any_component() {
+        assert!(is_cache(b"target") && is_cache(b"a/node_modules/x") && !is_cache(b"src/main.rs"));
+    }
+}

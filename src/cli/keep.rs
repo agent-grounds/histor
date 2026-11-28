@@ -7,14 +7,28 @@
 //! - `keep --all [--publish-witness] [--dry-run]`
 //! - `keep --publish-witness`
 //! - `keep --dispose DIR [--require-held|--allow-loss REASON]`
-//!
-//! The body lands with capture (T3), which also refuses mixed forms.
 
-use std::path::PathBuf;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 use clap::ValueEnum;
+use serde_json::{json, Value};
 
-use super::{not_implemented, Global, Outcome};
+use super::capture::{commit, resolve, result, work, Batch, Failure, Writer};
+use super::{emit, parse_selector, ErrorEnv, Global, Outcome, ResultEnv};
+use crate::git;
+use crate::model::ids::{encode_component, ObjectId};
+use crate::model::selectors::{ForgeKind, Selector};
+use crate::model::trees::Mode;
+use crate::sources::capture::{coverage, File, Hold, Part};
+use crate::sources::revisions::{self, Ask, Revision};
+use crate::sources::rhei::{self, Native, Root, Session};
+use crate::sources::scope::Declarations;
+use crate::sources::{forge, sessions, workspace};
+use crate::store::{canonical, objects, Error};
+use crate::witness::publish;
+
+const OP: &str = "keep";
 
 /// The role of a git target. §FS-keep.3 item 1
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -24,8 +38,17 @@ pub enum Role {
     Superseded,
 }
 
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Reviewed => "reviewed",
+            Role::Produced => "produced",
+            Role::Superseded => "superseded",
+        }
+    }
+}
+
 #[derive(clap::Args, Debug)]
-#[allow(dead_code)] // read by the body T3 builds
 pub struct Args {
     /// rhei, session, mail or pr ids, local root paths, git revisions or refs.
     #[arg(value_name = "TARGET")]
@@ -80,6 +103,691 @@ pub struct Args {
     pub dispose: Option<PathBuf>,
 }
 
-pub fn run(_g: &Global, _a: Args) -> Outcome {
-    not_implemented("keep")
+pub fn run(g: &Global, a: Args) -> Outcome {
+    match keep(g, a) {
+        Ok(o) => o,
+        Err(e) => Outcome::refuse(e),
+    }
+}
+
+fn usage(detail: impl Into<String>) -> ErrorEnv {
+    ErrorEnv::new(OP, "usage", detail)
+}
+
+/// The five forms are exclusive, and each option belongs to its forms.
+/// §FS-keep.1 §FS-keep.3
+fn keep(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
+    let forms = [
+        !a.targets.is_empty(),
+        a.archive.is_some(),
+        a.all,
+        a.dispose.is_some(),
+        a.publish_witness && !a.all,
+    ];
+    match forms.iter().filter(|f| **f).count() {
+        0 => return Err(usage("nothing to keep: name a target or a form")),
+        1 => {}
+        _ => return Err(usage("the keep forms are exclusive")),
+    }
+    let target_only = a.repo.is_some()
+        || a.work.is_some()
+        || a.role.is_some()
+        || a.review.is_some()
+        || a.supersedes.is_some()
+        || a.observation.is_some()
+        || a.from_json.is_some();
+    if a.targets.is_empty() && target_only {
+        return Err(usage("that option belongs to keep TARGET..."));
+    }
+    let strictness = a.require_held || a.allow_loss.is_some();
+    if a.targets.is_empty() && a.dispose.is_none() && strictness {
+        return Err(usage(
+            "--require-held and --allow-loss belong to targets and --dispose",
+        ));
+    }
+    if a.archive.is_some() {
+        archive(g, &a)
+    } else if a.all {
+        all(g, &a)
+    } else if let Some(dir) = &a.dispose {
+        dispose(g, dir, &a)
+    } else if a.publish_witness {
+        publish_only(g)
+    } else {
+        targets(g, &a)
+    }
+}
+
+/// One classified keep target. §FS-keep.2
+#[derive(Clone, Debug)]
+enum Tgt {
+    RootPath(PathBuf),
+    RootId(String, String),
+    Session(String, String, String),
+    Pr(Option<String>, String, String, u64),
+    Git(String),
+}
+
+fn classify(a: &Args, t: &str) -> Result<Tgt, ErrorEnv> {
+    if t.contains(':') {
+        return match parse_selector(OP, t)? {
+            Selector::Rhei {
+                origin,
+                root,
+                sub: None,
+            } => Ok(Tgt::RootId(origin, root)),
+            Selector::Rhei { .. } => Err(usage(format!("{t}: keep takes a whole root"))),
+            Selector::Session {
+                origin,
+                harness,
+                native,
+            } => Ok(Tgt::Session(origin, harness, native)),
+            Selector::Mail { .. } => Err(ErrorEnv::new(
+                OP,
+                "custody_refused",
+                format!("not_enrolled: {t}: mail is not enrolled in phase 1"),
+            )),
+            Selector::Forge {
+                kind: ForgeKind::Pr,
+                host,
+                repo: Some((owner, repo)),
+                number,
+            } => Ok(Tgt::Pr(host, owner, repo, number)),
+            Selector::Forge { .. } => Err(usage(format!("{t}: keep takes pr:<owner>/<repo>#N"))),
+            Selector::Git { hex, .. } => Ok(Tgt::Git(hex)),
+            _ => Err(usage(format!("{t} is not a keep target"))),
+        };
+    }
+    let path = Path::new(t);
+    if path.is_dir() && rhei::is_root(path) {
+        return Ok(Tgt::RootPath(path.to_path_buf()));
+    }
+    if a.repo.is_some() {
+        return Ok(Tgt::Git(t.to_string()));
+    }
+    if path.exists() {
+        return Err(usage(format!("{t} is not a rhei root")));
+    }
+    Err(usage(format!("{t}: a git revision needs --repo")))
+}
+
+/// The enrolled root whose accounting names this session. §FS-sources.3
+pub fn session_root(
+    d: &Declarations,
+    origin: &str,
+    harness: &str,
+    native: &str,
+) -> Option<(Root, Session)> {
+    if !d.sessions_enrolled {
+        return None;
+    }
+    rhei::roots(d)
+        .into_iter()
+        .filter(|r| r.origin == origin)
+        .find_map(|r| {
+            let s = rhei::accounting_sessions(&r.path)
+                .into_iter()
+                .find(|s| s.harness == harness && s.native_id == native)?;
+            Some((r, s))
+        })
+}
+
+fn pr_host(d: &Declarations, host: &Option<String>) -> Option<String> {
+    host.clone().or_else(|| d.default_forge_host.clone())
+}
+
+fn pr_owned(d: &Declarations, host: &Option<String>, owner: &str, repo: &str) -> bool {
+    pr_host(d, host).is_some_and(|h| {
+        let full = format!("{h}/{owner}/{repo}");
+        d.repositories.iter().any(|r| r.aliases.contains(&full))
+    })
+}
+
+fn owns(d: &Declarations, t: &Tgt, repo: Option<&Path>) -> bool {
+    match t {
+        Tgt::RootPath(p) => rhei::at_path(d, p).is_some(),
+        Tgt::RootId(o, id) => rhei::by_id(d, o, id).is_some(),
+        Tgt::Session(o, h, n) => session_root(d, o, h, n).is_some(),
+        Tgt::Pr(host, owner, repo, _) => pr_owned(d, host, owner, repo),
+        Tgt::Git(_) => repo.is_some_and(|r| revisions::enrolled(d, r).is_some()),
+    }
+}
+
+/// The part of one rhei root: its explicit inventory, with the source's own
+/// latest modification time beside `observed_at`. §FS-workspace.1 §FS-keep.8
+pub fn root_part(root: &Root) -> Result<Part, Error> {
+    let inv = rhei::inventory(root)?;
+    let mut p = Part::new(root.selector(), Hold::Held);
+    p.files = inv.files;
+    p.omitted = inv.omitted;
+    p.coverage = inv.coverage;
+    p.inventory = json!({"origin": root.origin, "root": root.id});
+    p.details.insert("kind".into(), json!("rhei"));
+    p.details.insert("origin".into(), json!(root.origin));
+    p.details.insert("root".into(), json!(root.id));
+    p.details
+        .insert("path".into(), json!(root.path.to_string_lossy()));
+    p.details.insert("locator".into(), json!(root.locator));
+    p.details
+        .insert("source_time".into(), rhei::source_time(inv.latest));
+    Ok(p)
+}
+
+fn failure(target: String, e: Error) -> Failure {
+    Failure {
+        target,
+        code: e.code,
+        detail: e.detail,
+    }
+}
+
+fn push_root(b: &mut Batch, root: &Root) {
+    match root_part(root) {
+        Ok(p) => b.parts.push(p),
+        Err(e) => b.failures.push(failure(root.selector(), e)),
+    }
+}
+
+/// The git question for a checkout: its enrolled repository and format.
+pub fn ask(d: &Declarations, repo: &Path, role: Role) -> Result<Ask, ErrorEnv> {
+    let repository = revisions::enrolled(d, repo).ok_or_else(|| {
+        ErrorEnv::new(
+            OP,
+            "ownership_unknown",
+            format!("scope {} does not declare {}", d.name, repo.display()),
+        )
+    })?;
+    let format = git::cli::object_format(repo).map_err(|e| ErrorEnv::new(OP, "io_failed", e))?;
+    Ok(Ask {
+        repo: repo.to_path_buf(),
+        repository,
+        format,
+        role: role.as_str(),
+        review: None,
+        supersedes: None,
+    })
+}
+
+/// One revision as a part. A revision whose bytes cannot be held is a durable
+/// unheld observation under `on_failure = "warn"` and a failure otherwise.
+/// §FS-keep.5 §FS-revisions
+pub fn git_part(
+    d: &Declarations,
+    ask: &Ask,
+    spec: &str,
+    strict: bool,
+) -> Result<Result<Part, Failure>, ErrorEnv> {
+    match revisions::revision(d, ask, spec).map_err(|e| ErrorEnv::from_store(OP, e))? {
+        Revision::Part(p) => Ok(Ok(*p)),
+        Revision::Missing { target, detail } if d.warn && !strict => {
+            Ok(Ok(revisions::unheld(ask, &target, &detail)))
+        }
+        Revision::Missing { target, detail } => Ok(Err(Failure {
+            target,
+            code: "custody_refused",
+            detail,
+        })),
+    }
+}
+
+fn add(b: &mut Batch, r: Result<Part, Failure>) {
+    match r {
+        Ok(p) => b.parts.push(p),
+        Err(f) => b.failures.push(f),
+    }
+}
+
+fn strip_git(spec: &str) -> &str {
+    ["git:sha1:", "git:sha256:", "git:"]
+        .iter()
+        .find_map(|p| spec.strip_prefix(p))
+        .unwrap_or(spec)
+}
+
+/// Checks the roles and options of §FS-keep.3 against the targets.
+fn check_options(a: &Args, tgts: &[Tgt]) -> Result<(), ErrorEnv> {
+    let gits = tgts.iter().filter(|t| matches!(t, Tgt::Git(_))).count();
+    let prs = tgts.iter().filter(|t| matches!(t, Tgt::Pr(..))).count();
+    if a.role.is_some() && gits == 0 {
+        return Err(usage("--as applies to git targets only"));
+    }
+    if let Some(r) = &a.review {
+        if a.role != Some(Role::Reviewed) {
+            return Err(usage("--review requires --as reviewed"));
+        }
+        if revisions::review_selector(r).is_none() {
+            return Err(ErrorEnv::new(
+                OP,
+                "selector_invalid",
+                format!("{r:?} is not <origin>/<root-id>/<task-id>/<attempt>"),
+            ));
+        }
+    }
+    let role = a.role.unwrap_or(Role::Produced);
+    if a.supersedes.is_some() && (gits != 1 || tgts.len() != 1 || role != Role::Produced) {
+        return Err(usage("--supersedes needs exactly one produced git target"));
+    }
+    if a.from_json.is_some() && prs != 1 {
+        return Err(usage("--from-json needs exactly one pr: target"));
+    }
+    if gits > 0 {
+        let repo = a
+            .repo
+            .as_deref()
+            .ok_or_else(|| usage("git targets need --repo"))?;
+        git::revision::common_dir(repo)
+            .map_err(|_| usage(format!("{} is not a readable checkout", repo.display())))?;
+    }
+    Ok(())
+}
+
+fn pr_bytes(
+    g: &Global,
+    a: &Args,
+    target: &str,
+    host: &str,
+    owner: &str,
+    repo: &str,
+    n: u64,
+) -> Result<Vec<u8>, ErrorEnv> {
+    if let Some(f) = &a.from_json {
+        return std::fs::read(f)
+            .map_err(|e| ErrorEnv::new(OP, "bytes_missing", format!("{}: {e}", f.display())));
+    }
+    if g.offline {
+        return Err(ErrorEnv::new(
+            OP,
+            "source_unavailable",
+            format!("{target}: --offline forbids asking the forge"),
+        ));
+    }
+    forge::fetch(host, owner, repo, n).map_err(|e| ErrorEnv::from_store(OP, e))
+}
+
+/// `keep TARGET...`. §FS-keep.2 §FS-keep.3 §FS-keep.4
+fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
+    let tgts: Vec<Tgt> = a
+        .targets
+        .iter()
+        .map(|t| classify(a, t))
+        .collect::<Result<_, _>>()?;
+    check_options(a, &tgts)?;
+    let w_work = a.work.as_deref().map(|s| work(OP, s)).transpose()?;
+    let repo = a.repo.as_deref();
+    let probe = |d: &Declarations| tgts.iter().all(|t| owns(d, t, repo));
+    let Some(w) = resolve(g, OP, Some(&probe))? else {
+        let session = tgts.iter().find(|t| matches!(t, Tgt::Session(..)));
+        return Err(match session {
+            Some(_) => ErrorEnv::new(
+                OP,
+                "custody_refused",
+                "no enrolled root's accounting names the session",
+            ),
+            None => ErrorEnv::new(
+                OP,
+                "ownership_unknown",
+                "no authorized scope declares the target",
+            ),
+        });
+    };
+    let d = &w.decl;
+    let mut b = Batch::new(d.name.clone());
+    b.observation = a.observation.clone();
+    b.work = w_work.into_iter().collect();
+    b.allow_loss = a.allow_loss.clone();
+    let strict = a.require_held;
+    let mut origin: Option<String> = None;
+    for t in &tgts {
+        match t {
+            Tgt::RootPath(p) => {
+                let root = rhei::at_path(d, p).expect("owned");
+                origin.get_or_insert(root.origin.clone());
+                push_root(&mut b, &root);
+            }
+            Tgt::RootId(o, id) => {
+                let root = rhei::by_id(d, o, id).expect("owned");
+                origin.get_or_insert(root.origin.clone());
+                push_root(&mut b, &root);
+            }
+            Tgt::Session(o, h, n) => {
+                let (root, s) = session_root(d, o, h, n).expect("owned");
+                origin.get_or_insert(root.origin.clone());
+                match sessions::part(&root, &s) {
+                    Ok(Some(p)) => b.parts.push(p),
+                    Ok(None) => b.failures.push(Failure {
+                        target: s.selector(&root.origin),
+                        code: "bytes_missing",
+                        detail: "its accounting names no transcript path".into(),
+                    }),
+                    Err(e) => b.failures.push(failure(s.selector(&root.origin), e)),
+                }
+            }
+            Tgt::Pr(host, owner, repo_name, n) => {
+                let host = pr_host(d, host).expect("owned");
+                let target = format!(
+                    "pr:{}/{}/{}#{n}",
+                    encode_component(&host),
+                    encode_component(owner),
+                    encode_component(repo_name)
+                );
+                let bytes = pr_bytes(g, a, &target, &host, owner, repo_name, *n)?;
+                origin.get_or_insert(host.clone());
+                b.parts
+                    .push(forge::part(&target, bytes).map_err(|e| ErrorEnv::from_store(OP, e))?);
+            }
+            Tgt::Git(spec) => {
+                let repo = repo.expect("checked");
+                let mut k = ask(d, repo, a.role.unwrap_or(Role::Produced))?;
+                k.review = a.review.clone();
+                origin.get_or_insert(k.repository.clone());
+                if let Some(old) = &a.supersedes {
+                    let mut prev = ask(d, repo, Role::Superseded)?;
+                    prev.review = None;
+                    let old = strip_git(old);
+                    let resolved = git::revision::resolve(repo, old)
+                        .map_err(|e| ErrorEnv::new(OP, "usage", e))?;
+                    k.supersedes = Some(match &resolved {
+                        Some(oid) => revisions::selector(&k.format, oid),
+                        None => revisions::label(&k.format, old),
+                    });
+                    add(&mut b, git_part(d, &prev, old, strict)?);
+                }
+                add(&mut b, git_part(d, &k, strip_git(spec), strict)?);
+            }
+        }
+    }
+    b.origin = origin.unwrap_or_else(|| d.name.clone());
+    dedupe(&mut b);
+    let c = commit(OP, &w, b)?;
+    Ok(Outcome::changed(g, &result(OP, &c), None))
+}
+
+/// Two targets naming the same thing are one item.
+fn dedupe(b: &mut Batch) {
+    b.parts.sort_by(|x, y| x.target.cmp(&y.target));
+    b.parts.dedup_by(|x, y| x.target == y.target);
+}
+
+/// `keep --archive TAR --run RUN-ID --digest MANIFEST-SHA`. §FS-keep.6
+fn archive(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
+    let tar = a.archive.as_deref().expect("archive form");
+    let run = a.run.clone().unwrap_or_default();
+    let digest = a.digest.clone().unwrap_or_default();
+    if run.is_empty() || digest.len() != 64 || ObjectId::from_hex(&digest).is_none() {
+        return Err(usage(
+            "--run needs an id and --digest 64 lowercase hex digits",
+        ));
+    }
+    let w = resolve(g, OP, None)?.expect("a named scope");
+    let bytes = std::fs::read(tar)
+        .map_err(|e| ErrorEnv::new(OP, "bytes_missing", format!("{}: {e}", tar.display())))?;
+    let id = objects::hash(&bytes);
+    let target = id.to_string();
+    let native = match rhei::verify_archive(tar, &digest) {
+        Native::Failed(d) => return Err(ErrorEnv::new(OP, "native_verify_failed", d)),
+        n => n,
+    };
+    let mut p = Part::new(target.clone(), Hold::Held);
+    let (state, detail) = match &native {
+        Native::Verified => ("present", String::new()),
+        Native::Unsupported(d) => ("unsupported", d.clone()),
+        Native::Failed(_) => unreachable!("refused above"),
+    };
+    p.coverage
+        .push(coverage(&target, "native-verify", state, &detail));
+    p.inventory = json!({"run": run, "digest": digest});
+    p.details.insert("kind".into(), json!("archive"));
+    p.details.insert("run".into(), json!(run));
+    p.details.insert("digest".into(), json!(digest));
+    p.details.insert(
+        "native".into(),
+        json!(if state == "present" {
+            "verified"
+        } else {
+            "unsupported"
+        }),
+    );
+    let name = tar
+        .file_name()
+        .map(|n| n.as_bytes().to_vec())
+        .unwrap_or_else(|| b"archive.tar".to_vec());
+    p.files.push(File {
+        path: name,
+        kind: "archive",
+        mode: Mode::File,
+        bytes,
+    });
+    let origin = w.decl.origins.first().map(|o| o.name.clone());
+    let mut b = Batch::new(origin.unwrap_or_else(|| w.decl.name.clone()));
+    b.parts.push(p);
+    let c = commit(OP, &w, b)?;
+    Ok(Outcome::changed(g, &result(OP, &c), None))
+}
+
+/// The authorized locator counts of `--all --dry-run`, one row per
+/// plan-root pattern in byte order. §FS-keep.7 item 3
+fn dry_run(g: &Global, d: &Declarations) -> Outcome {
+    let roots = rhei::roots(d);
+    let mut rows: Vec<(String, usize, usize)> = Vec::new();
+    for o in &d.origins {
+        for pattern in &o.plan_roots {
+            let mine: Vec<&Root> = roots
+                .iter()
+                .filter(|r| r.origin == o.name && r.locator == *pattern)
+                .collect();
+            let sessions = if d.sessions_enrolled {
+                mine.iter()
+                    .map(|r| rhei::accounting_sessions(&r.path).len())
+                    .sum()
+            } else {
+                0
+            };
+            rows.push((pattern.clone(), mine.len(), sessions));
+        }
+    }
+    rows.sort_by(|x, y| x.0.as_bytes().cmp(y.0.as_bytes()));
+    let locators: Vec<Value> = rows
+        .into_iter()
+        .map(|(l, r, s)| {
+            json!({
+                "locator": l,
+                "roots": canonical::decimal(r as u64),
+                "sessions": canonical::decimal(s as u64),
+            })
+        })
+        .collect();
+    Outcome::answer(emit(
+        g,
+        &json!({"schema": "histor.dry-run.v1", "operation": OP, "locators": locators}),
+    ))
+}
+
+/// The parts of `--all`: every enrolled root, the sessions their accounting
+/// names, and the custodian tips as observed details. §FS-keep.7 item 1
+fn all_batch(d: &Declarations) -> Batch {
+    let mut b = Batch::new(d.origins.first().map_or(d.name.clone(), |o| o.name.clone()));
+    let mut seen: Vec<String> = Vec::new();
+    for root in rhei::roots(d) {
+        push_root(&mut b, &root);
+        if !d.sessions_enrolled {
+            continue;
+        }
+        for s in rhei::accounting_sessions(&root.path) {
+            let target = s.selector(&root.origin);
+            if seen.contains(&target) {
+                continue;
+            }
+            seen.push(target.clone());
+            match sessions::part(&root, &s) {
+                Ok(Some(p)) => b.parts.push(p),
+                Ok(None) => {
+                    if let Some(rp) = b.parts.iter_mut().find(|p| p.target == root.selector()) {
+                        rp.coverage.push(coverage(
+                            &target,
+                            "session-transcript",
+                            "gap",
+                            "its accounting names no transcript path",
+                        ));
+                    }
+                }
+                Err(e) => b.failures.push(failure(target, e)),
+            }
+        }
+    }
+    let mut tips: Vec<Value> = Vec::new();
+    for c in &d.custodians {
+        let Some(repo) = d.repository(&c.repository) else {
+            continue;
+        };
+        let Some(path) = repo.paths.first() else {
+            continue;
+        };
+        let found = git::bundle::tips(Path::new(path), &[(c.name.clone(), c.refs.clone())]);
+        for t in found.into_iter().flatten() {
+            tips.push(json!({
+                "custodian": c.name, "repository": c.repository,
+                "ref": t.refname, "oid": t.oid,
+            }));
+        }
+    }
+    b.details
+        .insert("custodian_refs".into(), Value::Array(tips));
+    b
+}
+
+/// `keep --all [--publish-witness] [--dry-run]`: one scope per call.
+/// §FS-keep.7
+fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
+    let w = resolve(g, OP, None)?.expect("a named scope");
+    if a.dry_run {
+        return Ok(dry_run(g, &w.decl));
+    }
+    let b = all_batch(&w.decl);
+    if b.parts.is_empty() && b.failures.is_empty() {
+        let r = ResultEnv::noop(OP, None, Vec::new(), Vec::new());
+        return Ok(finish_witness(g, &w, a.publish_witness, r));
+    }
+    let c = commit(OP, &w, b)?;
+    Ok(finish_witness(g, &w, a.publish_witness, result(OP, &c)))
+}
+
+/// Publishes after custody; a failed publication is reported beside the
+/// receipt, never instead of it. §FS-witness.3
+fn finish_witness(g: &Global, w: &Writer, publish_too: bool, r: ResultEnv) -> Outcome {
+    let later = publish_too
+        .then(|| {
+            publish::publish(
+                &w.store,
+                &w.decl.witness_mode,
+                w.decl.witness_path.as_deref(),
+            )
+        })
+        .and_then(|p| p.err())
+        .map(|d| ErrorEnv::new(OP, "witness_failed", d));
+    Outcome::changed(g, &r, later)
+}
+
+/// `keep --publish-witness`: `{schema: "histor.publish.v1", witness}`.
+/// §FS-witness.3 item 2
+fn publish_only(g: &Global) -> Result<Outcome, ErrorEnv> {
+    let w = resolve(g, OP, None)?.expect("a named scope");
+    let s = publish::publish(
+        &w.store,
+        &w.decl.witness_mode,
+        w.decl.witness_path.as_deref(),
+    )
+    .map_err(|d| ErrorEnv::new(OP, "witness_failed", d))?;
+    let v = json!({
+        "schema": "histor.publish.v1",
+        "witness": {
+            "state": s.state,
+            "seq": s.seq.map(canonical::decimal),
+            "head": s.head.as_ref().map(ToString::to_string),
+        },
+    });
+    Ok(Outcome::answer(emit(g, &v)))
+}
+
+type Print = Vec<(String, Vec<u8>, String)>;
+
+/// The parts of a disposal and their fingerprint. §FS-workspace.2 §FS-keep.9
+fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure>, Print), Error> {
+    let bound = workspace::inventory(d, dir)?;
+    let mut b = Batch::new("");
+    for r in &bound.roots {
+        push_root(&mut b, r);
+    }
+    let boundary = bound.dir.to_string_lossy().to_string();
+    let target = format!("workspace:{}", encode_component(&boundary));
+    let mut p = Part::new(target.clone(), Hold::Held);
+    p.files = bound.files;
+    p.omitted = bound.omitted;
+    let roots: Vec<String> = bound.roots.iter().map(Root::selector).collect();
+    p.inventory = json!({"boundary": boundary, "repository": bound.repository, "roots": roots});
+    p.details.insert("kind".into(), json!("workspace"));
+    p.details.insert("boundary".into(), json!(boundary));
+    p.details
+        .insert("repository".into(), json!(bound.repository));
+    p.details.insert("roots".into(), json!(roots));
+    for m in bound.missing {
+        b.failures.push(Failure {
+            target: target.clone(),
+            code: "bytes_missing",
+            detail: format!("{m} vanished"),
+        });
+    }
+    b.parts.push(p);
+    let mut print: Print = Vec::new();
+    for p in &b.parts {
+        for f in &p.files {
+            print.push((
+                p.target.clone(),
+                f.path.clone(),
+                objects::hash(&f.bytes).to_string(),
+            ));
+        }
+    }
+    for f in &b.failures {
+        print.push((f.target.clone(), Vec::new(), f.detail.clone()));
+    }
+    print.sort();
+    Ok((b.parts, b.failures, print))
+}
+
+/// `keep --dispose DIR`: whole-boundary custody; deletes nothing. Unknown
+/// ownership refuses before a byte is copied, and a boundary that changes
+/// before the append refuses with `inventory_changed`. §FS-workspace.2
+fn dispose(g: &Global, dir: &Path, a: &Args) -> Result<Outcome, ErrorEnv> {
+    let dir = std::fs::canonicalize(dir)
+        .map_err(|e| ErrorEnv::new(OP, "bytes_missing", format!("{}: {e}", dir.display())))?;
+    let probe = |d: &Declarations| workspace::owns(d, &dir);
+    let Some(w) = resolve(g, OP, Some(&probe))? else {
+        return Err(ErrorEnv::new(
+            OP,
+            "ownership_unknown",
+            format!("no authorized scope owns {}", dir.display()),
+        ));
+    };
+    let (parts, failures, print) =
+        dispose_parts(&w.decl, &dir).map_err(|e| ErrorEnv::from_store(OP, e))?;
+    let mut b = Batch::new(
+        w.decl
+            .origins
+            .first()
+            .map_or(w.decl.name.clone(), |o| o.name.clone()),
+    );
+    b.parts = parts;
+    b.failures = failures;
+    b.allow_loss = a.allow_loss.clone();
+    let (decl, again) = (w.decl.clone(), dir.clone());
+    b.stable = Some(Box::new(move || match dispose_parts(&decl, &again) {
+        Ok((_, _, now)) if now == print => Ok(()),
+        Ok(_) => Err(Error::new(
+            "inventory_changed",
+            "the boundary changed during the inventory",
+        )),
+        Err(e) => Err(e),
+    }));
+    let c = commit(OP, &w, b)?;
+    Ok(Outcome::changed(g, &result(OP, &c), None))
 }

@@ -1,0 +1,10 @@
+//! One adapter per source, each reading only what its producer retains, and
+//! the one append that turns a call's targets into a record. §AR-sources
+
+pub mod capture;
+pub mod forge;
+pub mod revisions;
+pub mod rhei;
+pub mod scope;
+pub mod sessions;
+pub mod workspace;

@@ -1,15 +1,33 @@
 //! `histor begin`: bind a work to a launch. §FS-begin
 //!
 //! `begin [--rhei ROOT] [--repo DIR] [--work W] [--keep-on-exit]
-//! [--report NEW-FILE] [-- CMD ARG...]`. The body lands with capture (T3).
+//! [--report NEW-FILE] [-- CMD ARG...]`.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicI32, Ordering};
 
-use super::{not_implemented, Global, Outcome};
+use serde_json::{json, Map, Value};
+
+use super::capture::{commit, mint, resolve, result, work, Batch, Writer};
+use super::keep::root_part;
+use super::{ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
+use crate::git;
+use crate::model::ids::{RecordId, WorkId};
+use crate::sources::capture::{self, Request};
+use crate::sources::revisions;
+use crate::sources::rhei::{self, Root};
+use crate::sources::scope::Declarations;
+use crate::store::records::Kind;
+use crate::store::{canonical, Store};
+
+const OP: &str = "begin";
 
 #[derive(clap::Args, Debug)]
-#[allow(dead_code)] // read by the body T3 builds
 pub struct Args {
     /// The rhei root the work runs under.
     #[arg(long, value_name = "ROOT")]
@@ -31,6 +49,313 @@ pub struct Args {
     pub command: Vec<OsString>,
 }
 
-pub fn run(_g: &Global, _a: Args) -> Outcome {
-    not_implemented("begin")
+pub fn run(g: &Global, a: Args) -> Outcome {
+    match begin(g, a) {
+        Ok(o) => o,
+        Err(e) => Outcome::refuse(e),
+    }
+}
+
+fn usage(detail: impl Into<String>) -> ErrorEnv {
+    ErrorEnv::new(OP, "usage", detail)
+}
+
+/// The work an earlier begin bound to this root, newest first. §FS-begin.2
+fn bound_work(store: &Store, root: &str) -> Result<Option<WorkId>, ErrorEnv> {
+    let head = store.head().map_err(|e| ErrorEnv::from_store(OP, e))?;
+    for (_, r) in store
+        .chain(&head)
+        .map_err(|e| ErrorEnv::from_store(OP, e))?
+    {
+        if r.kind != Kind::Bind {
+            continue;
+        }
+        let Some(body) = &r.body else { continue };
+        let Ok(bytes) = store.object(body) else {
+            continue;
+        };
+        let Ok(v) = canonical::parse(&bytes) else {
+            continue;
+        };
+        if v["details"]["root"] == root {
+            return Ok(r.work.first().cloned());
+        }
+    }
+    Ok(None)
+}
+
+/// NEW-FILE must not exist and must lie outside every source workspace.
+/// §FS-begin.5 item 3
+fn check_report(
+    d: &Declarations,
+    top: &Path,
+    root: Option<&Root>,
+    report: &Path,
+) -> Result<PathBuf, ErrorEnv> {
+    if report.symlink_metadata().is_ok() {
+        return Err(ErrorEnv::new(
+            OP,
+            "destination_exists",
+            format!("{} exists", report.display()),
+        ));
+    }
+    let parent = match report.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let name = report
+        .file_name()
+        .ok_or_else(|| usage("--report needs a file name"))?;
+    let abs = std::fs::canonicalize(&parent)
+        .map_err(|e| usage(format!("{}: {e}", parent.display())))?
+        .join(name);
+    let mut workspaces = vec![top.to_path_buf()];
+    workspaces.extend(root.map(|r| r.path.clone()));
+    workspaces.extend(rhei::roots(d).into_iter().map(|r| r.path));
+    for r in &d.repositories {
+        for p in &r.paths {
+            workspaces.extend(git::revision::toplevel(Path::new(p)).ok());
+        }
+    }
+    if let Some(w) = workspaces.iter().find(|w| abs.starts_with(w)) {
+        return Err(usage(format!(
+            "--report {} lies inside the source workspace {}",
+            abs.display(),
+            w.display()
+        )));
+    }
+    Ok(abs)
+}
+
+/// Appends the launch's `bind` record: its work, worktree and root. Every
+/// begin appends one. §FS-begin.1 item 3
+fn bind(
+    w: &Writer,
+    wk: &WorkId,
+    top: &Path,
+    root: Option<&Root>,
+) -> Result<capture::Committed, ErrorEnv> {
+    let mut details = Map::new();
+    details.insert("worktree".into(), json!(top.to_string_lossy()));
+    details.insert("root".into(), json!(root.map(Root::selector)));
+    details.insert(
+        "repository".into(),
+        json!(revisions::enrolled(&w.decl, top)),
+    );
+    let origin = root.map_or(w.decl.name.clone(), |r| r.origin.clone());
+    let req = Request {
+        kind: Kind::Bind,
+        operation: OP,
+        origin,
+        observation: None,
+        work: vec![wk.clone()],
+        policy: w.decl.policy.clone(),
+        parts: Vec::new(),
+        details,
+        reuse: false,
+        stable: None,
+    };
+    capture::commit(&w.store, req).map_err(|e| ErrorEnv::from_store(OP, e))
+}
+
+static CHILD: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn forward(sig: libc::c_int) {
+    let pid = CHILD.load(Ordering::SeqCst);
+    if pid > 0 {
+        // SAFETY: kill is async-signal-safe.
+        unsafe {
+            libc::kill(pid, sig);
+        }
+    }
+}
+
+/// Forwards the signals begin receives to the child. §FS-begin.4
+fn install_forwarding() {
+    for sig in [
+        libc::SIGHUP,
+        libc::SIGINT,
+        libc::SIGQUIT,
+        libc::SIGTERM,
+        libc::SIGUSR1,
+        libc::SIGUSR2,
+    ] {
+        // SAFETY: the handler only reads an atomic and calls kill.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = forward as *const () as libc::sighandler_t;
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(sig, &sa, std::ptr::null_mut());
+        }
+    }
+}
+
+fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
+    let bind_only = a.command.is_empty();
+    if bind_only && (a.keep_on_exit || a.report.is_some()) {
+        return Err(usage("--keep-on-exit and --report need a command"));
+    }
+    if a.keep_on_exit && a.rhei.is_none() {
+        return Err(usage("--keep-on-exit keeps the bound root: give --rhei"));
+    }
+    let here = match &a.repo {
+        Some(r) => r.clone(),
+        None => std::env::current_dir().map_err(|e| usage(format!("no current directory: {e}")))?,
+    };
+    let top = git::revision::toplevel(&here)
+        .map_err(|_| usage(format!("{} has no git top-level", here.display())))?;
+    let joined = a.work.as_deref().map(|s| work(OP, s)).transpose()?;
+    let rhei_path = match &a.rhei {
+        Some(p) => {
+            Some(std::fs::canonicalize(p).map_err(|e| usage(format!("{}: {e}", p.display())))?)
+        }
+        None => None,
+    };
+    let probe = |d: &Declarations| match &rhei_path {
+        Some(p) => rhei::at_path(d, p).is_some(),
+        None => revisions::enrolled(d, &top).is_some(),
+    };
+    let w = resolve(g, OP, Some(&probe))?.ok_or_else(|| {
+        ErrorEnv::new(
+            OP,
+            "ownership_unknown",
+            "no authorized scope declares the launch",
+        )
+    })?;
+    let root = rhei_path.as_deref().and_then(|p| rhei::at_path(&w.decl, p));
+    let bound = match &root {
+        Some(r) => bound_work(&w.store, &r.selector())?,
+        None => None,
+    };
+    let wk = match (bound, joined) {
+        (Some(b), Some(e)) if b != e => {
+            return Err(ErrorEnv::new(
+                OP,
+                "identity_conflict",
+                format!("the root is bound to {b}, not {e}"),
+            ))
+        }
+        (Some(b), _) => b,
+        (None, Some(e)) => e,
+        (None, None) => mint(OP)?,
+    };
+    let report = match &a.report {
+        Some(r) => Some(check_report(&w.decl, &top, root.as_ref(), r)?),
+        None => None,
+    };
+    let bound = bind(&w, &wk, &top, root.as_ref())?;
+    if bind_only {
+        return Ok(bind_answer(g, &wk, &bound));
+    }
+    exec(&a, &w, &wk, &top, root.as_ref(), &bound.record, report)
+}
+
+/// Bind only prints `W`, or one result whose item is `W`, `unheld`.
+/// §FS-begin.3
+fn bind_answer(g: &Global, wk: &WorkId, c: &capture::Committed) -> Outcome {
+    if !g.json() {
+        return Outcome::answer(format!("{wk}\n").into_bytes());
+    }
+    let item = Item {
+        target: wk.to_string(),
+        status: Status::Unheld,
+        tree: None,
+        policy: Some(c.policy.clone()),
+        dependencies: Vec::new(),
+    };
+    let r = ResultEnv::appended(OP, c.record.clone(), vec![item], Vec::new());
+    Outcome::changed(g, &r, None)
+}
+
+/// Runs the command once under the binding, then keeps the root when asked
+/// and writes the report. §FS-begin.4 §FS-begin.5 §FS-begin.6
+fn exec(
+    a: &Args,
+    w: &Writer,
+    wk: &WorkId,
+    top: &Path,
+    root: Option<&Root>,
+    record: &RecordId,
+    report: Option<PathBuf>,
+) -> Result<Outcome, ErrorEnv> {
+    let mut cmd = Command::new(&a.command[0]);
+    cmd.args(&a.command[1..])
+        .env("HISTOR_WORK", wk.to_string())
+        .env("HISTOR_WORKTREE", top);
+    install_forwarding();
+    let mut child = cmd.spawn().map_err(|e| {
+        ErrorEnv::new(
+            OP,
+            "io_failed",
+            format!("{}: {e}", a.command[0].to_string_lossy()),
+        )
+    })?;
+    CHILD.store(child.id() as i32, Ordering::SeqCst);
+    let status = child
+        .wait()
+        .map_err(|e| ErrorEnv::new(OP, "io_failed", format!("wait: {e}")))?;
+    CHILD.store(0, Ordering::SeqCst);
+    let child_exit = status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+    let mut error: Option<ErrorEnv> = None;
+    let mut capture_status = Value::Null;
+    if a.keep_on_exit {
+        let root = root.expect("--keep-on-exit has --rhei");
+        match keep_root(w, wk, root) {
+            Ok(s) => capture_status = json!(s),
+            Err(e) => {
+                capture_status = json!("failed");
+                error = Some(e);
+            }
+        }
+    }
+    if let Some(path) = report {
+        let v = json!({
+            "schema": "histor.begin.v1",
+            "work": wk.to_string(),
+            "record": record.to_string(),
+            "child_exit": canonical::decimal(child_exit as u64),
+            "capture_status": capture_status,
+            "loss_record": Value::Null,
+        });
+        let written = canonical::to_bytes(&v)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| {
+                let mut f = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)?;
+                f.write_all(&bytes)?;
+                f.sync_all()
+            });
+        if let Err(e) = written {
+            error.get_or_insert(ErrorEnv::new(
+                OP,
+                "io_failed",
+                format!("report {}: {e}", path.display()),
+            ));
+        }
+    }
+    let exit = match (child_exit, &error) {
+        (0, Some(_)) => 1,
+        (n, _) => n,
+    };
+    Ok(Outcome {
+        exit,
+        stdout: Vec::new(),
+        error,
+    })
+}
+
+/// `--keep-on-exit` keeps the bound root with the work, exactly as
+/// `histor keep` would. §FS-begin.5 item 1
+fn keep_root(w: &Writer, wk: &WorkId, root: &Root) -> Result<&'static str, ErrorEnv> {
+    let p = root_part(root).map_err(|e| ErrorEnv::from_store("keep", e))?;
+    let mut b = Batch::new(root.origin.clone());
+    b.work = vec![wk.clone()];
+    b.parts.push(p);
+    let c = commit("keep", w, b)?;
+    Ok(result("keep", &c).status.as_str())
 }

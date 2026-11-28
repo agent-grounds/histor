@@ -1,0 +1,361 @@
+//! The one append of a keep or a begin. A call's targets become parts; the
+//! parts become one tree, each under a top-level directory named by its
+//! target, and one event body whose `details.identity` is the time-free
+//! observation identity. A repeat of the same observation reuses the earlier
+//! record and stages nothing. §FS-keep.4 §FS-keep.9 §FS-append.3
+//! §DF-capture-identity
+
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::git;
+use crate::model::ids::{hex, ObjectId, RecordId, WorkId};
+use crate::model::trees::{check_omissions, omission, path_field, Entry, Mode, Tree};
+use crate::store::chain::{self, Draft, Plan, Txn};
+use crate::store::records::Kind;
+use crate::store::{canonical, objects, random_hex, Error, Store};
+
+/// The adapter version every body names.
+pub const ADAPTER: &str = concat!("histor-", env!("CARGO_PKG_VERSION"));
+
+/// What one part holds. §FS-output.3 item 2
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    Held,
+    Dependent,
+    Unheld,
+    Loss,
+}
+
+impl Hold {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Hold::Held => "held",
+            Hold::Dependent => "held_dependent",
+            Hold::Unheld => "unheld",
+            Hold::Loss => "loss",
+        }
+    }
+}
+
+/// One file of a part, at a path relative to the part's directory.
+#[derive(Clone, Debug)]
+pub struct File {
+    pub path: Vec<u8>,
+    pub kind: &'static str,
+    pub mode: Mode,
+    pub bytes: Vec<u8>,
+}
+
+/// A custodian dependency `{custodian, repository, base}`. §FS-revisions.4 item 3
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dep {
+    pub custodian: String,
+    pub repository: String,
+    pub base: String,
+}
+
+/// A bundle built under the lock, only when the observation is new.
+#[derive(Clone, Debug)]
+pub struct BundleJob {
+    pub repo: PathBuf,
+    pub oid: String,
+    pub base: Option<String>,
+    pub format: String,
+}
+
+/// One target of a call.
+#[derive(Clone, Debug)]
+pub struct Part {
+    /// The canonical selector, or `workspace:<path>` for a disposal's files.
+    pub target: String,
+    pub hold: Hold,
+    pub files: Vec<File>,
+    pub bundle: Option<BundleJob>,
+    /// `(path relative to the part, reason)`. §FS-objects.3
+    pub omitted: Vec<(Vec<u8>, String)>,
+    pub dependencies: Vec<Dep>,
+    /// What identifies the part beyond its files: for a git target its
+    /// repository, format, oid, role, review and base. §DF-capture-identity
+    pub inventory: Value,
+    /// The item row's further fields in `details.items`. §FS-keep.9 item 2
+    pub details: Map<String, Value>,
+    pub coverage: Vec<Value>,
+    pub relations: Vec<Value>,
+}
+
+impl Part {
+    pub fn new(target: impl Into<String>, hold: Hold) -> Part {
+        Part {
+            target: target.into(),
+            hold,
+            files: Vec::new(),
+            bundle: None,
+            omitted: Vec::new(),
+            dependencies: Vec::new(),
+            inventory: Value::Null,
+            details: Map::new(),
+            coverage: Vec::new(),
+            relations: Vec::new(),
+        }
+    }
+}
+
+/// A coverage row `{target, name, state, detail}`. §FS-coverage.1
+pub fn coverage(target: &str, name: &str, state: &str, detail: &str) -> Value {
+    json!({"target": target, "name": name, "state": state, "detail": detail})
+}
+
+/// A relation `{from, type, to, basis, evidence}`. §FS-model.2 §FS-coverage.2
+pub fn relation(from: &str, ty: &str, to: &str, basis: &str, evidence: Value) -> Value {
+    json!({"from": from, "type": ty, "to": to, "basis": basis, "evidence": evidence})
+}
+
+/// Evidence `{record, object, locator}`. §FS-coverage.2
+pub fn evidence(object: Option<&ObjectId>, locator: Option<&str>) -> Value {
+    json!({"record": null, "object": object.map(ToString::to_string), "locator": locator})
+}
+
+/// What a call asks to append.
+pub struct Request {
+    pub kind: Kind,
+    /// The verb, as the body's source kind.
+    pub operation: &'static str,
+    pub origin: String,
+    pub observation: Option<String>,
+    pub work: Vec<WorkId>,
+    pub policy: Value,
+    pub parts: Vec<Part>,
+    /// Further body details; part of the identity, so never a time.
+    pub details: Map<String, Value>,
+    /// False for a bind: every launch appends. §FS-begin.1 item 3
+    pub reuse: bool,
+    /// Re-checks the source inventory after staging, before publishing.
+    /// §FS-workspace.2 item 2
+    pub stable: Option<Box<dyn Fn() -> Result<(), Error>>>,
+}
+
+/// The appended or reused record and what each item holds.
+#[derive(Clone, Debug)]
+pub struct Committed {
+    pub record: RecordId,
+    pub new: bool,
+    pub tree: Option<ObjectId>,
+    pub policy: ObjectId,
+    pub items: Vec<(String, Hold, Vec<Dep>)>,
+}
+
+/// The tree's top-level directory of a target: its canonical selector with
+/// `/` and `%` percent-encoded. §FS-keep.4
+pub fn top(target: &str) -> String {
+    target.replace('%', "%25").replace('/', "%2F")
+}
+
+fn sha(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+fn canonical_bytes(v: &Value) -> Result<Vec<u8>, Error> {
+    canonical::to_bytes(v).map_err(|d| Error::new("record_invalid", d))
+}
+
+fn full_path(part: &Part, rel: &[u8]) -> Vec<u8> {
+    let mut p = top(&part.target).into_bytes();
+    p.push(b'/');
+    p.extend_from_slice(rel);
+    p
+}
+
+/// The time-free identity of a request. §FS-append.3 §DF-capture-identity
+fn identity(store: &Store, req: &Request, policy: &ObjectId) -> Result<String, Error> {
+    let parts: Vec<Value> = req
+        .parts
+        .iter()
+        .map(|p| {
+            let files: Vec<Value> = p
+                .files
+                .iter()
+                .map(|f| {
+                    let (k, v) = path_field(&f.path);
+                    json!({k: v, "kind": f.kind, "mode": f.mode.as_str(), "object": sha(&f.bytes)})
+                })
+                .collect();
+            let omitted: Vec<Value> = p.omitted.iter().map(|(o, r)| omission(o, r)).collect();
+            json!({
+                "target": p.target, "status": p.hold.as_str(), "files": files,
+                "omitted": omitted, "inventory": p.inventory, "relations": p.relations,
+            })
+        })
+        .collect();
+    let work: Vec<String> = req.work.iter().map(ToString::to_string).collect();
+    let v = json!({
+        "schema": "histor.identity.v1",
+        "kind": req.kind.as_str(),
+        "scope": store.scope_id()?.hex(),
+        "origin": req.origin,
+        "observation": req.observation,
+        "policy": policy.to_string(),
+        "work": work,
+        "parts": parts,
+        "details": Value::Object(req.details.clone()),
+    });
+    Ok(sha(&canonical_bytes(&v)?))
+}
+
+/// The newest record of the same kind whose body carries this identity.
+fn repeat(txn: &Txn<'_>, kind: Kind, id: &str) -> Result<Option<RecordId>, Error> {
+    txn.find(|_, r| {
+        r.kind == kind
+            && r.body.as_ref().is_some_and(|b| {
+                txn.read_object(b)
+                    .ok()
+                    .and_then(|bytes| canonical::parse(&bytes).ok())
+                    .is_some_and(|v| v["details"]["identity"] == id)
+            })
+    })
+}
+
+fn item_row(p: &Part) -> Value {
+    let mut row = p.details.clone();
+    row.insert("target".into(), json!(p.target));
+    row.insert("status".into(), json!(p.hold.as_str()));
+    let deps: Vec<Value> = p
+        .dependencies
+        .iter()
+        .map(|d| json!({"custodian": d.custodian, "repository": d.repository, "base": d.base}))
+        .collect();
+    row.insert("dependencies".into(), Value::Array(deps));
+    Value::Object(row)
+}
+
+fn sorted(mut v: Vec<Value>) -> Vec<Value> {
+    v.sort_by_key(|x| canonical::to_line(x).unwrap_or_default());
+    v.dedup();
+    v
+}
+
+/// Builds each pending bundle into its part's `bundle` file. Runs under the
+/// lock, only for a new observation. §FS-revisions.6
+fn build_bundles(store: &Store, parts: &mut [Part]) -> Result<(), Error> {
+    for p in parts.iter_mut() {
+        let Some(job) = p.bundle.take() else {
+            continue;
+        };
+        let tag = random_hex(8)?;
+        let built = git::bundle::build(
+            &job.repo,
+            &job.oid,
+            job.base.as_deref(),
+            &job.format,
+            &store.vault.tmp(),
+            &tag,
+        )
+        .map_err(|d| Error::new("custody_refused", d))?;
+        let pre: Vec<Value> = built.prerequisites.iter().map(|o| json!(o)).collect();
+        p.details.insert("prerequisites".into(), Value::Array(pre));
+        p.files.push(File {
+            path: b"bundle".to_vec(),
+            kind: "bundle",
+            mode: Mode::File,
+            bytes: built.bytes,
+        });
+    }
+    Ok(())
+}
+
+/// Appends the request as one record, or reuses the record of the same
+/// observation. §FS-keep.4 §FS-append.1 §FS-append.3
+pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
+    let policy = objects::hash(&canonical_bytes(&req.policy)?);
+    let identity = identity(store, &req, &policy)?;
+    let items: Vec<(String, Hold, Vec<Dep>)> = req
+        .parts
+        .iter()
+        .map(|p| (p.target.clone(), p.hold, p.dependencies.clone()))
+        .collect();
+    let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
+        if req.reuse {
+            if let Some(id) = repeat(txn, req.kind, &identity)? {
+                return Ok(Plan::Reuse(id));
+            }
+        }
+        build_bundles(store, &mut req.parts)?;
+        let mut entries = Vec::new();
+        let mut omitted = Vec::new();
+        for p in &req.parts {
+            for f in &p.files {
+                let object = txn.put_object(&f.bytes)?;
+                entries.push(Entry {
+                    path: full_path(p, &f.path),
+                    kind: f.kind.to_string(),
+                    mode: f.mode,
+                    object: Some(object),
+                    bytes: f.bytes.len() as u64,
+                });
+            }
+            for (o, reason) in &p.omitted {
+                omitted.push((full_path(p, o), reason.clone()));
+            }
+        }
+        let tree = if entries.is_empty() {
+            None
+        } else {
+            let t = Tree::new(entries).map_err(|d| Error::new("record_invalid", d))?;
+            let paths: Vec<Vec<u8>> = omitted.iter().map(|(p, _)| p.clone()).collect();
+            check_omissions(&t, &paths).map_err(|d| Error::new("record_invalid", d))?;
+            Some(txn.put_json(&t.to_value())?)
+        };
+        if let Some(stable) = &req.stable {
+            stable()?;
+        }
+        let mut details = req.details.clone();
+        details.insert("identity".into(), json!(identity));
+        details.insert(
+            "items".into(),
+            Value::Array(req.parts.iter().map(item_row).collect()),
+        );
+        let body = json!({
+            "schema": "histor.event.v1",
+            "source": {
+                "origin": req.origin, "kind": req.operation,
+                "native_id": null, "adapter_version": ADAPTER,
+            },
+            "observed_at": canonical::utc_time(SystemTime::now()),
+            "source_event_id": req.observation,
+            "relations": sorted(req.parts.iter().flat_map(|p| p.relations.clone()).collect()),
+            "coverage": sorted(req.parts.iter().flat_map(|p| p.coverage.clone()).collect()),
+            "omitted": sorted(omitted.iter().map(|(p, r)| omission(p, r)).collect()),
+            "details": Value::Object(details),
+        });
+        let mut draft = Draft::new(req.kind);
+        draft.work = req.work.clone();
+        draft.policy = Some(txn.put_json(&req.policy)?);
+        draft.tree = tree;
+        draft.body = Some(txn.put_json(&body)?);
+        Ok(Plan::Append(draft))
+    })?;
+    let appended = appended.ok_or_else(|| Error::new("io_failed", "nothing was appended"))?;
+    let tree = store.record(&appended.record)?.tree;
+    Ok(Committed {
+        record: appended.record,
+        new: appended.new,
+        tree,
+        policy,
+        items,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn top_level_directories_encode_slash_and_percent() {
+        assert_eq!(top("rhei:local/abc"), "rhei:local%2Fabc");
+        assert_eq!(top("session:o/h/a%2Fb"), "session:o%2Fh%2Fa%252Fb");
+        assert_eq!(top("git:sha1:ab"), "git:sha1:ab");
+    }
+}
