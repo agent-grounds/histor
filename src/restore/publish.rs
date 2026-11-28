@@ -29,17 +29,18 @@ pub fn staging(to: &Path) -> Result<PathBuf, Error> {
         ));
     }
     let tag = random_hex(8)?;
-    Ok(parent.join(format!(
-        ".{}.histor-staging-{tag}",
-        name.to_string_lossy()
-    )))
+    Ok(parent.join(format!(".{}.histor-staging-{tag}", name.to_string_lossy())))
 }
 
 /// Renames the staged tree onto `to` only if `to` does not exist, then
 /// fsyncs the parent. §FS-restore.3
 pub fn publish(staged: &Path, to: &Path) -> Result<(), Error> {
     no_replace_rename(staged, to)?;
-    fsync_dir(to.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))
+    fsync_dir(
+        to.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )
 }
 
 /// Removes a staged tree after a refusal; nothing is published.
@@ -52,7 +53,8 @@ fn no_replace_rename(from: &Path, to: &Path) -> Result<(), Error> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let c = |p: &Path| {
-        CString::new(p.as_os_str().as_bytes()).map_err(|_| Error::new("io_failed", "a NUL in a path"))
+        CString::new(p.as_os_str().as_bytes())
+            .map_err(|_| Error::new("io_failed", "a NUL in a path"))
     };
     let (f, t) = (c(from)?, c(to)?);
     // SAFETY: both arguments are valid NUL-terminated paths for the call.

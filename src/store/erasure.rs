@@ -231,6 +231,10 @@ mod tests {
         );
         assert_eq!(c.radius, BTreeSet::from([rid]));
         let c = closure(&chain, |_| Some(bytes.clone()), &oid('a'));
-        assert_eq!(c.objects, BTreeSet::from([oid('a')]), "a container's members stay");
+        assert_eq!(
+            c.objects,
+            BTreeSet::from([oid('a')]),
+            "a container's members stay"
+        );
     }
 }

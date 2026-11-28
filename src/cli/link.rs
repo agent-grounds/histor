@@ -85,14 +85,17 @@ fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, Err
         match hits.len() {
             1 => Ok(hits[0].clone()),
             0 => Err(invalid(format!("{s}: {what}"))),
-            _ => Err(ErrorEnv::new(OP, "selector_ambiguous", format!("{s} matches several ids"))
-                .with_candidates(hits)),
+            _ => Err(
+                ErrorEnv::new(OP, "selector_ambiguous", format!("{s} matches several ids"))
+                    .with_candidates(hits),
+            ),
         }
     };
     match &sel {
-        Selector::Record(_) | Selector::Object(_) | Selector::Line { .. } => {
-            Err(invalid(format!("{s}: a relation joins entities, not {}", sel.kind())))
-        }
+        Selector::Record(_) | Selector::Object(_) | Selector::Line { .. } => Err(invalid(format!(
+            "{s}: a relation joins entities, not {}",
+            sel.kind()
+        ))),
         Selector::Work(work) => {
             let recorded = w.records.iter().any(|l| l.rec.work.contains(work));
             if recorded {
@@ -122,7 +125,9 @@ fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, Err
                     &|x: &str| {
                         x.strip_prefix("git:")
                             .and_then(|r| r.split_once(':'))
-                            .is_some_and(|(f, h)| format.is_none_or(|w| w == f) && h.starts_with(&hex))
+                            .is_some_and(|(f, h)| {
+                                format.is_none_or(|w| w == f) && h.starts_with(&hex)
+                            })
                     },
                     "a git id is a full oid or resolves uniquely in --repo",
                 ),
@@ -174,8 +179,8 @@ fn evidence_of(s: Option<&str>, store: &Store) -> Result<Value, ErrorEnv> {
 }
 
 fn link(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
-    let target = resolve_read(g, OP, None)?
-        .ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
+    let target =
+        resolve_read(g, OP, None)?.ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
     let store = target.open(OP)?;
     let (_, chain) = cut(OP, &store, None)?;
     let w = Walk::new(Some(&store), &chain);
@@ -224,7 +229,10 @@ fn link(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             .filter_map(|e| WorkId::parse(e))
             .collect();
         d.body = Some(txn.put_json(&body)?);
-        if let Some(o) = evidence["object"].as_str().and_then(crate::model::ids::ObjectId::parse) {
+        if let Some(o) = evidence["object"]
+            .as_str()
+            .and_then(crate::model::ids::ObjectId::parse)
+        {
             d.objects.push(o);
         }
         Ok(Plan::Append(d))

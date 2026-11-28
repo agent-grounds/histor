@@ -126,11 +126,16 @@ pub fn pr(a: &Answer) -> Vec<u8> {
             let mut known: u64 = 0;
             let mut unknown: u64 = 0;
             for r in rows(v, "models") {
-                match r["known_micro_usd"].as_str().and_then(|s| s.parse::<u64>().ok()) {
+                match r["known_micro_usd"]
+                    .as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                {
                     Some(n) => known = known.saturating_add(n),
                     None => unknown += 1,
                 }
-                let more = r["unknown_count"].as_str().and_then(|s| s.parse::<u64>().ok());
+                let more = r["unknown_count"]
+                    .as_str()
+                    .and_then(|s| s.parse::<u64>().ok());
                 unknown = unknown.saturating_add(more.unwrap_or(0));
             }
             out.push_str(&format!(

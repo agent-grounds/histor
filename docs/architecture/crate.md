@@ -53,7 +53,7 @@ depend on `model`. `sources` depends on `store`, `git` and `model`. `trace`,
 |---|---|
 | T2 Core | `Cargo.toml`, `src/main.rs`, `src/cli/mod.rs`, all twelve `src/cli/<verb>.rs` argument structs, `init`, `log`, `show`, `verify` and `reindex` bodies, `src/model/`, `src/store/` except `erasure.rs`, `src/git/cli.rs`, `src/witness/checkpoint.rs` |
 | T3 Capture | `keep`, `begin` and `hook` bodies, `src/git/revision.rs`, `src/git/bundle.rs`, `src/sources/`, `src/witness/publish.rs` |
-| T4 Query and recovery | `trace`, `link`, `restore` and `erase` bodies, `src/trace/`, `src/restore/`, `src/git/blame.rs`, `src/store/erasure.rs` |
+| T4 Query and recovery | `trace`, `link`, `restore` and `erase` bodies, `src/trace/`, `src/restore/`, `src/git/blame.rs`, `src/git/bundle_header.rs`, `src/store/erasure.rs` |
 | T5 Acceptance | `tests/phase1/`, `fixtures/phase1/`, the CI cargo job |
 
 T2 lands every verb's file with its complete `clap` arguments from its FS

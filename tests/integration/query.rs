@@ -1,0 +1,510 @@
+//! Query and recovery: trace answers, link, restore, erase and the witness,
+//! over synthetic vaults written by hand. §FS-trace §FS-link §FS-restore
+//! §FS-erase §FS-witness.4
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+
+use crate::common::*;
+
+const REV: &str = "git:sha1:1111111111111111111111111111111111111111";
+
+struct Fx {
+    env: Env,
+    vault: PathBuf,
+    prompt: String,
+    archive: String,
+    capture: String,
+}
+
+fn entry(kind: &str, object: &str, name: &str, bytes: usize) -> Value {
+    json!({"bytes": bytes.to_string(), "kind": kind, "mode": "100644",
+           "object": object, "path": format!("{WORK_A}/{name}")})
+}
+
+/// One capture of work A: a prompt inside an archive, a config, and a
+/// revision that lands the work.
+fn fixture(tag: &str) -> Fx {
+    let env = Env::new(tag);
+    let vault = env.init("demo");
+    let p = b"a synthetic prompt\n";
+    let c = b"{\"synthetic\":true}\n";
+    let a = b"synthetic archive bytes\n";
+    let prompt = put_object(&vault, p);
+    let config = put_object(&vault, c);
+    let archive = put_object(&vault, a);
+    let tree = json!({"schema": "histor.tree.v1", "entries": [
+        entry("archive", &archive, "a.tar", a.len()),
+        entry("config", &config, "c.json", c.len()),
+        entry("prompt", &prompt, "p.md", p.len()),
+    ]});
+    let tree = put_object(&vault, &canonical(&tree));
+    let none = json!({"record": null, "object": null, "locator": null});
+    let body = event(
+        json!([{"from": REV, "type": "lands", "to": WORK_A, "basis": "observed",
+                "evidence": none}]),
+        json!({"contains": [{"container": archive, "member": prompt}]}),
+    );
+    let body = put_object(&vault, &canonical(&body));
+    let capture = append_record(
+        &vault,
+        "capture",
+        &[WORK_A],
+        Some(&tree),
+        Some(&body),
+        &[&prompt, &config, &archive],
+        Value::Null,
+    );
+    Fx {
+        env,
+        vault,
+        prompt,
+        archive,
+        capture,
+    }
+}
+
+fn trace(fx: &Fx, extra: &[&str]) -> Run {
+    let mut args = vec!["trace", "--scope", "demo", WORK_A, "--format", "json"];
+    args.extend_from_slice(extra);
+    fx.env.histor(&args)
+}
+
+/// §FS-trace.6 §FS-trace.10 §FS-restore.6
+#[test]
+fn trace_bytes_are_equal_across_reindex_relocation_environment_and_policy() {
+    let fx = fixture("equal");
+    let first = trace(&fx, &[]);
+    assert_eq!(first.code, 0, "{}", first.out());
+    let v = first.json();
+    assert_eq!(v["schema"], "histor.trace.v1");
+    assert_eq!(v["projection"], "1.0");
+    assert_eq!(v["head"], json!(fx.capture));
+    assert!(
+        v["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["from"] == REV),
+        "{v}"
+    );
+
+    assert_eq!(fx.env.histor(&["reindex", "--scope", "demo"]).code, 0);
+    assert_eq!(trace(&fx, &[]).stdout, first.stdout, "reindex");
+
+    let moved = fx.env.histor_with(
+        &["trace", "--scope", "demo", WORK_A, "--format", "json"],
+        &[("TZ", "Pacific/Kiritimati"), ("LC_ALL", "C"), ("LANG", "C")],
+    );
+    assert_eq!(moved.stdout, first.stdout, "TZ and locale");
+
+    let file = fx.env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("# a later policy edit\n{text}")).unwrap();
+    assert_eq!(trace(&fx, &[]).stdout, first.stdout, "policy edit");
+
+    let image = fx.env.dir.join("image");
+    let r = fx.env.histor(&[
+        "restore",
+        "--scope",
+        "demo",
+        "--scope-image",
+        "--to",
+        "image",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let relocated = fx.env.histor(&[
+        "trace",
+        "--store",
+        image.to_str().unwrap(),
+        WORK_A,
+        "--format",
+        "json",
+    ]);
+    assert_eq!(relocated.stdout, first.stdout, "scope image");
+}
+
+/// §FS-trace.2 item 3 §FS-trace.10 item 8
+#[test]
+fn require_complete_exits_by_status_and_unmatched_queries_disclose_nothing() {
+    let fx = fixture("status");
+    let status = trace(&fx, &[]).json()["status"].clone();
+    let r = trace(&fx, &["--require-complete"]);
+    let want = if status == "complete" { 0 } else { 3 };
+    assert_eq!(r.code, want, "{status}");
+
+    let r = fx
+        .env
+        .histor(&["trace", "--scope", "demo", WORK_B, "--require-complete"]);
+    assert_eq!(r.code, 4);
+    let r = fx
+        .env
+        .histor(&["trace", "--scope", "demo", WORK_B, "--format", "json"]);
+    assert_eq!(
+        (r.code, r.json()["status"].clone()),
+        (0, json!("no_record"))
+    );
+
+    let r = fx.env.histor(&["trace", WORK_B, "--format", "json"]);
+    let v = r.json();
+    assert_eq!(r.code, 0);
+    assert_eq!(
+        (&v["scope"], &v["head"], &v["erasure_head"]),
+        (&Value::Null, &Value::Null, &Value::Null)
+    );
+
+    let r = fx.env.histor(&[
+        "trace",
+        "--scope",
+        "demo",
+        "mail:me/m1%40example.invalid",
+        "--format",
+        "json",
+    ]);
+    let v = r.json();
+    assert_eq!(v["status"], "no_record", "{v}");
+    assert!(v["coverage"].to_string().contains("not_enrolled"), "{v}");
+}
+
+/// §FS-trace.6 item 4
+#[test]
+fn the_pr_block_carries_markers_and_the_work() {
+    let fx = fixture("pr");
+    let r = fx
+        .env
+        .histor(&["trace", "--scope", "demo", WORK_A, "--format", "pr"]);
+    let out = r.out();
+    assert_eq!(r.code, 0);
+    assert!(out.starts_with("<!-- histor:v1:start -->\n"), "{out}");
+    assert!(out.contains(&format!("Histor-Work: {WORK_A}\n")), "{out}");
+    assert!(out.ends_with("<!-- histor:v1:end -->\n"), "{out}");
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let s = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("HOME", dir)
+        .output()
+        .unwrap();
+    assert!(s.status.success(), "{}", String::from_utf8_lossy(&s.stderr));
+}
+
+/// Line queries blame a readable checkout. §FS-trace.9 item 1 §FS-trace.2 item 2
+#[test]
+fn a_line_query_blames_the_checkout() {
+    let fx = fixture("line");
+    let repo = fx.env.dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    git(&repo, &["commit", "-qm", "synthetic"]);
+    let r = fx.env.histor(&[
+        "trace",
+        "--scope",
+        "demo",
+        "--repo",
+        "repo",
+        "--line",
+        "a.txt:1-2",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["query"]["lines"], json!({"start": 1, "end": 2}), "{v}");
+    assert!(v["gaps"].to_string().contains("editor_unavailable"), "{v}");
+    let r = fx.env.histor(&[
+        "trace", "--scope", "demo", "--repo", "repo", "--line", "b.txt:1",
+    ]);
+    assert_eq!(
+        (r.code, r.error()["code"].clone()),
+        (2, json!("path_missing"))
+    );
+    let r = fx.env.histor(&[
+        "trace", "--scope", "demo", "--repo", "repo", "--line", "a.txt:9",
+    ]);
+    assert_eq!(
+        (r.code, r.error()["code"].clone()),
+        (2, json!("selector_invalid"))
+    );
+}
+
+/// §FS-link
+#[test]
+fn link_declares_once_and_validates_its_endpoints() {
+    let fx = fixture("link");
+    let pr = "pr:github.com/o/r#7";
+    let args = [
+        "link", "--scope", "demo", pr, WORK_A, "--as", "answers", "--format", "json",
+    ];
+    let r = fx.env.histor(&args);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let head1 = head(&fx.vault);
+    assert_eq!(r.json()["record"], json!(head1), "{}", r.out());
+    assert_eq!(read_record(&fx.vault, &head1)["kind"], "declare");
+    let r = fx.env.histor(&args);
+    assert_eq!(r.code, 0);
+    assert_eq!(r.json()["status"], "noop", "{}", r.out());
+    assert_eq!(head(&fx.vault), head1, "idempotent");
+
+    let v = trace(&fx, &[]).json();
+    assert!(
+        v["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["from"] == pr && r["basis"] == "declared"),
+        "{v}"
+    );
+    for bad in [
+        &["link", "--scope", "demo", pr, WORK_B, "--as", "answers"][..],
+        &[
+            "link",
+            "--scope",
+            "demo",
+            &fx.capture,
+            WORK_A,
+            "--as",
+            "answers",
+        ],
+        &[
+            "link",
+            "--scope",
+            "demo",
+            "git:sha1:11",
+            WORK_A,
+            "--as",
+            "lands",
+        ],
+    ] {
+        let r = fx.env.histor(bad);
+        assert_eq!(r.code, 2, "{bad:?}");
+    }
+}
+
+/// §FS-restore.2 §FS-restore.3 §FS-restore.5
+#[test]
+fn restore_lays_out_a_recovery_tree_and_refuses_an_existing_destination() {
+    let fx = fixture("restore");
+    let r = fx
+        .env
+        .histor(&["restore", "--scope", "demo", WORK_A, "--to", "out"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let out = fx.env.dir.join("out");
+    let hex = fx.prompt.strip_prefix("object:").unwrap();
+    assert_eq!(
+        fs::read(out.join(format!("prompts/{hex}.md"))).unwrap(),
+        b"a synthetic prompt\n"
+    );
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(out.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["schema"], "histor.restore.v1");
+    assert_eq!(manifest["files"].as_array().unwrap().len(), 3, "{manifest}");
+    let build: Value = serde_json::from_slice(&fs::read(out.join("BUILD.json")).unwrap()).unwrap();
+    assert_eq!(build["schema"], "histor.build.v1");
+
+    let r = fx
+        .env
+        .histor(&["restore", "--scope", "demo", WORK_A, "--to", "out"]);
+    assert_eq!(
+        (r.code, r.error()["code"].clone()),
+        (2, json!("destination_exists"))
+    );
+}
+
+/// §FS-erase.2 §FS-erase.3 §FS-erase.4 §FS-restore.5
+#[test]
+fn erase_takes_the_closure_and_nothing_resurrects_it() {
+    let fx = fixture("erase");
+    let dry = fx.env.histor(&[
+        "erase",
+        "--scope",
+        "demo",
+        &fx.prompt,
+        "--reason",
+        "test",
+        "--dry-run",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(dry.code, 0, "{}", String::from_utf8_lossy(&dry.stderr));
+    let items = dry.json()["items"].to_string();
+    for id in [&fx.prompt, &fx.archive, &fx.capture] {
+        assert!(items.contains(id.as_str()), "{items}");
+    }
+    assert!(
+        object_path(&fx.vault, &fx.prompt).exists(),
+        "a dry run changes nothing"
+    );
+
+    let r = fx.env.histor(&[
+        "erase",
+        "--scope",
+        "demo",
+        &fx.prompt,
+        "--reason",
+        "test",
+        "--reason-code",
+        "secret_exposure",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    for o in [&fx.prompt, &fx.archive] {
+        assert!(!object_path(&fx.vault, o).exists(), "{o}");
+    }
+    let v = trace(&fx, &[]).json();
+    assert_eq!(v["status"], "partial", "{v}");
+    assert!(v["gaps"].to_string().contains("\"erased\""), "{v}");
+    assert!(v["erasure_head"].is_string(), "{v}");
+
+    let r = fx.env.histor(&["verify", "--scope", "demo"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+
+    // No resurrection: reindex, an earlier cut, and restore all keep it out.
+    assert_eq!(fx.env.histor(&["reindex", "--scope", "demo"]).code, 0);
+    assert!(!object_path(&fx.vault, &fx.prompt).exists());
+    let v = trace(&fx, &["--at", &fx.capture]).json();
+    assert!(v["gaps"].to_string().contains("\"erased\""), "{v}");
+    let r = fx
+        .env
+        .histor(&["restore", "--scope", "demo", WORK_A, "--to", "out"]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert!(!fx.env.dir.join("out").exists(), "nothing is published");
+    let staged = fs::read_dir(&fx.env.dir)
+        .unwrap()
+        .filter(|e| {
+            e.as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains("staging")
+        })
+        .count();
+    assert_eq!(staged, 0);
+    let r = fx.env.histor(&[
+        "restore",
+        "--scope",
+        "demo",
+        WORK_A,
+        "--to",
+        "out",
+        "--allow-partial",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let m: Value =
+        serde_json::from_slice(&fs::read(fx.env.dir.join("out/manifest.json")).unwrap()).unwrap();
+    assert!(!m["gaps"].as_array().unwrap().is_empty(), "{m}");
+
+    let again = fx.env.histor(&[
+        "erase", "--scope", "demo", &fx.prompt, "--reason", "test", "--format", "json",
+    ]);
+    assert_eq!(
+        (again.code, again.json()["status"].clone()),
+        (0, json!("noop"))
+    );
+}
+
+/// An intent without its completion withholds the bytes and fails verify.
+/// §FS-erase.3 item 1 §FS-verify.2 item 4
+#[test]
+fn a_pending_erase_withholds_and_fails_verify() {
+    let fx = fixture("pending");
+    let header = json!({"targets": [fx.prompt], "reason_code": "owner_request",
+                        "authority_ref": null, "intent": null});
+    append_record(
+        &fx.vault,
+        "erase-intent",
+        &[WORK_A],
+        None,
+        None,
+        &[],
+        header,
+    );
+    let r = fx.env.histor(&["verify", "--scope", "demo"]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert!(r.out().contains("erase_pending"), "{}", r.out());
+    let v = trace(&fx, &[]).json();
+    assert!(v["gaps"].to_string().contains("\"erased\""), "{v}");
+}
+
+fn checkpoint(fx: &Fx) -> PathBuf {
+    let h = head(&fx.vault);
+    let r = read_record(&fx.vault, &h);
+    let scope = r["scope"].as_str().unwrap();
+    let scope = scope.strip_prefix("scope:").unwrap_or(scope);
+    let line = json!({"schema": "histor.witness.v1", "scope": scope, "seq": r["seq"],
+                      "head": h, "previous": r["parent"]});
+    let p = fx.env.dir.join("checkpoint");
+    fs::write(&p, canonical(&line)).unwrap();
+    p
+}
+
+fn verifier(fx: &Fx, name: &str, exit: u8, pin: Option<&str>) {
+    let p = fx.env.dir.join(name);
+    fs::write(&p, format!("#!/bin/sh\nexit {exit}\n")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    let pin = pin.map_or_else(|| sha256(&fs::read(&p).unwrap()), str::to_string);
+    let file = fx.env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    let text = text.replace(
+        "[witness]\n",
+        &format!("[witness]\nverifier = \"{}@sha256:{pin}\"\n", p.display()),
+    );
+    fs::write(&file, text).unwrap();
+}
+
+/// §FS-witness.4
+#[test]
+fn only_an_authenticated_equal_satisfies_require_witness() {
+    let fx = fixture("witness");
+    let cp = checkpoint(&fx);
+    let cp = cp.to_str().unwrap();
+    let state = |r: &Run| r.json()["witness"]["state"].clone();
+    let verify = |extra: &[&str]| {
+        let mut a = vec![
+            "verify",
+            "--scope",
+            "demo",
+            "--format",
+            "json",
+            "--witness-file",
+            cp,
+        ];
+        a.extend_from_slice(extra);
+        fx.env.histor(&a)
+    };
+    let r = verify(&[]);
+    assert_eq!((r.code, state(&r)), (0, json!("equal")), "{}", r.out());
+    let r = verify(&["--require-witness"]);
+    assert_eq!(
+        (r.code, r.error()["code"].clone()),
+        (1, json!("witness_failed"))
+    );
+
+    let base = fs::read_to_string(fx.env.scope_file("demo")).unwrap();
+    verifier(&fx, "accept", 0, None);
+    let r = verify(&["--require-witness"]);
+    assert_eq!((r.code, state(&r)), (0, json!("equal")), "{}", r.out());
+
+    fs::write(fx.env.scope_file("demo"), &base).unwrap();
+    verifier(&fx, "pinned", 0, Some(&"0".repeat(64)));
+    let r = verify(&[]);
+    assert_eq!(state(&r), "unavailable", "a pin mismatch");
+
+    fs::write(fx.env.scope_file("demo"), &base).unwrap();
+    verifier(&fx, "reject", 1, None);
+    let r = verify(&[]);
+    assert_eq!((r.code, state(&r)), (1, json!("invalid_signature")));
+
+    fs::write(fx.env.scope_file("demo"), &base).unwrap();
+    append(&fx.vault, &[WORK_A], None);
+    let r = verify(&[]);
+    assert_eq!((r.code, state(&r)), (0, json!("behind")), "{}", r.out());
+}
