@@ -27,3 +27,8 @@ option for option, and `run(&Global, Args) -> Outcome`. A verb file
 validates its arguments and orchestrates; the work happens in the modules of
 [§AR-crate.2](crate.md#2-layout). The forms of `keep` and `hook` are subcommand-free flag sets and
 subcommands respectively, exactly as [§FS-keep.1](../../requirements.md#1-forms) and [§FS-hook](../../requirements.md#fs-hook-commit-trailers-and-pre-push-custody) write them.
+
+`src/cli/capture.rs` is what `keep`, `begin` and `hook` share: the one scope
+a write lands in, resolved by which declarations own the target, and the
+append of a call's parts as one capture or one durable loss. [§FS-cli.3](../../requirements.md#3-which-scopes-a-call-may-see)
+[§FS-scope-file.5](../../requirements.md#5-ownership) [§FS-workspace.3](../../requirements.md#3-loss)

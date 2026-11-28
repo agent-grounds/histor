@@ -1,0 +1,362 @@
+//! Rhei roots, accounting-named sessions, `--all`, native archives, the
+//! witness and disposal, on synthetic roots and repositories.
+//! §FS-workspace §FS-keep.6 §FS-keep.7 §FS-witness.3 §FS-sources.3
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use crate::common::{head, read_record, sha256, Env};
+use crate::fixture::{body, commit, git, has_git, object, repo, rhei_root, tree};
+
+fn keep(env: &Env, args: &[&str]) -> crate::common::Run {
+    let mut a = vec!["--json", "keep"];
+    a.extend_from_slice(args);
+    env.histor(&a)
+}
+
+fn setup(tag: &str) -> (Env, PathBuf, PathBuf) {
+    let env = Env::new(tag);
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    env.scope("demo", &[&plans], &[], &[]);
+    (env, plans, root)
+}
+
+fn root_selector(env: &Env, root: &Path) -> String {
+    let r = keep(env, &[root.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    r.json()["items"][0]["target"].as_str().unwrap().to_string()
+}
+
+/// §FS-workspace.1 §FS-keep.9 item 3: a root is held at root-relative paths,
+/// with its recorded prompt marked, locks, coordination state and the
+/// dashboard omitted with reasons; the root's id selects the same record.
+#[test]
+fn a_root_is_held_with_its_inventory_and_omissions() {
+    let (env, _plans, root) = setup("root-keep");
+    let r = keep(&env, &[root.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let target = v["items"][0]["target"].as_str().unwrap().to_string();
+    assert!(target.starts_with("rhei:local/"), "{target}");
+    let rec = v["record"].as_str().unwrap();
+    let top = target.replace('%', "%25").replace('/', "%2F");
+    let t = tree(&env, "demo", rec);
+    let paths: Vec<&str> = t.iter().map(|e| e.0.as_str()).collect();
+    assert!(
+        paths.contains(&format!("{top}/demo.rhei.md").as_str()),
+        "{paths:?}"
+    );
+    assert!(paths.contains(&format!("{top}/tasks/demo.1.md").as_str()));
+    assert!(!paths
+        .iter()
+        .any(|p| p.ends_with(".lock") || p.contains("/.rhei/")));
+    assert!(!paths.iter().any(|p| p.ends_with("dashboard.html")));
+    let prompt = t.iter().find(|e| e.0.contains("evidence/objects")).unwrap();
+    assert_eq!(prompt.1, "prompt");
+    let b = body(&env, "demo", rec);
+    let reasons: Vec<&str> = b["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["reason"].as_str().unwrap())
+        .collect();
+    for want in ["lock", "coordination-state", "rendered-dashboard"] {
+        assert!(reasons.contains(&want), "{reasons:?}");
+    }
+    let cov = b["coverage"].as_array().unwrap();
+    assert!(cov
+        .iter()
+        .any(|c| c["name"] == "rhei-prompts" && c["state"] == "present"));
+    assert!(b["details"]["items"][0]["source_time"].is_string());
+
+    let by_id = keep(&env, &[&target]);
+    assert_eq!(by_id.json()["status"], "noop");
+    assert_eq!(by_id.json()["record"], v["record"]);
+    fs::write(root.join("tasks/demo.1.md"), "changed\n").unwrap();
+    let changed = keep(&env, &[&target]);
+    assert_eq!(
+        changed.json()["status"],
+        "held",
+        "changed bytes add a version"
+    );
+    assert_ne!(changed.json()["record"], v["record"]);
+}
+
+/// §FS-sources.3 §FS-keep.2 item 2: a session the accounting names is held
+/// under its file name; one no accounting names is refused, exit 1.
+#[test]
+fn sessions_need_accounting_authorization() {
+    let (env, _plans, root) = setup("root-session");
+    let sel = root_selector(&env, &root);
+    let origin = sel
+        .trim_start_matches("rhei:")
+        .split('/')
+        .next()
+        .unwrap()
+        .to_string();
+    let r = keep(&env, &[&format!("session:{origin}/claude-code/s-1")]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    let t = tree(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(
+        t[0].0,
+        format!("session:{origin}%2Fclaude-code%2Fs-1/s-1.jsonl")
+    );
+    assert_eq!(t[0].1, "transcript");
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(b["relations"][0]["type"], "part-of");
+    assert_eq!(b["relations"][0]["to"], sel.as_str());
+    let other = keep(&env, &[&format!("session:{origin}/claude-code/s-2")]);
+    assert_eq!(other.code, 1);
+    assert_eq!(other.error()["code"], "custody_refused");
+}
+
+/// §FS-keep.7: a dry run reports locator counts and copies nothing; `--all`
+/// holds every root and its sessions, and a repeat is noop.
+#[test]
+fn all_reconciles_one_scope() {
+    let (env, plans, _root) = setup("root-all");
+    rhei_root(
+        &plans.join("p2"),
+        "s-9",
+        &env.dir.join("sessions/s-9.jsonl"),
+    );
+    let before = head(&env.vault("demo"));
+    let dry = keep(&env, &["--all", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{}", String::from_utf8_lossy(&dry.stderr));
+    let v = dry.json();
+    assert_eq!(v["schema"], "histor.dry-run.v1");
+    assert_eq!(
+        v["locators"],
+        json!([{"locator": plans.to_str().unwrap(), "roots": "2", "sessions": "2"}])
+    );
+    assert_eq!(head(&env.vault("demo")), before, "a dry run copies nothing");
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let a = all.json();
+    assert_eq!(a["status"], "held");
+    assert_eq!(a["items"].as_array().unwrap().len(), 4);
+    let again = keep(&env, &["--all"]);
+    assert_eq!(again.json()["status"], "noop");
+    assert_eq!(again.json()["receipt"], a["receipt"]);
+}
+
+/// §FS-witness.3: with the witness off publication is `not_configured`; an
+/// append-only witness gets one canonical line per new checkpoint.
+#[test]
+fn publish_witness_reports_its_state() {
+    let (env, _plans, root) = setup("root-witness");
+    let off = keep(&env, &["--publish-witness"]);
+    assert_eq!(off.code, 0, "{}", String::from_utf8_lossy(&off.stderr));
+    assert_eq!(
+        off.json(),
+        json!({"schema": "histor.publish.v1", "witness": {"state": "not_configured", "seq": null, "head": null}})
+    );
+    let file = env.scope_file("demo");
+    let log = env.dir.join("witness.log");
+    let text = fs::read_to_string(&file).unwrap().replace(
+        "mode = \"off\"",
+        &format!("mode = \"append-only\"\npath = \"{}\"", log.display()),
+    );
+    fs::write(&file, text).unwrap();
+    keep(&env, &[root.to_str().unwrap()]);
+    let on = keep(&env, &["--publish-witness"]);
+    assert_eq!(on.code, 0, "{}", String::from_utf8_lossy(&on.stderr));
+    let w = on.json();
+    assert_eq!(w["witness"]["state"], "published");
+    assert_eq!(w["witness"]["head"], head(&env.vault("demo")).as_str());
+    let again = keep(&env, &["--publish-witness"]);
+    assert_eq!(again.code, 0);
+    let lines = fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        lines.lines().count(),
+        1,
+        "an equal checkpoint is not rewritten"
+    );
+    assert!(env
+        .vault("demo")
+        .join("witness/last-published.json")
+        .exists());
+    let verify = env.histor(&["--json", "verify"]);
+    assert_eq!(
+        verify.code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+}
+
+fn fake_rhei(dir: &Path, bad_digest: &str) -> PathBuf {
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\nfor a in \"$@\"; do last=$a; done\ncase \"$*\" in *{bad_digest}*) echo '{{\"findings\":[{{\"reason_code\":\"unknown_digest\"}}]}}'; exit 1;; esac\nexit 0\n"
+    );
+    let p = bin.join("rhei");
+    fs::write(&p, script).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// §FS-keep.6: the tar is held byte-for-byte under its own hash; the native
+/// verifier takes the manifest digest, the tar's own hash fails
+/// `native_verify_failed`, and no verifier is `unsupported` coverage.
+#[test]
+fn archives_are_held_byte_for_byte_and_natively_verified() {
+    let (env, _plans, _root) = setup("root-archive");
+    let tar = env.dir.join("run-1.tar");
+    let bytes = b"synthetic tar bytes\n".repeat(8);
+    fs::write(&tar, &bytes).unwrap();
+    let tar_hash = sha256(&bytes);
+    let manifest = "c".repeat(64);
+    let bin = fake_rhei(&env.dir, &tar_hash);
+    let path = bin.to_str().unwrap();
+    let t = tar.to_str().unwrap();
+    let ok = env.histor_with(
+        &[
+            "--json",
+            "keep",
+            "--archive",
+            t,
+            "--run",
+            "run-1",
+            "--digest",
+            &manifest,
+        ],
+        &[("PATH", path)],
+    );
+    assert_eq!(ok.code, 0, "{}", String::from_utf8_lossy(&ok.stderr));
+    let v = ok.json();
+    assert_eq!(
+        v["items"][0]["target"],
+        format!("object:{tar_hash}").as_str()
+    );
+    let tr = tree(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(tr[0].0, format!("object:{tar_hash}/run-1.tar"));
+    assert_eq!(object(&env, "demo", tr[0].2.as_deref().unwrap()), bytes);
+    let bad = env.histor_with(
+        &[
+            "keep",
+            "--archive",
+            t,
+            "--run",
+            "run-1",
+            "--digest",
+            &tar_hash,
+        ],
+        &[("PATH", path)],
+    );
+    assert_eq!(bad.code, 1);
+    assert_eq!(bad.error()["code"], "native_verify_failed");
+    let empty = env.dir.join("empty-bin");
+    fs::create_dir_all(&empty).unwrap();
+    let none = env.histor_with(
+        &[
+            "--json",
+            "keep",
+            "--archive",
+            t,
+            "--run",
+            "run-2",
+            "--digest",
+            &manifest,
+        ],
+        &[("PATH", empty.to_str().unwrap())],
+    );
+    assert_eq!(none.code, 0, "{}", String::from_utf8_lossy(&none.stderr));
+    let b = body(&env, "demo", none.json()["record"].as_str().unwrap());
+    let cov: Vec<&Value> = b["coverage"].as_array().unwrap().iter().collect();
+    assert!(cov
+        .iter()
+        .any(|c| c["name"] == "native-verify" && c["state"] == "unsupported"));
+}
+
+/// §FS-workspace.2 §FS-keep.9 item 4: a disposal holds the contained root
+/// and the uncommitted files with path, mode and bytes, omits caches, deletes
+/// nothing, and refuses an unowned boundary without copying.
+#[test]
+fn dispose_holds_the_whole_boundary_and_deletes_nothing() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose");
+    let app = repo(&env.dir.join("app"), "sha1");
+    fs::write(app.join(".gitignore"), "target/\n").unwrap();
+    commit(&app, ".gitignore", "target/\n", "ignore");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::write(wt.join("a.txt"), "edited\n").unwrap();
+    fs::write(wt.join("new.sh"), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(wt.join("new.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(wt.join("target/debug")).unwrap();
+    fs::write(wt.join("target/debug/x"), "cache").unwrap();
+    rhei_root(
+        &wt.join("panta/p"),
+        "s-3",
+        &env.dir.join("sessions/s-3.jsonl"),
+    );
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let targets: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap())
+        .collect();
+    assert_eq!(targets.len(), 2);
+    assert!(targets.iter().any(|t| t.starts_with("rhei:local/")));
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    assert!(targets.contains(&ws.as_str()), "{targets:?}");
+    let t = tree(&env, "demo", v["record"].as_str().unwrap());
+    let top = ws.replace('%', "%25").replace('/', "%2F");
+    let paths: Vec<&str> = t.iter().map(|e| e.0.as_str()).collect();
+    assert!(
+        paths.contains(&format!("{top}/a.txt").as_str()),
+        "{paths:?}"
+    );
+    assert!(paths.contains(&format!("{top}/new.sh").as_str()));
+    assert!(!paths.iter().any(|p| p.contains("target/debug")));
+    let raw = read_record(&env.vault("demo"), v["record"].as_str().unwrap());
+    let tv: Value =
+        serde_json::from_slice(&object(&env, "demo", raw["tree"].as_str().unwrap())).unwrap();
+    let sh = tv["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["path"].as_str().unwrap().ends_with("new.sh"))
+        .unwrap();
+    assert_eq!(sh["mode"], "100755");
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    assert!(b["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|o| o["reason"] == "rebuildable-cache"));
+    assert!(wt.join("target/debug/x").exists() && wt.join("a.txt").exists());
+
+    let stray = env.dir.join("stray");
+    fs::create_dir_all(&stray).unwrap();
+    fs::write(stray.join("f"), "x").unwrap();
+    let before = head(&env.vault("demo"));
+    let unowned = keep(&env, &["--dispose", stray.to_str().unwrap()]);
+    assert_eq!(unowned.code, 1);
+    assert_eq!(unowned.error()["code"], "ownership_unknown");
+    assert_eq!(head(&env.vault("demo")), before);
+}
