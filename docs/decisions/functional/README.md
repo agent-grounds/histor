@@ -8,5 +8,17 @@ By convention every decision under this directory is linked from this index, and
 
 | ID | Subject |
 |---|---|
+| [§DF-explicit-binding](explicit-binding.md#df-explicit-binding-a-work-is-bound-explicitly-at-each-covered-launch) | R1: explicit binding at each covered launch |
+| [§DF-review-start-custody](review-start-custody.md#df-review-start-custody-reviewed-code-is-held-from-the-start-of-its-review) | R2: reviewed code held from review start; atomic successor |
+| [§DF-thin-bundles](thin-bundles.md#df-thin-bundles-bundles-are-self-contained-unless-a-custodian-retains-the-base) | R3: self-contained bundles unless a custodian retains the base |
+| [§DF-retirement-in-phase-2](retirement-in-phase-2.md#df-retirement-in-phase-2-retirement-archive-intake-waits-for-phase-2) | R4: retirement archive intake waits for phase 2 |
+| [§DF-receipt-is-a-record](receipt-is-a-record.md#df-receipt-is-a-record-a-receipt-is-a-typed-record-id) | D03: a receipt is a typed record id |
+| [§DF-one-scope-vocabulary](one-scope-vocabulary.md#df-one-scope-vocabulary-one-scope-file-with-no-one-value-settings) | D03: one scope file, no one-value settings |
+| [§DF-small-surface](small-surface.md#df-small-surface-the-smallest-option-set-plus-one) | D04: the smallest option set, plus `--supersedes` |
+| [§DF-git-layout](git-layout.md#df-git-layout-storage-follows-gits-layout-and-keeps-erasable-data-in-bodies) | D05: git's storage layout; erasable data in bodies |
+| [§DF-local-verify](local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports) | D06: local verify; a changed store always reports |
+| [§DF-hash-named-restore](hash-named-restore.md#df-hash-named-restore-restored-files-are-named-by-their-own-hashes) | D07: hash-named restore files, no-replace publish |
+| [§DF-no-backfill](no-backfill.md#df-no-backfill-old-work-is-captured-like-new-work) | D08: no backfill mode; the manifest digest |
+| [§DF-isolated-proof](isolated-proof.md#df-isolated-proof-the-acceptance-proof-runs-isolated-or-not-at-all) | D09: the acceptance proof runs isolated |
 
 This index is navigational — citations should target the decision ID directly, never this file.

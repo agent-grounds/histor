@@ -1,3 +1,1563 @@
 # Requirements
 
 Declare each behavior or requirement inline as an H2: `## FS-slug: …`.
+
+Histor's phase 1 is specified below. The points run from the model and its
+identifiers, through the command line verb by verb, to the storage format, the
+custody rules, the sources, privacy and the acceptance proof. Every example
+here is synthetic: no id, path or figure in this file comes from a real
+session. [§GRUND-histor.2](docs/grund.md#2-what-histor-does-about-it)
+
+## FS-model: the record of finished work, in five nouns
+
+Histor keeps the record of finished work and answers one question: **what
+happened behind this?** "This" is a line of code, a commit, a pull request, an
+issue, a matter, a sent message or a work. The answer walks back through the
+changes, pull requests, rhei runs, reviews, agent sessions, models and exact
+prompts, and names every gap.
+
+### 1. Four ideas
+
+1. **Content-addressed custody.** Every kept byte is an object named by its
+   SHA-256. Every act of keeping is an immutable record in one append-only chain
+   per scope. [§FS-objects](requirements.md#fs-objects-exact-bytes-and-the-trees-that-list-them) [§FS-records](requirements.md#fs-records-the-immutable-chain)
+2. **One opaque work id joins everything.** A work id is `histor:v1:<32hex>`.
+   It travels as a commit trailer, a pull-request description block and an
+   environment variable, and reveals nothing about the work. [§FS-begin](requirements.md#fs-begin-bind-a-work-to-a-launch)
+3. **Answers are graded, never guessed.** Every relation carries a basis and
+   its evidence. Proximity and patch-id matches are only candidates. Missing
+   data is a named gap, and absence is never explained without evidence.
+   [§FS-coverage](requirements.md#fs-coverage-graded-answers-and-named-gaps)
+4. **Histor guards deletions, not moves.** The last copy of required bytes is
+   destroyed only after histor issues a crash-durable receipt, or after a
+   person records the loss. [§FS-workspace](requirements.md#fs-workspace-a-workspace-is-deleted-only-after-its-custody) [§DF-retirement-in-phase-2](docs/decisions/functional/retirement-in-phase-2.md#df-retirement-in-phase-2-retirement-archive-intake-waits-for-phase-2)
+
+### 2. Five nouns
+
+| Noun | Meaning | Identity |
+|---|---|---|
+| scope | One owner's isolated vault, enrollment boundary and append chain. | An opaque 32-hex `scope_id`, plus a local alias, its `name`. |
+| work | One undertaking across runs, launches, sessions, models, commits, pull requests and messages. | `histor:v1:<32hex>`: 128 random bits, with no time or scope bits. |
+| object | Exact original bytes, stored as one dictionary-free zstd frame. Trees, policies and event bodies are structured objects; archives, logs and bundles stay opaque bytes. | `object:<sha256 of the uncompressed bytes>` |
+| record | Immutable canonical JSON in the scope's chain. | `record:<sha256 of the record file>` |
+| relation | A typed, directed assertion `(from, type, to, basis, evidence)` inside an erasable event body. | The SHA-256 of the canonical assertion, without its observation time. |
+
+### 3. Receipts
+
+A receipt is not a sixth noun. It is the id `record:<64hex>` of a record that
+confers custody, or `null` when no record does. A receipt can be shown with
+`histor show` like any record id. [§DF-receipt-is-a-record](docs/decisions/functional/receipt-is-a-record.md#df-receipt-is-a-record-a-receipt-is-a-typed-record-id)
+
+### 4. Relations
+
+1. Relation types are exactly `part-of`, `authored`, `lands`, `rewrites`,
+   `reviews`, `supersedes` and `answers`, whatever the basis. `(A, type, B)`
+   reads "A type B": a run is `part-of` a root, a session `authored` a commit,
+   a commit `lands` a work or pull request, C `supersedes` B, a review `reviews`
+   a revision, a pull request `answers` an issue.
+2. Contradictory assertions coexist; identical assertions deduplicate by id.
+3. A relation lives in an erasable event body, never in a record header.
+
+### 5. The git correspondence
+
+Histor follows git wherever git has an answer.
+
+| git | histor |
+|---|---|
+| blob | object: the SHA-256 of the raw bytes, without git's type or length header |
+| tree | tree object `{schema, entries}`, listing what is held; omissions live in the event body |
+| commit | record, with `parent`, `seq`, `kind`, `work`, `policy`, `tree`, `body`, `objects` and `erasure` |
+| `.git/HEAD` | `HEAD`, holding `record:<64hex>`; authoritative |
+| `refs/` | `refs/work/<32hex>`; derived and rebuildable |
+| packfile | none: objects are loose zstd files, and native archives stay whole |
+| `git fsck` | `histor verify`, read-only |
+| `git log`, `git show` | `histor log`, `histor show` |
+| `git blame` | `histor trace line:…` |
+| reflog expiry | erasure with a tombstone; hashes never change |
+| bundles | revision custody, using git's own bundle bytes, trailers and hook protocols |
+
+## FS-refusals: what histor leaves to the tools that know
+
+Each duty stays with the tool that knows the fact first-hand.
+
+### 1. Who owns what
+
+| Tool | Owns |
+|---|---|
+| rhei | Runs, tasks, reviews, accounting, prompts, native evidence and archives. |
+| ephor | Matters and the retirement record. |
+| akoe | Send records. |
+| praktor | Reading harness log formats. |
+| skopos | Analysis. |
+| grund | The why. |
+| histor | Custody and resolution. |
+
+### 2. Five refusals
+
+Each refusal is checkable in histor's code.
+
+1. Histor writes into no repository or workspace. It reads sources, and writes
+   only its vault, its scope files, a `--report` file and a restore
+   destination.
+2. Histor defines no second evidence model: it keeps the producers' evidence
+   as bytes and refers to it.
+3. Histor owns no execution or admission policy, though a disposal gate may
+   read its receipts.
+4. Histor writes no transcript parser of its own. [§FS-sources.4](requirements.md#4-decoding-is-not-histors)
+5. Histor maintains or checks no spec graph, and keeps no read statistics.
+
+## FS-identifiers: selectors name every entity exactly once
+
+### 1. Grammar
+
+```text
+histor:v1:<32 lowercase hex>                work
+record:<64 hex>        object:<64 hex>      store ids
+git:sha1:<40 hex>      git:sha256:<64 hex>  revisions (git:<hex> uses the repository's format)
+pr:<host>/<owner>/<repo>#<n>                pull request
+issue:<host>/<owner>/<repo>#<n>             issue
+rhei:<origin>/<root-id>                     rhei root
+session:<origin>/<harness>/<native-id>      agent session
+matter:<origin>/<native-id>                 ephor matter
+mail:<account>/<encoded-message-id>         sent message
+line:<repo-relative-path>:<start>[-<end>]   lines (path:start[-end] is shorthand)
+```
+
+A run and a review are named under their root:
+`rhei:<origin>/<root-id>/run/<run-id>` and
+`rhei:<origin>/<root-id>/review/<task-id>/<attempt>`. A review identity, as
+`keep --review` takes it, is `<origin>/<root-id>/<task-id>/<attempt>`.
+
+### 2. Parsing
+
+1. Reserved delimiters (`/`, `#`, `:`, `%`) inside a component, and control
+   bytes, are percent-encoded with uppercase hex and decoded exactly once.
+   Invalid encoding refuses with exit 2.
+2. A line path is relative: never absolute, never traversing, and with no empty,
+   `.` or `..` component. A range is positive, ordered (`start <= end`) and
+   inside the file at the resolved revision.
+
+### 3. Abbreviation
+
+1. `record`, `object` and `git` ids may be abbreviated to at least 12 hex
+   digits when the prefix is unique within the authorized namespace. A prefix
+   that matches several ids is ambiguous ([§FS-identifiers.7](requirements.md#7-ambiguity-and-absence)).
+2. Work ids never abbreviate, and `erase` takes all 64 digits.
+3. Bare hex means a git revision, and only in a repository context.
+
+### 4. Forge ids
+
+`pr:<owner>/<repo>#<n>` uses the scope's `default_forge_host`, and `pr:#<n>`
+needs exactly one declared forge repository. Bare `#<n>` and
+`<owner>/<repo>#<n>` always refuse with exit 2, listing the typed forms as
+candidates.
+
+### 5. Repository context
+
+1. `--repo DIR` names a readable enrolled checkout; `--repo REPO-ID` names a
+   logical repository by its `local:<32hex>` id or one of its aliases.
+   `--rev GIT-ID` names the revision.
+2. A readable enrolled checkout may resolve an omitted revision to its `HEAD`,
+   once. The resolved full oid is printed and becomes part of the query.
+3. A logical repository id never invents a `HEAD`: a line query against one
+   needs `--rev`.
+4. A path or line missing at the resolved revision is exit 2, never a search
+   through history.
+
+### 6. Reader flags
+
+The reader flags `--line`, `--work`, `--pr` and `--message` each select
+exactly one entity, as the positional selector would. A reader flag together
+with a positional selector, or two reader flags, is exit 2.
+
+### 7. Ambiguity and absence
+
+1. An ambiguous selector is exit 2, and the error lists only authorized
+   candidates ([§FS-privacy.2](requirements.md#2-ownership-and-isolation)).
+2. An unqualified query that matches nothing in any authorized scope answers
+   `no_record` with `scope: null`, and discloses nothing more.
+
+## FS-cli: twelve verbs, four global options, five exit codes
+
+### 1. The verbs
+
+Histor has exactly twelve verbs: `init`, `begin`, `keep`, `link`, `trace`,
+`log`, `show`, `restore`, `verify`, `erase`, `reindex` and `hook`. Their forms
+are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-begin](requirements.md#fs-begin-bind-a-work-to-a-launch), [§FS-keep](requirements.md#fs-keep-hold-targets-durably), [§FS-link](requirements.md#fs-link-declare-a-missing-association), [§FS-trace](requirements.md#fs-trace-walk-back-from-anything-to-how-it-was-made), [§FS-log](requirements.md#fs-log-the-records-newest-first), [§FS-show](requirements.md#fs-show-one-record-object-or-entity),
+[§FS-restore](requirements.md#fs-restore-export-a-recovery-tree), [§FS-verify](requirements.md#fs-verify-check-a-vault-locally), [§FS-erase](requirements.md#fs-erase-container-aware-erasure-with-a-tombstone), [§FS-reindex](requirements.md#fs-reindex-rebuild-what-is-derived) and [§FS-hook](requirements.md#fs-hook-commit-trailers-and-pre-push-custody).
+
+### 2. Global options
+
+1. `--scope S` names the scope by its name.
+2. `--store DIR` names a vault directory directly, such as a replica. The
+   scope's identity then comes from the vault's genesis record. A verb that
+   needs the scope file (`begin`, `keep`, `hook`) also needs `--scope`.
+3. `--offline` forbids every network access: no `gh`, no forge request.
+   Histor never fetches from git in any mode.
+4. `--format text|json` selects the output; `--json` is the same as
+   `--format json`, and giving both is exit 2. `--format pr` is accepted only
+   by `trace`; elsewhere it is exit 2.
+
+### 3. Which scopes a call may see
+
+1. The authorized scopes of a call are those named, comma-separated, in the
+   environment variable `HISTOR_SCOPES`, or every scope file under
+   `~/.config/histor/scopes/` when it is unset. This is routing, not
+   confinement ([§FS-privacy.5](requirements.md#5-not-confinement)).
+2. An explicit `--scope` outside the authorized scopes is exit 2.
+3. Without `--scope`, a write resolves the one scope whose declarations own
+   its target ([§FS-scope-file.5](requirements.md#5-ownership)); a read resolves exactly one authorized match.
+
+### 4. Exit codes
+
+| Exit | Meaning |
+|---|---|
+| 0 | An answered read (complete, partial or no record), or a successful mutation. |
+| 1 | An operational or integrity error, a refused custody, or a failed loss write. |
+| 2 | A usage error: an ambiguous or invalid selector, a path missing at the revision, a forbidden explicit scope, a conflicting identity, or an existing destination. |
+| 3 | `trace --require-complete`: the answer is partial. |
+| 4 | `trace --require-complete`: there is no record. |
+
+`begin` with a command passes its child's exit through instead ([§FS-begin.6](requirements.md#6-exit-codes)).
+
+### 5. The store is never silent about a change
+
+1. Whenever a call changed the store, stdout carries its `histor.result.v1`
+   result, receipt included, even when a later step failed and the exit is 1.
+   [§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
+2. On error, stderr carries exactly one `histor.error.v1` envelope
+   ([§FS-output.5](requirements.md#5-historerrorv1)). When nothing changed, stdout is empty on error.
+
+### 6. Error codes
+
+The `code` of an error is one of: `usage`, `selector_invalid`,
+`selector_ambiguous`, `path_missing`, `scope_forbidden`, `scope_unknown`,
+`identity_conflict`, `destination_exists`, `custody_refused`,
+`ownership_unknown`, `inventory_changed`, `bytes_missing`, `disk_full`,
+`loss_write_failed`, `lock_failed`, `source_unavailable`, `witness_failed`,
+`not_implemented`, or a verify finding code ([§FS-verify.3](requirements.md#3-findings)) when a finding
+caused the error. A new code is added here before code emits it.
+
+### 7. What is not there
+
+These options do not exist, and passing one is exit 2: `init --root`;
+`begin --shell`, `--join` and `--worktree`; `keep --check`, `--session-file`,
+`--on-failure` and `--backfill`; `archive:` selectors; `link --note` and a
+`for-matter` relation type; `restore --record` and `--run`;
+`trace --projection`; `log --kind`; `verify --all-scopes`, `--witness-online`
+and `--strict-index`. Every one is expressible with what remains, or had one
+legal value. [§DF-small-surface](docs/decisions/functional/small-surface.md#df-small-surface-the-smallest-option-set-plus-one)
+
+## FS-output: one text form and four JSON envelopes
+
+### 1. Text
+
+Text output is UTF-8 with LF line endings. It shows full ids, absolute UTC
+times and exact micro-USD. It has no ANSI escapes, no terminal-width wrapping,
+no relative times and nothing read from a dirty working tree. An envelope in
+text form prints one `<field> <value>` line per scalar field in key order,
+then one line per array row: the array's name, a space and the row's
+canonical JSON.
+
+### 2. JSON
+
+Every JSON response is one canonical JSON document ([§FS-canonical-json](requirements.md#fs-canonical-json-one-byte-form-for-everything-histor-writes)),
+ending in its single LF.
+
+### 3. histor.result.v1
+
+`{schema, operation, status, record, receipt, items, findings}`, on stdout
+for every mutation and for `restore`.
+
+1. `operation` is the verb's name.
+2. `status` is `held`, `held_dependent`, `unheld`, `loss` or `noop`:
+   - `noop` when the call appended no record; `record` and `receipt` then name
+     the existing record the call matched, if any;
+   - otherwise the weakest status of the items, in the order `loss`, `unheld`,
+     `held_dependent`, `held`;
+   - `unheld` for a durable record that holds no target bytes: a genesis,
+     bind, declare or erasure record, or a warn-policy revision observation.
+3. `record` is the appended or matched `record:<64hex>`, or `null`.
+4. `receipt` is `record` when every item is `held` or `held_dependent`, and
+   `null` otherwise. [§DF-receipt-is-a-record](docs/decisions/functional/receipt-is-a-record.md#df-receipt-is-a-record-a-receipt-is-a-typed-record-id)
+5. `items` has one row `{target, status, tree, policy, dependencies}` per
+   target, sorted by `target`: its own status, the object id of its tree, the
+   object id of its effective policy, and its dependencies as
+   `{custodian, repository, base}` rows.
+6. `findings` has rows `{code, record, object, detail}`, sorted as
+   [§FS-verify.3](requirements.md#3-findings) sorts them.
+
+### 4. histor.verify.v1
+
+`{schema, scope, head, status, findings, witness}`. `status` is `ok` or
+`failed`; `witness` is `{state, seq, head}` ([§FS-witness.4](requirements.md#4-verifying)).
+
+### 5. histor.error.v1
+
+`{schema, operation, exit_code, code, detail, candidates}`, on stderr, in
+canonical JSON whatever `--format` says. `candidates` lists authorized typed
+selectors for an ambiguous or malformed selector, and is empty otherwise.
+
+### 6. Other schemas
+
+`histor.trace.v1` is [§FS-trace.5](requirements.md#5-json), `histor.log.v1` is [§FS-log.2](requirements.md#2-output) and the begin
+report is [§FS-begin.5](requirements.md#5-keep-on-exit-and-the-report).
+
+## FS-init: create a scope and its vault
+
+`histor init S [--plan-root DIR]... [--repo DIR]... [--sources agents|rhei|both]`
+
+### 1. What it creates
+
+1. The vault `~/.local/share/histor/<S>/`, or `--store DIR`, laid out as
+   [§FS-vault](requirements.md#fs-vault-a-directory-readable-in-ten-years-without-histor), with its genesis record ([§FS-records.3](requirements.md#3-genesis-and-links)) and `HEAD`.
+2. The scope file `~/.config/histor/scopes/<S>.toml` ([§FS-scope-file](requirements.md#fs-scope-file-one-owners-declarations)) with a
+   fresh random `scope_id`, `name = S` and the generic defaults.
+3. Each `--plan-root DIR` is added, as an absolute path, to the plan roots of
+   one origin named `local` with a fresh id. Each `--repo DIR` is enrolled as a
+   repository with a fresh `local:<32hex>` id and its canonical path.
+4. `--sources` selects the enrolled sources ([§FS-scope-file.3](requirements.md#3-keys)); without it no
+   source is enrolled.
+
+`S` is lowercase ASCII letters, digits and `-`, starting with a letter;
+anything else is exit 2.
+
+### 2. Repeats and conflicts
+
+Repeating an identical init is exit 0 with status `noop`: the existing scope
+file and vault match every requested setting, and `scope_id` is not minted
+again. A scope file or vault that exists with a different identity or setting
+is exit 2 with `identity_conflict`, and nothing is changed.
+
+### 3. What it never does
+
+Init installs no hooks and writes no repository configuration. [§FS-refusals.2](requirements.md#2-five-refusals)
+
+## FS-begin: bind a work to a launch
+
+`histor begin [--rhei ROOT] [--repo DIR] [--work W] [--keep-on-exit] [--report NEW-FILE] [-- CMD ARG...]`
+
+A binding is explicit at each covered launch and checked against the
+worktree. [§DF-explicit-binding](docs/decisions/functional/explicit-binding.md#df-explicit-binding-a-work-is-bound-explicitly-at-each-covered-launch)
+
+### 1. The binding environment
+
+1. The launcher sets `HISTOR_WORK=<work id>` and
+   `HISTOR_WORKTREE=<canonical git top-level>` in the child's process
+   environment. The top-level is that of `--repo DIR`, or of the current
+   directory; with no git top-level, begin is exit 2.
+2. Nothing persists in repository configuration, and a nested child's binding
+   never changes its parent's.
+3. Every begin appends one `bind` record, which is one launch: its work, its
+   worktree and, with `--rhei`, its root.
+
+### 2. Which work
+
+| Situation | Behavior |
+|---|---|
+| `--rhei ROOT` | Reuses the work already bound to that enrolled root, across detached retries and runs; the first bind of a root mints it. |
+| `--work E` | Deliberately joins E, even from another worktree, and records a separate launch. |
+| Neither | Mints a fresh work F, even when `HISTOR_WORK=E` is inherited. |
+| `--rhei ROOT --work E`, with ROOT bound to another work | Refuses the conflicting join, exit 2. |
+| A new root at a reused path | Binds the new root's work: a root is its identity, not its path. |
+| A deliberately unbound child (`env -u HISTOR_WORK -u HISTOR_WORKTREE`) | No binding, so no trailer. |
+| An unwrapped shell with no binding | No trailer. |
+| An old raw process still inheriting E in the same tree | A documented residual risk, not prevented. |
+
+### 3. Bind only
+
+Without a command, begin prints `W` and a newline, or with `--json` one
+`histor.result.v1`. `--keep-on-exit` is refused there, exit 2.
+
+### 4. Exec
+
+With `-- CMD ARG...`, begin runs the command once under the binding. It leaves
+the child's stdin, stdout and stderr untouched and forwards the signals it
+receives to the child. A detached launch, such as `rhei run --headless`, is
+never terminal custody: the driver captures the terminal run later with
+`keep`.
+
+### 5. Keep on exit and the report
+
+1. `--keep-on-exit` keeps the bound root (`rhei:ROOT`) with the work after the
+   child exits, exactly as [§FS-keep](requirements.md#fs-keep-hold-targets-durably) would.
+2. `--report NEW-FILE` writes the report as canonical JSON
+   `{schema: "histor.begin.v1", work, record, child_exit, capture_status, loss_record}`:
+   the bind record, the child's exit (128 + N for a signal N), the keep status
+   or `failed` or `null` when no capture was requested, and the id of a `loss`
+   record or `null`.
+3. NEW-FILE must not exist and must lie outside every source workspace;
+   otherwise begin is exit 2 before spawning.
+
+### 6. Exit codes
+
+1. A prelaunch failure exits 1 or 2 without spawning.
+2. After launch, the child's nonzero exit or signal wins.
+3. A successful child whose requested capture failed exits 1.
+4. Otherwise the exit is 0. A child's exit 3 is never a trace status.
+
+## FS-hook: commit trailers and pre-push custody
+
+### 1. commit-msg
+
+`histor hook commit-msg MSGFILE` prints the whole proposed message to stdout.
+It writes nothing, MSGFILE included; the composing hook writes the output
+back.
+
+1. It appends `Histor-Work: <W>` with
+   `git interpret-trailers --if-exists addIfDifferent` only when `HISTOR_WORK`
+   is a well-formed work id, `HISTOR_WORKTREE` is set, the commit's canonical
+   git top-level equals it, and the scope's `[links] commit_trailer` is true.
+2. Otherwise it prints the message unchanged.
+3. Existing trailers are preserved, and one joined harness exiting closes
+   nothing.
+4. Exit 0, or 1 when MSGFILE cannot be read.
+
+A plain `git cherry-pick` does not run commit-msg. A covered backport runs
+`git cherry-pick --no-commit X && git commit -C X` under a binding, which keeps
+both works' trailers once each.
+
+### 2. pre-push
+
+`histor hook pre-push REMOTE URL` reads git's raw ref-update tuples on stdin,
+`<local-ref> <local-oid> <remote-ref> <remote-oid>` per line, and never
+pushes.
+
+1. It keeps every replaced or deleted remote head, that is every tuple whose
+   remote oid is not all zeros, as a `superseded` revision ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)),
+   with the bound work when there is one. Both object formats are handled: 40
+   or 64 zeros.
+2. It reads the complete stdin; a forwarding hook passes it unchanged. A
+   pre-commit stage cannot substitute for it, because it skips deletion tuples
+   and selects at most one ref.
+3. When a remote head's objects are missing locally (unknown ancestry), it
+   refuses with exit 1 under `on_failure = "refuse"`, which stops the push;
+   under `warn` it records a durable unheld observation and exits 0.
+4. A repository that no scope enrolls is not histor's: exit 0, nothing kept.
+
+## FS-keep: hold targets durably
+
+### 1. Forms
+
+The five forms are mutually exclusive; mixing them is exit 2.
+
+| Form | What it does |
+|---|---|
+| `keep TARGET... [--repo DIR] [--work W] [--as reviewed\|produced\|superseded] [--review ID] [--supersedes GIT-ID] [--observation ID] [--require-held\|--allow-loss REASON]` | Holds the targets. |
+| `keep --archive TAR --run RUN-ID --digest MANIFEST-SHA` | Holds one native rhei archive byte-for-byte ([§FS-keep.6](requirements.md#6-native-archives)). |
+| `keep --all [--publish-witness] [--dry-run]` | Reconciles one scope ([§FS-keep.7](requirements.md#7-reconciling-a-scope)). |
+| `keep --publish-witness` | Publishes a witness checkpoint only ([§FS-witness.3](requirements.md#3-publishing)). |
+| `keep --dispose DIR [--require-held\|--allow-loss REASON]` | Whole-boundary custody before a deletion; deletes nothing ([§FS-workspace.2](requirements.md#2-disposal)). |
+
+### 2. Targets
+
+1. An enrolled `rhei:` identity, or a local root path that resolves to one.
+2. A qualified `session:` id. A named session still needs phase-1 accounting
+   authorization: one that no ingested root's accounting names is refused,
+   exit 1. [§FS-sources.3](requirements.md#3-sessions-in-phase-1)
+3. A `mail:` id, once its phase starts; in phase 1 it is `not_enrolled`.
+4. A typed `pr:` id, with an optional `--from-json FILE` holding the forge's
+   pull-request JSON; without it, `gh` is asked, and under `--offline` the
+   target is refused with `source_unavailable`, exit 1. [§FS-sources.6](requirements.md#6-forge)
+5. A git revision or local ref, with a readable `--repo`.
+
+### 3. Roles and options
+
+1. `--as` takes `reviewed`, `produced` or `superseded`, applies to git targets
+   only, and defaults to `produced`. [§FS-revisions.1](requirements.md#1-roles)
+2. `--review ID` requires `--as reviewed`.
+3. `--supersedes GIT-ID` requires exactly one git target with role `produced`
+   in the same repository, and writes the revision and its predecessor
+   declaration in one append. [§DF-review-start-custody](docs/decisions/functional/review-start-custody.md#df-review-start-custody-reviewed-code-is-held-from-the-start-of-its-review)
+4. `--observation ID` names the caller's observation identity for idempotency
+   ([§FS-append.3](requirements.md#3-idempotency)).
+5. `--work W` associates the work; `HISTOR_WORK` is never read implicitly by
+   `keep`.
+6. `--require-held` exits 1 unless every item is `held` or `held_dependent`.
+   `--allow-loss REASON` turns bytes that cannot be held into a durable `loss`
+   record ([§FS-workspace.3](requirements.md#3-loss)). Giving both is exit 2.
+
+### 4. One call, one record
+
+A keep call appends at most one record, of kind `capture` (or `loss`), whose
+tree holds every target under one top-level directory named by the target's
+canonical selector with `/` and `%` percent-encoded. A call whose every target
+matches an existing observation appends nothing and answers `noop` with the
+existing receipt. [§FS-append.3](requirements.md#3-idempotency)
+
+### 5. Strictness
+
+Only revision capture may follow a scope's `on_failure = "warn"`: success then
+requires a durable unheld observation and `receipt: null`. Workspace, session,
+archive and disposal custody are always strict: what cannot be held refuses,
+exit 1. [§FS-workspace.4](requirements.md#4-strict-custody)
+
+### 6. Native archives
+
+1. `--archive TAR --run RUN-ID --digest MANIFEST-SHA` holds the tar
+   byte-for-byte. Its whole-file SHA-256 is the object id.
+2. `--digest` is the native evidence-manifest digest, the value
+   `rhei verify --digest` takes, never the tar's hash. Histor runs the native
+   verifier with it; a rejection is `native_verify_failed`, exit 1, and passing
+   the tar's own hash fails that way.
+3. Evidence the installed native verifier does not support becomes
+   `unsupported` coverage, never a failed keep.
+
+### 7. Reconciling a scope
+
+1. `keep --all` keeps every target the scope file enrolls: each rhei root under
+   each origin's plan roots, the sessions those roots' accounting names, an
+   observation of each declared custodian ref, and, with a forge source and
+   not `--offline`, the pull requests that carry a work the scope holds.
+2. It works on one scope per call; the caller iterates scopes.
+3. `--dry-run` copies nothing and reports only authorized locator counts.
+   `--dry-run` with `--publish-witness` is exit 2.
+
+### 8. Old work
+
+Old work is captured like new work: there is no backfill mode. A keep of an
+enrolled surviving root records `observed_at` as now and keeps the source's own
+dates, so a late capture never claims continuous custody. Work that survives
+nowhere answers `no_record` with the gap `cause_unknown`. [§DF-no-backfill](docs/decisions/functional/no-backfill.md#df-no-backfill-old-work-is-captured-like-new-work)
+
+## FS-link: declare a missing association
+
+`histor link FROM TO --as TYPE [--evidence SELECTOR]`
+
+1. TYPE is one of the seven relation types ([§FS-model.4](requirements.md#4-relations)); anything else is
+   exit 2.
+2. Both endpoints are validated before anything is written: each must be a
+   well-formed selector that resolves to exactly one entity. A git id must be
+   a full oid or resolve uniquely in `--repo`; a work must be one the scope
+   has recorded. An invalid endpoint is exit 2.
+3. Link appends one `declare` record holding the assertion with basis
+   `declared` and the optional evidence. An identical assertion is `noop`.
+4. A declaration is never retroactive producer evidence, and it rewrites no
+   history.
+
+## FS-trace: walk back from anything to how it was made
+
+`histor trace SELECTOR [--repo DIR|REPO-ID] [--rev GIT-ID] [--at RECORD] [--models] [--require-complete] [--format text|json|pr]`
+
+### 1. The walk
+
+Trace walks the retained graph, offline, from the selected entity through
+every relation of every basis, and reports nodes, relations, coverage, gaps
+and candidates. It reads no live source, no network and no scope file.
+
+### 2. Status and exit
+
+1. `status` is `complete`, `partial` or `no_record`.
+2. `complete` means every required coverage row is `present` or
+   `not_applicable`; a missing required byte or capability makes the answer
+   `partial`; nothing retained about the query is `no_record`.
+3. Exit 0 for every answer. With `--require-complete`, `partial` is exit 3 and
+   `no_record` is exit 4.
+
+### 3. A cut
+
+`--at RECORD` answers from the chain prefix through RECORD, under every
+erasure recorded up to `HEAD`: an older cut never resurrects erased bytes.
+[§FS-erase.3](requirements.md#3-rules)
+
+### 4. Text
+
+Sections come in this order: selector, status, coverage, provenance, reviews,
+models, artifacts, candidates, gaps. The resolved full oid of an implicit
+revision is printed in the selector section. `--models` expands the models
+section; JSON always carries the model rows.
+
+### 5. JSON
+
+`histor.trace.v1`, with `projection: "1.0"` in every output:
+
+```json
+{"artifacts":[],"candidates":[],"coverage":[],"erasure_head":"record:<E>","gaps":[],
+ "head":"record:<H>","models":[],"nodes":[],"projection":"1.0",
+ "query":{"id":"histor:v1:<W>","kind":"work","lines":null,"path":null,"repository":null,"revision":null},
+ "relations":[],"reviews":[],"schema":"histor.trace.v1","scope":"<scope-id>","status":"partial"}
+```
+
+`head` is the cut, `erasure_head` the latest erasure record in force or
+`null`, `scope` the answering scope id or `null`, and `query.lines` is
+`{end, start}` or `null`.
+
+| Collection | Row shape | Sort key |
+|---|---|---|
+| nodes | `{id, kind, attributes}` | id |
+| relations | `{id, from, to, type, basis, evidence}` | (from, type, to, basis, id) |
+| coverage | `{subject, profile, source, state, reason, evidence}` | (subject, source) |
+| gaps | `{subject, code, detail, evidence}` | (subject, code, detail) |
+| models | `{model, harness, role, invocations, source_unit, known_micro_usd, unknown_count, prompts, transcripts, evidence}` | (role, model, harness, source_unit) |
+| reviews | `{review_id, reviewed_oid, verdict, landed_oid, evidence}` | (review_id, reviewed_oid, evidence.record) |
+| artifacts | `{object, kind, bytes, state, dependencies}` | (object, kind) |
+| candidates | `{kind, id, reason, evidence}` | (kind, id) |
+
+Ties break on canonical row bytes, with `null` before any value. Source event
+sequences keep their order. A node's `kind` is `work`, `revision`, `pr`,
+`issue`, `root`, `run`, `review`, `session`, `matter` or `mail`, and its `id`
+is its canonical selector. A review row keeps the reviewed oid apart from the
+landed oid.
+
+### 6. Gap codes
+
+`missing_required`, `erased`, `unsupported`, `review_absent`, `no_target`,
+`no_landing_observed`, `cause_unknown`, `editor_unavailable` and
+`retired_plan_unindexed_phase1`. A new code is added here before code emits
+it.
+
+### 7. The PR block
+
+`--format pr` prints one bounded block:
+
+```text
+<!-- histor:v1:start -->
+Histor-Work: histor:v1:<32hex>
+<!-- histor:v1:end -->
+```
+
+1. By default it holds only the opaque `Histor-Work:` lines, one per work the
+   answer reaches, sorted; a multi-work pull request lists each work.
+2. With `[links] pr_models` or `pr_cost`, it may add at most one line per model
+   row and one cost line. These distinguish reviewed from landed revisions,
+   and exact recorded cost from a rounded summary.
+3. It never includes a private path, a matter title or a transcript snippet.
+   With `pr_description = false` the block is empty between its markers.
+4. Histor never writes the forge: the caller splices the block into the
+   complete body and updates the pull request.
+
+### 8. Projection stability
+
+1. For a given scope, authorization view, resolved full-id query, chain
+   prefix, effective erasures, available objects, and projection and resolver
+   versions, trace returns the same bytes.
+2. The current scope file, wall clock, TTY, live witness state, checkout paths
+   and dirty files never enter the answer.
+3. Line resolution pins `git-blame-v1`:
+   `git blame --line-porcelain --root -L S,E REV -- PATH` with Git 2.43.0
+   semantics, external configuration, replace refs and grafts excluded. An
+   incompatible resolver reports `unsupported`.
+4. A future byte-changing projection must add `--projection` and keep
+   producing `1.0` on request. [§DF-small-surface](docs/decisions/functional/small-surface.md#df-small-surface-the-smallest-option-set-plus-one)
+
+## FS-log: the records, newest first
+
+`histor log [SELECTOR] [--at RECORD] [--limit N]`
+
+### 1. Selection
+
+Log lists records newest first, from `HEAD` or the `--at` cut. With a
+selector, it lists the records whose `work` array, tree or relations mention
+that entity. `--limit` defaults to 50, and 0 means all. An empty list is
+exit 0.
+
+### 2. Output
+
+Text prints one line per record: its id, `seq`, `kind` and its works, or `-`.
+JSON is `{schema: "histor.log.v1", scope, head, records}`, with one row
+`{record, seq, kind, work, parent}` per record in log order.
+
+## FS-show: one record, object or entity
+
+`histor show SELECTOR [--at RECORD] [--raw]`
+
+1. A record prints its fields as text; with `--json` it prints the record
+   file's exact bytes.
+2. An object prints its id, size, kind and state; a structured object with
+   `--json` prints its exact canonical bytes.
+3. `--raw` emits exactly the permitted object bytes, and is exit 2 together
+   with JSON.
+4. An entity prints its node and the relations that touch it, as trace rows.
+5. Show refuses erased, missing or corrupt bytes, exit 1.
+
+## FS-restore: export a recovery tree
+
+### 1. Forms
+
+1. `histor restore SELECTOR --to NEW-DIR [--at RECORD] [--code-base REPO]... [--allow-partial]`
+   exports the recovery tree of the selected entity.
+2. `histor restore --scope-image --to NEW-DIR [--at RECORD]` writes a
+   same-owner replica of the vault ([§FS-restore.6](requirements.md#6-scope-images)).
+
+### 2. Layout
+
+```text
+recovered/
+  manifest.json                            every file → source identity, run, harness, original path
+  BUILD.json                               build and source ids, CLI versions, adapters, models, code ids
+  workspace/observations/<record64>/...    each observation, never blended
+  workspace/latest/...                     only when one coherent latest exists
+  archives/<sha256>.tar                    native archives, exact bytes
+  prompts/<sha256>.md                      recorded prompts
+  configs/<sha256>.json                    recorded configs
+  transcripts/<harness>/<sha256>           permitted session bytes
+  bundles/<repo-key>/<sha256>.bundle       code bundles, with their metadata in the manifest
+  repo/<repo-key>/                         the materialized repository, after verified prerequisites
+```
+
+1. Every exported file under `archives/`, `prompts/`, `configs/`,
+   `transcripts/` and `bundles/` is named by the SHA-256 of its bytes with the
+   native format's extension, so `sha256sum` checks it against its own name.
+   [§DF-hash-named-restore](docs/decisions/functional/hash-named-restore.md#df-hash-named-restore-restored-files-are-named-by-their-own-hashes)
+2. `workspace/latest/` is omitted, with the reason in the manifest, when the
+   latest is ambiguous across roots.
+3. `BUILD.json` records the known instruction-file observations, never a whole
+   home directory. [§FS-sources.5](requirements.md#5-prompts)
+
+### 3. Publication
+
+Restore stages into a sibling directory of NEW-DIR and publishes with a
+no-replace rename. It refuses, exit 2, a destination that exists or appears
+meanwhile; it refuses, exit 1, unsafe symlinks, unrepresentable names and
+collisions. No lock, PID, socket, ownership or budget journal is restored as
+live authority.
+
+### 4. Three levels
+
+| Level | Promise |
+|---|---|
+| 1. Recorded bytes | Exact, permitted, retained bytes, subject to declared code dependencies. This is phase 1's guarantee. |
+| 2. Rerender | Composing the original prompt again. Not a general guarantee; a later rhei renderer consuming a retained pre-spawn envelope is the route. |
+| 3. Re-execute | Additionally needs toolchains, services, credentials and admission. Equal model output is not guaranteed. |
+
+### 5. Missing bytes
+
+A missing required object or bundle base refuses with exit 1 and publishes
+nothing. `--code-base REPO` supplies a custodian's repository for bundle
+prerequisites. `--allow-partial` exports what is available plus a gap list in
+`manifest.json`, never an empty substitute, and exits 0.
+
+### 6. Scope images
+
+A scope image is a vault ([§FS-vault](requirements.md#fs-vault-a-directory-readable-in-ten-years-without-histor)) whose chain is the prefix through the
+later of the `--at` cut and the last erasure record, and which omits
+tombstoned bytes. It holds no scope file; it is read with `--store`.
+
+### 7. The recovery check
+
+```sh
+histor restore --scope "$S" "$W" --to ./recovered --code-base ./custodian
+sha256sum ./recovered/prompts/"$PROMPT_SHA".md ./recovered/configs/"$CONFIG_SHA".json
+rhei verify "./recovered/archives/$ARCHIVE_SHA.tar" --digest "$MANIFEST_SHA" --json
+git -C "./recovered/repo/$REPO_KEY" diff "$REVIEWED" "$LANDED"
+cat ./recovered/BUILD.json
+```
+
+## FS-verify: check a vault, locally
+
+`histor verify [SELECTOR] [--at RECORD] [--witness-file FILE] [--require-witness] [--code-base REPO]...`
+
+### 1. Local only
+
+Verify is read-only and local-only: it never fetches, publishes or updates a
+cache, the index included. Its answer is a pure function of local bytes.
+[§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
+
+### 2. What it checks
+
+1. The chain from `HEAD` (or the `--at` cut) to genesis: every record's hash
+   equals its name, its bytes are canonical, its shape is valid, its parent
+   exists and its `seq` is the parent's plus one.
+2. The vault's format and the scope identity.
+3. Objects: presence, hash, native verification of archives, and bundle
+   dependencies against each supplied `--code-base`. With a selector, the
+   object checks cover that entity's closure only.
+4. Erasures, the index and the witness ([§FS-witness.4](requirements.md#4-verifying)).
+
+### 3. Findings
+
+Rows `{code, record, object, detail}`, sorted by `(code, record, object)`.
+
+| Always failing | Codes |
+|---|---|
+| chain | `head_missing`, `record_hash_mismatch`, `record_noncanonical`, `record_invalid`, `parent_missing`, `sequence_invalid` |
+| identity and format | `scope_mismatch`, `unsupported_version` |
+| objects | `object_missing`, `object_mismatch`, `native_verify_failed`, `dependency_missing` |
+| erasure and index | `erase_pending`, `index_inconsistent` |
+| witness | `witness_ahead`, `witness_conflict`, `witness_invalid_signature` |
+
+Informational: `erased`, `external_dependency_unchecked`, `orphan_staging`,
+`unreferenced_object`, `index_missing`, `index_stale`.
+
+A supplied inadequate `--code-base` fails with `dependency_missing`; an
+unsupplied optional one is honestly `external_dependency_unchecked`.
+
+### 4. Exit
+
+`histor.verify.v1` on stdout. Status `ok` and exit 0 when no failing finding
+exists; status `failed` and exit 1 otherwise. A completed erasure verifies 0.
+`--require-witness` exits 1 unless the witness state is an authenticated,
+independent `equal`.
+
+## FS-erase: container-aware erasure with a tombstone
+
+`histor erase object:<64hex> --reason TEXT [--reason-code CODE] [--dry-run]`
+
+### 1. Arguments
+
+1. Erase takes one authorized, full 64-digit object id, never a record or an
+   abbreviation; anything else is exit 2.
+2. CODE is `owner_request` (the default), `secret_exposure`,
+   `privacy_removal` or `retention_request`.
+3. `--dry-run` computes and prints the closure, the blast radius, and changes
+   nothing.
+
+### 2. Sequence
+
+1. Under the lock, compute the registered containment and derived-copy
+   closure. Every opaque archive that contains the target is in it, whole.
+2. Store the reason text as an object.
+3. Durably commit `erase-intent`, which immediately withholds the closure's
+   bytes from every reader.
+4. Delete the registered copies and object bytes, with fsync.
+5. Append `erase-complete`.
+
+Both records carry the erasure header ([§FS-records.6](requirements.md#6-erasure-header)). The result is
+`histor.result.v1` whose `record` is the `erase-complete` record.
+
+### 3. Rules
+
+1. An interrupted erasure is pending and fails verify with `erase_pending`. A
+   completed one verifies 0, and every trace that needed the bytes becomes
+   `partial` with the gap `erased`.
+2. Nothing resurrects an erased hash: not a retry, `reindex`, a live-source
+   keep, nor `--at` an older cut. Required erased bytes cannot be re-imported
+   to issue held custody.
+3. Archives are removed whole, never repacked.
+4. Unknown copies, producer stores and other scopes are outside the claimed
+   closure. An external copy counts as erased only with a registered deletion
+   acknowledgement.
+
+## FS-reindex: rebuild what is derived
+
+`histor reindex`
+
+Under the lock, reindex rebuilds `index/` and `refs/` from the authoritative
+history, respecting erasures. It never touches `objects/`, `records/` or
+`HEAD`. `refs/work/<32hex>` holds `record:<64hex>` and a LF: the newest record
+whose `work` array names that work. The result is `noop` with `record` set to
+`HEAD`.
+
+## FS-scope-file: one owner's declarations
+
+### 1. Location and effect
+
+The scope file is `~/.config/histor/scopes/<name>.toml`. Today's file affects
+future captures only: every observation retains its effective policy as an
+immutable, erasable `histor.policy.v1` object, and answers read that object,
+never the current file. [§DF-one-scope-vocabulary](docs/decisions/functional/one-scope-vocabulary.md#df-one-scope-vocabulary-one-scope-file-with-no-one-value-settings)
+
+### 2. Generic defaults
+
+`histor init S` writes:
+
+1. no enrolled sources unless `--sources` selects them;
+2. `bundle = "self-contained"` with no custodian;
+3. `on_failure = "refuse"`;
+4. both link carriers on, and model and cost publication off;
+5. witness `off`;
+6. no hooks or repository configuration installed.
+
+`--sources agents` enrolls the agent harnesses histor's adapter knows
+(`claude-code`, `codex`, `antigravity`) with coverage profile `agents-v1`
+requiring `sessions`; `rhei` enrolls rhei with profile `rhei-v1`; `both` does
+both with profile `combined-v1`. The rhei profiles require `workspace`,
+`rhei-prompts`, `accounting`, `accounting-transcripts`, `reviewed-code` and
+`produced-code`.
+
+### 3. Keys
+
+A synthetic example of a full scope file:
+
+```toml
+schema             = "histor.scope.v1"
+scope_id           = "0123456789abcdef0123456789abcdef"
+name               = "example"
+default_forge_host = "forge.example"
+
+[sources]
+rhei                     = true
+agents                   = ["claude-code", "codex"]   # praktor harness names
+forge                    = "github"
+ephor                    = true
+ephor_retirement_archive = false   # phase 2
+akoe                     = false   # after confinement
+
+[enrollment]
+origins           = ["plans"]
+sessions          = "accounting"   # phase 1: only sessions an ingested root's accounting names
+instruction_files = ["AGENTS.md", "CLAUDE.md"]
+
+[origins.plans]
+id         = "00000000000000000000000000000001"
+plan_roots = ["/srv/work/*/panta"]
+exclude    = []
+
+[repositories.app]
+id            = "local:00000000000000000000000000000002"
+aliases       = ["forge.example/acme/app"]
+paths         = ["/srv/work/app/main"]
+object_format = "sha1"
+
+[coverage]
+profile = "combined-v1"
+require = ["workspace", "rhei-prompts", "accounting", "accounting-transcripts",
+           "reviewed-code", "produced-code"]
+
+[revisions]
+roles      = ["reviewed", "produced", "superseded"]
+on_failure = "refuse"
+bundle     = "thin"
+custodians = ["app-main"]
+
+[custodians.app-main]
+repository = "local:00000000000000000000000000000002"
+refs       = ["refs/heads/main"]
+retains    = "observed-ancestors"
+locator    = "https://forge.example/acme/app.git"
+
+[links]
+commit_trailer = true
+pr_description = true
+pr_models      = false
+pr_cost        = false
+
+[witness]
+mode = "off"   # off | append-only | git-backup
+```
+
+1. `on_failure` is `refuse` or `warn`; `bundle` is `self-contained` or `thin`.
+2. `[witness]` takes `path` for `append-only` (a file appended to) and
+   `git-backup` (a git repository), and `verifier` for an authenticated,
+   independent verifier ([§FS-witness.2](requirements.md#2-modes-and-independence)).
+3. An unknown key or value refuses, exit 2.
+
+### 4. Rules
+
+1. **Patterns.** Plan-root patterns expand in byte order at capture time.
+2. **Repository ids.** Every repository has an opaque `local:<32hex>` id, even
+   when hosted; forge names are time-qualified aliases. Forks stay distinct,
+   and declared replicas share an id. An ambiguous alias reuse refuses.
+3. **One block per repository.** Each repository a scope keeps has its own
+   `[repositories.*]` block and, under `thin`, its own custodian block.
+
+### 5. Ownership
+
+1. Ownership comes only from explicit declarations ([§FS-privacy.2](requirements.md#2-ownership-and-isolation)).
+2. **Writes.** An explicit scope never overrides a different known owner, and
+   conflicting declarations refuse.
+3. **Reads.** A read resolves exactly one authorized match, with no implicit
+   cross-owner union.
+
+## FS-vault: a directory readable in ten years without histor
+
+### 1. Layout
+
+```text
+~/.local/share/histor/<scope>/          mode 0700
+  VAULT_FORMAT                          "histor.vault.v1\n"
+  lock                                  advisory exclusive lock
+  HEAD                                  "record:<64hex>\n"            authoritative
+  objects/sha256/<2>/<62>.zst           one zstd frame per object      authoritative
+  records/sha256/<2>/<62>.json          canonical record bytes         authoritative
+  refs/work/<32hex>                     derived, rebuildable
+  index/                                derived, rebuildable
+  tmp/                                  same-filesystem staging
+  witness/last-published.json           optional
+```
+
+`<scope>` is the scope's name. Any other `VAULT_FORMAT` is
+`unsupported_version`. [§DF-git-layout](docs/decisions/functional/git-layout.md#df-git-layout-storage-follows-gits-layout-and-keeps-erasable-data-in-bodies)
+
+### 2. Readable without histor
+
+The vault is readable with `zstd`, `jq`, `tar`, `git` and `sha256sum` alone.
+To check a record, hash the file: `sha256sum records/sha256/ab/<62>.json`
+prints `ab<62>`. `jq` is for reading; its re-serialization is never a hash
+check, because it may rewrite DEL as `\u007f`.
+
+## FS-canonical-json: one byte form for everything histor writes
+
+Every histor-owned structured object, record and JSON response is canonical
+JSON.
+
+### 1. Encoding
+
+UTF-8 with no BOM and no Unicode normalization. Object keys are ASCII, unique
+and sorted by byte, recursively. There is no insignificant whitespace, and
+exactly one trailing LF, which is part of the hash.
+
+### 2. Escapes
+
+`\"` and `\\`; `\b`, `\t`, `\n`, `\f` and `\r` for those five controls; every
+other U+0000–U+001F as lowercase `\u00xx`. `/`, DEL and every other scalar
+value stay literal.
+
+### 3. Numbers
+
+No floats. Bounded line, version and exit values are JSON integers from 0 to
+2³¹−1. uint64 counts, `seq`, byte counts and micro-USD are canonical decimal
+strings: zero is `"0"`, with no sign and no leading zeros. An unknown value is
+`null`, never 0.
+
+### 4. Times
+
+A time is `null` or `YYYY-MM-DDTHH:MM:SS.ffffffZ` in UTC. The producer's
+original spelling stays in the raw evidence. Order comes from sequence, never
+from timestamps.
+
+### 5. Reading
+
+Bytes histor reads as its own must already be canonical: re-serializing them
+yields the same bytes, or the record is `record_noncanonical`.
+
+## FS-objects: exact bytes and the trees that list them
+
+### 1. Objects
+
+1. An object id is the SHA-256 of the uncompressed original bytes. It is
+   stored at `objects/sha256/<2>/<62>.zst` as one zstd frame with no
+   dictionary; compression parameters are not hashed.
+2. Native tars, transcripts, settings and bundles are never repacked.
+
+### 2. Trees
+
+A tree is the structured object `{schema: "histor.tree.v1", entries}`. Each
+entry has `bytes`, `kind`, `mode`, `object` and exactly one of `path` (valid
+UTF-8) or `path_b64` (unpadded standard base64 of the raw path bytes).
+
+1. **Order.** Entries are sorted by raw path bytes.
+2. **Refusals.** Duplicate, traversing, absolute, empty, `.`, `..` and NUL
+   paths are rejected.
+3. **Modes.** `"100644"`, `"100755"` and `"120000"`; a symlink's target is
+   stored as an object. `"040000"` marks a directory, with `object: null` and
+   `bytes: "0"`.
+4. **Kinds.** `kind` says what the bytes are: `file`, `directory`, `symlink`,
+   `prompt`, `config`, `transcript`, `archive`, `bundle` or `forge`.
+
+### 3. Omissions
+
+Omissions live in the event body's `omitted` list as `{path|path_b64, reason}`,
+so an omitted sensitive path can be erased without losing the tree. No path
+appears both held and omitted.
+
+## FS-records: the immutable chain
+
+### 1. Shape
+
+A record is `{schema, scope, seq, parent, kind, work, policy, tree, body, objects, erasure}`
+with `schema: "histor.record.v1"`, `scope` the 32-hex scope id, `policy`,
+`tree` and `body` object ids or `null`, and `erasure` the erasure header or
+`null`.
+
+### 2. Kinds
+
+`genesis`, `bind`, `capture`, `observe`, `declare`, `loss`, `erase-intent` and
+`erase-complete`.
+
+### 3. Genesis and links
+
+1. Genesis has `seq: "0"` and `parent: null`, with `policy`, `tree`, `body`
+   and `erasure` all `null`, and `work` and `objects` empty.
+2. Every later record has one `parent` and a `seq` equal to the parent's plus
+   one. A second parent, or any other shape violation, is `record_invalid`.
+
+### 4. Arrays
+
+`work` and the transitive `objects` list are sorted and unique. `objects`
+names every object the record depends on: its policy, tree, body and
+everything they reference.
+
+### 5. Event bodies
+
+1. An event body is `{schema: "histor.event.v1", source, observed_at, source_event_id, relations, coverage, omitted, details}`.
+2. A source descriptor is `{origin, kind, native_id, adapter_version}`.
+3. Sensitive native ids, paths, relations, coverage details and free text live
+   in erasable bodies, never in record headers.
+
+### 6. Erasure header
+
+`{targets, reason_code, authority_ref, intent}`: the sorted object ids of the
+closure, the reason code, the authorization reference (`null` for the owner's
+own call), and, in `erase-complete`, the `erase-intent` record id (`null` in
+the intent itself). The free-text reason is an object referenced from the
+body.
+
+## FS-append: the durable append
+
+### 1. Order
+
+Every record is published in this order:
+
+1. Take the exclusive scope lock.
+2. Verify the authoritative `HEAD` and the effective erasures.
+3. Take a coherent, immutable or quiescent source inventory.
+4. Stage, hash and validate the objects.
+5. fsync the files, and the new or touched directory links after each rename.
+6. Publish and fsync the record.
+7. Atomically publish and fsync `HEAD`.
+8. Only then report custody.
+
+Updates to `refs/` and `index/` follow, and they cannot retract anything.
+
+### 2. Crashes
+
+1. A crash before step 7 leaves an orphan that confers no receipt.
+2. After step 7, a lost response is recovered by retrying, which returns the
+   existing receipt.
+3. There is no timestamp lock-stealing and no unsafe durability claim; a
+   writer waits for the lock.
+
+### 3. Idempotency
+
+A repeat is the same observation when all of these match: scope and origin,
+observation identity, inventory, historical policy, work, role, review
+identity, and asserted relations with their basis and evidence. Time alone
+never makes a new observation.
+
+1. **Reuse.** Before a receipt is reused, its object closure, required policy
+   and body, dependencies and effective erasures are verified.
+2. **Erased bytes.** Required erased bytes cannot be re-imported to issue held
+   custody.
+3. **Index.** A missing or stale index never establishes a fact. Readers use
+   the authoritative records, or refuse until a rebuild.
+
+## FS-revisions: reviewed, produced and superseded code is held
+
+### 1. Roles
+
+1. Roles are `reviewed`, `produced` and `superseded`.
+2. A role alone is never approval; the verdict evidence is. Approval of A
+   never transfers to B or C.
+3. A review is of a commit, never of whatever `HEAD` is.
+
+### 2. The review sequence
+
+A caller holds code at review start, at completion, and before every direct
+rewrite. [§DF-review-start-custody](docs/decisions/functional/review-start-custody.md#df-review-start-custody-reviewed-code-is-held-from-the-start-of-its-review)
+
+```sh
+# Review start: record immutable A and REVIEW_ID, then, before the reviewer runs:
+histor keep --scope "$S" --repo "$WT" "git:$A" --as produced --work "$W" || exit 1
+# Review completion, about A whatever HEAD is now:
+histor keep --scope "$S" --repo "$WT" "git:$A" --as reviewed --review "$REVIEW_ID" --work "$W" || exit 1
+histor keep --scope "$S" "rhei:$ROOT" --work "$W" || exit 1
+
+# Before every direct rewrite:
+histor keep --scope "$S" --repo "$WT" "git:$A" --as reviewed --review "$REVIEW_ID" --work "$W" || exit 1
+histor keep --scope "$S" --repo "$WT" "git:$B" --as produced --work "$W" || exit 1
+[ -n "$OLD" ] && { histor keep --scope "$S" --repo "$WT" "git:$OLD" --as superseded --work "$W" || exit 1; }
+git -C "$WT" rebase --quiet "origin/$BASE"
+C=$(git -C "$WT" rev-parse HEAD)
+histor keep --scope "$S" --repo "$WT" "git:$C" --as produced --supersedes "git:$B" --work "$W" || exit 1
+git -C "$WT" push --no-verify --force-with-lease="$BRANCH:$OLD" "$REMOTE" "HEAD:refs/heads/$BRANCH"
+```
+
+### 3. Rules
+
+1. **Review start.** A is held before the reviewer runs, so an interrupted
+   review still has its code. A stopped review supplies no approval.
+2. **No target.** With no identifiable target, the answer is the gap
+   `no_target`; today's `HEAD` is never substituted.
+3. **OLD.** OLD is the full oid the lease uses. It is captured whenever it
+   exists, even when it equals B.
+4. **Missing objects.** They refuse before the rewrite, and histor never
+   fetches into the user's source. A changed lease is a fresh observation on
+   retry.
+5. **One append for C.** C and its predecessor declaration are one append. If
+   it fails, the push stops; a failed C capture cannot undo the local rebase.
+6. **Hooks are bypassed.** A shipping script that pushes with `--no-verify`
+   relies on these direct calls; the pre-push hook ([§FS-hook.2](requirements.md#2-pre-push)) covers
+   everyone else.
+
+### 4. Bundles
+
+1. A revision is held as a git bundle. The generic default is a self-contained
+   bundle; under `bundle = "thin"`, it is thin against declared custodian refs
+   only. [§DF-thin-bundles](docs/decisions/functional/thin-bundles.md#df-thin-bundles-bundles-are-self-contained-unless-a-custodian-retains-the-base)
+2. A **custodian** declaration commits an identified custodian, or its
+   successor, to retain the required object and ancestor closure of observed
+   tips, even after a ref is renamed or removed. A protected branch, URL or
+   pull-request target alone is not that commitment.
+3. A self-contained bundle is `held`; a thin one is `held_dependent`, with its
+   custodian dependency in the item's `dependencies`.
+
+### 5. Choosing a base
+
+1. Resolve the declared refs to full tips, and record the observation.
+2. Expand the declared patterns in byte order.
+3. For each tip, enumerate **all** merge bases with the revision.
+4. Choose the base that minimizes `git rev-list --count BASE..REV`.
+5. Break ties by declaration order, then full ref bytes, then full base oid.
+
+With no common base the bundle is self-contained. With zero distance the delta
+is omitted, and the status is still `held_dependent`.
+
+### 6. Constructing a bundle
+
+1. Bundles are built in a scratch bare repository with read-only alternates
+   and a temporary ref, never touching the source's refs. Plain
+   `git bundle create base..oid` refuses an empty bundle, so it is not used.
+2. Histor reads the actual bundle heads and prerequisite headers, verifies the
+   bundle in a clean repository given only those prerequisites, and keeps the
+   accepted bytes unchanged.
+3. The repository and object-format identity are kept apart from histor's
+   SHA-256 ids.
+
+### 7. Branches, stacks, merge styles
+
+| Case | How it is recorded |
+|---|---|
+| Pull-request observations | Each keeps the base name and oid, head repository, name and oid, body, state, and merge style and oid. A retarget appends, never rewrites. |
+| Stacks | Superseded upper heads are held before a force-push or deletion, by the same caller rule. |
+| Merge queues | Queue and group revisions are distinct observations. |
+| Deleted feature branches | They do not break recovery, which uses declared prerequisites. |
+| Rebase merge | Landed commits keep their trailers, and the forge observation links them to the pull request. |
+| Squash | A retained forge squash observation links the commit to the pull request and its observed work reference. A multi-work pull request lists each work. |
+| Merge commit | Parent facts are kept, but membership never attributes edits to the merger. |
+| Abandoned work | The gap `no_landing_observed`: no landing observed in the retained inventory. |
+
+### 8. Links in commits and pull requests
+
+1. Commits carry the trailer `Histor-Work: <W>` from [§FS-hook.1](requirements.md#1-commit-msg).
+2. Pull-request descriptions carry the block of [§FS-trace.7](requirements.md#7-the-pr-block).
+3. Both carriers are opaque: no scope id, root id or matter name ever appears
+   publicly. [§FS-privacy.4](requirements.md#4-public-output)
+
+## FS-workspace: a workspace is deleted only after its custody
+
+### 1. What a rhei root keeps
+
+Through an explicit, extensible inventory, histor keeps the authored and
+produced record of a root:
+
+1. the plan, tasks and machine;
+2. the plan's scripts;
+3. `.ephor/<root>/` lay records;
+4. results, exports and briefs;
+5. transitions and accounting;
+6. captures and logs;
+7. the snapshot generations the accounting names;
+8. task-declared outputs;
+9. native run archives.
+
+It omits build output, locks, rendered dashboards and repro scratch, each with
+a stated reason in `omitted`. Observed revisions are each kept, never one
+final overwrite.
+
+### 2. Disposal
+
+`histor keep --dispose DIR [--require-held|--allow-loss REASON]` captures the
+whole boundary and deletes nothing.
+
+1. It captures every contained root, every authorized uncommitted file (path,
+   mode and bytes, with no invented git oid) and every required shared
+   snapshot or output. Rebuildable caches go in as omissions.
+2. Unknown ownership refuses without copying a byte. A required file that
+   changed, missing bytes or a full disk also refuse, exit 1, and the files
+   stay.
+
+The caller's sequence:
+
+1. Exclude every writer from the worktree.
+2. Run `histor keep --dispose "$WT" --require-held --json > "$RECEIPT_FILE"`,
+   with the receipt file outside the boundary.
+3. Check the receipt against the unchanged inventory.
+4. Remove the tree with `git -C "$MAIN" worktree remove --force "$WT"`.
+5. Release the exclusion.
+
+The exclusion is held from before the inventory through removal. Process
+enumeration or an unfenced second scan is not exclusion, and force never
+replaces the checks.
+
+### 3. Loss
+
+`--allow-loss REASON` returns a durable `loss` record, status `loss` and
+`receipt: null`, exit 0. It cannot be combined with `--require-held`. Failing
+to persist the loss is exit 1 with `loss_write_failed`.
+
+### 4. Strict custody
+
+Only revision capture may follow `on_failure = "warn"` ([§FS-keep.5](requirements.md#5-strictness)).
+Workspace, session, archive and disposal custody are always strict.
+
+### 5. Retirement
+
+Retirement moves a plan and deletes nothing, so it is ungated in phase 1.
+[§DF-retirement-in-phase-2](docs/decisions/functional/retirement-in-phase-2.md#df-retirement-in-phase-2-retirement-archive-intake-waits-for-phase-2)
+
+1. **Gap.** A retired plan whose later edits histor never held shows the gap
+   `retired_plan_unindexed_phase1` in trace, with ephor's ledger entry as
+   evidence.
+2. **Recovery.** Edits held earlier still restore. Edits made after the last
+   capture stay in ephor's archive, and an owner captures them with an
+   ordinary `histor keep` of the enrolled archived root.
+3. **No automatic archive deletion.** Nothing in phase 1 deletes ephor's
+   archive automatically; any future automatic deletion calls `keep --dispose`
+   first.
+4. **Ephor's own guards.** Hand-typed reset and gc paths remain a documented
+   gap; the phase-1 acceptance asserts that no automatic caller of them exists.
+
+## FS-sources: any one source is enough
+
+### 1. What each source can establish
+
+| Sources | What the answer can establish |
+|---|---|
+| Agent logs only | With a `Histor-Work:` trailer or a `begin` binding, the work association. Without one, `no_record`, and an overlapping session is only a candidate. Phase 1 keeps no arbitrary interactive transcript, so a profile that requires session bytes is `partial`. |
+| rhei only | Runs, tasks, reviews and accounting; recorded prompts and configs; native evidence; and accounting-named session bytes. It never invents interactive events or per-hunk edits. |
+| Both | The union. |
+| + forge | Observed pull-request facts: base name and oid, head repository, name and oid, body, state, merge style and landing. |
+| + ephor | Matter identity, and retirement facts from ephor's ledger. |
+| + akoe | Account-scoped send operations, after confinement. |
+
+### 2. Joining
+
+Sources are joined by retained producer keys, never by time or working
+directory. Invocation accounting and cumulative session usage are not counted
+twice.
+
+### 3. Sessions in phase 1
+
+Phase 1 holds whole, accounting-named, authorized session blobs only
+(`sessions = "accounting"`). No arbitrary interactive transcript is taken.
+
+### 4. Decoding is not histor's
+
+Decoding harness logs is praktor's job, through `praktor events`. Histor never
+parses turns, and a synthetic adapter test does not demonstrate an installed
+capability.
+
+### 5. Prompts
+
+1. Rhei records the SHA-256 of each exact composed prompt and config, and the
+   agent CLI version; strict inputs seal the machine, templates, scripts,
+   settings and price book. Seals keep digests only, so histor separately
+   holds the permitted underlying bytes. This is provenance under a trusted
+   orchestrator, not attestation.
+2. Rhei-composed prompts do not include harness-added instructions. Histor
+   records the observations of the configured `instruction_files`, never a
+   whole home directory.
+
+### 6. Forge
+
+A forge observation comes from `keep pr:… --from-json FILE`, or from `gh` when
+online. Histor never writes the forge.
+
+### 7. Mail
+
+A drafting session alone never establishes a sent message, and histor adds no
+outgoing header. Until akoe is enrolled after confinement, a `mail:` query
+answers `no_record` with coverage `not_enrolled`.
+
+## FS-coverage: graded answers and named gaps
+
+### 1. Coverage states
+
+`present`, `not_enrolled`, `not_applicable` (which needs a positive,
+conditional reason), `gap`, `unsupported` and `erased`. A missing *required*
+byte or capability makes an answer `partial`. A missing *optional* capability
+is reported and fails nothing.
+
+### 2. Basis and evidence
+
+A relation's basis is `recorded` (the producer wrote it), `observed` (histor
+or the forge saw it) or `declared` (a person or caller asserted it). Evidence
+is `{record, object, locator}`.
+
+### 3. Candidates
+
+Inferred matches — patch-id, time or directory overlap, ambiguous commit
+events — are candidates. They are listed separately and never satisfy an
+obligation.
+
+### 4. Native commit associations
+
+A native commit association needs a successful operation plus one of:
+
+1. the full resulting oid and repository;
+2. a unique recorded before/after transition;
+3. a truncated oid with a retained uniqueness proof.
+
+A matching subject, a matching time, or exit zero alone never suffices.
+
+### 5. Line editors
+
+An observed line editor needs before/after blob or range evidence, the model
+segment at the edit, and the retained transformations through later edits. An
+unknown intervening edit makes the editor `unavailable`, with the gap
+`editor_unavailable`; it never means a human did it.
+
+### 6. Models and cost
+
+1. Requested and reported model ids stay distinct.
+2. An unknown cost or count is `null`, never 0.
+3. Invocation, session and turn units stay separate.
+4. Several models on one work are listed as rows, such as
+   `implement / model-a / harness-a / 3` and `review / model-b / harness-b / 2`,
+   with no averaging and no double-counting of cumulative spend.
+
+## FS-witness: an outside checkpoint of the chain
+
+### 1. Payload
+
+A checkpoint is the canonical JSON
+`{schema: "histor.witness.v1", scope, seq, head, previous}`: the scope id, the
+published record's `seq` and id, and the previously published head or `null`.
+It carries no content, labels, paths or times, though its cadence leaks.
+
+### 2. Modes and independence
+
+1. Modes are `off`, `append-only` and `git-backup`.
+2. Independent trust needs a pinned, authenticated `verifier` and controls the
+   writer cannot rewrite or delete. A signature, or a branch protected by the
+   same admin, is not enough. No waiver lets a non-independent witness count.
+3. An endpoint rejects a decreasing sequence and a conflicting head.
+
+### 3. Publishing
+
+1. Only `keep --all --publish-witness` and `keep --publish-witness` publish,
+   and they record the checkpoint in `witness/last-published.json`.
+2. With the witness off, `keep --publish-witness` reports the state
+   `not_configured`, exit 0.
+3. A failed publication never un-holds durable custody: the result is still
+   printed, and the exit is 1 with `witness_failed`.
+
+### 4. Verifying
+
+Verify reads a checkpoint only from `--witness-file`; fetching it is the
+caller's step.
+
+| State | Meaning | Finding |
+|---|---|---|
+| `not_configured` | Witness off and no file given. | none |
+| `unavailable` | The file is missing or unreadable. | none |
+| `equal` | The checkpoint names the local record at its `seq`, which is `HEAD`. | none |
+| `behind` | The checkpoint names a proper ancestor of `HEAD`. | none |
+| `ahead` | The checkpoint's `seq` is beyond `HEAD`. | `witness_ahead` |
+| `conflict` | The local record at the checkpoint's `seq` differs. | `witness_conflict` |
+| `invalid_signature` | The checkpoint fails its verifier. | `witness_invalid_signature` |
+
+`ahead`, `conflict` and `invalid_signature` always fail.
+
+## FS-privacy: the record is private to whoever runs histor
+
+### 1. No daemon before confinement
+
+Until confinement, the "server" is the `histor` CLI, one vault per scope under
+`~/.local/share/histor/<scope>/` outside every checkout, and a timer. The CLI
+contract stays the same at every later stage.
+
+### 2. Ownership and isolation
+
+1. Ownership comes only from explicit declarations: an ephor matter,
+   private-source rules, akoe account ownership, owner-enrolled collection
+   rules, and, for a rhei-launched session, where its plan lives. A working
+   directory never assigns an owner.
+2. Each scope is its own vault, with no cross-scope deduplication, lookup or
+   hardlinks.
+3. Sessions outside enrolled scopes are never copied, not even into a
+   quarantine; they are reported only as counts per configured locator.
+
+### 3. What histor never takes
+
+Histor never collects credentials, keyrings, secrets files, environment values
+or whole configuration homes. Permitted originals are kept unredacted. A
+redacted view is a labeled derived object that never claims the original's
+hash. Real mail, cross-scope agent queries and off-machine copies wait for
+confinement.
+
+### 4. Public output
+
+1. The public carriers, the trailer and the PR block, are opaque. Model and
+   cost publication is off by default.
+2. No scope id, root id, matter name or path appears in public output.
+
+### 5. Not confinement
+
+Same-user routing is not confinement. Until confinement, agents share the
+owner's uid; histor adds persistence, not access.
+
+### 6. Erasure and witness
+
+Erasure is container-aware ([§FS-erase](requirements.md#fs-erase-container-aware-erasure-with-a-tombstone)), and witness payloads carry no content
+([§FS-witness.1](requirements.md#1-payload)).
+
+### 7. This repository
+
+No transcript, prompt or fixture taken from a real session is ever committed
+to this repository; its tests use synthetic data only. [§GRUND-histor.2](docs/grund.md#2-what-histor-does-about-it)
+
+## FS-acceptance: phase 1 and its offline proof
+
+### 1. Phase 1 delivers
+
+1. the twelve verbs;
+2. the vault format;
+3. rhei roots and native archives;
+4. accounting-named sessions;
+5. git revisions with thin and self-contained bundles;
+6. forge pull-request observations from `--from-json`, or `gh` when online;
+7. work binding and hooks;
+8. disposal custody;
+9. trace, restore, verify and erase.
+
+The opt-in calls that bind, keep and dispose from a fleet's scripts live with
+those scripts, outside this repository.
+
+### 2. Phase 1 does not deliver
+
+Praktor-decoded interactive capture, ephor archive intake, akoe, the socket
+service and off-machine replicas.
+
+### 3. The offline proof
+
+`tests/phase1` runs with `--manifest fixtures/phase1/manifest.json`. The
+manifest pins full digests of every fixture pack, expected response, policy
+and observation, script fixture, checkpoint and synthetic adapter output; of
+the driver and the histor build; of rhei v0.7.0 (exactly
+`a4f5f872a410c407bbfb2afff2f54e60098e5e3f`); of Git 2.43.0 semantics; and of
+the zstd reader. A placeholder digest fails.
+
+### 4. Isolation
+
+1. The proof needs isolated homes, a fixed TZ and locale, a controlled Git
+   configuration and hidden originals.
+2. The runner tries `unshare`, then a configured `bwrap` or `podman` wrapper,
+   and otherwise fails with `harness prerequisite failed: isolation unavailable`.
+   There is no non-strict acceptance mode. [§DF-isolated-proof](docs/decisions/functional/isolated-proof.md#df-isolated-proof-the-acceptance-proof-runs-isolated-or-not-at-all)
+3. An internal test clock and RNG, with deterministic scheduling, produce
+   frozen goldens. There is no production clock override.
+4. Unit and integration tests run anywhere.
+
+### 5. Fixture packs
+
+1. Every committed pack is synthetic ([§FS-privacy.7](requirements.md#7-this-repository)).
+2. **The legacy pack** has the shape of a pull request made before histor
+   existed: a landing, an issue, one rhei root with two runs, invocations
+   across two harnesses, recorded micro-USD kept apart from the pull request's
+   rounded summary, a review of a pre-rebase head, and a patch-id pairing with
+   the landed commit as a candidate. Its gaps are the native manifest, the
+   prompts, the trailer and the recorded rewrite. An owner may run the same
+   checks on a private export of a real legacy pull request through a private
+   manifest; that export is never committed, and public logs never claim its
+   hashes.
+3. **The native pack** is a pre-generated, isolated, pinned rhei v0.7.0
+   stub-agent run with strict inputs.
+4. A fresh-producer check compares each new run only to its own captures.
+
+### 6. Checks
+
+| Check | Assertion |
+|---|---|
+| Ingest and idempotency | Keeping twice adds no record or object and returns the same receipt. A new review adds metadata only; changed bytes add a version. |
+| Legacy answers | With originals hidden, line, commit, pull-request and issue queries reproduce the legacy pack's answer: exit 0 ordinarily and 3 strict; absent work 0 and 4; a missing file at `HEAD` without `--rev` is 2. |
+| Native custody and recovery | Prune fixture originals, restore with prerequisites, and compare tar hashes, every prompt and config, inventories and native findings. Diff A against C. A missing base refuses, except with `--allow-partial`. |
+| Answer equality | Raw trace bytes are equal across reindex, relocation, HOME, TZ and locale changes, alias rename and policy edits, for complete, partial and erased stores. Encoding fixtures include DEL and the tie rules. |
+| Binding, launches, hooks | Second-tree and same-tree work, joins, a cleared launch, a reused tree, raw residue, two detached starts reusing W, and no false terminal receipt. The child's exit takes precedence. Multi-ref and deletion pre-push for SHA-1 and SHA-256. A covered backport has W1 and W2 once each. |
+| Rewrites | Review-start custody; a completion target that drifted; missing A, B or OLD stops before the rebase; missing C stops the push; OLD equal to B; failure of the atomic successor. |
+| Topologies | Self-contained and custodian-dependent bundles, a missing base, a zero-distance receipt, the orphan fallback, all merge bases with ties, plus stack, retarget, release-only, queue, squash with and without forge, multi-work squash, merge parents and abandoned work. |
+| Disposal | The retirement gap plus worktree custody; two roots plus an uncommitted output; unowned refusal; a changed boundary; a full disk; durable loss; continuous writer exclusion. Nothing automatically deletes the archive. |
+| Crash, integrity, index | Fault-inject every fsync and rename boundary: before `HEAD`, no receipt; after `HEAD`, a retry recovers it. Corrupt objects, records, parents and `HEAD` fail. Index states as [§FS-verify.3](requirements.md#3-findings). |
+| Erasure, witness, scope | Intent withholds; a pending erasure fails; a completed erasure verifies with the trace partial; no resurrection. Witness states, off publication, and failed publication after custody. Source combinations, selectors, prefix collisions, raw show, empty log, ownership conflicts and hidden scopes. |
+| Archive digest | A tar whose hash differs from its manifest digest: `--digest MANIFEST` passes, `--digest TARHASH` fails `native_verify_failed`. |
