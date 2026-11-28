@@ -3,6 +3,7 @@
 
 pub mod canonical;
 pub mod chain;
+pub mod erasure;
 pub mod index;
 pub mod lock;
 pub mod objects;
