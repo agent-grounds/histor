@@ -54,7 +54,10 @@ pub fn detect() -> Option<Wrapper> {
     if works("unshare", &probe) {
         return Some(Wrapper::Unshare);
     }
-    if works("bwrap", &["--unshare-net", "--dev-bind", "/", "/", "--", "true"]) {
+    if works(
+        "bwrap",
+        &["--unshare-net", "--dev-bind", "/", "/", "--", "true"],
+    ) {
         return Some(Wrapper::Bwrap);
     }
     None
@@ -110,7 +113,8 @@ pub fn command(w: Wrapper, binds: &Binds, work: &Path, exe: &Path, args: &[Strin
 
 /// Inside the wrapper: no interface but loopback, and the fixed environment.
 pub fn verify_inside(work: &Path) -> Result<(), String> {
-    let dev = std::fs::read_to_string("/proc/net/dev").map_err(|e| format!("/proc/net/dev: {e}"))?;
+    let dev =
+        std::fs::read_to_string("/proc/net/dev").map_err(|e| format!("/proc/net/dev: {e}"))?;
     let other: Vec<&str> = dev
         .lines()
         .skip(2)

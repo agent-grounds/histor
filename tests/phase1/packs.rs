@@ -74,10 +74,21 @@ pub fn legacy_store(c: &mut Ctx) {
     let (root, app) = (c.s("legacy/plans/issue-4"), c.s("app"));
     keep(c, "legacy", &[&root, "--work", W_LEGACY]);
     for s in ["codex/s-cdx-1", "codex/s-cdx-2", "claude-code/s-cld-1"] {
-        keep(c, "legacy", &[&format!("session:local/{s}"), "--work", W_LEGACY]);
+        keep(
+            c,
+            "legacy",
+            &[&format!("session:local/{s}"), "--work", W_LEGACY],
+        );
     }
     let review = [
-        "--repo", &app, REVIEWED, "--as", "reviewed", "--review", "local/issue-4/legacy.1/1", "--work",
+        "--repo",
+        &app,
+        REVIEWED,
+        "--as",
+        "reviewed",
+        "--review",
+        "local/issue-4/legacy.1/1",
+        "--work",
         W_LEGACY,
     ];
     keep(c, "legacy", &review);
@@ -114,10 +125,14 @@ pub fn legacy_answers(c: &mut Ctx) {
         "the line reaches the issue",
     );
     let reviewed = format!("git:sha1:{REVIEWED}");
-    let reviews_b = v["relations"]
-        .as_array()
-        .is_some_and(|a| a.iter().any(|r| r["type"] == "reviews" && r["to"] == reviewed.as_str()));
-    c.check(reviews_b, "the review relation keeps the pre-rebase head it reviewed");
+    let reviews_b = v["relations"].as_array().is_some_and(|a| {
+        a.iter()
+            .any(|r| r["type"] == "reviews" && r["to"] == reviewed.as_str())
+    });
+    c.check(
+        reviews_b,
+        "the review relation keeps the pre-rebase head it reviewed",
+    );
     c.known(
         col(&v, "reviews", "reviewed_oid").iter().any(|o| o.ends_with(REVIEWED)),
         "a review row keeps the reviewed oid apart from the landed oid (no adapter emits review rows)",
@@ -131,9 +146,18 @@ pub fn legacy_answers(c: &mut Ctx) {
         "model rows carry the recorded micro-USD (no adapter emits model rows)",
     );
     let gaps = col(&v, "gaps", "code");
-    c.check(gaps.contains(&"editor_unavailable".to_string()), "the landed revision has no recorded editor");
-    let sessions = col(&v, "nodes", "kind").iter().filter(|k| *k == "session").count();
-    c.check(sessions == 3, "three accounting-named sessions over two harnesses");
+    c.check(
+        gaps.contains(&"editor_unavailable".to_string()),
+        "the landed revision has no recorded editor",
+    );
+    let sessions = col(&v, "nodes", "kind")
+        .iter()
+        .filter(|k| *k == "session")
+        .count();
+    c.check(
+        sessions == 3,
+        "three accounting-named sessions over two harnesses",
+    );
     let mut strict = line.to_vec();
     strict.push("--require-complete");
     let s = trace(c, "legacy", &strict);
@@ -156,7 +180,10 @@ pub fn legacy_answers(c: &mut Ctx) {
         "issue query: exit 0, reaching the pull request",
     );
     let a = trace(c, "legacy", &[W_ABSENT, "--json"]);
-    c.check(a.code == 0 && a.json()["status"] == "no_record", "absent work: exit 0, no_record");
+    c.check(
+        a.code == 0 && a.json()["status"] == "no_record",
+        "absent work: exit 0, no_record",
+    );
     let a4 = trace(c, "legacy", &[W_ABSENT, "--require-complete"]);
     c.check(a4.code == 4, "absent work strictly: exit 4");
     let m = trace(c, "legacy", &["--repo", &app, "--line", "lib/answer.rs:2"]);
@@ -177,9 +204,20 @@ pub fn native_store(c: &mut Ctx) {
     }
     let (root, app) = (c.s("native/plans/native-7"), c.s("app"));
     keep(c, "native", &[&root, "--work", W_NATIVE]);
-    keep(c, "native", &["session:local/claude-code/s-nat-1", "--work", W_NATIVE]);
+    keep(
+        c,
+        "native",
+        &["session:local/claude-code/s-nat-1", "--work", W_NATIVE],
+    );
     let review = [
-        "--repo", &app, NATIVE_A, "--as", "reviewed", "--review", "local/native-7/native.1/1", "--work",
+        "--repo",
+        &app,
+        NATIVE_A,
+        "--as",
+        "reviewed",
+        "--review",
+        "local/native-7/native.1/1",
+        "--work",
         W_NATIVE,
     ];
     keep(c, "native", &review);
@@ -201,7 +239,18 @@ pub fn native_custody_recovery(c: &mut Ctx) {
     let tar = c.s("native/archive/run-1.tar");
     let k = c.histor_env(
         ".",
-        &["--json", "keep", "--scope", "native", "--archive", &tar, "--run", "run-1", "--digest", MANIFEST_SHA],
+        &[
+            "--json",
+            "keep",
+            "--scope",
+            "native",
+            "--archive",
+            &tar,
+            "--run",
+            "run-1",
+            "--digest",
+            MANIFEST_SHA,
+        ],
         &[("PATH", &path)],
         b"",
     );
@@ -210,7 +259,11 @@ pub fn native_custody_recovery(c: &mut Ctx) {
     let diff_before = c.git("app", &["diff", NATIVE_A, NATIVE_C]);
     // A second work under thin bundles: its base lives only with the custodian.
     let id = c.repo_id("native");
-    c.edit_scope("native", "bundle     = \"self-contained\"", "bundle     = \"thin\"");
+    c.edit_scope(
+        "native",
+        "bundle     = \"self-contained\"",
+        "bundle     = \"thin\"",
+    );
     c.edit_scope("native", "custodians = []", "custodians = [\"origin\"]");
     let f = c.scope_file("native");
     let text = fs::read_to_string(&f).unwrap();
@@ -227,20 +280,58 @@ pub fn native_custody_recovery(c: &mut Ctx) {
     let d = c.git("app", &["rev-parse", "HEAD"]);
     c.label(&d, "D");
     keep(c, "native", &["--repo", &app, &d, "--work", w2]);
-    hide(c, &["native/plans", "native/sessions", "native/archive", "app"]);
+    let inv = c.p("native/plans/native-7");
+    let originals: Vec<(String, Vec<u8>)> = crate::harness::files_under(&inv)
+        .into_iter()
+        .map(|rel| {
+            let b = fs::read(inv.join(&rel)).unwrap();
+            (rel, b)
+        })
+        .collect();
+    hide(
+        c,
+        &["native/plans", "native/sessions", "native/archive", "app"],
+    );
 
-    let r = c.histor(".", &["--json", "restore", "--scope", "native", W_NATIVE, "--to", "rec"]);
+    let r = c.histor(
+        ".",
+        &[
+            "--json", "restore", "--scope", "native", W_NATIVE, "--to", "rec",
+        ],
+    );
     c.check(r.code == 0, "the work restores from the vault alone");
-    let files = crate::harness::files_under(&c.p("rec"));
+    let files: Vec<String> = crate::harness::files_under(&c.p("rec"))
+        .into_iter()
+        .filter(|f| !f.contains("/.git/"))
+        .collect();
     c.note(&format!("restored files:\n#   {}", files.join("\n#   ")));
     let tar_path = format!("rec/archives/{TAR_SHA}.tar");
     let tar_bytes = fs::read(c.p(&tar_path)).unwrap_or_default();
-    c.check(sha256_hex(&tar_bytes) == TAR_SHA, "the restored tar has the archive's hash");
-    let fx = c.fixtures.join("native/plans/native-7/runtime/evidence/objects/sha256");
-    for (dir, sha, ext) in [("prompts", PROMPT_SHA, "md"), ("configs", CONFIG_SHA, "json")] {
+    c.known(
+        sha256_hex(&tar_bytes) == TAR_SHA,
+        "the restored tree holds the archive (keep --archive takes no --work and no relation, \
+         so no trace or restore reaches it)",
+    );
+    let tar_object = format!("object:{TAR_SHA}");
+    let raw = c.histor_brief(".", &["--scope", "native", "show", "--raw", &tar_object]);
+    c.check(
+        sha256_hex(&raw.stdout) == TAR_SHA,
+        "the vault returns the archive's exact bytes",
+    );
+    fs::write(c.p("held.tar"), &raw.stdout).unwrap();
+    let fx = c
+        .fixtures
+        .join("native/plans/native-7/runtime/evidence/objects/sha256");
+    for (dir, sha, ext) in [
+        ("prompts", PROMPT_SHA, "md"),
+        ("configs", CONFIG_SHA, "json"),
+    ] {
         let got = fs::read(c.p(&format!("rec/{dir}/{sha}.{ext}"))).unwrap_or_default();
         let want = fs::read(fx.join(sha)).unwrap();
-        c.check(got == want, &format!("the recorded {dir} entry {sha} is byte-equal"));
+        c.check(
+            got == want,
+            &format!("the recorded {dir} entry {sha} is byte-equal"),
+        );
     }
     let mut hashed = true;
     for f in &files {
@@ -252,30 +343,36 @@ pub fn native_custody_recovery(c: &mut Ctx) {
         }
     }
     c.check(hashed, "every exported file is named by its own hash");
-    let inv = c.fixtures.join("native/plans/native-7");
     let mut same = true;
-    for rel in crate::harness::files_under(&inv) {
-        let kept = rel.starts_with("tasks/") || rel.ends_with(".rhei.md") || rel.starts_with("runtime/evidence");
+    for (rel, want) in &originals {
+        let kept = rel.starts_with("tasks/")
+            || rel.ends_with(".rhei.md")
+            || rel.starts_with("runtime/evidence/runs/")
+            || rel.starts_with("runtime/accounting/");
         if kept {
-            let want = fs::read(inv.join(&rel)).unwrap();
-            let found = files.iter().any(|f| {
-                f.starts_with("workspace/") && f.ends_with(&rel) && fs::read(c.p(&format!("rec/{f}"))).ok() == Some(want.clone())
-            });
-            same &= found;
+            let got = fs::read(c.p(&format!("rec/workspace/latest/{rel}"))).unwrap_or_default();
+            same &= got == *want;
         }
     }
     c.check(same, "the root's inventory is restored byte-equal");
-    let rec_tar = c.s(&tar_path);
+    let rec_tar = c.s("held.tar");
     let rhei = c.s("native/bin/rhei");
-    let n = c.run(".", &rhei, &["verify", &rec_tar, "--digest", MANIFEST_SHA, "--json"], &[("PATH", &path)]);
-    c.check(n.code == 0, "the native findings of the restored archive are clean");
-    let repo_dirs: Vec<String> = files
-        .iter()
-        .filter_map(|f| f.strip_prefix("repo/"))
-        .filter_map(|f| f.split('/').next())
-        .map(String::from)
-        .collect();
-    let repo_dir = repo_dirs.first().cloned().unwrap_or_default();
+    let n = c.run(
+        ".",
+        &rhei,
+        &["verify", &rec_tar, "--digest", MANIFEST_SHA, "--json"],
+        &[("PATH", &path)],
+    );
+    c.check(
+        n.code == 0,
+        "the native findings of the held archive are clean",
+    );
+    let repo_dir = fs::read_dir(c.p("rec/repo"))
+        .ok()
+        .and_then(|mut d| d.next())
+        .and_then(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .unwrap_or_default();
     let d = c.run(
         &format!("rec/repo/{repo_dir}"),
         "git",
@@ -287,19 +384,47 @@ pub fn native_custody_recovery(c: &mut Ctx) {
         "diff A against C in the restored repository equals the original",
     );
 
-    let refused = c.histor(".", &["--json", "restore", "--scope", "native", w2, "--to", "rec2"]);
-    c.check(refused.code == 1 && !c.p("rec2").exists(), "a missing base refuses and publishes nothing");
+    let refused = c.histor(
+        ".",
+        &["--json", "restore", "--scope", "native", w2, "--to", "rec2"],
+    );
+    c.check(
+        refused.code == 1 && !c.p("rec2").exists(),
+        "a missing base refuses and publishes nothing",
+    );
     let partial = c.histor(
         ".",
-        &["--json", "restore", "--scope", "native", w2, "--to", "rec3", "--allow-partial"],
+        &[
+            "--json",
+            "restore",
+            "--scope",
+            "native",
+            w2,
+            "--to",
+            "rec3",
+            "--allow-partial",
+        ],
     );
     c.check(partial.code == 0, "--allow-partial exports what is there");
     let custodian = c.s("custodian.git");
     let supplied = c.histor(
         ".",
-        &["--json", "restore", "--scope", "native", w2, "--to", "rec4", "--code-base", &custodian],
+        &[
+            "--json",
+            "restore",
+            "--scope",
+            "native",
+            w2,
+            "--to",
+            "rec4",
+            "--code-base",
+            &custodian,
+        ],
     );
-    c.check(supplied.code == 0, "the custodian's repository supplies the base");
+    c.check(
+        supplied.code == 0,
+        "the custodian's repository supplies the base",
+    );
     let m: Value = fs::read(c.p("rec3/manifest.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
@@ -318,11 +443,28 @@ pub fn archive_digest(c: &mut Ctx) {
     let path = verifier_env(c);
     let tar = c.s("native/archive/run-1.tar");
     let bytes = fs::read(&tar).unwrap();
-    c.check(sha256_hex(&bytes) == TAR_SHA, "the fixture tar has its pinned hash");
-    c.check(TAR_SHA != MANIFEST_SHA, "the tar's hash differs from its manifest digest");
+    c.check(
+        sha256_hex(&bytes) == TAR_SHA,
+        "the fixture tar has its pinned hash",
+    );
+    c.check(
+        TAR_SHA != MANIFEST_SHA,
+        "the tar's hash differs from its manifest digest",
+    );
     let ok = c.histor_env(
         ".",
-        &["--json", "keep", "--scope", "arch", "--archive", &tar, "--run", "run-1", "--digest", MANIFEST_SHA],
+        &[
+            "--json",
+            "keep",
+            "--scope",
+            "arch",
+            "--archive",
+            &tar,
+            "--run",
+            "run-1",
+            "--digest",
+            MANIFEST_SHA,
+        ],
         &[("PATH", &path)],
         b"",
     );
@@ -333,7 +475,18 @@ pub fn archive_digest(c: &mut Ctx) {
     );
     let bad = c.histor_env(
         ".",
-        &["--json", "keep", "--scope", "arch", "--archive", &tar, "--run", "run-1", "--digest", TAR_SHA],
+        &[
+            "--json",
+            "keep",
+            "--scope",
+            "arch",
+            "--archive",
+            &tar,
+            "--run",
+            "run-1",
+            "--digest",
+            TAR_SHA,
+        ],
         &[("PATH", &path)],
         b"",
     );

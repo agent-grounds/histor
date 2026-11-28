@@ -25,6 +25,9 @@ use std::path::{Path, PathBuf};
 
 use harness::Ctx;
 
+/// The work directory; one proof runs at a time on a machine.
+const WORK: &str = "/tmp/histor-phase1";
+
 struct Args {
     manifest: Option<PathBuf>,
     inside: Option<PathBuf>,
@@ -92,7 +95,9 @@ fn outer(args: &Args) -> i32 {
             return 2;
         }
     };
-    let work = std::env::temp_dir().join(format!("histor-phase1-{}", std::process::id()));
+    // One fixed path: pack files that name their own location hash the same
+    // on every run, so the goldens' order does not depend on where it ran.
+    let work = PathBuf::from(WORK);
     let _ = fs::remove_dir_all(&work);
     for d in ["home", "tmp", "xdg"] {
         fs::create_dir_all(work.join(d)).unwrap();
@@ -100,9 +105,14 @@ fn outer(args: &Args) -> i32 {
     let exe = std::env::current_exe().unwrap();
     let histor = PathBuf::from(env!("CARGO_BIN_EXE_histor"));
     let repo = repo();
-    let mut ro = vec![exe.parent().unwrap().to_path_buf(), histor.parent().unwrap().to_path_buf()];
+    let mut ro = vec![
+        exe.parent().unwrap().to_path_buf(),
+        histor.parent().unwrap().to_path_buf(),
+    ];
     let mut rw = vec![work.clone()];
-    if args.bless { rw.push(repo.join("fixtures/phase1")) }
+    if args.bless {
+        rw.push(repo.join("fixtures/phase1"))
+    }
     ro.insert(0, repo.clone());
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -206,7 +216,10 @@ fn inside(args: &Args, work: &Path) -> i32 {
         println!("blessed: the goldens and the manifest were rewritten");
     }
     if failed > 0 {
-        println!("phase1: {failed} check(s) failed; transcripts in {}", actual.display());
+        println!(
+            "phase1: {failed} check(s) failed; transcripts in {}",
+            actual.display()
+        );
         1
     } else {
         println!("phase1: every check passed");

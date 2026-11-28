@@ -21,26 +21,22 @@ ok   the intact vault verifies
 # damage: a corrupt object
 $ [.] histor --json --store $W/damaged-object_mismatch verify
 -> exit 1
-| {"findings":[{"code":"object_mismatch","detail":"object:<H#6>: bytes do not hash to the id","object":"object:<H#6>","record":"record:<H#7>"}],"head":"record:<H#7>","schema":"histor.verify.v1","scope":"<h#3>","status":"failed","witness":{"head":null,"seq":null,"state":"not_configured"}}
-! {"candidates":[],"code":"object_mismatch","detail":"object:<H#6>: bytes do not hash to the id","exit_code":1,"operation":"verify","schema":"histor.error.v1"}
+# finding codes: object_mismatch
 ok   a corrupt object fails verify with object_mismatch
 # damage: a corrupt record
 $ [.] histor --json --store $W/damaged-record_hash_mismatch verify
 -> exit 1
-| {"findings":[{"code":"record_hash_mismatch","detail":"bytes do not hash to the name","object":null,"record":"record:<H#7>"}],"head":"record:<H#7>","schema":"histor.verify.v1","scope":"<h#3>","status":"failed","witness":{"head":null,"seq":null,"state":"not_configured"}}
-! {"candidates":[],"code":"record_hash_mismatch","detail":"bytes do not hash to the name","exit_code":1,"operation":"verify","schema":"histor.error.v1"}
+# finding codes: record_hash_mismatch
 ok   a corrupt record fails verify with record_hash_mismatch
 # damage: a missing parent
 $ [.] histor --json --store $W/damaged-parent_missing verify
 -> exit 1
-| {"findings":[{"code":"orphan_staging","detail":"a record HEAD does not reach","object":null,"record":"record:<H#1>"},{"code":"parent_missing","detail":"record:<H#4>: No such file or directory (os error 2)","object":null,"record":"record:<H#7>"},{"code":"unreferenced_object","detail":"no record references it","object":"object:<H#8>","record":null},{"code":"unreferenced_object","detail":"no record references it","object":"object:<fx:native/plans/native-7/native.rhei.md>","record":null},{"code":"unreferenced_object","detail":"no record references it","object":"object:<fx:native/plans/native-7/states.yaml>","record":null},{"code":"unreferenced_object","detail":"no record references it","object":"object:<H#3>","record":null},{"code":"unreferenced_object","detail":"no record references it","object":"object:<fx:native/plans/native-7/runtime/evidence/runs/run-1/k1.start.json>","record":null},{"code":"unreferenced_object","detail":"no record references it","object":"object:<fx:native/plans/native-7/tasks/native.1.md>","record":null},{"code":"unreferenced_object","detail":"no record references it","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","record":null},{"code":"unreferenced_object","detail":"no record references it","object":"object:<fx:native/plans/native-7/runtime/evidence/manifest.json>","record":null},{"code":"unreferenced_object","detail":"no record references it","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/8a0461cbabe44080f5c6c95c3cb45ea12719be77954adff75b74462342ec2121>","record":null},{"code":"unreferenced_object","detail":"no record references it","object":"object:<fx:native/plans/native-7/runtime/accounting/invocations/inv-01.json>","record":null}],"head":"record:<H#7>","schema":"histor.verify.v1","scope":"<h#3>","status":"failed","witness":{"head":null,"seq":null,"state":"not_configured"}}
-! {"candidates":[],"code":"parent_missing","detail":"record:<H#4>: No such file or directory (os error 2)","exit_code":1,"operation":"verify","schema":"histor.error.v1"}
+# finding codes: orphan_staging, parent_missing, unreferenced_object
 ok   a missing parent fails verify with parent_missing
 # damage: a HEAD naming no record
 $ [.] histor --json --store $W/damaged-head_missing verify
 -> exit 1
-| {"findings":[{"code":"head_missing","detail":"record:<H#9>: No such file or directory (os error 2)","object":null,"record":"record:<H#9>"}],"head":null,"schema":"histor.verify.v1","scope":null,"status":"failed","witness":{"head":null,"seq":null,"state":"not_configured"}}
-! {"candidates":[],"code":"head_missing","detail":"record:<H#9>: No such file or directory (os error 2)","exit_code":1,"operation":"verify","schema":"histor.error.v1"}
+# finding codes: head_missing
 ok   a HEAD naming no record fails verify with head_missing
 # crash before HEAD: a stray record file, HEAD unchanged
 $ [.] histor --scope crash log --limit 0
@@ -49,25 +45,25 @@ $ [.] histor --scope crash log --limit 0
 | record:<H#4> 1 capture histor:v1:<h#1>
 | record:<H#1> 0 genesis -
 ok   a record past HEAD is no receipt and is not listed
-$ [.] histor --json keep --scope crash --repo $W/app <H#10> --work histor:v1:<h#1>
+$ [.] histor --json keep --scope crash --repo $W/app <H#8> --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#10>","tree":"object:<H#11>"}],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#8>","tree":"object:<H#9>"}],"operation":"keep","receipt":"record:<H#10>","record":"record:<H#10>","schema":"histor.result.v1","status":"held"}
 ok   the retry holds
-$ [.] histor --json keep --scope crash --repo $W/app <H#10> --work histor:v1:<h#1>
+$ [.] histor --json keep --scope crash --repo $W/app <H#8> --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#10>","tree":"object:<H#11>"}],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#8>","tree":"object:<H#9>"}],"operation":"keep","receipt":"record:<H#10>","record":"record:<H#10>","schema":"histor.result.v1","status":"noop"}
 ok   after HEAD moved, a retry returns the same receipt
 ok   only the retry's record was added
 # the index is deleted
 $ [.] histor --json --scope crash verify
 -> exit 0
-| {"findings":[{"code":"index_missing","detail":"index/head is absent","object":null,"record":null},{"code":"orphan_staging","detail":"a record HEAD does not reach","object":null,"record":"record:<H#13>"}],"head":"record:<H#12>","schema":"histor.verify.v1","scope":"<h#3>","status":"ok","witness":{"head":null,"seq":null,"state":"not_configured"}}
+| {"findings":[{"code":"index_missing","detail":"index/head is absent","object":null,"record":null},{"code":"orphan_staging","detail":"a record HEAD does not reach","object":null,"record":"record:<H#11>"}],"head":"record:<H#10>","schema":"histor.verify.v1","scope":"<h#3>","status":"ok","witness":{"head":null,"seq":null,"state":"not_configured"}}
 ok   a missing index is informational
 $ [.] histor --json --scope crash reindex
 -> exit 0
-| {"findings":[],"items":[],"operation":"reindex","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[],"operation":"reindex","receipt":"record:<H#10>","record":"record:<H#10>","schema":"histor.result.v1","status":"noop"}
 ok   reindex rebuilds it
 $ [.] histor --json --scope crash verify
 -> exit 0
-| {"findings":[{"code":"orphan_staging","detail":"a record HEAD does not reach","object":null,"record":"record:<H#13>"}],"head":"record:<H#12>","schema":"histor.verify.v1","scope":"<h#3>","status":"ok","witness":{"head":null,"seq":null,"state":"not_configured"}}
+| {"findings":[{"code":"orphan_staging","detail":"a record HEAD does not reach","object":null,"record":"record:<H#11>"}],"head":"record:<H#10>","schema":"histor.verify.v1","scope":"<h#3>","status":"ok","witness":{"head":null,"seq":null,"state":"not_configured"}}
 ok   the rebuilt index is consistent

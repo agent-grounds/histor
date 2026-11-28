@@ -21,10 +21,14 @@ const ZSTD: [&str; 3] = ["zstd", "zstd-safe", "zstd-sys"];
 /// one digit repeated is a placeholder.
 pub fn pinned(v: &Value, len: usize) -> Result<&str, String> {
     let s = v.as_str().ok_or("not a string")?;
-    if s.len() != len || !s.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)) {
+    if s.len() != len
+        || !s
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+    {
         return Err(format!("{s:?} is not {len} lowercase hex digits"));
     }
-    if s.chars().all(|c| Some(c) == s.chars().next()) {
+    if s.chars().all(|c| s.starts_with(c)) {
         return Err(format!("{s:?} is a placeholder"));
     }
     Ok(s)
@@ -112,7 +116,17 @@ pub fn git_semantics(dir: &Path) -> String {
     for format in ["sha1", "sha256"] {
         let r = dir.join(format);
         fs::create_dir_all(&r).unwrap();
-        git(&r, &["init", "-q", "-b", "main", &format!("--object-format={format}")], None);
+        git(
+            &r,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                &format!("--object-format={format}"),
+            ],
+            None,
+        );
         fs::write(r.join("f"), "one\ntwo\n").unwrap();
         git(&r, &["add", "f"], None);
         git(&r, &["commit", "-q", "-m", "one"], None);
@@ -123,13 +137,26 @@ pub fn git_semantics(dir: &Path) -> String {
         fs::write(r.join("g"), "g\n").unwrap();
         git(&r, &["add", "g"], None);
         git(&r, &["commit", "-q", "-m", "main"], None);
-        trace.push_str(&git(&r, &["rev-parse", "main", "side", "main^{tree}"], None));
+        trace.push_str(&git(
+            &r,
+            &["rev-parse", "main", "side", "main^{tree}"],
+            None,
+        ));
         trace.push_str(&git(&r, &["merge-base", "--all", "main", "side"], None));
         let show = git(&r, &["show", "side"], None);
         trace.push_str(&git(&r, &["patch-id", "--stable"], Some(&show)));
         trace.push_str(&git(
             &r,
-            &["blame", "--line-porcelain", "--root", "-L", "1,2", "side", "--", "f"],
+            &[
+                "blame",
+                "--line-porcelain",
+                "--root",
+                "-L",
+                "1,2",
+                "side",
+                "--",
+                "f",
+            ],
             None,
         ));
     }
@@ -153,15 +180,45 @@ pub fn verify(m: &Value, repo: &Path, fixtures: &Path, probe: &Path) -> Vec<Stri
     if m["schema"] != SCHEMA {
         return vec![format!("the manifest's schema is not {SCHEMA}")];
     }
-    need(&mut errs, "build.histor", &m["build"]["histor"], 64, Some(&build_digest(repo)));
-    need(&mut errs, "build.driver", &m["build"]["driver"], 64, Some(&driver_digest(repo)));
-    need(&mut errs, "pins.rhei.commit", &m["pins"]["rhei"]["commit"], 40, Some(RHEI));
+    need(
+        &mut errs,
+        "build.histor",
+        &m["build"]["histor"],
+        64,
+        Some(&build_digest(repo)),
+    );
+    need(
+        &mut errs,
+        "build.driver",
+        &m["build"]["driver"],
+        64,
+        Some(&driver_digest(repo)),
+    );
+    need(
+        &mut errs,
+        "pins.rhei.commit",
+        &m["pins"]["rhei"]["commit"],
+        40,
+        Some(RHEI),
+    );
     let git = git_semantics(probe);
-    need(&mut errs, "pins.git.semantics", &m["pins"]["git"]["semantics"], 64, Some(&git));
+    need(
+        &mut errs,
+        "pins.git.semantics",
+        &m["pins"]["git"]["semantics"],
+        64,
+        Some(&git),
+    );
     let z = zstd_digests(repo);
     for name in ZSTD {
         let actual = z.get(name).and_then(Value::as_str);
-        need(&mut errs, &format!("pins.zstd.{name}"), &m["pins"]["zstd"][name], 64, actual);
+        need(
+            &mut errs,
+            &format!("pins.zstd.{name}"),
+            &m["pins"]["zstd"][name],
+            64,
+            actual,
+        );
     }
     let pinned_files = m["files"].as_object().cloned().unwrap_or_default();
     let present: Vec<String> = files_under(fixtures)
@@ -172,7 +229,13 @@ pub fn verify(m: &Value, repo: &Path, fixtures: &Path, probe: &Path) -> Vec<Stri
         let bytes = fs::read(fixtures.join(f)).unwrap();
         match pinned_files.get(f) {
             None => errs.push(format!("files.{f}: present but not pinned")),
-            Some(v) => need(&mut errs, &format!("files.{f}"), v, 64, Some(&sha256_hex(&bytes))),
+            Some(v) => need(
+                &mut errs,
+                &format!("files.{f}"),
+                v,
+                64,
+                Some(&sha256_hex(&bytes)),
+            ),
         }
     }
     for f in pinned_files.keys() {
