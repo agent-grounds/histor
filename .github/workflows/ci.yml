@@ -43,3 +43,27 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked
+
+  # The phase-1 proof runs only isolated and fails rather than pass without
+  # it (FS-acceptance.4). Ubuntu 24.04 restricts unprivileged user namespaces,
+  # so the job lifts that for unshare. The runner image ships a newer Git than
+  # the pinned 2.43.0, so Ubuntu's own build replaces it.
+  phase1:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.91.1
+          components: clippy
+      - name: Install the pinned Git
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --allow-downgrades 'git=1:2.43.0-*' 'git-man=1:2.43.0-*'
+          git --version
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Clippy
+        run: cargo clippy --locked --test phase1 -- -D warnings
+      - name: Phase-1 proof
+        run: cargo test --locked --test phase1 -- --manifest fixtures/phase1/manifest.json

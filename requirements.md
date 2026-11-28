@@ -1660,6 +1660,7 @@ the zstd reader. A placeholder digest fails.
    There is no non-strict acceptance mode. [§DF-isolated-proof](docs/decisions/functional/isolated-proof.md#df-isolated-proof-the-acceptance-proof-runs-isolated-or-not-at-all)
 3. An internal test clock and RNG, with deterministic scheduling, produce
    frozen goldens. There is no production clock override.
+   [§DF-phase1-goldens](docs/decisions/functional/phase1-goldens.md#df-phase1-goldens-the-first-proof-freezes-normalized-transcripts-over-hand-written-packs)
 4. Unit and integration tests run anywhere.
 
 ### 5. Fixture packs
