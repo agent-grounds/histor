@@ -300,8 +300,9 @@ selectors for an ambiguous or malformed selector, and is empty otherwise.
 
 ### 6. Other schemas
 
-`histor.trace.v1` is [§FS-trace.5](requirements.md#5-json), `histor.log.v1` is [§FS-log.2](requirements.md#2-output) and the begin
-report is [§FS-begin.5](requirements.md#5-keep-on-exit-and-the-report).
+`histor.trace.v1` is [§FS-trace.5](requirements.md#5-json), `histor.log.v1` is [§FS-log.2](requirements.md#2-output), the begin
+report is [§FS-begin.5](requirements.md#5-keep-on-exit-and-the-report), `histor.dry-run.v1` is [§FS-keep.7](requirements.md#7-reconciling-a-scope) and `histor.publish.v1`
+is [§FS-witness.3](requirements.md#3-publishing).
 
 ## FS-init: create a scope and its vault
 
@@ -367,7 +368,8 @@ worktree. [§DF-explicit-binding](docs/decisions/functional/explicit-binding.md#
 ### 3. Bind only
 
 Without a command, begin prints `W` and a newline, or with `--json` one
-`histor.result.v1`. `--keep-on-exit` is refused there, exit 2.
+`histor.result.v1` whose single item has `W` as its target and the status
+`unheld`. `--keep-on-exit` and `--report` are refused there, exit 2.
 
 ### 4. Exec
 
@@ -510,7 +512,9 @@ exit 1. [§FS-workspace.4](requirements.md#4-strict-custody)
    observation of each declared custodian ref, and, with a forge source and
    not `--offline`, the pull requests that carry a work the scope holds.
 2. It works on one scope per call; the caller iterates scopes.
-3. `--dry-run` copies nothing and reports only authorized locator counts.
+3. `--dry-run` copies nothing and reports only authorized locator counts:
+   `{schema: "histor.dry-run.v1", operation, locators}`, one
+   `{locator, roots, sessions}` row per plan-root pattern, in byte order.
    `--dry-run` with `--publish-witness` is exit 2.
 
 ### 8. Old work
@@ -519,6 +523,24 @@ Old work is captured like new work: there is no backfill mode. A keep of an
 enrolled surviving root records `observed_at` as now and keeps the source's own
 dates, so a late capture never claims continuous custody. Work that survives
 nowhere answers `no_record` with the gap `cause_unknown`. [§DF-no-backfill](docs/decisions/functional/no-backfill.md#df-no-backfill-old-work-is-captured-like-new-work)
+
+### 9. The capture record
+
+1. **Identity.** The record's event body ([§FS-records.5](requirements.md#5-event-bodies)) holds in `details`
+   the `identity`: the SHA-256 of the canonical observation tuple of
+   [§FS-append.3](requirements.md#3-idempotency), which holds no time, and for a git target no bundle bytes.
+   A keep whose identity matches an earlier record of the same kind reuses
+   that record. [§DF-capture-identity](docs/decisions/functional/capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity)
+2. **Items.** `details.items` has one row per item: its target, status and
+   kind, and for a git target its role, review, repository, object format,
+   full oid, base and bundle prerequisites.
+3. **Layout.** Under its top-level directory, a git target holds `bundle`,
+   absent at zero distance; a rhei root holds its files at root-relative
+   paths; a session holds its transcript under the transcript's file name; an
+   archive, whose target is `object:<64hex>`, holds the tar under its file
+   name; a pull request holds `pull.json`.
+4. **Disposal.** The uncommitted files of a disposal are one item whose target
+   is `workspace:` and the percent-encoded canonical boundary path.
 
 ## FS-link: declare a missing association
 
@@ -1331,6 +1353,12 @@ It omits build output, locks, rendered dashboards and repro scratch, each with
 a stated reason in `omitted`. Observed revisions are each kept, never one
 final overwrite.
 
+A rhei root is a directory that directly holds a `*.rhei.md` plan, found
+under an origin's plan roots; the search does not enter a root. Its id is 32
+hex digits derived from the origin id and the root directory's own identity
+on disk, so a new root at a reused path is a new root, and a renamed root
+keeps its id. [§DF-root-identity](docs/decisions/functional/root-identity.md#df-root-identity-a-rhei-root-is-its-directory-not-its-path)
+
 ### 2. Disposal
 
 `histor keep --dispose DIR [--require-held|--allow-loss REASON]` captures the
@@ -1505,8 +1533,14 @@ It carries no content, labels, paths or times, though its cadence leaks.
 1. Only `keep --all --publish-witness` and `keep --publish-witness` publish,
    and they record the checkpoint in `witness/last-published.json`.
 2. With the witness off, `keep --publish-witness` reports the state
-   `not_configured`, exit 0.
-3. A failed publication never un-holds durable custody: the result is still
+   `not_configured`, exit 0. It prints
+   `{schema: "histor.publish.v1", witness: {state, seq, head}}`, with the
+   state `published` or `not_configured`.
+3. Under `append-only` the checkpoint is appended as one canonical line to
+   `path`; under `git-backup` it is committed as `histor-witness.json` in the
+   repository at `path`, which histor never pushes. A checkpoint equal to the
+   last one published is not written again.
+4. A failed publication never un-holds durable custody: the result is still
    printed, and the exit is 1 with `witness_failed`.
 
 ### 4. Verifying

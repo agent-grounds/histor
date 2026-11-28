@@ -1,0 +1,20 @@
+# DF-capture-identity: a capture is recognized by a time-free identity
+
+**Decision.** Every keep computes one `identity` before it stages a byte: the
+SHA-256 of the canonical observation tuple — scope and origin, observation
+identity, inventory, effective policy, work, role, review identity and
+asserted relations — and records it in the event body. The inventory of a
+file target is its tree of content hashes; the inventory of a git target is
+its repository, object format, full oid and chosen base, never the bundle
+bytes. A later keep with the same identity and record kind reuses the earlier
+record and stages nothing. [§FS-keep.9](../../../requirements.md#9-the-capture-record) [§FS-append.3](../../../requirements.md#3-idempotency)
+
+**Why.** `observed_at` changes on every call, so the body's own hash can never
+recognize a repeat, and time alone must never make a new observation. Git does
+not promise identical pack bytes for the same revision across versions or
+thread counts, so a bundle's hash would turn a retried keep into a second
+record. The identity holds exactly what makes two observations the same, and
+nothing that varies between equal ones.
+
+**Alternatives.** A derived index of identities was left out: a missing or
+stale index never establishes a fact, so the authoritative chain is walked.
