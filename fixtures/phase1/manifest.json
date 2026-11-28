@@ -1,12 +1,12 @@
 {
   "build": {
     "driver": "bdf81acc48fadcc8e1de2d327364e48211d414d5de0fa6822354491ef4a69e8b",
-    "histor": "dfa52e2f5e50ba914123fcafd6ea4e6619daceea130cec3cb498156beb92217d"
+    "histor": "01b4882bd7022e7541fca827e4ee1856d506f9b9e8f94a706668b5b9f00d504f"
   },
   "files": {
     "encoding/pr-del.json": "1d8c8f15bc51d5797e925d1f0f5792a9f07999e60fd1b3aef7909d4dc28f47d5",
     "expected/answer_equality.txt": "981a84ae5ec36fb7e32f3f91a4312652a92e0b7fefed29d9dda77f95d221ba1b",
-    "expected/archive_digest.txt": "64abb6af4e3bbd7d9cfe1864addc7264226859afe740400539dee668438ddcaa",
+    "expected/archive_digest.txt": "f7837d0fb602ab6a7f9558a5227f481ab1068ad494d2667b36a673c7994a1504",
     "expected/binding_launches_hooks.txt": "195ff74dfa3a93e4b2de18f9afd5ce5c77db93b1bc9a21756cc2e97244eb092a",
     "expected/crash_integrity_index.txt": "5cc61d5409152ec50c236038446cdd9e3df7353a76f9142d922286285b3454ac",
     "expected/disposal.txt": "187bd9d04147ebee508554ff5a92a006cc99c7e9641538cdcce2e6e01412efa0",
