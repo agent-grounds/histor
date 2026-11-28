@@ -80,7 +80,8 @@ fn a_revision_is_held_self_contained_and_a_repeat_is_noop() {
     assert_eq!(read_record(&env.vault("demo"), rec)["kind"], "capture");
     let t = tree(&env, "demo", rec);
     assert_eq!(t.len(), 1);
-    assert_eq!(t[0].0, format!("{target}/bundle"));
+    let key = env.repo_id("demo").replace(':', "-");
+    assert_eq!(t[0].0, format!("{target}/{key}/bundle"));
     let bytes = object(&env, "demo", t[0].2.as_deref().unwrap());
     assert_eq!(unbundle(&env, &bytes, "sha1", None), a);
     let b = body(&env, "demo", rec);
@@ -96,6 +97,26 @@ fn a_revision_is_held_self_contained_and_a_repeat_is_noop() {
     assert_eq!(w["record"], v["record"]);
     assert_eq!(w["receipt"], v["receipt"]);
     assert_eq!(head(&env.vault("demo")), rec);
+
+    // Restore places the bundle by its repo-key and materializes the
+    // revision from it. §FS-keep.9 item 3 §FS-restore.2
+    let w = format!("histor:v1:{}", "c".repeat(32));
+    let app_dir = app.to_str().unwrap();
+    let worked = keep(&env, &["--repo", app_dir, &a, "--work", &w]);
+    assert_eq!(
+        worked.code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&worked.stderr)
+    );
+    let out = env.histor(&["restore", "--scope", "demo", &w, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let key = env.repo_id("demo").replace(':', "-");
+    let dir = env.dir.join("out");
+    let listing = fs::read_to_string(dir.join("manifest.json")).unwrap_or_default();
+    assert!(dir.join(format!("bundles/{key}")).is_dir(), "{listing}");
+    let restored = dir.join(format!("repo/{key}"));
+    assert_eq!(git(&restored, &["cat-file", "-t", &a]), "commit");
 }
 
 /// §FS-keep.3: role options are checked before anything is read.
@@ -369,6 +390,37 @@ fn a_pull_request_is_held_from_its_json() {
         object(&env, "demo", t[0].2.as_deref().unwrap()),
         pr.as_bytes()
     );
+    // Trace reads the observation: the merge lands the pull request, whose
+    // node carries the observed state, so no landing is missing. §FS-trace.9
+    let tr = env.histor(&[
+        "trace",
+        "--scope",
+        "demo",
+        "pr:forge.example/acme/app#7",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(tr.code, 0, "{}", String::from_utf8_lossy(&tr.stderr));
+    let a: serde_json::Value = serde_json::from_slice(&tr.stdout).unwrap();
+    let lands = format!("git:sha1:{}", "b".repeat(40));
+    assert!(
+        a["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["type"] == "lands" && r["from"] == lands.as_str()),
+        "{a}"
+    );
+    assert!(!a["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|g| g["code"] == "no_landing_observed"));
+    assert!(a["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["kind"] == "forge"));
     let off = env.histor(&["--offline", "keep", "pr:forge.example/acme/app#8"]);
     assert_eq!(off.code, 1);
     assert_eq!(off.error()["code"], "source_unavailable");

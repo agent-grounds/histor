@@ -75,7 +75,7 @@ fn a_root_is_held_with_its_inventory_and_omissions() {
     let cov = b["coverage"].as_array().unwrap();
     assert!(cov
         .iter()
-        .any(|c| c["name"] == "rhei-prompts" && c["state"] == "present"));
+        .any(|c| c["source"] == "rhei-prompts" && c["state"] == "present"));
     assert!(b["details"]["items"][0]["source_time"].is_string());
 
     let by_id = keep(&env, &[&target]);
@@ -109,7 +109,7 @@ fn sessions_need_accounting_authorization() {
     let t = tree(&env, "demo", v["record"].as_str().unwrap());
     assert_eq!(
         t[0].0,
-        format!("session:{origin}%2Fclaude-code%2Fs-1/s-1.jsonl")
+        format!("session:{origin}%2Fclaude-code%2Fs-1/claude-code/s-1.jsonl")
     );
     assert_eq!(t[0].1, "transcript");
     let b = body(&env, "demo", v["record"].as_str().unwrap());
@@ -277,7 +277,7 @@ fn archives_are_held_byte_for_byte_and_natively_verified() {
     let cov: Vec<&Value> = b["coverage"].as_array().unwrap().iter().collect();
     assert!(cov
         .iter()
-        .any(|c| c["name"] == "native-verify" && c["state"] == "unsupported"));
+        .any(|c| c["source"] == "native-verify" && c["state"] == "unsupported"));
 }
 
 /// §FS-workspace.2 §FS-keep.9 item 4: a disposal holds the contained root

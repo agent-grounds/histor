@@ -13,6 +13,12 @@ use crate::git::{bundle, revision};
 use crate::model::ids::{decode_component, encode_component};
 use crate::store::Error;
 
+/// A repository's restore key: its id with `:` as `-`, one safe path
+/// component. §FS-keep.9 item 3
+pub fn repo_key(repository: &str) -> String {
+    repository.replace(':', "-")
+}
+
 /// What a caller asks of one revision.
 #[derive(Clone, Debug)]
 pub struct Ask {
@@ -116,6 +122,7 @@ pub fn revision(decl: &Declarations, ask: &Ask, spec: &str) -> Result<Revision, 
     if base.as_ref().is_none_or(|b| b.distance > 0) {
         p.bundle = Some(BundleJob {
             repo: ask.repo.clone(),
+            key: repo_key(&ask.repository),
             oid: oid.clone(),
             base: base.as_ref().map(|b| b.base.clone()),
             format: ask.format.clone(),

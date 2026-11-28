@@ -455,6 +455,9 @@ fn write_doc(staged: &Path, name: &str, v: &Value) -> Result<(), Error> {
 /// bundle is left or none can proceed. §FS-restore.5
 fn materialize_repo(staged: &Path, k: &str, steps: &[Step]) -> Result<(), Error> {
     let fail = |d: String| Error::new("io_failed", format!("repo/{k}: {d}"));
+    // Git runs inside the new repository, so a bundle's path must not be
+    // relative to the caller's directory, as `--to out` makes it.
+    let staged = &std::path::absolute(staged).map_err(|e| Error::io("stage", e))?;
     let dir = staged.join("repo").join(k);
     fs::create_dir_all(&dir).map_err(|e| Error::io("stage", e))?;
     let bundles: Vec<&PathBuf> = steps

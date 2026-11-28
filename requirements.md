@@ -473,8 +473,10 @@ The five forms are mutually exclusive; mixing them is exit 2.
    declaration in one append. [§DF-review-start-custody](docs/decisions/functional/review-start-custody.md#df-review-start-custody-reviewed-code-is-held-from-the-start-of-its-review)
 4. `--observation ID` names the caller's observation identity for idempotency
    ([§FS-append.3](requirements.md#3-idempotency)).
-5. `--work W` associates the work; `HISTOR_WORK` is never read implicitly by
-   `keep`.
+5. `--work W` associates the work: the record's `work` array names it and
+   each item is `part-of` it with basis `declared`, the assertion trace and
+   restore reach the item by ([§FS-trace.9](requirements.md#9-what-the-walk-reads)). `HISTOR_WORK` is never read
+   implicitly by `keep`.
 6. `--require-held` exits 1 unless every item is `held` or `held_dependent`.
    `--allow-loss REASON` turns bytes that cannot be held into a durable `loss`
    record ([§FS-workspace.3](requirements.md#3-loss)). Giving both is exit 2.
@@ -534,11 +536,14 @@ nowhere answers `no_record` with the gap `cause_unknown`. [§DF-no-backfill](doc
 2. **Items.** `details.items` has one row per item: its target, status and
    kind, and for a git target its role, review, repository, object format,
    full oid, base and bundle prerequisites.
-3. **Layout.** Under its top-level directory, a git target holds `bundle`,
-   absent at zero distance; a rhei root holds its files at root-relative
-   paths; a session holds its transcript under the transcript's file name; an
-   archive, whose target is `object:<64hex>`, holds the tar under its file
-   name; a pull request holds `pull.json`.
+3. **Layout.** Under its top-level directory, a git target holds
+   `<repo-key>/bundle`, absent at zero distance, where the repo-key is its
+   repository id with `:` written `-`; a rhei root holds its files at
+   root-relative paths; a session holds its transcript as
+   `<harness>/<file name>`; an archive, whose target is `object:<64hex>`,
+   holds the tar under its file name; a pull request holds `pull.json`. The
+   second component is what restore places a bundle or a transcript by
+   ([§FS-restore.2](requirements.md#2-layout)).
 4. **Disposal.** The uncommitted files of a disposal are one item whose target
    is `workspace:` and the percent-encoded canonical boundary path.
 

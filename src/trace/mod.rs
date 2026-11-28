@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::git::bundle_header;
-use crate::model::ids::{decode_component, hex, ObjectId, RecordId};
+use crate::model::ids::{hex, ObjectId, RecordId};
 use crate::model::trees::{Entry, Tree};
 use crate::store::records::{Kind, Record};
 use crate::store::{canonical, objects, Store};
@@ -242,7 +242,7 @@ impl Loaded<'_> {
 /// §FS-keep.4
 pub fn top_level(path: &[u8]) -> Option<String> {
     let first = path.split(|b| *b == b'/').next()?;
-    decode_component(std::str::from_utf8(first).ok()?).ok()
+    crate::sources::capture::untop(std::str::from_utf8(first).ok()?)
 }
 
 /// The walk over one cut: its records, the component and what it reached.
