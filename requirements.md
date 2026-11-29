@@ -1292,8 +1292,9 @@ Both records carry the erasure header ([§FS-records.6](requirements.md#6-erasur
    to issue held custody: a keep whose live source still has them refuses
    with `erased`, exit 1, and with `--allow-loss` loses that file alone
    ([§FS-workspace.3](requirements.md#3-loss)). No body registers an erased
-   member in `details.contains`: an archive holding one is refused `erased`
-   whole ([§FS-keep.6](requirements.md#6-native-archives) item 5).
+   member in `details.contains`: an archive or a bundle holding one is
+   refused `erased` whole ([§FS-keep.6](requirements.md#6-native-archives) item 5,
+   [§FS-revisions.6](requirements.md#6-constructing-a-bundle) item 4).
 3. Archives are removed whole, never repacked.
 4. Unknown copies, producer stores and other scopes are outside the claimed
    closure. An external copy counts as erased only with a registered deletion
@@ -1308,7 +1309,8 @@ both sides of every derived copy touching it, until nothing changes. Both
 erasure records name the works of every record that references a closure
 object. `--dry-run` answers `noop` with one item per closure object and per
 record that references one, its blast radius. An archive keep registers
-its members ([§FS-keep.6](requirements.md#6-native-archives) item 5).
+its members ([§FS-keep.6](requirements.md#6-native-archives) item 5), and a revision keep the blobs of its
+bundle ([§FS-revisions.6](requirements.md#6-constructing-a-bundle) item 4).
 
 ## FS-reindex: rebuild what is derived
 
@@ -1767,6 +1769,16 @@ delta without commits, so its bundle is cut at the base's parents instead.
    accepted bytes unchanged.
 3. The repository and object-format identity are kept apart from histor's
    SHA-256 ids.
+4. The keep registers the bundle's containment ([§FS-erase.4](requirements.md#4-registered-containment)): one
+   `details.contains` row `{container, member}` per distinct blob the bundle
+   carries, the member being the SHA-256 of the blob's bytes, so a file
+   committed into a held revision is erased by the hash of its content and
+   takes every bundle carrying it whole. The rows follow from the bundle, so
+   they stay out of the capture identity. A bundle carrying an erased blob is
+   refused `erased`, exit 1, checked under the lock
+   ([§FS-erase.3](requirements.md#3-rules) item 2): the history must be rewritten before that revision
+   is held again.
+   [§DF-bundle-containment](docs/decisions/functional/bundle-containment.md#df-bundle-containment-a-held-bundle-registers-its-blobs)
 
 ### 7. Branches, stacks, merge styles
 
