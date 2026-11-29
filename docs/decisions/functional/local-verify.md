@@ -25,6 +25,11 @@
    `index_missing`, informational, since reindex rebuilds it from records
    alone; a present but wrong one is `index_inconsistent`, because something
    wrote bytes the history does not support. [§FS-verify.3](../../../requirements.md#3-findings)
+7. The verify witness is `{state, seq, head, authenticated}`: `authenticated`
+   is `true` only when the pinned verifier accepted the checkpoint, so an
+   `equal` that `--require-witness` refuses reads differently from one it
+   accepts. A rejection's finding says the verifier rejected the checkpoint,
+   not that it disagrees with the chain. [§FS-output.4](../../../requirements.md#4-historverifyv1) [§FS-witness.4](../../../requirements.md#4-verifying)
 
 **Why.** A verify answer is then a pure function of local bytes, so the same
 vault always verifies the same way. And a receipt is never lost to a failure

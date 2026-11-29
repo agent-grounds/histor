@@ -24,7 +24,8 @@ pub fn payload(scope: &ScopeId, seq: u64, head: &RecordId, previous: Option<&Rec
     })
 }
 
-/// The witness field of `histor.verify.v1`: `{state, seq, head}`.
+/// The witness field of `histor.verify.v1`: `{state, seq, head, authenticated}`.
+/// §FS-output.4
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
     pub state: &'static str,
@@ -58,6 +59,7 @@ impl State {
             "state": self.state,
             "seq": self.seq.map(canonical::decimal),
             "head": self.head.as_ref().map(ToString::to_string),
+            "authenticated": self.authenticated,
         })
     }
 
@@ -71,7 +73,10 @@ impl State {
                 "witness_foreign",
                 "the witness checkpoint names another scope",
             ),
-            "invalid_signature" => ("witness_invalid_signature", DISAGREES),
+            "invalid_signature" => (
+                "witness_invalid_signature",
+                "the pinned verifier rejected the witness checkpoint",
+            ),
             _ => return None,
         };
         Some(Finding::new(code, self.head.as_ref(), None, detail))
