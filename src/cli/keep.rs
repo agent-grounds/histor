@@ -1043,10 +1043,73 @@ fn publish_only(g: &Global) -> Result<Outcome, ErrorEnv> {
     Ok(Outcome::answer(emit(g, &v)))
 }
 
-/// A disposal's fingerprint, one sorted line per entry: target, path, what
-/// it is (a file's mode, a deletion, the head, a failure), a source file's
-/// lstat and, when its bytes were read, their SHA-256.
-type Print = Vec<(String, Vec<u8>, String, String, String)>;
+/// One entry of a disposal's fingerprint: target, path, what it is (a file's
+/// mode, a deletion, the head, a failure), a source file's lstat and, when
+/// its bytes were read, their SHA-256. `name` says where it is, for a
+/// refusal's detail: a file's path on disk, `HEAD`, a target.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Line {
+    target: String,
+    path: Vec<u8>,
+    what: String,
+    stat: String,
+    sha: String,
+    name: String,
+}
+
+/// A disposal's fingerprint, one sorted line per entry.
+type Print = Vec<Line>;
+
+/// The first entry, in sorted order, whose `target`, `path`, `what` and
+/// `field` differ between two fingerprints, and how it changed: a path's
+/// `appeared`, `vanished` or `mode`, `label` for its `field`, or what an
+/// entry such as `HEAD` was and is. `None` when they agree.
+/// §FS-workspace.2 item 2 §FS-output.5
+fn changed(before: &Print, after: &Print, field: fn(&Line) -> &str, label: &str) -> Option<String> {
+    let key = |l: &Line| {
+        (
+            l.target.clone(),
+            l.path.clone(),
+            l.what.clone(),
+            field(l).to_string(),
+        )
+    };
+    let (was, now): (BTreeSet<_>, BTreeSet<_>) = (
+        before.iter().map(key).collect(),
+        after.iter().map(key).collect(),
+    );
+    let gone = before.iter().find(|l| !now.contains(&key(l)));
+    let came = after.iter().find(|l| !was.contains(&key(l)));
+    let (x, after_only) = match (gone, came) {
+        (Some(g), Some(c)) if c < g => (c, true),
+        (Some(g), _) => (g, false),
+        (None, Some(c)) => (c, true),
+        (None, None) => return None,
+    };
+    let other = if after_only { before } else { after };
+    let how = match other.iter().find(|o| o.name == x.name) {
+        None if after_only => "appeared".to_string(),
+        None => "vanished".to_string(),
+        Some(o) => {
+            let (b, a) = if after_only { (o, x) } else { (x, o) };
+            let shown = |w: &str| {
+                if w.is_empty() {
+                    "null".to_string()
+                } else {
+                    w.to_string()
+                }
+            };
+            match () {
+                _ if x.path.is_empty() => format!("{} to {}", shown(&b.what), shown(&a.what)),
+                _ if a.what == "deleted" => "vanished".into(),
+                _ if b.what == "deleted" => "appeared".into(),
+                _ if a.what != b.what => "mode".into(),
+                _ => label.into(),
+            }
+        }
+    };
+    Some(format!("{} changed during the inventory: {how}", x.name))
+}
 
 /// The parts of a disposal and their fingerprint, reading every source
 /// file's bytes when `read`. §FS-workspace.2 §FS-keep.9
@@ -1128,30 +1191,48 @@ fn dispose_parts(
             }
         }
     }
-    let line =
-        |t: &str, path: Vec<u8>, what: String| (t.to_string(), path, what, "".into(), "".into());
+    let line = |t: &str, path: Vec<u8>, what: String, name: String| Line {
+        target: t.to_string(),
+        path,
+        what,
+        stat: String::new(),
+        sha: String::new(),
+        name,
+    };
+    let on_disk = |p: &[u8]| {
+        bound
+            .dir
+            .join(std::ffi::OsStr::from_bytes(p))
+            .to_string_lossy()
+            .to_string()
+    };
     let mut print: Print = Vec::new();
     for d in bound.deleted {
-        print.push(line(&target, d, "deleted".into()));
+        let name = on_disk(&d);
+        print.push(line(&target, d, "deleted".into(), name));
     }
-    print.push(line(&target, Vec::new(), head.unwrap_or_default()));
+    let head = head.unwrap_or_default();
+    print.push(line(&target, Vec::new(), head, "HEAD".into()));
     for p in &b.parts {
-        print.push(line(&p.target, Vec::new(), String::new()));
+        print.push(line(&p.target, Vec::new(), String::new(), p.target.clone()));
         // A file is its path, mode and bytes: a chmod alone is a change. Its
         // lstat is taken before its bytes are read. §FS-workspace.2 items 1 and 2
         for f in &p.files {
-            let mut l = line(&p.target, f.path.clone(), f.mode.as_str().into());
+            let name = format!("{} {}", p.target, String::from_utf8_lossy(&f.path));
+            let mut l = line(&p.target, f.path.clone(), f.mode.as_str().into(), name);
             if let Body::Path(src) = &f.body {
-                l.3 = lstat(src);
+                l.stat = lstat(src);
+                l.name = src.to_string_lossy().to_string();
             }
             if read {
-                l.4 = f.body.sha256().unwrap_or_else(|e| e.detail);
+                l.sha = f.body.sha256().unwrap_or_else(|e| e.detail);
             }
             print.push(l);
         }
     }
     for f in &b.failures {
-        print.push(line(&f.target, Vec::new(), f.detail.clone()));
+        let name = format!("{} ({})", f.target, f.detail);
+        print.push(line(&f.target, Vec::new(), f.detail.clone(), name));
     }
     print.sort();
     Ok((b.parts, b.failures, print))
@@ -1238,23 +1319,13 @@ fn dispose(g: &Global, dir: &Path, a: &Args) -> Result<Outcome, ErrorEnv> {
     b.stable = Some(Box::new(move || {
         let read = dispose_parts(&decl, &again, true)?.2;
         let listed = dispose_parts(&decl, &again, false)?.2;
-        let bytes = |p: &Print| -> Vec<(String, Vec<u8>, String, String)> {
-            p.iter()
-                .map(|l| (l.0.clone(), l.1.clone(), l.2.clone(), l.4.clone()))
-                .collect()
-        };
-        let stats = |p: &Print| -> Vec<(String, Vec<u8>, String, String)> {
-            p.iter()
-                .map(|l| (l.0.clone(), l.1.clone(), l.2.clone(), l.3.clone()))
-                .collect()
-        };
-        if bytes(&read) == bytes(&print) && stats(&listed) == stats(&read) {
-            Ok(())
-        } else {
-            Err(Error::new(
-                "inventory_changed",
-                "the boundary changed during the inventory",
-            ))
+        // The detail names what changed, so the writer can be found.
+        // §FS-output.5
+        match changed(&print, &read, |l| &l.sha, "bytes")
+            .or_else(|| changed(&read, &listed, |l| &l.stat, "written"))
+        {
+            None => Ok(()),
+            Some(detail) => Err(Error::new("inventory_changed", detail)),
         }
     }));
     let c = commit(OP, &w, b)?;

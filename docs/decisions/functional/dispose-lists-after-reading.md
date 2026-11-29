@@ -11,7 +11,10 @@ were read in the first pass. Any difference refuses with `inventory_changed`,
 exit 1, and nothing is appended. A path that appears in the boundary is a
 changed path. A file whose lstat moved after its last read counts as changed
 even if its bytes did not, since telling the two apart would mean reading it
-a third time. [§FS-workspace.2](../../../requirements.md#2-disposal) item 2
+a third time. The detail names the first changed entry in sorted order and
+how it changed (`bytes`, `mode`, `written`, `appeared`, `vanished`, or what
+`HEAD` was and is), so the operator can find the writer that was not
+excluded. [§FS-workspace.2](../../../requirements.md#2-disposal) item 2
 
 **Why.** A single inventory lists the paths first and reads the bytes after.
 For a large boundary the read takes seconds, and a path that appeared, or a
