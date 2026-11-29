@@ -1104,7 +1104,7 @@ Rows `{code, record, object, detail}`, sorted by `(code, record, object)`.
 | identity and format | `scope_mismatch`, `unsupported_version` |
 | objects | `object_missing`, `object_mismatch`, `native_verify_failed`, `dependency_missing` |
 | erasure and index | `erase_pending`, `index_inconsistent` |
-| witness | `witness_ahead`, `witness_conflict`, `witness_invalid_signature` |
+| witness | `witness_ahead`, `witness_conflict`, `witness_foreign`, `witness_invalid_signature` |
 
 Informational: `erased`, `external_dependency_unchecked`, `orphan_staging`,
 `unreferenced_object`, `index_missing`, `index_stale`.
@@ -1955,14 +1955,21 @@ caller's step.
 | State | Meaning | Finding |
 |---|---|---|
 | `not_configured` | Witness off and no file given. | none |
-| `unavailable` | The file is missing or unreadable. | none |
+| `unavailable` | The file is missing, unreadable or empty. | none |
+| `malformed` | Its last line is not one canonical `histor.witness.v1` checkpoint ([§FS-witness.1](requirements.md#1-payload)). | none |
+| `foreign` | The checkpoint names another scope id. | `witness_foreign` |
 | `equal` | The checkpoint names the local record at its `seq`, which is `HEAD`. | none |
 | `behind` | The checkpoint names a proper ancestor of `HEAD`. | none |
 | `ahead` | The checkpoint's `seq` is beyond `HEAD`. | `witness_ahead` |
 | `conflict` | The local record at the checkpoint's `seq` differs. | `witness_conflict` |
 | `invalid_signature` | The checkpoint fails its verifier. | `witness_invalid_signature` |
 
-`ahead`, `conflict` and `invalid_signature` always fail.
+`ahead`, `conflict`, `foreign` and `invalid_signature` always fail: a
+checkpoint that does not describe this chain cannot be told from a replaced
+one. A `malformed` file, like a missing one, is no evidence, so it fails only
+`--require-witness`. A reformatted checkpoint is not repaired: its verifier
+authenticates bytes.
+[§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
 
 **The verifier.** `[witness] verifier` is `<program>@sha256:<64hex>`: the
 program's own SHA-256 pins it. Verify runs it with the checkpoint file as its

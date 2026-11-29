@@ -16,7 +16,13 @@
    because it is not yet durable. [§FS-append.2](../../../requirements.md#2-crashes)
 4. `index_missing` and `index_stale` are informational; `index_inconsistent`
    always fails; `record_invalid` covers shape and cardinality. [§FS-verify.3](../../../requirements.md#3-findings)
+5. A witness checkpoint for another scope is `foreign` and fails with
+   `witness_foreign`, never `conflict`; a present file whose last line is not
+   one canonical checkpoint is `malformed`, which, like `unavailable`, is no
+   evidence and fails only `--require-witness`. [§FS-witness.4](../../../requirements.md#4-verifying)
 
 **Why.** A verify answer is then a pure function of local bytes, so the same
 vault always verifies the same way. And a receipt is never lost to a failure
-that happened after custody was already durable.
+that happened after custody was already durable. A witness state names what
+is wrong, a fork, the wrong file or no evidence, without letting a replaced
+vault pass.

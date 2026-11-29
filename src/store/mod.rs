@@ -52,7 +52,7 @@ impl Error {
 }
 
 /// Verify findings that always fail. §FS-verify.3
-pub const FAILING: [&str; 17] = [
+pub const FAILING: [&str; 18] = [
     "head_missing",
     "record_hash_mismatch",
     "record_noncanonical",
@@ -69,6 +69,7 @@ pub const FAILING: [&str; 17] = [
     "index_inconsistent",
     "witness_ahead",
     "witness_conflict",
+    "witness_foreign",
     "witness_invalid_signature",
 ];
 
