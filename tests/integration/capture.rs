@@ -1424,6 +1424,68 @@ fn a_pull_request_is_held_from_its_json() {
     assert_eq!(mail.code, 1);
 }
 
+/// §FS-sources.6 item 3 §DF-pr-json-names-its-target: a pull-request object
+/// whose `number` or `url` names another pull request is refused with
+/// `identity_conflict`, exit 2, and appends nothing; a `url` that differs from
+/// the alias only in case is the same pull request.
+#[test]
+fn a_pull_request_object_for_another_pull_request_is_refused() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-pr-identity");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let vault = env.vault("demo");
+    let keep_one = |name: &str, fields: serde_json::Value| {
+        let mut pr = serde_json::json!({"state": "OPEN", "title": "t", "body": ""});
+        pr.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let json = env.dir.join(name);
+        fs::write(&json, pr.to_string()).unwrap();
+        let args = ["pr:forge.example/acme/app#1", "--from-json"];
+        keep(&env, &[args[0], args[1], json.to_str().unwrap()])
+    };
+    let refused = [
+        serde_json::json!({"number": 2, "url": "https://forge.example/acme/app/pull/2"}),
+        serde_json::json!({"number": 2}),
+        serde_json::json!({"number": 1, "url": "https://forge.example/acme/app/pull/2"}),
+        serde_json::json!({"number": 1, "url": "https://forge.example/acme/other/pull/1"}),
+        serde_json::json!({"url": "https://forge.example/acme/app/issues/1"}),
+    ];
+    let before = head(&vault);
+    for (i, fields) in refused.into_iter().enumerate() {
+        let r = keep_one(&format!("p{i}.json"), fields.clone());
+        assert_eq!(
+            r.code,
+            2,
+            "{fields}: {}",
+            String::from_utf8_lossy(&r.stdout)
+        );
+        assert_eq!(r.error()["code"], "identity_conflict", "{fields}");
+        assert!(r.stdout.is_empty(), "{fields}");
+        assert_eq!(head(&vault), before, "{fields}: nothing is appended");
+    }
+    let detail = keep_one("p2.json", serde_json::json!({"number": 2})).error()["detail"].clone();
+    assert!(detail.as_str().unwrap().contains("#2"), "{detail}");
+
+    let held = keep_one(
+        "p1.json",
+        serde_json::json!({"number": 1, "url": "https://Forge.Example/Acme/App/pull/1"}),
+    );
+    assert_eq!(held.code, 0, "{}", String::from_utf8_lossy(&held.stderr));
+    assert_eq!(held.json()["status"], "held");
+}
+
 /// §FS-restore.1 item 3 §FS-restore.2 items 1, 4 and 5 §DF-restore-forge: a
 /// held pull request's `pull.json` is exported as `forge/<sha256>.json` with a
 /// manifest row, whether restore names the pull request or a commit only the

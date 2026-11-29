@@ -2531,6 +2531,14 @@ online. Histor never writes the forge.
    `gh pr view --json` prints it; a field it lacks is recorded as null. The
    landing ([§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) item 1) reads `state`, `mergeCommit`,
    `headRefOid` and `baseRefOid`, and `keep --help` names them.
+3. The object must describe the target. Its `number`, where present, is the
+   target's number, and its `url`, where present, is
+   `https://HOST/OWNER/REPO/pull/N` with N the target's number and
+   `HOST/OWNER/REPO` an alias of the target's repository, compared without
+   regard to case. Otherwise keep refuses with `identity_conflict`, exit 2,
+   naming the pull request the object describes, and appends nothing. Online,
+   the object gh prints is held to the same check.
+   [§DF-pr-json-names-its-target](docs/decisions/functional/pr-json-names-its-target.md#df-pr-json-names-its-target-a-pull-request-object-is-held-only-under-the-pull-request-it-describes)
 
 ### 7. Mail
 

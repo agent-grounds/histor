@@ -76,10 +76,12 @@ pub struct Args {
     /// The caller's observation identity, for idempotency.
     #[arg(long, value_name = "ID")]
     pub observation: Option<String>,
-    // The help names the fields the landing reads. §FS-sources.6
+    // The help names the fields the landing reads and the identity checked.
+    // §FS-sources.6
     /// The forge's pull-request JSON for a `pr:` target, as `gh pr view
     /// --json` prints it. The landing reads `state`, `mergeCommit`,
-    /// `headRefOid` and `baseRefOid`.
+    /// `headRefOid` and `baseRefOid`; `number` and `url`, where present,
+    /// must name the target.
     #[arg(long, value_name = "FILE")]
     pub from_json: Option<PathBuf>,
     /// Exit 1 unless every item is held.
@@ -266,6 +268,17 @@ fn pr_checkout(d: &Declarations, host: &str, owner: &str, repo: &str) -> Option<
         .flat_map(|r| &r.paths)
         .map(PathBuf::from)
         .find(|p| git::revision::common_dir(p).is_ok())
+}
+
+/// Every alias of the repository a pull request's alias names, against which
+/// the object's `url` is checked. §FS-sources.6 item 3
+fn pr_aliases(d: &Declarations, host: &str, owner: &str, repo: &str) -> Vec<String> {
+    let full = format!("{host}/{owner}/{repo}");
+    d.repositories
+        .iter()
+        .filter(|r| r.aliases.contains(&full))
+        .flat_map(|r| r.aliases.iter().cloned())
+        .collect()
 }
 
 fn owns(d: &Declarations, t: &Tgt, repo: Option<&Path>) -> bool {
@@ -602,6 +615,9 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
                     encode_component(repo_name)
                 );
                 let bytes = pr_bytes(g, a, &target, &host, owner, repo_name, *n)?;
+                let aliases = pr_aliases(d, &host, owner, repo_name);
+                forge::check_identity(&target, &bytes, *n, &aliases)
+                    .map_err(|e| ErrorEnv::from_store(OP, e))?;
                 origin.get_or_insert(host.clone());
                 let checkout = pr_checkout(d, &host, owner, repo_name);
                 let part = forge::part(&target, bytes, checkout.as_deref());
