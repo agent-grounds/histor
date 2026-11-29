@@ -161,7 +161,12 @@ fn log(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             Err(e) => ambiguous_in(&e),
         }
     };
-    let Some(target) = resolve_read(g, OP, sel.as_ref().map(|_| &probe as &super::Probe<'_>))?
+    let Some(target) = resolve_read(
+        g,
+        OP,
+        a.at.as_deref(),
+        sel.as_ref().map(|_| &probe as &super::Probe<'_>),
+    )?
     else {
         return Ok(answer(g, None, None, Vec::new()));
     };

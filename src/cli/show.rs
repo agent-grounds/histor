@@ -73,7 +73,8 @@ fn show(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         Selector::Object(_) => "object",
         _ => return entity(g, &a, &sel),
     };
-    let target = resolve_read(g, OP, Some(&probe))?.ok_or_else(|| missing(what))?;
+    let target =
+        resolve_read(g, OP, a.at.as_deref(), Some(&probe))?.ok_or_else(|| missing(what))?;
     let store = target.open(OP)?;
     let (_, chain) = cut(OP, &store, a.at.as_deref())?;
     match &sel {
@@ -172,7 +173,8 @@ fn entity(g: &Global, a: &Args, sel: &Selector) -> Result<Outcome, ErrorEnv> {
             Err(e) => ambiguous_in(&e),
         }
     };
-    let target = resolve_read(g, OP, Some(&probe))?.ok_or_else(|| missing("entity"))?;
+    let target =
+        resolve_read(g, OP, a.at.as_deref(), Some(&probe))?.ok_or_else(|| missing("entity"))?;
     let store = target.open(OP)?;
     let (start, chain) = cut(OP, &store, a.at.as_deref())?;
     let mut w = Walk::new(Some(&store), &chain);

@@ -101,6 +101,46 @@ fn a_selector_matching_in_several_scopes_lists_the_scopes() {
     assert!(r.stdout.is_empty());
 }
 
+/// §FS-trace.3 §FS-identifiers.7 item 3 §FS-show item 4: an unqualified read
+/// whose `--at` names no record of any authorized chain is refused as it is
+/// under `--scope`, `selector_invalid` exit 2, never `no_record` or
+/// `bytes_missing`; an `--at` one chain holds answers from that chain alone.
+#[test]
+fn an_unqualified_at_no_authorized_chain_holds_is_refused() {
+    let env = Env::new("rv-cross-at");
+    let none = json!({"record": null, "object": null, "locator": null});
+    let body = event(
+        json!([{"from": "pr:github.com/o/a#7", "type": "part-of", "to": WORK_A,
+                "basis": "declared", "evidence": none}]),
+        json!({}),
+    );
+    let mut held = Vec::new();
+    for s in ["ka", "kb"] {
+        held.push(append(&env.init(s), &[WORK_A], Some(&canonical(&body))));
+    }
+    let sel = "pr:github.com/o/a#7";
+    let bad = "record:000000000000";
+
+    for args in [
+        vec!["trace", "--scope", "ka", sel, "--at", bad, "--json"],
+        vec!["trace", sel, "--at", bad, "--json"],
+        vec!["show", sel, "--at", bad, "--json"],
+    ] {
+        let r = env.histor(&args);
+        assert_eq!(r.code, 2, "{args:?}: {}", r.out());
+        let e = r.error();
+        assert_eq!(e["code"], "selector_invalid", "{args:?}: {e}");
+        assert_eq!(e["detail"], "--at names no record of the chain");
+        assert!(r.stdout.is_empty());
+    }
+
+    let at = &held[1][.."record:".len() + 12];
+    let r = env.histor(&["trace", sel, "--at", at, "--json"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let v: Value = serde_json::from_slice(&r.stdout).unwrap();
+    assert_eq!(v["head"], json!(held[1]), "{v}");
+}
+
 /// Whether a partial clone holds `oid` locally, asked without a lazy fetch.
 fn has_locally(dir: &std::path::Path, oid: &str) -> bool {
     Command::new("git")

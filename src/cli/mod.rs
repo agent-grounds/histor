@@ -742,10 +742,13 @@ pub type Probe<'a> = dyn Fn(&Target, &Store) -> bool + 'a;
 /// Resolves the one scope a read answers from. `--scope` names it, `--store`
 /// names a vault directly; otherwise exactly one authorized scope must
 /// match, and `probe` (when given) decides which scopes match. `Ok(None)`
-/// means no authorized scope matched. §FS-cli.3 §FS-identifiers.7
+/// means no authorized scope matched. An `at` cut that no probed chain holds
+/// is refused as it is under `--scope`, never read as absence.
+/// §FS-cli.3 §FS-identifiers.7 item 3
 pub fn resolve_read(
     g: &Global,
     op: &str,
+    at: Option<&str>,
     probe: Option<&Probe<'_>>,
 ) -> Result<Option<Target>, ErrorEnv> {
     if let Some(name) = &g.scope {
@@ -773,17 +776,25 @@ pub fn resolve_read(
         )),
         (_, Some(probe)) => {
             let mut hits = Vec::new();
+            let mut at_held = at.is_none();
             for name in &scopes {
                 // An unknown name among several matches nothing. §FS-cli.3 item 3
                 let t = match named_target(g, op, name) {
                     Err(e) if e.code == "scope_unknown" => continue,
                     t => t?,
                 };
-                if t.open(op).is_ok_and(|s| probe(&t, &s)) {
+                let Ok(s) = t.open(op) else { continue };
+                // Only a chain that holds the cut is probed. §FS-identifiers.7 item 3
+                if at.is_some() && cut(op, &s, at).is_err_and(|e| e.code == "selector_invalid") {
+                    continue;
+                }
+                at_held = true;
+                if probe(&t, &s) {
                     hits.push(t);
                 }
             }
             match hits.len() {
+                0 if !at_held => Err(unheld_cut(op)),
                 0 => Ok(None),
                 1 => Ok(hits.pop()),
                 // The candidates are the matching scopes, the names --scope
@@ -920,6 +931,12 @@ fn ambiguous(op: &str, candidates: Vec<String>) -> ErrorEnv {
     .with_candidates(candidates)
 }
 
+/// The refusal of an `--at` that names no record of the chain, with or
+/// without `--scope`. §FS-trace.3 §FS-identifiers.7 item 3
+fn unheld_cut(op: &str) -> ErrorEnv {
+    ErrorEnv::new(op, "selector_invalid", "--at names no record of the chain")
+}
+
 /// The chain a read answers from: `HEAD`, or the `--at` cut, which must be
 /// a record of the chain. Returns the start and the chain, newest first.
 /// §FS-trace.3
@@ -936,9 +953,7 @@ pub fn cut(
         return Ok((head, chain));
     };
     let h = at_record(op, at)?;
-    let start = resolve_record(op, &h, &chain)?.ok_or_else(|| {
-        ErrorEnv::new(op, "selector_invalid", "--at names no record of the chain")
-    })?;
+    let start = resolve_record(op, &h, &chain)?.ok_or_else(|| unheld_cut(op))?;
     let pos = chain.iter().position(|(id, _)| id == &start).unwrap_or(0);
     Ok((start, chain[pos..].to_vec()))
 }

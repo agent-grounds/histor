@@ -80,8 +80,8 @@ fn erase(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             "erase takes one full object:<64hex>, never a record or an abbreviation",
         )
     })?;
-    let t =
-        resolve_read(g, OP, None)?.ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
+    let t = resolve_read(g, OP, None, None)?
+        .ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
     let store = t.open_write(OP)?;
     let (_, chain) = cut(OP, &store, None)?;
     // Held or registered (§FS-erase.4); bytes a crash left in `objects/` are

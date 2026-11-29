@@ -102,7 +102,7 @@ fn restore(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             Err(e) => ambiguous_in(&e),
         }
     };
-    let target = resolve_read(g, OP, Some(&probe))?
+    let target = resolve_read(g, OP, a.at.as_deref(), Some(&probe))?
         .ok_or_else(|| ErrorEnv::new(OP, "bytes_missing", format!("no scope recorded {text}")))?;
     let store = target.open(OP)?;
     let (start, chain) = cut(OP, &store, a.at.as_deref())?;
@@ -166,8 +166,8 @@ fn restore(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
 /// The prefix through the later of the cut and the last erasure, without
 /// tombstoned bytes. §FS-restore.6
 fn scope_image(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
-    let target =
-        resolve_read(g, OP, None)?.ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
+    let target = resolve_read(g, OP, None, None)?
+        .ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
     let store = target.open(OP)?;
     let (start, _) = cut(OP, &store, a.at.as_deref())?;
     let (head, _) = staged(&a.to, |stage| image::write(&store, &start, stage))?;

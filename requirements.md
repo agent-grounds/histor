@@ -233,6 +233,11 @@ with a positional selector, or two reader flags, is exit 2.
    takes, as `keep` does for a target several scopes declare. [§DF-scope-candidates](docs/decisions/functional/scope-candidates.md#df-scope-candidates-a-cross-scope-ambiguity-lists-the-scopes)
 2. An unqualified query that matches nothing in any authorized scope answers
    `no_record` with `scope: null`, and discloses nothing more.
+3. An unqualified read with `--at RECORD` probes only the authorized scopes
+   whose chain holds RECORD. When no authorized chain holds it, the read is
+   `selector_invalid` `--at names no record of the chain`, exit 2, exactly as
+   under `--scope` ([§FS-trace.3](requirements.md#3-a-cut)): a mistyped cut never turns held data into
+   `no_record` or `bytes_missing`. [§DF-unheld-cut](docs/decisions/functional/unheld-cut.md#df-unheld-cut-a-cut-no-authorized-chain-holds-is-refused)
 
 ## FS-cli: twelve verbs, four global options, five exit codes
 
@@ -893,7 +898,8 @@ and candidates. It reads no live source, no network and no scope file.
 
 `--at RECORD` answers from the chain prefix through RECORD, under every
 erasure recorded up to `HEAD`: an older cut never resurrects erased bytes.
-[§FS-erase.3](requirements.md#3-rules)
+[§FS-erase.3](requirements.md#3-rules) A RECORD that is no record of the chain is `selector_invalid`, exit 2,
+with or without `--scope` ([§FS-identifiers.7](requirements.md#7-ambiguity-and-absence) item 3).
 
 ### 4. Text
 

@@ -696,7 +696,7 @@ fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             Err(e) => ambiguous_in(&e),
         }
     };
-    let target = resolve_read(g, OP, Some(&probe))?;
+    let target = resolve_read(g, OP, a.at.as_deref(), Some(&probe))?;
     let store = target.as_ref().map(|t| t.open(OP)).transpose()?;
     let (start, chain, full) = match &store {
         Some(s) => {
