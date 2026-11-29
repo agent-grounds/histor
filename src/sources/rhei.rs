@@ -37,6 +37,11 @@ impl Root {
     pub fn selector(&self) -> String {
         format!("rhei:{}/{}", encode_component(&self.origin), self.id)
     }
+
+    /// `rhei:<origin>/<root-id>/run/<run-id>`. §FS-identifiers.1
+    pub fn run_selector(&self, run: &str) -> String {
+        format!("{}/run/{}", self.selector(), encode_component(run))
+    }
 }
 
 /// `*` and `?` within one path component.
@@ -207,6 +212,8 @@ pub struct Session {
     pub harness: String,
     pub native_id: String,
     pub store_path: Option<PathBuf>,
+    /// The run its naming invocation record names. §DF-runs-from-accounting
+    pub run: Option<String>,
     /// The naming invocation record, relative to the root.
     pub invocation: String,
     pub invocation_sha: String,
@@ -257,6 +264,7 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
             harness: harness.into(),
             native_id: id.into(),
             store_path: v["cli_session"]["store_path"].as_str().map(PathBuf::from),
+            run: v["run_id"].as_str().map(String::from),
             invocation: format!(
                 "runtime/accounting/invocations/{}",
                 String::from_utf8_lossy(name.as_bytes())
@@ -264,6 +272,67 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
             invocation_sha: hex(&Sha256::digest(&bytes)),
         });
     }
+    out
+}
+
+/// A run a root's held records name. §FS-sources.1 §DF-runs-from-accounting
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub id: String,
+    /// The `task_id`s its invocation records name, sorted and distinct.
+    pub tasks: Vec<String>,
+    /// The record that names it, relative to the root: its first invocation
+    /// record, else `runtime/run.json`.
+    pub evidence: String,
+    pub evidence_sha: String,
+}
+
+/// The runs a root's held files name: each `run_id` of an invocation record
+/// in `runtime/accounting/invocations/`, with the `task_id`s those records
+/// name, and the `id` of `runtime/run.json`. §FS-sources.1
+/// §DF-runs-from-accounting
+pub fn runs(files: &[File]) -> Vec<Run> {
+    const INVOCATIONS: &[u8] = b"runtime/accounting/invocations/";
+    let mut out: Vec<Run> = Vec::new();
+    let named = files
+        .iter()
+        .filter(|f| {
+            f.path
+                .strip_prefix(INVOCATIONS)
+                .is_some_and(|n| n.ends_with(b".json") && !n.contains(&b'/'))
+        })
+        .chain(files.iter().filter(|f| f.path == b"runtime/run.json"));
+    for f in named {
+        let Ok(v) = serde_json::from_slice::<Value>(&f.bytes) else {
+            continue;
+        };
+        let invocation = f.path.starts_with(INVOCATIONS);
+        let id = if invocation { &v["run_id"] } else { &v["id"] };
+        let Some(id) = id.as_str() else {
+            continue;
+        };
+        let i = match out.iter().position(|r| r.id == id) {
+            Some(i) => i,
+            None => {
+                out.push(Run {
+                    id: id.into(),
+                    tasks: Vec::new(),
+                    evidence: String::from_utf8_lossy(&f.path).into_owned(),
+                    evidence_sha: hex(&Sha256::digest(&f.bytes)),
+                });
+                out.len() - 1
+            }
+        };
+        if let Some(t) = v["task_id"].as_str().filter(|_| invocation) {
+            if !out[i].tasks.iter().any(|x| x == t) {
+                out[i].tasks.push(t.into());
+            }
+        }
+    }
+    for r in &mut out {
+        r.tasks.sort();
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
     out
 }
 

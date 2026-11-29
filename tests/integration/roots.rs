@@ -1261,3 +1261,68 @@ fn a_disposal_restores_its_worktree_as_it_was() {
         "{cache:?}"
     );
 }
+
+/// §FS-sources.1 §DF-runs-from-accounting: a root's held records establish
+/// its runs: each run its invocation records or `runtime/run.json` name is a
+/// `run` node `part-of` the root with that record as evidence, its tasks are
+/// the node's `tasks`, and each session is `part-of` its run, so a run
+/// selector answers with the root and its sessions.
+#[test]
+fn a_root_establishes_its_runs_and_tasks() {
+    let (env, _plans, root) = setup("root-runs");
+    let transcript = env.dir.join("sessions/s-1.jsonl");
+    let inv = root.join("runtime/accounting/invocations");
+    fs::write(
+        inv.join("i1.json"),
+        format!(
+            r#"{{"agent_family":"claude-code","run_id":"run-a","task_id":"demo.2","cli_session":{{"id":"s-1","store_path":"{}"}}}}"#,
+            transcript.display()
+        ),
+    )
+    .unwrap();
+    fs::write(
+        inv.join("i2.json"),
+        r#"{"agent_family":"claude-code","run_id":"run-a","task_id":"demo.1","cli_session":{"id":"s-3"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("runtime/run.json"), r#"{"id":"run-b"}"#).unwrap();
+    let sel = root_selector(&env, &root);
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let origin = sel.trim_start_matches("rhei:").split('/').next().unwrap();
+    let trace = |q: &str| {
+        let r = env.histor(&["trace", "--scope", "demo", q, "--json"]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        r.json()
+    };
+    let run_a = format!("{sel}/run/run-a");
+    let run_b = format!("{sel}/run/run-b");
+    let t = trace(&run_a);
+    let nodes = t["nodes"].as_array().unwrap();
+    let node = |id: &str| nodes.iter().find(|n| n["id"] == id).cloned();
+    assert_eq!(node(&run_a).unwrap()["kind"], "run", "{t}");
+    assert_eq!(
+        node(&run_a).unwrap()["attributes"]["tasks"],
+        json!(["demo.1", "demo.2"])
+    );
+    assert_eq!(node(&sel).unwrap()["kind"], "root");
+    assert_eq!(node(&run_b).unwrap()["kind"], "run");
+    let rels = t["relations"].as_array().unwrap();
+    let rel = |from: &str, to: &str| {
+        rels.iter()
+            .find(|r| r["from"] == from && r["to"] == to && r["type"] == "part-of")
+            .cloned()
+    };
+    let a = rel(&run_a, &sel).expect("run-a part-of its root");
+    assert_eq!(a["basis"], "recorded");
+    assert_eq!(
+        a["evidence"]["locator"],
+        "runtime/accounting/invocations/i1.json"
+    );
+    let b = rel(&run_b, &sel).expect("run-b part-of its root");
+    assert_eq!(b["evidence"]["locator"], "runtime/run.json");
+    for s in ["s-1", "s-3"] {
+        let session = format!("session:{origin}/claude-code/{s}");
+        assert!(rel(&session, &run_a).is_some(), "{session} part-of run-a");
+    }
+}

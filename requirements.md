@@ -1653,6 +1653,14 @@ Retirement moves a plan and deletes nothing, so it is ungated in phase 1.
 | + ephor | Matter identity, and retirement facts from ephor's ledger. |
 | + akoe | Account-scoped send operations, after confinement. |
 
+A rhei root's held records establish its runs: each `run_id` its accounting
+invocation records name, and the `id` of `runtime/run.json`, is a `run` node
+`part-of` the root, basis `recorded`, with the naming record (its first
+invocation record, else `runtime/run.json`) as evidence. A run's tasks are the
+run node's `tasks` attribute, the sorted `task_id`s its invocation records
+name; a task is no node of its own. Each accounting-named session is also
+`part-of` the run its invocation record names. [§DF-runs-from-accounting](docs/decisions/functional/runs-from-accounting.md#df-runs-from-accounting-a-root-establishes-its-runs-and-their-tasks-as-run-attributes)
+
 ### 2. Joining
 
 Sources are joined by retained producer keys, never by time or working
