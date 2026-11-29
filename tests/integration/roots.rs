@@ -189,6 +189,35 @@ fn all_reconciles_one_scope() {
     assert_eq!(again.json()["receipt"], a["receipt"]);
 }
 
+/// §FS-workspace.1 §FS-keep.7 item 1: the search for roots under a plan root
+/// stops only at a root, never at a depth: `--all`, its dry run and a
+/// disposal find a root eight levels down as surely as one level down.
+#[test]
+fn roots_are_found_at_any_depth_under_a_plan_root() {
+    let (env, plans, _root) = setup("root-deep");
+    let deep = rhei_root(
+        &plans.join("a/b/c/d/e/f/g/p9"),
+        "s-9",
+        &env.dir.join("sessions/s-9.jsonl"),
+    );
+    let dry = keep(&env, &["--all", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{}", String::from_utf8_lossy(&dry.stderr));
+    assert_eq!(dry.json()["locators"][0]["roots"], "2", "{}", dry.out());
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let alone = keep(&env, &["--scope", "demo", deep.to_str().unwrap()]);
+    assert_eq!(alone.json()["status"], "noop", "{}", alone.out());
+    let d = keep(&env, &["--dispose", plans.join("a").to_str().unwrap()]);
+    assert_eq!(d.code, 0, "{}", String::from_utf8_lossy(&d.stderr));
+    let roots = d.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["target"].as_str().unwrap().starts_with("rhei:"))
+        .count();
+    assert_eq!(roots, 1, "{}", d.out());
+}
+
 /// §FS-keep.4 §FS-keep.9 item 1: a target already observed as one item of a
 /// multi-target `--all` record is noop with that receipt, alone or with
 /// another such target; a different observation of it still appends.

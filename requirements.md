@@ -2126,7 +2126,8 @@ final overwrite. A directory the walk finds empty is kept as a `directory`
 entry. [§DF-git-modes](docs/decisions/functional/git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry)
 
 A rhei root is a directory that directly holds a `*.rhei.md` plan, found
-under an origin's plan roots; the search does not enter a root. Its id is 32
+under an origin's plan roots at any depth; the search stops only at a root,
+which it does not enter, and follows no symbolic link. Its id is 32
 hex digits derived from the origin id and the root directory's own identity
 on disk, so a new root at a reused path is a new root, and a renamed root
 keeps its id. [§DF-root-identity](docs/decisions/functional/root-identity.md#df-root-identity-a-rhei-root-is-its-directory-not-its-path)
