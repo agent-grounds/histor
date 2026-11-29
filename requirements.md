@@ -824,7 +824,13 @@ JSON is `{schema: "histor.log.v1", scope, head, records}`, with one row
    `--json` prints its exact canonical bytes.
 3. `--raw` emits exactly the permitted object bytes, and is exit 2 together
    with JSON.
-4. An entity prints its node and the relations that touch it, as trace rows.
+4. An entity prints its node and the relations that touch it, as trace rows:
+   the node row and the relation rows with the entity as `from` or `to`,
+   exactly as its trace at the same cut computes them ([§FS-trace.5](requirements.md#5-json)). Text
+   prints them as trace text does; JSON is `{"node", "relations"}` in
+   canonical form. An entity no record of the cut names is `bytes_missing`,
+   exit 1; a line names no node and is `selector_invalid`, and an entity has
+   no bytes for `--raw`, both exit 2.
 5. Show refuses erased, missing or corrupt bytes, exit 1.
 
 ## FS-restore: export a recovery tree
