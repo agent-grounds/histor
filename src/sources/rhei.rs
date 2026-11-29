@@ -67,7 +67,7 @@ fn path_matches(pattern: &str, path: &Path) -> bool {
     p.len() == s.len() && p.iter().zip(&s).all(|(a, b)| wildcard(a.as_bytes(), b))
 }
 
-fn sorted_dir(dir: &Path) -> Vec<fs::DirEntry> {
+pub fn sorted_dir(dir: &Path) -> Vec<fs::DirEntry> {
     let mut v: Vec<fs::DirEntry> = fs::read_dir(dir).into_iter().flatten().flatten().collect();
     v.sort_by(|a, b| a.file_name().as_bytes().cmp(b.file_name().as_bytes()));
     v

@@ -808,7 +808,8 @@ binding reaches answers `partial` with the gap `work_unknown`
    `<repo-key>/bundle`, absent at zero distance, where the repo-key is its
    repository id with `:` written `-`; a rhei root holds its files at
    root-relative paths; a session holds its transcript as
-   `<harness>/<file name>`; an archive, whose target is `object:<64hex>`,
+   `<harness>/<file name>` and the directory beside it under
+   `<harness>/<directory name>/` ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)); an archive, whose target is `object:<64hex>`,
    holds the tar under its file name; a pull request holds `pull.json`. The
    second component is what restore places a bundle or a transcript by
    ([§FS-restore.2](requirements.md#2-layout)).
@@ -2306,6 +2307,16 @@ A session's transcript is the file its invocation record's
 `cli_session.store_path` names; a record naming none locates it through the
 scope's locators for its harness by its native id ([§FS-scope-file.3](requirements.md#3-keys) item 4).
 [§DF-sessions-located-by-id](docs/decisions/functional/sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id)
+A session is its transcript and, when one stands beside the transcript's
+path, the directory named by the transcript's file name without its
+extension, where a harness keeps subagent transcripts and offloaded tool
+results. The whole session is held: the transcript at `<harness>/<file name>`
+and every regular file of that tree at `<harness>/<directory name>/<path>`,
+each a `transcript` entry. A secrets file in the tree is a `secret` omission;
+a symlink or other entry that is neither a regular file nor a directory is a
+`special-file` omission, never followed; an unreadable file is the session's
+`bytes_missing`, as an unreadable transcript is.
+[§DF-whole-session](docs/decisions/functional/whole-session.md#df-whole-session-a-session-is-held-whole-its-transcript-and-the-directory-beside-it)
 Only an absolute `store_path` names a transcript. A relative one is never
 joined to the working directory or to any other base (§FS-sources.2): the
 record names no transcript path, so the same scope holds the same bytes from

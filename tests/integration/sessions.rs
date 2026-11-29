@@ -479,3 +479,112 @@ fn a_held_located_session_whose_transcript_vanished_stays_present() {
     assert_eq!(rows.len(), 1, "{t}");
     assert_eq!(rows[0]["state"], "present", "{t}");
 }
+
+/// §FS-sources.3 §DF-whole-session: a session is its transcript and the
+/// directory beside it named by the transcript's stem, where a harness keeps
+/// subagent transcripts and offloaded tool results. Phase 1 holds the whole
+/// session, so `accounting-transcripts` present means complete: every regular
+/// file of that tree is a transcript entry, a secrets file in it a `secret`
+/// omission and a symlink a `special-file` omission, never followed; restore
+/// exports each file with its original path.
+#[test]
+fn a_session_holds_its_directory_beside_the_transcript() {
+    let env = Env::new("sessions-whole");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    env.scope("demo", &[&plans], &[], &[]);
+    name_session(&root, "i2.json", "claude-code", "s-cld");
+    let store = env.dir.join("home/.claude/projects/-srv-work-app");
+    write(
+        &store.join("s-cld.jsonl"),
+        b"{\"ref\":\"tool-results/t.txt\"}\n",
+    );
+    write(
+        &store.join("s-cld/subagents/agent-a.jsonl"),
+        b"{\"synthetic\":\"sub\"}\n",
+    );
+    write(
+        &store.join("s-cld/tool-results/t.txt"),
+        b"synthetic output\n",
+    );
+    write(
+        &store.join("s-cld/tool-results/.env"),
+        b"FAKE-NOT-A-KEY-3\n",
+    );
+    std::os::unix::fs::symlink("/elsewhere", store.join("s-cld/link")).unwrap();
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", all.out());
+    let a = all.json();
+    assert_eq!(a["status"], "held", "{a}");
+    let rec = a["record"].as_str().unwrap();
+    let held: Vec<(String, String)> = tree(&env, "demo", rec)
+        .into_iter()
+        .filter(|e| e.0.starts_with("session:"))
+        .map(|e| (e.0.split_once('/').unwrap().1.to_string(), e.1))
+        .filter(|e| e.0.starts_with("claude-code/s-cld"))
+        .collect();
+    let want: Vec<(String, String)> = [
+        "claude-code/s-cld.jsonl",
+        "claude-code/s-cld/subagents/agent-a.jsonl",
+        "claude-code/s-cld/tool-results/t.txt",
+    ]
+    .iter()
+    .map(|p| (p.to_string(), "transcript".to_string()))
+    .collect();
+    assert_eq!(held, want);
+    let mut omitted: Vec<(String, &str)> = a["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|o| {
+            let p = o["path"].as_str().unwrap().split_once('/')?.1;
+            Some((p.to_string(), o["reason"].as_str().unwrap()))
+        })
+        .filter(|o| o.0.starts_with("claude-code/s-cld"))
+        .collect();
+    omitted.sort();
+    assert_eq!(
+        omitted,
+        [
+            ("claude-code/s-cld/link".to_string(), "special-file"),
+            ("claude-code/s-cld/tool-results/.env".to_string(), "secret"),
+        ],
+        "{a}"
+    );
+    let sel = a["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap().to_string())
+        .find(|t| t.ends_with("/claude-code/s-cld"))
+        .unwrap();
+    let r = env.histor(&[
+        "--offline",
+        "restore",
+        "--scope",
+        "demo",
+        &sel,
+        "--to",
+        "rr",
+    ]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("rr/manifest.json")).unwrap()).unwrap();
+    let originals: Vec<&str> = manifest["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["harness"] == "claude-code")
+        .filter_map(|f| f["original_path"]["path"].as_str())
+        .collect();
+    for want in ["s-cld/subagents/agent-a.jsonl", "s-cld/tool-results/t.txt"] {
+        assert!(
+            originals.iter().any(|p| p.ends_with(want)),
+            "{want} in {manifest}"
+        );
+    }
+}

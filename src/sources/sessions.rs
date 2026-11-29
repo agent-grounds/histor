@@ -1,6 +1,7 @@
-//! Accounting-named session blobs: phase 1 holds whole, authorized session
-//! files that an enrolled root's accounting names, and nothing else.
-//! §FS-sources.3 §FS-privacy.2 §AR-sources
+//! Accounting-named session blobs: phase 1 holds whole, authorized sessions,
+//! each its transcript and the directory beside it, that an enrolled root's
+//! accounting names, and nothing else.
+//! §FS-sources.3 §FS-privacy.2 §AR-sources §DF-whole-session
 
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -98,11 +99,63 @@ fn record_name(s: &Session, path: &Path) -> Vec<u8> {
     name
 }
 
-/// The part holding one named session's transcript, or why it cannot be
-/// held: `None` when nothing locates it (an unheld item under `--all`,
-/// §FS-keep.7 item 4), an `unheld` part with a `secret` omission when the
-/// transcript is a secrets file, `Err` when the located bytes are missing.
-/// §FS-sources.3 §DF-secret-transcript-is-not-taken
+/// The session's directory beside its transcript, named by the transcript's
+/// file name without its extension, with that name, when one stands there as
+/// a directory; a link there is not followed. §FS-sources.3 §DF-whole-session
+fn session_dir(path: &Path) -> Option<(PathBuf, std::ffi::OsString)> {
+    path.extension()?; // without one, the stem is the transcript itself
+    let stem = path.file_stem()?;
+    let dir = path.with_file_name(stem);
+    let is_dir = fs::symlink_metadata(&dir).ok()?.is_dir();
+    is_dir.then(|| (dir, stem.to_os_string()))
+}
+
+/// Holds every regular file of a session directory's tree as a transcript
+/// entry under `rel`, in byte order; a secrets file is a `secret` omission,
+/// anything else neither a file nor a directory a `special-file` omission,
+/// never followed. §FS-sources.3 §FS-privacy.3 §DF-whole-session
+fn walk(dir: &Path, rel: &[u8], p: &mut Part) -> Result<(), Error> {
+    for e in rhei::sorted_dir(dir) {
+        let mut r = rel.to_vec();
+        r.push(b'/');
+        r.extend_from_slice(e.file_name().as_bytes());
+        let ft = e.file_type().map_err(|e| Error::io("file type", e))?;
+        if rhei::is_secret(e.file_name().as_bytes()) {
+            p.omitted.push((r, "secret".into()));
+        } else if ft.is_dir() {
+            walk(&e.path(), &r, p)?;
+        } else if ft.is_file() {
+            readable(&e.path())?;
+            p.files.push(File {
+                path: r,
+                kind: "transcript",
+                mode: Mode::File,
+                body: Body::Path(e.path()),
+            });
+        } else {
+            p.omitted.push((r, "special-file".into()));
+        }
+    }
+    Ok(())
+}
+
+/// Only readability is checked here: the bytes are read once, under the
+/// lock, as they are staged. §FS-append.1 step 4
+fn readable(path: &Path) -> Result<(), Error> {
+    fs::File::open(path).map(drop).map_err(|e| {
+        Error::new(
+            "bytes_missing",
+            format!("its transcript {} cannot be read: {e}", path.display()),
+        )
+    })
+}
+
+/// The part holding one named session whole, its transcript and the
+/// directory beside it, or why it cannot be held: `None` when nothing locates
+/// it (an unheld item under `--all`, §FS-keep.7 item 4), an `unheld` part with
+/// a `secret` omission when the transcript is a secrets file, `Err` when the
+/// located bytes are missing.
+/// §FS-sources.3 §DF-secret-transcript-is-not-taken §DF-whole-session
 pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, Error> {
     let Some(path) = &locate(d, s) else {
         return Ok(None);
@@ -113,14 +166,7 @@ pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, 
         return Ok(Some(p));
     }
     let target = s.selector(&root.origin);
-    // The transcript is read once, under the lock, as it is staged; here only
-    // its readability is checked. §FS-append.1 step 4
-    fs::File::open(path).map_err(|e| {
-        Error::new(
-            "bytes_missing",
-            format!("its transcript {} cannot be read: {e}", path.display()),
-        )
-    })?;
+    readable(path)?;
     let mut p = Part::new(target.clone(), Hold::Held);
     p.files.push(File {
         path: record_name(s, path),
@@ -128,6 +174,11 @@ pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, 
         mode: Mode::File,
         body: Body::Path(path.clone()),
     });
+    if let Some((dir, name)) = session_dir(path) {
+        let mut rel = format!("{}/", s.harness).into_bytes();
+        rel.extend_from_slice(name.as_bytes());
+        walk(&dir, &rel, &mut p)?;
+    }
     p.inventory = json!({"harness": s.harness, "native_id": s.native_id});
     p.details.insert("kind".into(), json!("session"));
     p.details.insert("harness".into(), json!(s.harness));
