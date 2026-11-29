@@ -126,15 +126,16 @@ fn show(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
 
 /// An entity's node and the relations with it as an endpoint, exactly as its
 /// trace at the same cut computes them; one no record names is
-/// `bytes_missing`, and a line, which names no node, is `selector_invalid`.
-/// §FS-show item 4
+/// `bytes_missing`, and a line or a workspace, which names no node, is
+/// `selector_invalid`. §FS-show item 4 §DF-artifact-paths
 fn entity(g: &Global, a: &Args, sel: &Selector) -> Result<Outcome, ErrorEnv> {
-    if let Selector::Line { .. } = sel {
-        return Err(ErrorEnv::new(
-            OP,
-            "selector_invalid",
-            "a line names no node; trace it instead",
-        ));
+    let no_node = match sel {
+        Selector::Line { .. } => Some("a line names no node; trace it instead"),
+        Selector::Workspace(_) => Some("a workspace names no node; trace or restore it instead"),
+        _ => None,
+    };
+    if let Some(detail) = no_node {
+        return Err(ErrorEnv::new(OP, "selector_invalid", detail));
     }
     if a.raw {
         return Err(ErrorEnv::new(

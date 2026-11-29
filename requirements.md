@@ -134,8 +134,9 @@ A `workspace:` selector is the target a disposal prints
 ([§FS-keep.9](requirements.md#9-the-capture-record) item 4): the canonical boundary path, absolute, as one
 percent-encoded component. A workspace is no node: the selector resolves to
 that workspace's captures, every record whose items name it, so trace and
-restore answer from them and what they name, and link refuses it as it
-refuses a record or an object.
+restore answer from them and what they name, link refuses it as it
+refuses a record or an object, and show refuses it as it refuses a line
+([§FS-show](requirements.md#fs-show-one-record-object-or-entity) item 4).
 [§DF-workspace-selector](docs/decisions/functional/workspace-selector.md#df-workspace-selector-a-disposals-workspace-target-is-a-selector)
 
 ### 2. Parsing
@@ -811,7 +812,7 @@ stays the byte-stable projection. [§DF-text-string-lists](docs/decisions/functi
 | relation | `relation <from> <type> <to> <basis>` |
 | review | `review <review_id> <verdict> <reviewed_oid>[ landed <landed_oid>]` |
 | model | `model <role> <model> <harness>[ invocations <n>][ known_micro_usd <n>][ unknown_count <n>]` |
-| artifact | `artifact <kind> <object> <state>[ bytes <n>][ dependencies <n>]`, the dependencies as their count |
+| artifact | `artifact <path> <state>[ <kind>][ <object>][ bytes <n>][ dependencies <n>]`, a null kind or object left out, a `path_b64` as `path_b64 <b64>`, the dependencies as their count |
 | candidate | `candidate <kind> <id>[ <reason>]` |
 | gap | `gap <code> <subject>[ <detail>]` |
 
@@ -838,7 +839,7 @@ stays the byte-stable projection. [§DF-text-string-lists](docs/decisions/functi
 | gaps | `{subject, code, detail, evidence}` | (subject, code, detail) |
 | models | `{model, harness, role, invocations, source_unit, known_micro_usd, unknown_count, prompts, transcripts, evidence}` | (role, model, harness, source_unit) |
 | reviews | `{review_id, reviewed_oid, verdict, landed_oid, evidence}` | (review_id, reviewed_oid, evidence.record) |
-| artifacts | `{object, kind, bytes, state, dependencies}` | (object, kind) |
+| artifacts | `{object, kind, path\|path_b64, bytes, state, dependencies}` | (path, kind, object) |
 | candidates | `{kind, id, reason, evidence}` | (kind, id) |
 
 Ties break on canonical row bytes, with `null` before any value. Source event
@@ -846,6 +847,15 @@ sequences keep their order. A node's `kind` is `work`, `revision`, `pr`,
 `issue`, `root`, `run`, `review`, `session`, `matter` or `mail`, and its `id`
 is its canonical selector. A review row keeps the reviewed oid apart from the
 landed oid.
+
+An artifact row is one path a reached record names under the walk, by its
+tree path ([§FS-keep.4](requirements.md#4-one-call-one-record)): a tree entry, with its kind, object, bytes and
+the object's `state` (`present`, `missing` or `erased`), or a path the
+capture names without holding it, with `object`, `kind` and `bytes` null
+and `state` the reason: an omission's own reason ([§FS-objects.3](requirements.md#3-omissions)), or
+`deleted` for a path a workspace item deleted from its `head`
+([§FS-workspace.2](requirements.md#2-disposal) item 1), at the tree path its item's top-level directory
+gives it. [§DF-artifact-paths](docs/decisions/functional/artifact-paths.md#df-artifact-paths-an-artifact-row-names-its-path-held-or-not)
 
 ### 6. Gap codes
 
@@ -1033,8 +1043,9 @@ JSON is `{schema: "histor.log.v1", scope, head, records}`, with one row
    exactly as its trace at the same cut computes them ([§FS-trace.5](requirements.md#5-json)). Text
    prints them as trace text does; JSON is `{"node", "relations"}` in
    canonical form. An entity no record of the cut names is `bytes_missing`,
-   exit 1; a line names no node and is `selector_invalid`, and an entity has
-   no bytes for `--raw`, both exit 2.
+   exit 1; a line or a workspace names no node and is `selector_invalid`,
+   pointing to trace (and restore, for a workspace), and an entity has no
+   bytes for `--raw`, both exit 2.
 5. Show refuses erased, missing or corrupt bytes, exit 1.
 
 ## FS-restore: export a recovery tree

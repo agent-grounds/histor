@@ -109,14 +109,28 @@ fn trace_text_prints_one_readable_line_per_row() {
     assert!(lines.contains(&format!("head {head}").as_str()), "{text}");
     let rev = &REV[..9 + 12];
     let short = |o: &str| o[..7 + 12].to_string();
+    // An artifact prints its tree path first. §DF-artifact-paths
+    let path = |o: &str| {
+        let rows = v["artifacts"].as_array().unwrap();
+        let row = rows.iter().find(|a| a["object"] == o).unwrap();
+        row["path"].as_str().unwrap().to_string()
+    };
     let want = [
         "coverage accounting histor:v1:0123456789abcdef0123456789abcdef not_applicable \"no invocation records\"".to_string(),
         format!("coverage workspace {WORK_A} present"),
         format!("node revision {rev}"),
         format!("node work {WORK_A} state open title \"A synthetic title\""),
         format!("relation {rev} lands {WORK_A} observed"),
-        format!("artifact archive {} present bytes 24", short(&fx.archive)),
-        format!("artifact prompt {} present bytes 19", short(&fx.prompt)),
+        format!(
+            "artifact {} present archive {} bytes 24",
+            path(&fx.archive),
+            short(&fx.archive)
+        ),
+        format!(
+            "artifact {} present prompt {} bytes 19",
+            path(&fx.prompt),
+            short(&fx.prompt)
+        ),
     ];
     for w in &want {
         assert!(lines.contains(&w.as_str()), "missing {w:?} in\n{text}");
