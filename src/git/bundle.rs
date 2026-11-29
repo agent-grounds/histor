@@ -4,10 +4,14 @@
 //! ref of it moves and nothing is fetched into it.
 //! §FS-revisions.5 §FS-revisions.6 §AR-git
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use super::cli;
+use crate::model::ids::hex;
 
 /// The temporary ref the scratch repository names the revision with.
 pub const HEAD_REF: &str = "refs/histor/revision";
@@ -161,12 +165,14 @@ pub fn choose(candidates: Vec<Base>) -> Option<Base> {
 }
 
 /// The accepted bundle: its exact bytes, heads and prerequisites as its
-/// header states them. §FS-revisions.6 item 2
+/// header states them, and the SHA-256 of each blob it carries, sorted and
+/// distinct. §FS-revisions.6 items 2 and 4
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Built {
     pub bytes: Vec<u8>,
     pub heads: Vec<(String, String)>,
     pub prerequisites: Vec<String>,
+    pub blobs: Vec<String>,
 }
 
 /// Removes a scratch directory whatever happens.
@@ -221,11 +227,47 @@ pub fn build(
         return Err(format!("unexpected bundle heads {heads:?}"));
     }
     verify(s, &file, oid, &prerequisites, format, tmp, tag)?;
+    let blobs = blobs(s, not.as_deref())?;
     Ok(Built {
         bytes,
         heads,
         prerequisites,
+        blobs,
     })
+}
+
+/// The SHA-256 of the bytes of each blob the bundle carries: the objects
+/// `bundle create` packed for the same range, sorted and distinct, so the
+/// keep registers them as the bundle's members. §FS-revisions.6 item 4
+fn blobs(scratch: &Path, not: Option<&str>) -> Result<Vec<String>, String> {
+    let mut args = vec!["rev-list", "--objects", "--no-object-names", HEAD_REF];
+    args.extend(not);
+    let ids = cli::run(scratch, &args)?;
+    let check = "--batch-check=%(objecttype) %(objectname)";
+    let typed = cli::run_input(scratch, &["cat-file", check], &ids)?;
+    let mut wanted = Vec::new();
+    for oid in typed
+        .split(|b| *b == b'\n')
+        .filter_map(|l| l.strip_prefix(b"blob "))
+    {
+        wanted.extend_from_slice(oid);
+        wanted.push(b'\n');
+    }
+    let out = cli::run_input(scratch, &["cat-file", "--batch=%(objectsize)"], &wanted)?;
+    let mut rest = &out[..];
+    let mut hashes = BTreeSet::new();
+    while let Some(nl) = rest.iter().position(|b| *b == b'\n') {
+        let size: usize = std::str::from_utf8(&rest[..nl])
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .ok_or("unreadable cat-file output")?;
+        let blob = rest
+            .get(nl + 1..nl + 1 + size)
+            .ok_or("truncated cat-file output")?;
+        hashes.insert(hex(&Sha256::digest(blob)));
+        rest = rest.get(nl + 2 + size..).unwrap_or_default();
+    }
+    Ok(hashes.into_iter().collect())
 }
 
 /// Verifies a bundle in a clean repository holding only its prerequisites,

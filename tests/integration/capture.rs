@@ -1469,3 +1469,46 @@ fn trace_text_names_the_refs_a_revision_was_observed_on() {
         "missing {want:?} in\n{text}"
     );
 }
+
+/// §FS-revisions.6 item 4 §FS-erase.4 §FS-erase.3 item 2
+/// §DF-bundle-containment: a file committed into a held revision is erasable
+/// by the SHA-256 of its bytes, because the keep registered every blob its
+/// bundle carries: the dry-run lists the blob and the bundle, the erasure
+/// withholds the bundle whole and verify is ok, and a later keep whose bundle
+/// still carries the erased blob is refused `erased`, exit 1.
+#[test]
+fn a_file_committed_into_a_held_revision_is_erasable_by_its_hash() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-erase-blob");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let secret = "TOKEN=SYNTHETIC-0106\n";
+    commit(&app, "s.txt", secret, "secret");
+    env.scope("demo", &[], &[&app], &[]);
+    let repo = app.to_str().unwrap();
+    let r = keep(&env, &["--repo", repo, "HEAD"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let t = tree(&env, "demo", r.json()["record"].as_str().unwrap());
+    let bundle = t[0].2.clone().unwrap();
+    let bundle = format!("object:{}", bundle.trim_start_matches("object:"));
+
+    let target = format!("object:{}", crate::common::sha256(secret.as_bytes()));
+    let dry = env.histor(&["--json", "erase", &target, "--reason", "t", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{}", dry.out());
+    let items = dry.json()["items"].to_string();
+    assert!(items.contains(&format!("\"{target}\"")), "{items}");
+    assert!(items.contains(&format!("\"{bundle}\"")), "{items}");
+    let erased = env.histor(&["--json", "erase", &target, "--reason", "t"]);
+    assert_eq!(erased.code, 0, "{}", erased.out());
+    let raw = env.histor(&["show", "--raw", &bundle]);
+    assert_eq!(raw.code, 1, "{}", String::from_utf8_lossy(&raw.stderr));
+    assert!(raw.stdout.is_empty(), "no byte of the bundle is served");
+    let verify = env.histor(&["--json", "verify"]);
+    assert_eq!(verify.code, 0, "{}", verify.out());
+
+    commit(&app, "b.txt", "two\n", "second");
+    let again = keep(&env, &["--repo", repo, "HEAD"]);
+    assert_eq!(again.code, 1, "{}", again.out());
+    assert_eq!(again.error()["code"], "erased");
+}

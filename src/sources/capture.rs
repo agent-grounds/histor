@@ -400,9 +400,11 @@ fn sorted(mut v: Vec<Value>) -> Vec<Value> {
     v
 }
 
-/// Builds each pending bundle into its part's `bundle` file. Runs under the
-/// lock, only for a new observation. §FS-revisions.6
-fn build_bundles(store: &Store, parts: &mut [Part]) -> Result<(), Error> {
+/// Builds each pending bundle into its part's `bundle` file and returns the
+/// `details.contains` rows of the blobs each carries. Runs under the lock,
+/// only for a new observation. §FS-revisions.6 items 1 to 4
+fn build_bundles(store: &Store, parts: &mut [Part]) -> Result<Vec<Value>, Error> {
+    let mut rows = Vec::new();
     for p in parts.iter_mut() {
         let Some(job) = p.bundle.take() else {
             continue;
@@ -419,6 +421,10 @@ fn build_bundles(store: &Store, parts: &mut [Part]) -> Result<(), Error> {
         .map_err(|d| Error::new("custody_refused", d))?;
         let pre: Vec<Value> = built.prerequisites.iter().map(|o| json!(o)).collect();
         p.details.insert("prerequisites".into(), Value::Array(pre));
+        let container = objects::hash(&built.bytes).to_string();
+        for b in &built.blobs {
+            rows.push(json!({"container": container, "member": format!("object:{b}")}));
+        }
         p.files.push(File {
             path: format!("{}/bundle", job.key).into_bytes(),
             kind: "bundle",
@@ -426,16 +432,16 @@ fn build_bundles(store: &Store, parts: &mut [Part]) -> Result<(), Error> {
             body: Body::Bytes(built.bytes),
         });
     }
-    Ok(())
+    Ok(rows)
 }
 
 /// A body never registers an erased member: a container holding one would
 /// re-import the erased bytes inside it, and containers are held whole, so
 /// the call refuses `erased`. Checked here, under the lock, against the
 /// erasures an erase just committed. §FS-erase.3 item 2 §FS-keep.6 item 5
-fn refuse_erased_members(txn: &Txn<'_>, details: &Map<String, Value>) -> Result<(), Error> {
-    let rows = details.get("contains").and_then(Value::as_array);
-    for row in rows.into_iter().flatten() {
+/// §FS-revisions.6 item 4
+fn refuse_erased_members(txn: &Txn<'_>, rows: &[Value]) -> Result<(), Error> {
+    for row in rows {
         let id = |k| row.get(k).and_then(Value::as_str).and_then(ObjectId::parse);
         if let Some(m) = id("member").filter(|m| txn.erasures().targets.contains(m)) {
             let c = id("container").map_or_else(String::new, |c| format!(" in {c}"));
@@ -481,7 +487,8 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         .collect();
     let omitted_rows = sorted(omitted.iter().map(|(p, r)| omission(p, r)).collect());
     let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
-        refuse_erased_members(txn, &req.details)?;
+        let contains = req.details.get("contains").and_then(Value::as_array);
+        refuse_erased_members(txn, contains.map_or(&[], Vec::as_slice))?;
         // Each file is read once, here, and hashed as it is staged: the
         // identity names exactly the bytes held. §FS-append.1 step 4
         let staged = req
@@ -512,7 +519,8 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
                 return Ok(Plan::Reuse(id));
             }
         }
-        build_bundles(store, &mut req.parts)?;
+        let bundled = build_bundles(store, &mut req.parts)?;
+        refuse_erased_members(txn, &bundled)?;
         let mut entries = Vec::new();
         for (p, staged) in req.parts.iter().zip(staged) {
             let mut staged = staged.into_iter();
@@ -545,6 +553,12 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
             stable()?;
         }
         let mut details = req.details.clone();
+        // The bundles' rows follow from their bytes, so they join the body
+        // and stay out of the identity. §FS-revisions.6 item 4
+        if !bundled.is_empty() {
+            let rows = details.entry("contains").or_insert_with(|| json!([]));
+            rows.as_array_mut().expect("contains rows").extend(bundled);
+        }
         details.insert("identity".into(), json!(identity));
         details.insert(
             "items".into(),

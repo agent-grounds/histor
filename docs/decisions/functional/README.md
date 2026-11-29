@@ -82,5 +82,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-launch-report](launch-report.md#df-launch-report-a-launch-reports-its-custody-in-its-report-not-on-stdout) | A launch reports its custody in its report, not on stdout |
 | [§DF-bundle-carries](bundle-carries.md#df-bundle-carries-a-bundle-holds-every-commit-it-carries) | E2E round 1: a bundle holds every commit it carries |
 | [§DF-nested-archive-containment](nested-archive-containment.md#df-nested-archive-containment-a-tar-inside-a-kept-tar-registers-its-members) | E2E-R1: a tar inside a kept tar registers its members |
+| [§DF-bundle-containment](bundle-containment.md#df-bundle-containment-a-held-bundle-registers-its-blobs) | E2E-R1: a held bundle registers its blobs |
 
 This index is navigational — citations should target the decision ID directly, never this file.
