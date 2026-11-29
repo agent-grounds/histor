@@ -177,10 +177,10 @@ fn run_of(l: &Loaded<'_>, e: &Entry) -> Value {
         .map_or(Value::Null, |r| json!(r))
 }
 
-/// Plans, stages and fills the recovery tree in `staged`, which must not
-/// exist yet. Returns a refusal, with nothing written that survives, when a
-/// required object or base is missing and `--allow-partial` is not given.
-/// §FS-restore.2 §FS-restore.5
+/// Plans, stages and fills the recovery tree in `staged`, an empty directory
+/// this restore holds locked. Returns a refusal, with nothing written that
+/// survives, when a required object or base is missing and `--allow-partial`
+/// is not given. §FS-restore.2 §FS-restore.5 §DF-restore-staging-reclaimed
 pub fn tree(
     w: &Walk<'_>,
     answer: &Answer,
@@ -495,7 +495,6 @@ pub fn tree(
     }
 
     // Stage: every planned file, then the repositories, then the manifests.
-    fs::create_dir(staged).map_err(|e| Error::io("create staging", e))?;
     for (p, planned) in &plan {
         write_one(w, staged, p, planned)?;
     }

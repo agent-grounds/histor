@@ -1270,6 +1270,44 @@ fn unsafe_symlinks_are_omitted_not_refused() {
     assert_eq!(fs::read_link(&ok).unwrap(), Path::new("demo.rhei.md"));
 }
 
+/// §FS-restore.3 §DF-restore-staging-reclaimed: a killed restore leaves its
+/// staging sibling, recovered bytes included; the next restore to the same
+/// destination removes it because no restore holds its lock. A staging whose
+/// lock is still held, another destination's staging and a name restore does
+/// not write all stay.
+#[test]
+fn a_killed_restores_staging_is_reclaimed() {
+    let (env, _plans, root) = setup("restore-stale-staging");
+    let target = root_selector(&env, &root);
+    let sibling = |name: &str| {
+        let d = env.dir.join(name);
+        fs::create_dir_all(d.join("workspace")).unwrap();
+        fs::write(d.join("workspace/t.txt"), "TOKEN=FAKE-0111\n").unwrap();
+        d
+    };
+    let dead = sibling(".out.histor-staging-0123456789abcdef");
+    let live = sibling(".out.histor-staging-fedcba9876543210");
+    let other = sibling(".other.histor-staging-0123456789abcdef");
+    let notes = sibling(".out.histor-staging-notes");
+    let held = fs::File::open(&live).unwrap();
+    held.lock().unwrap();
+
+    let out = env.histor(&["restore", "--scope", "demo", &target, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(env.dir.join("out/manifest.json").is_file());
+    assert!(!dead.exists(), "a dead restore's staging survived");
+    for d in [&live, &other, &notes] {
+        assert!(d.join("workspace/t.txt").is_file(), "{}", d.display());
+    }
+    let left: Vec<String> = fs::read_dir(&env.dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".out.histor-staging-"))
+        .collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+    drop(held);
+}
+
 /// §FS-restore.2 item 5 §FS-objects.2 §DF-restore-path-b64: one file row per
 /// exported file, its recovery-tree path in `path_b64` when it is not valid
 /// UTF-8, so two names that differ only in invalid bytes keep two rows.

@@ -1,14 +1,25 @@
 //! Staging beside the destination and one no-replace rename. A destination
 //! that exists, or appears meanwhile, is refused. §FS-restore.3
 
-use std::fs;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::store::{fsync_dir, random_hex, Error};
 
-/// A fresh staging path in the destination's parent directory; nothing is
-/// created yet. Refuses an existing destination with `destination_exists`.
-pub fn staging(to: &Path) -> Result<PathBuf, Error> {
+/// A staging directory beside the destination, held under an exclusive lock
+/// while alive; a killed restore's lock goes with it. §DF-restore-staging-reclaimed
+pub struct Stage {
+    pub path: PathBuf,
+    _lock: File,
+}
+
+/// Creates and locks a fresh, empty staging directory in the destination's
+/// parent, after removing the staging no live restore holds. Refuses an
+/// existing destination with `destination_exists`. §FS-restore.3
+pub fn staging(to: &Path) -> Result<Stage, Error> {
     if fs::symlink_metadata(to).is_ok() {
         return Err(Error::new(
             "destination_exists",
@@ -28,8 +39,52 @@ pub fn staging(to: &Path) -> Result<PathBuf, Error> {
             format!("{} is not a directory", parent.display()),
         ));
     }
-    let tag = random_hex(8)?;
-    Ok(parent.join(format!(".{}.histor-staging-{tag}", name.to_string_lossy())))
+    let prefix = [b".", name.as_bytes(), b".histor-staging-"].concat();
+    reclaim(&parent, &prefix);
+    // A concurrent restore may reclaim a fresh directory before its lock is
+    // taken; the creator then sees it gone and takes another name.
+    for _ in 0..8 {
+        let tag = random_hex(8)?;
+        let path = parent.join(OsString::from_vec([&prefix[..], tag.as_bytes()].concat()));
+        fs::create_dir(&path).map_err(|e| Error::io("create staging", e))?;
+        let lock = File::open(&path).map_err(|e| Error::io("open staging", e))?;
+        if lock.try_lock().is_ok() && same_file(&path, &lock) {
+            return Ok(Stage { path, _lock: lock });
+        }
+    }
+    Err(Error::new("io_failed", "staging was reclaimed meanwhile"))
+}
+
+/// Removes each staging sibling named by `prefix` and a 16-hex tag whose lock
+/// can be taken: no live restore holds it. §FS-restore.3 §DF-restore-staging-reclaimed
+fn reclaim(parent: &Path, prefix: &[u8]) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(tag) = name.as_bytes().strip_prefix(prefix) else {
+            continue;
+        };
+        let hex = tag.len() == 16 && tag.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if !hex || !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let path = e.path();
+        if let Ok(f) = File::open(&path) {
+            if f.try_lock().is_ok() && same_file(&path, &f) {
+                let _ = fs::remove_dir_all(&path);
+            }
+        }
+    }
+}
+
+/// Whether `path` still names the directory `f` holds open.
+fn same_file(path: &Path, f: &File) -> bool {
+    match (fs::symlink_metadata(path), f.metadata()) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
 }
 
 /// Renames the staged tree onto `to` only if `to` does not exist, then
