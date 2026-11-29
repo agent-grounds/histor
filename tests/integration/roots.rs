@@ -1633,6 +1633,60 @@ fn a_root_establishes_its_runs_and_tasks() {
     }
 }
 
+/// §FS-identifiers.1 §FS-identifiers.2 §FS-sources.1 §FS-sources.3
+/// §DF-empty-id-names-none: an empty `run_id`, `id`, `task_id`,
+/// `cli_session.id` or `agent_family` names nothing, as an absent one does, so
+/// keep and trace print no selector with an empty component and every node an
+/// answer prints can be queried; an empty family falls back to `agent`.
+#[test]
+fn an_empty_id_names_no_run_or_session() {
+    let (env, _plans, root) = setup("root-empty-ids");
+    let inv = root.join("runtime/accounting/invocations");
+    fs::write(
+        inv.join("i2.json"),
+        r#"{"agent":"codex","run_id":"","task_id":"t1","cli_session":{"id":""}}"#,
+    )
+    .unwrap();
+    fs::write(
+        inv.join("i3.json"),
+        r#"{"agent_family":"","agent":"codex","run_id":"run-c","task_id":"","cli_session":{"id":"s-9"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("runtime/run.json"), r#"{"id":""}"#).unwrap();
+    let sel = root_selector(&env, &root);
+    let origin = sel.trim_start_matches("rhei:").split('/').next().unwrap();
+    let all = keep(&env, &["--all"]).json();
+    for item in all["items"].as_array().unwrap() {
+        let target = item["target"].as_str().unwrap();
+        assert!(!target.ends_with('/') && !target.contains("//"), "{all}");
+    }
+    let t = env
+        .histor(&["trace", "--scope", "demo", &sel, "--json"])
+        .json();
+    let nodes = t["nodes"].as_array().unwrap();
+    let run_c = format!("{sel}/run/run-c");
+    let runs: Vec<&Value> = nodes.iter().filter(|n| n["kind"] == "run").collect();
+    assert_eq!(runs.len(), 1, "{t}");
+    assert_eq!(runs[0]["id"], run_c.as_str(), "{t}");
+    assert_eq!(runs[0]["attributes"]["tasks"], json!([]), "{t}");
+    let s9 = format!("session:{origin}/codex/s-9");
+    assert!(
+        t["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["from"] == s9.as_str()
+                && r["to"] == run_c.as_str()
+                && r["type"] == "part-of"),
+        "{t}"
+    );
+    for n in nodes {
+        let id = n["id"].as_str().unwrap();
+        let r = env.histor(&["trace", "--scope", "demo", id, "--json"]);
+        assert_ne!(r.code, 2, "{id}: {}", String::from_utf8_lossy(&r.stdout));
+    }
+}
+
 /// §FS-sources.1 §FS-sources.5 item 3 §FS-coverage.1
 /// §DF-uncovered-agent-task-is-a-gap: an agent task the root's own spawn
 /// records show ran, but that no invocation record names, keeps the run's
