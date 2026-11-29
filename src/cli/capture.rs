@@ -147,6 +147,34 @@ pub fn resolve(
     }
 }
 
+/// Whether any record of the scope names the work, the rule a link endpoint
+/// follows. §FS-begin.2 §FS-link
+pub fn recorded(op: &str, store: &Store, wk: &WorkId) -> Result<bool, ErrorEnv> {
+    let head = store.head().map_err(|e| ErrorEnv::from_store(op, e))?;
+    let chain = store
+        .chain(&head)
+        .map_err(|e| ErrorEnv::from_store(op, e))?;
+    Ok(chain.into_iter().any(|(_, r)| r.work.contains(wk)))
+}
+
+/// The scope that recorded `wk`, for a worktree no authorized scope enrolls:
+/// the one `--scope` names, or else the one authorized scope, whose vault
+/// records the work. None or several is `None`. §FS-hook.1 item 1
+/// §DF-unenrolled-trailer
+pub fn recording(g: &Global, op: &str, wk: &WorkId) -> Option<Declarations> {
+    let names = match &g.scope {
+        Some(n) => vec![n.clone()],
+        None => authorized_scopes(),
+    };
+    let mut found = names
+        .iter()
+        .filter_map(|n| load(g, op, n).ok())
+        .filter(|(t, _)| t.open(op).is_ok_and(|s| recorded(op, &s, wk) == Ok(true)))
+        .map(|(_, d)| d);
+    let one = found.next()?;
+    found.next().is_none().then_some(one)
+}
+
 /// A `histor:v1:` work id, or exit 2.
 pub fn work(op: &str, s: &str) -> Result<WorkId, ErrorEnv> {
     WorkId::parse(s)
