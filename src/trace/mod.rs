@@ -565,6 +565,8 @@ pub fn answer(
     let mut candidates: Vec<Value> = Vec::new();
     let mut artifacts: BTreeMap<(String, String), Value> = BTreeMap::new();
     let mut attributes: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    // Coverage rows per (subject, source), with the record that observed them.
+    let mut observed: BTreeMap<(String, String), (usize, Vec<Value>)> = BTreeMap::new();
     let mut retired: Vec<(String, usize, &Loaded<'_>)> = Vec::new();
     let mut seen_gaps: BTreeSet<(String, String, String)> = BTreeSet::new();
     let mut push_gap = |gaps: &mut Vec<Value>, g: Value| {
@@ -646,7 +648,16 @@ pub fn answer(
             let state = row.get("state").and_then(Value::as_str).unwrap_or_default();
             if STATES.contains(&state) && w.admits(row) {
                 let keys = ["subject", "profile", "source", "state", "reason"];
-                coverage.push(shaped(row, &keys, l.fill(row.get("evidence"))));
+                let key = (
+                    field(row, "subject").to_string(),
+                    field(row, "source").to_string(),
+                );
+                // A newer record's rows replace an older one's. §FS-trace.9 item 3
+                let slot = observed.entry(key).or_insert((i, Vec::new()));
+                if slot.0 != i {
+                    *slot = (i, Vec::new());
+                }
+                slot.1.push(shaped(row, &keys, l.fill(row.get("evidence"))));
             }
         }
         if let Some(Value::Object(a)) = body.get("details").and_then(|d| d.get("attributes")) {
@@ -705,6 +716,7 @@ pub fn answer(
             }
         }
     }
+    coverage.extend(observed.into_values().flat_map(|(_, rows)| rows));
     let relations: Vec<Value> = relations.into_values().collect();
     let rel = |r: &Value, k: &str| r[k].as_str().unwrap_or_default().to_string();
 

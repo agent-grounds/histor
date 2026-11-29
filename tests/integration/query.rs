@@ -364,6 +364,56 @@ fn one_present_subject_never_covers_another() {
     assert_eq!(r.code, 3, "{}", r.out());
 }
 
+/// A newer observation of a subject and source replaces an older one: a
+/// session first kept with no transcript path and later held shows one
+/// `present` row, not the stale `gap` beside it. §FS-trace.9 item 3
+/// §FS-trace.5 §FS-coverage.1
+#[test]
+fn the_newest_observation_of_a_subject_is_its_coverage() {
+    let env = Env::new("newest-coverage");
+    let plans = env.dir.join("plans");
+    let transcript = env.dir.join("t/s1.jsonl");
+    let root = rhei_root(&plans.join("a"), "s1", &transcript);
+    let inv = root.join("runtime/accounting/invocations/i1.json");
+    fs::write(&inv, r#"{"agent":"codex","cli_session":{"id":"s1"}}"#).unwrap();
+    let p = plans.to_str().unwrap();
+    let r = env.histor(&["init", "demo", "--plan-root", p, "--sources", "rhei"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let keep = || {
+        let r = env.histor(&["keep", "--scope", "demo", "--all"]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    };
+    keep();
+    fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    fs::write(&transcript, "{}\n").unwrap();
+    let held = format!(
+        r#"{{"agent":"codex","cli_session":{{"id":"s1","store_path":"{}"}}}}"#,
+        transcript.display()
+    );
+    fs::write(&inv, held).unwrap();
+    keep();
+
+    let v = env
+        .histor(&[
+            "trace",
+            "--scope",
+            "demo",
+            "session:local/codex/s1",
+            "--format",
+            "json",
+        ])
+        .json();
+    let rows: Vec<&Value> = v["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["source"] == "accounting-transcripts")
+        .collect();
+    assert_eq!(rows.len(), 1, "{v}");
+    assert_eq!(rows[0]["subject"], "session:local/codex/s1", "{v}");
+    assert_eq!(rows[0]["state"], "present", "{v}");
+}
+
 /// §FS-trace.6 item 4
 #[test]
 fn the_pr_block_carries_markers_and_the_work() {
