@@ -1118,3 +1118,64 @@ fn a_disposals_workspace_target_is_a_selector() {
     assert_eq!(out.error()["code"], "bytes_missing");
     assert!(!env.dir.join("o-none").exists());
 }
+
+/// §FS-restore.2 items 2 and 5 §FS-keep.9 item 4 §DF-disposal-latest: a
+/// disposal is one coherent observation of its boundary, so restore composes
+/// `workspace/latest/` from it: the uncommitted files at the top and each
+/// contained root at its path under the boundary. The capture's own
+/// omissions are in the manifest's `omitted` at their recovery-tree paths.
+#[test]
+fn a_disposal_restores_its_worktree_as_it_was() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-latest");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir_all(wt.join("panta/p")).unwrap();
+    fs::create_dir_all(wt.join("target")).unwrap();
+    fs::write(wt.join("panta/p/demo.rhei.md"), "# demo\n").unwrap();
+    fs::write(wt.join("target/out"), "built\n").unwrap();
+    fs::write(wt.join("n.txt"), "uncommitted\n").unwrap();
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+    let k = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let record = k.json()["record"].as_str().unwrap().to_string();
+
+    let out = env.histor(&["restore", "--scope", "demo", &record, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let latest = env.dir.join("out/workspace/latest");
+    let read = |p: &str| fs::read_to_string(latest.join(p)).unwrap();
+    assert_eq!(read("n.txt"), "uncommitted\n");
+    assert_eq!(read("panta/p/demo.rhei.md"), "# demo\n");
+    assert!(!latest.join("target").exists());
+
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("out/manifest.json")).unwrap()).unwrap();
+    let omitted = manifest["omitted"].as_array().unwrap();
+    assert!(
+        omitted.iter().all(|r| r["path"] != "workspace/latest"),
+        "{omitted:?}"
+    );
+    let cache: Vec<&str> = omitted
+        .iter()
+        .filter(|r| r["reason"] == "rebuildable-cache")
+        .map(|r| r["path"].as_str().unwrap())
+        .collect();
+    assert!(cache.contains(&"workspace/latest/target/out"), "{cache:?}");
+    let obs = format!(
+        "workspace/observations/{}/",
+        record.trim_start_matches("record:")
+    );
+    assert!(
+        cache
+            .iter()
+            .any(|p| p.starts_with(&obs) && p.ends_with("/target/out")),
+        "{cache:?}"
+    );
+}

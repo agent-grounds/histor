@@ -937,8 +937,15 @@ recovered/
    `transcripts/` and `bundles/` is named by the SHA-256 of its bytes with the
    native format's extension, so `sha256sum` checks it against its own name.
    [§DF-hash-named-restore](docs/decisions/functional/hash-named-restore.md#df-hash-named-restore-restored-files-are-named-by-their-own-hashes)
-2. `workspace/latest/` is omitted, with the reason in the manifest, when the
-   latest is ambiguous across roots.
+2. **Observations and the latest.** `workspace/observations/<record64>/`
+   holds the observation's tree as recorded, each target under its encoded
+   top-level directory ([§FS-keep.4](requirements.md#4-one-call-one-record)). `workspace/latest/` lays out the newest
+   observation as it stood: a root's files at the top, and for a disposal its
+   uncommitted files at the top with each root it contains at that root's
+   path under the boundary ([§FS-keep.9](requirements.md#9-the-capture-record) item 4). It is omitted, with the reason in
+   the manifest, when the latest is ambiguous across roots: the observations
+   reached span more than one root, a disposal and the roots it contains
+   counting as one. [§DF-disposal-latest](docs/decisions/functional/disposal-latest.md#df-disposal-latest-a-disposal-restores-as-the-worktree-it-was)
 3. `BUILD.json` records the known instruction-file observations, never a whole
    home directory. [§FS-sources.5](requirements.md#5-prompts)
 
@@ -954,9 +961,11 @@ recovered/
    `{schema, scope, head, query, files, omitted, gaps, repositories}`: one
    file row `{path, object, bytes, kind, mode, record, source, run, harness,
    original_path}` per exported file, `mode` being the entry's tree mode,
-   the omitted parts with their reasons
-   (an unsafe symlink as `{path|path_b64, reason: "unsafe_symlink",
-   link|link_b64}`, its recovery-tree path and its link text),
+   the omitted parts with their reasons (each capture's own omissions
+   ([§FS-objects.3](requirements.md#3-omissions)) at their recovery-tree paths, under the observation
+   and, when written, under `workspace/latest/`; an unsafe symlink as
+   `{path|path_b64, reason: "unsafe_symlink", link|link_b64}`, its
+   recovery-tree path and its link text),
    the gap rows of [§FS-trace.5](requirements.md#5-json), and per repo-key its bundles, prerequisites
    and whether `repo/` was materialized.
 6. **BUILD.json** is canonical `histor.build.v1` `{schema, histor, scope,
