@@ -562,7 +562,9 @@ The five forms are mutually exclusive; mixing them is exit 2.
    implicitly by `keep`.
 6. `--require-held` exits 1 unless every item is `held` or `held_dependent`.
    `--allow-loss REASON` turns bytes that cannot be held into a durable `loss`
-   record ([§FS-workspace.3](requirements.md#3-loss)). Giving both is exit 2.
+   record ([§FS-workspace.3](requirements.md#3-loss)). Giving both is exit 2,
+   and so is a REASON that is empty or only whitespace, since the reason is
+   the `loss` gap's detail ([§DF-loss-is-a-gap](docs/decisions/functional/loss-is-a-gap.md#df-loss-is-a-gap-a-recorded-loss-stays-a-gap-in-every-answer-that-reaches-it)).
 
 ### 4. One call, one record
 
@@ -1765,7 +1767,8 @@ replaces the checks.
 ### 3. Loss
 
 `--allow-loss REASON` returns a durable `loss` record, status `loss` and
-`receipt: null`, exit 0. It cannot be combined with `--require-held`. Failing
+`receipt: null`, exit 0. It cannot be combined with `--require-held`, and its
+REASON is never empty or only whitespace (exit 2, [§FS-keep.3](requirements.md#3-roles-and-options)). Failing
 to persist the loss is exit 1 with `loss_write_failed`. Trace reaches the
 record through a lost item's target or through its works and reports each lost
 item as a `loss` gap with the reason, so the answer is `partial`
