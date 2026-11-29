@@ -507,8 +507,10 @@ Without a command, begin prints `W` and a newline, or with `--json` one
 
 With `-- CMD ARG...`, begin runs the command once under the binding. It leaves
 the child's stdin, stdout and stderr untouched and forwards the signals it
-receives to the child, and once the child is launched begin writes nothing
-to stdout: its report carries what it appended
+receives to the child. A signal begin inherits as ignored (`nohup`'s SIGHUP, a
+script's `trap '' INT`) it does not receive, so it neither catches nor forwards
+it, and the child inherits it ignored, as it would without begin. Once the
+child is launched begin writes nothing to stdout: its report carries what it appended
 ([§FS-begin.5](requirements.md#5-keep-on-exit-and-the-report) item 2). A detached launch, such as `rhei run --headless`, is
 never terminal custody: the driver captures the terminal run later with
 `keep`.

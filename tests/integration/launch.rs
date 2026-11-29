@@ -124,6 +124,37 @@ fn exec_sets_the_binding_and_passes_the_child_exit_through() {
     assert_eq!(killed.code, 128 + 15);
 }
 
+/// §FS-begin.4: a signal begin inherits as ignored (`nohup`'s SIGHUP) it
+/// does not receive, so it neither catches nor forwards it, and the child
+/// inherits it ignored, as it would without begin.
+#[test]
+fn exec_leaves_an_inherited_ignored_signal_ignored() {
+    use std::os::unix::process::CommandExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-sigign");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    // The child hangs itself up: it survives only if SIGHUP is still ignored.
+    let mut cmd = env.command(&["begin", "--", "sh", "-c", "kill -HUP $$; exit 3"]);
+    cmd.current_dir(&app);
+    // SAFETY: signal is async-signal-safe; runs between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let out = cmd.output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "the child kept SIGHUP ignored: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// §FS-begin.6 §FS-cli.5: a command that cannot be spawned leaves the bind
 /// appended, so begin reports it as bind only would, writes no report and
 /// exits 1 with one error.

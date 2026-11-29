@@ -186,7 +186,9 @@ extern "C" fn forward(sig: libc::c_int) {
     }
 }
 
-/// Forwards the signals begin receives to the child. §FS-begin.4
+/// Forwards the signals begin receives to the child. One inherited as
+/// ignored begin never receives, so it keeps SIG_IGN and the child inherits
+/// it ignored across exec. §FS-begin.4
 fn install_forwarding() {
     for sig in [
         libc::SIGHUP,
@@ -198,6 +200,12 @@ fn install_forwarding() {
     ] {
         // SAFETY: the handler only reads an atomic and calls kill.
         unsafe {
+            let mut old: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(sig, std::ptr::null(), &mut old) == 0
+                && old.sa_sigaction == libc::SIG_IGN
+            {
+                continue;
+            }
             let mut sa: libc::sigaction = std::mem::zeroed();
             sa.sa_sigaction = forward as *const () as libc::sighandler_t;
             sa.sa_flags = libc::SA_RESTART;
