@@ -1308,6 +1308,71 @@ fn a_landed_commit_no_record_holds_is_a_code_gap() {
     assert_eq!(diff, "h.txt");
 }
 
+/// §FS-trace.9 item 2 §FS-restore.5 §DF-oldest-holder: a landed commit that a
+/// keep of the base branch carries below its tip, because the branch moved on
+/// before the keep, is held by that keep. Trace of the pull request reaches
+/// the oldest such record and no later one, and restore exports its bundle
+/// with no `code_unheld` gap.
+#[test]
+fn a_landed_commit_a_later_base_keep_carries_is_held() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("restore-landed-carried");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let dir = app.to_str().unwrap();
+    let base = git(&app, &["rev-parse", "HEAD"]);
+    let landed = commit(&app, "f.txt", "one\n", "pr");
+    let pr = serde_json::json!({
+        "number": 1, "state": "MERGED", "body": "", "baseRefName": "main",
+        "baseRefOid": base, "headRefName": "f1", "headRefOid": landed,
+        "mergeCommit": {"oid": landed}, "mergedAt": "2026-01-01T00:00:00Z",
+    });
+    let json = env.dir.join("pull.json");
+    fs::write(&json, pr.to_string()).unwrap();
+    let target = "pr:forge.example/acme/app#1";
+    let r = keep(&env, &[target, "--from-json", json.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    for (file, msg) in [("g.txt", "main moves on"), ("h.txt", "and again")] {
+        commit(&app, file, "more\n", msg);
+        let r = keep(&env, &["--repo", dir, "main"]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    }
+
+    let t = env.histor(&["--json", "trace", "--scope", "demo", target]);
+    let t = t.json();
+    let bundles = |rows: &serde_json::Value| -> usize {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["kind"] == "bundle")
+            .count()
+    };
+    assert_eq!(bundles(&t["artifacts"]), 1, "{t}");
+
+    let out = env.histor(&["--json", "restore", "--scope", "demo", target, "--to", "r"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let mf: serde_json::Value =
+        serde_json::from_slice(&fs::read(env.dir.join("r/manifest.json")).unwrap()).unwrap();
+    assert_eq!(mf["gaps"], serde_json::json!([]), "{mf}");
+    assert_eq!(bundles(&mf["files"]), 1, "{mf}");
+    let key = mf["repositories"][0]["repo_key"].as_str().unwrap();
+    let restored = env.dir.join("r/repo").join(key);
+    git(
+        &restored,
+        &["cat-file", "-e", &format!("{landed}^{{commit}}")],
+    );
+}
+
 /// §FS-revisions.7 item 3 §DF-pr-node: a pull request's node shows when it
 /// merged and from which head, in JSON and in the text trace.
 #[test]

@@ -523,9 +523,29 @@ impl<'a> Walk<'a> {
                 changed |= component.insert(a);
             }
             if !changed {
-                return (component, reached);
+                break;
             }
         }
+        // Each revision's oldest holder is reached; it adds nothing to the
+        // component. §FS-trace.9 item 2 §DF-oldest-holder
+        for c in &component {
+            if let Some(i) = self.oldest_holder(c) {
+                reached[i] = true;
+            }
+        }
+        (component, reached)
+    }
+
+    /// The index of the oldest record of the cut that holds revision `rev`:
+    /// a top-level directory of its tree, or a held item's `carries`.
+    /// §FS-trace.9 item 2 §DF-oldest-holder
+    fn oldest_holder(&self, rev: &str) -> Option<usize> {
+        if node_kind(rev) != Some("revision") {
+            return None;
+        }
+        self.records
+            .iter()
+            .position(|l| l.targets.contains(rev) || l.carried.values().any(|cs| cs.contains(rev)))
     }
 
     /// The reached records, oldest first.
@@ -550,13 +570,20 @@ impl<'a> Walk<'a> {
     }
 
     /// The tree entries of a reached record that belong to the answer: those
-    /// whose target is in the component or carries a seed, or that name no
-    /// entity. §FS-trace.9 item 3 §DF-bundle-carries
+    /// whose target is in the component or carries a seed or a revision whose
+    /// oldest holder the record is, or that name no entity. §FS-trace.9 item 3
+    /// §DF-bundle-carries §DF-oldest-holder
     pub fn entries<'b>(&self, l: &'b Loaded<'_>) -> Vec<&'b Entry> {
+        let holds = |c: &String| {
+            self.component.contains(c)
+                && self
+                    .oldest_holder(c)
+                    .is_some_and(|i| self.records[i].id == l.id)
+        };
         let carries_seed = |t: &str| {
             l.carried
                 .get(t)
-                .is_some_and(|cs| cs.iter().any(|c| self.seeds.contains(c)))
+                .is_some_and(|cs| cs.iter().any(|c| self.seeds.contains(c) || holds(c)))
         };
         l.tree
             .iter()

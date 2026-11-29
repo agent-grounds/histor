@@ -105,6 +105,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-unheld-revision-restore](unheld-revision-restore.md#df-unheld-revision-restore-a-revision-no-record-holds-is-a-gap-not-a-receipt) | A revision no record holds is a gap, not a receipt |
 | [§DF-restore-forge](restore-forge.md#df-restore-forge-a-held-forge-observation-restores-under-forge) | A held forge observation restores under `forge/` |
 | [§DF-restore-code-gaps](restore-code-gaps.md#df-restore-code-gaps-a-code-id-no-repo-holds-is-a-gap-that-never-refuses) | A code id no `repo/` holds is a gap that never refuses |
+| [§DF-oldest-holder](oldest-holder.md#df-oldest-holder-a-revision-the-walk-reaches-is-held-by-the-oldest-record-that-holds-it) | E2E round 2: a revision the walk reaches is held by the oldest record that holds it |
 | [§DF-restore-run-from-evidence](restore-run-from-evidence.md#df-restore-run-from-evidence-a-restored-file-names-only-the-run-its-evidence-ties-it-to) | A restored file names only the run its evidence ties it to |
 | [§DF-restore-workspace-base](restore-workspace-base.md#df-restore-workspace-base-a-restored-disposal-names-the-commit-its-files-apply-to) | A restored disposal names the commit its files apply to |
 | [§DF-restore-path-b64](restore-path-b64.md#df-restore-path-b64-a-restored-file-keeps-its-own-row-whatever-its-name) | A restored file keeps its own row, whatever its name |
