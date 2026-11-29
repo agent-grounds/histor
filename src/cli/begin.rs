@@ -249,7 +249,13 @@ fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     if bind_only {
         return Ok(bind_answer(g, &wk, &bound));
     }
-    exec(&a, &w, &wk, &top, root.as_ref(), &bound.record, report)
+    exec(&a, &w, &wk, &top, root.as_ref(), &bound.record, report).or_else(|e| {
+        // The bind is appended, so a launch that failed still reports it. §FS-begin.6 item 2
+        let mut out = bind_answer(g, &wk, &bound);
+        out.exit = 1;
+        out.error = Some(e);
+        Ok(out)
+    })
 }
 
 /// Bind only prints `W`, or one result whose item is `W`, `unheld`.

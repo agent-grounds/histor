@@ -423,9 +423,12 @@ never terminal custody: the driver captures the terminal run later with
 ### 6. Exit codes
 
 1. A prelaunch failure exits 1 or 2 without spawning.
-2. After launch, the child's nonzero exit or signal wins.
-3. A successful child whose requested capture failed exits 1.
-4. Otherwise the exit is 0. A child's exit 3 is never a trace status.
+2. A command that cannot be spawned leaves its bind appended, so begin prints
+   what bind only prints ([§FS-begin.3](requirements.md#3-bind-only)) and the change reports
+   ([§FS-cli.5](requirements.md#5-the-store-is-never-silent-about-a-change)); it keeps nothing, writes no report and exits 1.
+3. After launch, the child's nonzero exit or signal wins.
+4. A successful child whose requested capture failed exits 1.
+5. Otherwise the exit is 0. A child's exit 3 is never a trace status.
 
 ## FS-hook: commit trailers and pre-push custody
 
