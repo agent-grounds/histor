@@ -471,7 +471,8 @@ The five forms are mutually exclusive; mixing them is exit 2.
    ([§FS-revisions.1](requirements.md#1-roles) item 4).
 3. `--supersedes GIT-ID` requires exactly one git target with role `produced`
    in the same repository, and writes the revision and its predecessor
-   declaration in one append. [§DF-review-start-custody](docs/decisions/functional/review-start-custody.md#df-review-start-custody-reviewed-code-is-held-from-the-start-of-its-review)
+   declaration in one append. A revision never supersedes itself: a GIT-ID
+   that resolves to the target's own commit is exit 2. [§DF-review-start-custody](docs/decisions/functional/review-start-custody.md#df-review-start-custody-reviewed-code-is-held-from-the-start-of-its-review)
 4. `--observation ID` names the caller's observation identity for idempotency
    ([§FS-append.3](requirements.md#3-idempotency)).
 5. `--work W` associates the work: the record's `work` array names it and

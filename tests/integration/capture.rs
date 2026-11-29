@@ -236,6 +236,30 @@ fn review_start_drift_rewrite_and_old_equal_to_b() {
     assert_ne!(ov["record"], v["record"]);
 }
 
+/// §FS-keep.3 item 3: a revision never supersedes itself. A predecessor that
+/// resolves to the target's own commit, by any spelling, is exit 2 and
+/// appends nothing.
+#[test]
+fn a_revision_cannot_supersede_itself() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-self-sup");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let repo = app.to_str().unwrap();
+    let c = git(&app, &["rev-parse", "HEAD"]);
+    let before = head(&env.vault("demo"));
+    let full = format!("git:{c}");
+    for (target, old) in [(full.as_str(), full.as_str()), ("HEAD", c.as_str())] {
+        let r = keep(&env, &["--repo", repo, target, "--supersedes", old]);
+        assert_eq!(r.code, 2, "{}", String::from_utf8_lossy(&r.stderr));
+        assert!(r.stdout.is_empty());
+        assert_eq!(r.error()["code"], "usage");
+        assert_eq!(head(&env.vault("demo")), before, "nothing was appended");
+    }
+}
+
 /// §DF-review-start-custody §FS-keep.5: a successor whose predecessor cannot
 /// be held publishes nothing under `refuse`; under `warn` the revision is a
 /// durable unheld observation with no receipt.
