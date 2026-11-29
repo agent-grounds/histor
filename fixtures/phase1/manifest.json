@@ -1,16 +1,16 @@
 {
   "build": {
     "driver": "dbf03a766287b567d1f2f30ec9f35868433f1ec58d14ceab85d25efa4acb4f7c",
-    "histor": "515679c35cf92e898446cf2b73de89047d9c6da02ec7d1865425f3f646f77d2c"
+    "histor": "5f7d4dc4f093d0abb0f94071935a168741be48f747148dfc5279e8b72d26ebe6"
   },
   "files": {
     "encoding/pr-del.json": "1d8c8f15bc51d5797e925d1f0f5792a9f07999e60fd1b3aef7909d4dc28f47d5",
     "expected/answer_equality.txt": "33b6dad3999f8eb91e836809aa797fdd2b5366d8bc512dcf8a8f4791cc08f3a8",
     "expected/archive_digest.txt": "0a51f408fe2a7be18836ed8c9d9a496210476715c189bd1aec76df8105329b39",
     "expected/binding_launches_hooks.txt": "e325848de2db40c60b06b9d0d27172b14e2c1b2089360da65663ca312130d24b",
-    "expected/crash_integrity_index.txt": "3e81387d77db1b8313413ae10d609592893f2eefc4f916fd099c87fc4dadb718",
-    "expected/disposal.txt": "9b182a942b263f41a18c77bdac6b7b896bd54c05b11981c7aa3e6675398f7172",
-    "expected/erasure_witness_scope.txt": "8c6b6ab455a606f664376cb7e916aff9c7fef0d62ceaae495b7fb1c3d11ba436",
+    "expected/crash_integrity_index.txt": "7464ee6c4aecee23ec37f861b9fb9e215b1e42907306690dfb97f78a5f5be470",
+    "expected/disposal.txt": "1ea180386bb7ad171536aff1de2f969168878be38b2f8fabf81a1dc30f9b973c",
+    "expected/erasure_witness_scope.txt": "d3585d3daa58a9bfb587ffd9005bf9ea7e9064c030f3191bb7107f76b9eae80c",
     "expected/ingest_idempotency.txt": "9eae360b29f0e850722f0d92ce91ae483337b50459927aa192943b18743b4866",
     "expected/legacy_answers.txt": "66dbae5285027c50565ce7f72b83974bc95bd8edc2417be588f87cfdb9c83802",
     "expected/native_custody_recovery.txt": "900740871ad84e974aa3463539bdfda5af58f1be8cf6609bab54b14ab201086f",
