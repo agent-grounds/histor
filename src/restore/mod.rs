@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use crate::git::bundle_header::{self, Header};
 use crate::git::cli::run as git;
 use crate::model::ids::ObjectId;
-use crate::model::trees::{path_field, Entry, Mode};
+use crate::model::trees::{omission, path_field, Entry, Mode};
 use crate::store::{canonical, Error};
 use crate::trace::{evidence, gap, node_kind, top_level, Answer, Loaded, Walk};
 
@@ -69,12 +69,15 @@ fn key(path: &[u8]) -> String {
     }
 }
 
-/// An absolute or escaping symlink target is unsafe. §FS-restore.2 item 4
+/// An absolute or escaping symlink target is unsafe: escaping means resolving
+/// outside the root the entry was captured under, whose name is the entry's
+/// first path component, so a link means the same under `workspace/latest/`.
+/// §FS-restore.2 item 4 §DF-restore-unsafe-symlinks
 fn safe_link(entry: &[u8], target: &[u8]) -> bool {
     if target.is_empty() || target.starts_with(b"/") {
         return false;
     }
-    let mut depth = entry.split(|b| *b == b'/').count() as i64 - 1;
+    let mut depth = entry.split(|b| *b == b'/').count() as i64 - 2;
     for part in target.split(|b| *b == b'/') {
         match part {
             b"" | b"." => {}
@@ -223,7 +226,7 @@ pub fn tree(
         }
         for e in &workspace {
             let p = rel(&format!("workspace/observations/{}", l.id.hex()), &e.path);
-            place(&mut add, &mut rows, w, l, e, &p)?;
+            place(&mut add, &mut rows, &mut omitted, w, l, e, &p)?;
         }
         if !workspace.is_empty() {
             observations.push((l, workspace));
@@ -243,7 +246,8 @@ pub fn tree(
             for e in es {
                 let rest: Vec<&[u8]> = e.path.splitn(2, |b| *b == b'/').collect();
                 if let Some(rest) = rest.get(1) {
-                    place(&mut add, &mut rows, w, l, e, &rel("workspace/latest", rest))?;
+                    let p = rel("workspace/latest", rest);
+                    place(&mut add, &mut rows, &mut omitted, w, l, e, &p)?;
                 }
             }
         }
@@ -344,10 +348,14 @@ pub fn tree(
     Ok(Exported { gaps, dependent })
 }
 
-/// Places one workspace entry: a directory, a symlink or a file.
+/// Places one workspace entry: a directory, a symlink or a file. An unsafe
+/// symlink is never written: it becomes an omitted row `{path|path_b64,
+/// reason: "unsafe_symlink", link|link_b64}` and the export continues.
+/// §FS-restore.3 §DF-restore-unsafe-symlinks
 fn place(
     add: &mut impl FnMut(PathBuf, Planned) -> Result<(), Error>,
     rows: &mut BTreeMap<String, Value>,
+    omitted: &mut Vec<Value>,
     w: &Walk<'_>,
     l: &Loaded<'_>,
     e: &Entry,
@@ -369,10 +377,12 @@ fn place(
             .transpose()?
             .unwrap_or_default();
         if !safe_link(&e.path, &target) {
-            return Err(Error::new(
-                "io_failed",
-                format!("unsafe symlink {}", String::from_utf8_lossy(&e.path)),
-            ));
+            let mut row = omission(p.as_os_str().as_bytes(), "unsafe_symlink");
+            let (k, v) = path_field(&target);
+            let k = if k == "path" { "link" } else { "link_b64" };
+            row[k] = json!(v);
+            omitted.push(row);
+            return Ok(());
         }
         add(
             p.to_path_buf(),

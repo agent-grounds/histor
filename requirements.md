@@ -937,11 +937,15 @@ recovered/
    `transcripts/<harness>/` and `bundle` under `bundles/<repo-key>/`, where
    the harness and the repo-key are the entry's second path component (the
    first is its target). `file`, `symlink` and `directory` entries are
-   workspace observations. An absolute or escaping symlink target is unsafe.
+   workspace observations. An absolute or escaping symlink target is unsafe:
+   escaping means it resolves outside the root the entry was captured under.
+   [§DF-restore-unsafe-symlinks](docs/decisions/functional/restore-unsafe-symlinks.md#df-restore-unsafe-symlinks-restore-omits-an-unsafe-symlink-and-continues)
 5. **Manifest.** `manifest.json` is canonical `histor.restore.v1`
    `{schema, scope, head, query, files, omitted, gaps, repositories}`: one
    file row `{path, object, bytes, kind, record, source, run, harness,
-   original_path}` per exported file, the omitted parts with their reasons,
+   original_path}` per exported file, the omitted parts with their reasons
+   (an unsafe symlink as `{path|path_b64, reason: "unsafe_symlink",
+   link|link_b64}`, its recovery-tree path and its link text),
    the gap rows of [§FS-trace.5](requirements.md#5-json), and per repo-key its bundles, prerequisites
    and whether `repo/` was materialized.
 6. **BUILD.json** is canonical `histor.build.v1` `{schema, histor, scope,
@@ -951,8 +955,12 @@ recovered/
 
 Restore stages into a sibling directory of NEW-DIR and publishes with a
 no-replace rename. It refuses, exit 2, a destination that exists or appears
-meanwhile; it refuses, exit 1, unsafe symlinks, unrepresentable names and
-collisions. No lock, PID, socket, ownership or budget journal is restored as
+meanwhile; it refuses, exit 1, unrepresentable names and collisions. It
+never refuses over an unsafe symlink: it writes no link, records the omission
+in `manifest.json` ([§FS-restore.2](requirements.md#2-layout) item 5) and
+continues, with or without `--allow-partial`.
+[§DF-restore-unsafe-symlinks](docs/decisions/functional/restore-unsafe-symlinks.md#df-restore-unsafe-symlinks-restore-omits-an-unsafe-symlink-and-continues)
+No lock, PID, socket, ownership or budget journal is restored as
 live authority.
 
 ### 4. Three levels
