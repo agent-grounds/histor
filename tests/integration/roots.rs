@@ -5,10 +5,12 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::common::{head, read_record, sha256, Env};
+use crate::common::{head, read_record, sha256, Env, Run};
 use crate::fixture::{body, commit, git, has_git, object, repo, rhei_root, tree};
 
 fn keep(env: &Env, args: &[&str]) -> crate::common::Run {
@@ -1556,6 +1558,85 @@ fn dispose_ignores_plans_outside_every_plan_root() {
     assert_eq!(targets.len(), 2, "{targets:?}");
     assert!(targets.contains(&ws.as_str()), "{targets:?}");
     assert!(targets.iter().any(|t| t.starts_with("rhei:local/")));
+}
+
+/// The disposal of `wt`, run while the test holds the vault lock: it finishes
+/// its inventory and waits at the append, `between` runs, the lock goes.
+fn dispose_around(env: &Env, vault: &Path, wt: &Path, between: impl FnOnce()) -> Run {
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(vault.join("lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let mut child = env
+        .command(&["--json", "keep", "--dispose", wt.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let waiting = format!(" {} ", child.id());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !fs::read_to_string("/proc/locks")
+        .unwrap()
+        .lines()
+        .any(|l| l.contains("->") && l.contains(&waiting))
+    {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "exited before the append"
+        );
+        assert!(Instant::now() < deadline, "never reached the append");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    between();
+    drop(lock);
+    let out = child.wait_with_output().unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: out.stdout,
+        stderr: out.stderr,
+    }
+}
+
+/// §FS-workspace.2 items 1 and 2: a file is its path, mode and bytes, so a
+/// mode that changes between the inventory and the append is a changed file:
+/// `inventory_changed`, exit 1, nothing appended. A repeat that would match
+/// an earlier record is checked the same.
+#[test]
+fn dispose_refuses_a_mode_changed_during_the_call() {
+    if !has_git() || !Path::new("/proc/locks").is_file() {
+        return;
+    }
+    let env = Env::new("dispose-mode");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let script = wt.join("run.sh");
+    fs::write(&script, "#!/bin/sh\n").unwrap();
+    let chmod = |m: u32| fs::set_permissions(&script, fs::Permissions::from_mode(m)).unwrap();
+    chmod(0o755);
+    env.scope("demo", &[], &[&app], &[]);
+    let vault = env.vault("demo");
+    let before = head(&vault);
+
+    let r = dispose_around(&env, &vault, &wt, || chmod(0o644));
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "inventory_changed");
+    assert_eq!(head(&vault), before);
+    assert!(script.is_file());
+
+    let held = keep(&env, &["--dispose", wt.to_str().unwrap()]);
+    assert_eq!(held.json()["status"], "held");
+    let after = head(&vault);
+    let r = dispose_around(&env, &vault, &wt, || chmod(0o755));
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "inventory_changed");
+    assert_eq!(head(&vault), after);
 }
 
 /// §FS-output.3 item 7 §FS-workspace.2 caller step 3 §DF-receipt-lists-omissions:

@@ -912,11 +912,13 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
     print.push((target, Vec::new(), head.unwrap_or_default()));
     for p in &b.parts {
         print.push((p.target.clone(), Vec::new(), String::new()));
+        // A file is its path, mode and bytes: a chmod alone is a change.
+        // §FS-workspace.2 items 1 and 2
         for f in &p.files {
             print.push((
                 p.target.clone(),
                 f.path.clone(),
-                objects::hash(&f.bytes).to_string(),
+                format!("{} {}", f.mode.as_str(), objects::hash(&f.bytes)),
             ));
         }
     }
