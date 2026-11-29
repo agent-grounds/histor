@@ -238,7 +238,7 @@ $ [.] histor trace --scope legacy issue:forge.example/acme/app#4 --json
 ok   issue query: exit 0, reaching the pull request
 $ [.] histor trace --scope legacy histor:v1:<h#4> --json
 -> exit 0
-| {"artifacts":[],"candidates":[],"coverage":[],"erasure_head":null,"gaps":[{"code":"cause_unknown","detail":"no retained record reaches a work","evidence":null,"subject":"histor:v1:<h#4>"}],"head":"record:<H#17>","models":[],"nodes":[{"attributes":{},"id":"histor:v1:<h#4>","kind":"work"}],"projection":"1.0","query":{"id":"histor:v1:<h#4>","kind":"work","lines":null,"path":null,"repository":null,"revision":null},"relations":[],"reviews":[],"schema":"histor.trace.v1","scope":"<h#3>","status":"no_record"}
+| {"artifacts":[],"candidates":[],"coverage":[],"erasure_head":null,"gaps":[{"code":"cause_unknown","detail":"no retained record is reached","evidence":null,"subject":"histor:v1:<h#4>"}],"head":"record:<H#17>","models":[],"nodes":[{"attributes":{},"id":"histor:v1:<h#4>","kind":"work"}],"projection":"1.0","query":{"id":"histor:v1:<h#4>","kind":"work","lines":null,"path":null,"repository":null,"revision":null},"relations":[],"reviews":[],"schema":"histor.trace.v1","scope":"<h#3>","status":"no_record"}
 ok   absent work: exit 0, no_record
 $ [.] histor trace --scope legacy histor:v1:<h#4> --require-complete
 -> exit 4
@@ -250,7 +250,7 @@ $ [.] histor trace --scope legacy histor:v1:<h#4> --require-complete
 | erasure_head null
 | status no_record
 | node work histor:v1:<h#4>
-| gap cause_unknown histor:v1:<h#4> "no retained record reaches a work"
+| gap cause_unknown histor:v1:<h#4> "no retained record is reached"
 ok   absent work strictly: exit 4
 $ [.] histor trace --scope legacy --repo $W/app --line lib/answer.rs:2
 -> exit 2
