@@ -920,3 +920,48 @@ fn held_bytes_without_a_work_restore() {
     assert_eq!(out.error()["code"], "bytes_missing");
     assert!(!env.dir.join("o-none").exists());
 }
+
+/// §FS-restore.3 §FS-restore.2 item 5 §DF-restore-unsafe-symlinks: restore
+/// never refuses over an absolute or escaping symlink. It writes no link,
+/// records the tree path and link text in `omitted` with reason
+/// `unsafe_symlink`, and exports the rest, a safe link included.
+#[test]
+fn unsafe_symlinks_are_omitted_not_refused() {
+    let (env, _plans, root) = setup("restore-unsafe-link");
+    let link = |name: &str, to: &str| std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+    link("abs-link", "/nonexistent/abs-target");
+    link("esc-link", "../outside");
+    link("ok-link", "demo.rhei.md");
+    let target = root_selector(&env, &root);
+
+    let out = env.histor(&["restore", "--scope", "demo", &target, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let dir = env.dir.join("out");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    let unsafe_rows: Vec<&Value> = manifest["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["reason"] == "unsafe_symlink")
+        .collect();
+    let mut links: Vec<&str> = unsafe_rows
+        .iter()
+        .map(|r| r["link"].as_str().unwrap())
+        .collect();
+    links.sort_unstable();
+    links.dedup();
+    assert_eq!(links, ["../outside", "/nonexistent/abs-target"]);
+    for r in &unsafe_rows {
+        let p = r["path"].as_str().unwrap();
+        assert!(p.ends_with("/abs-link") || p.ends_with("/esc-link"), "{p}");
+        assert!(fs::symlink_metadata(dir.join(p)).is_err(), "{p} written");
+    }
+    let files = manifest["files"].as_array().unwrap();
+    assert!(files
+        .iter()
+        .all(|f| !f["path"].as_str().unwrap().ends_with("-link")
+            || f["path"].as_str().unwrap().ends_with("/ok-link")));
+    let ok = dir.join("workspace/latest/ok-link");
+    assert_eq!(fs::read_link(&ok).unwrap(), Path::new("demo.rhei.md"));
+}
