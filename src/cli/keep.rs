@@ -33,7 +33,7 @@ use crate::witness::publish;
 const OP: &str = "keep";
 
 /// Why an accounting-named session cannot be located. §FS-keep.7 item 4
-const UNLOCATED: &str = "its accounting names no transcript path and no locator finds one";
+const UNLOCATED: &str = "its accounting names no absolute transcript path and no locator finds one";
 
 /// The role of a git target. §FS-keep.3 item 1
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]

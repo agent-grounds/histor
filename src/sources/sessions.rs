@@ -15,7 +15,7 @@ use crate::model::ids::ObjectId;
 use crate::model::trees::Mode;
 use crate::store::Error;
 
-/// Where a session's transcript is: the path its accounting names, else
+/// Where a session's transcript is: the absolute path its accounting names, else
 /// the first file a locator of its harness finds by its native id.
 /// §FS-sources.3 §FS-scope-file.3 item 4 §DF-sessions-located-by-id
 pub fn locate(d: &Declarations, s: &Session) -> Option<PathBuf> {
@@ -118,10 +118,7 @@ pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, 
     fs::File::open(path).map_err(|e| {
         Error::new(
             "bytes_missing",
-            format!(
-                "{target}: its transcript {} cannot be read: {e}",
-                path.display()
-            ),
+            format!("its transcript {} cannot be read: {e}", path.display()),
         )
     })?;
     let mut p = Part::new(target.clone(), Hold::Held);
