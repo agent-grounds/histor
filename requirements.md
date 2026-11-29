@@ -553,7 +553,10 @@ A keep call appends at most one record, of kind `capture` (or `loss`), whose
 tree holds every target under one top-level directory named by the target's
 canonical selector with `/` and `%` percent-encoded. A call whose every target
 matches an existing observation appends nothing and answers `noop` with the
-existing receipt. [§FS-append.3](requirements.md#3-idempotency)
+existing receipt: its identity is an earlier record's, or it adds no details
+beyond its items and each item's identity is an item of one earlier record of
+the same kind, such as a root `keep --all` held beside others ([§FS-keep.9](requirements.md#9-the-capture-record)
+item 1). [§FS-append.3](requirements.md#3-idempotency)
 
 ### 5. Strictness
 
@@ -629,9 +632,12 @@ binding reaches answers `partial` with the gap `work_unknown`
    the `identity`: the SHA-256 of the canonical observation tuple of
    [§FS-append.3](requirements.md#3-idempotency), which holds no time, and for a git target no bundle bytes.
    A keep whose identity matches an earlier record of the same kind reuses
-   that record. [§DF-capture-identity](docs/decisions/functional/capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity)
-2. **Items.** `details.items` has one row per item: its target, status and
-   kind, and for a git target its role, review, repository, object format,
+   that record. Each item row carries its own `identity`, the one a call
+   keeping that item alone with no further details would carry, so a call
+   that adds no details reuses the newest record of the same kind holding
+   every one of its items. [§DF-capture-identity](docs/decisions/functional/capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity)
+2. **Items.** `details.items` has one row per item: its target, status,
+   kind and identity, and for a git target its role, review, repository, object format,
    full oid, base and bundle prerequisites.
 3. **Layout.** Under its top-level directory, a git target holds
    `<repo-key>/bundle`, absent at zero distance, where the repo-key is its

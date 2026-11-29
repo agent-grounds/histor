@@ -225,8 +225,9 @@ pub fn rewrites(c: &mut Ctx) {
         "rw",
         &["--repo", &app, &b, "--as", "superseded", "--work", W1],
     );
+    // B is already held superseded by the rewrite's record. §FS-keep.4
     c.check(
-        old.json()["status"] == "held",
+        old.json()["status"] == "noop" && old.json()["receipt"] == rw.json()["record"],
         "OLD equal to B is still captured",
     );
     let before = c.head("rw");

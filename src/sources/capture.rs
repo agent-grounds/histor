@@ -224,27 +224,32 @@ fn full_path(part: &Part, rel: &[u8]) -> Vec<u8> {
     p
 }
 
-/// The time-free identity of a request. §FS-append.3 §DF-capture-identity
-fn identity(store: &Store, req: &Request, policy: &ObjectId) -> Result<String, Error> {
-    let parts: Vec<Value> = req
-        .parts
+/// A part as its identity sees it: everything but time and bundle bytes.
+fn part_identity(p: &Part) -> Value {
+    let files: Vec<Value> = p
+        .files
         .iter()
-        .map(|p| {
-            let files: Vec<Value> = p
-                .files
-                .iter()
-                .map(|f| {
-                    let (k, v) = path_field(&f.path);
-                    json!({k: v, "kind": f.kind, "mode": f.mode.as_str(), "object": f.object().map(sha)})
-                })
-                .collect();
-            let omitted: Vec<Value> = p.omitted.iter().map(|(o, r)| omission(o, r)).collect();
-            json!({
-                "target": p.target, "status": p.hold.as_str(), "files": files,
-                "omitted": omitted, "inventory": p.inventory, "relations": p.relations,
-            })
+        .map(|f| {
+            let (k, v) = path_field(&f.path);
+            json!({k: v, "kind": f.kind, "mode": f.mode.as_str(), "object": f.object().map(sha)})
         })
         .collect();
+    let omitted: Vec<Value> = p.omitted.iter().map(|(o, r)| omission(o, r)).collect();
+    json!({
+        "target": p.target, "status": p.hold.as_str(), "files": files,
+        "omitted": omitted, "inventory": p.inventory, "relations": p.relations,
+    })
+}
+
+/// The time-free identity of a request holding `parts` with `details`.
+/// §FS-append.3 §DF-capture-identity
+fn identity(
+    store: &Store,
+    req: &Request,
+    policy: &ObjectId,
+    parts: Vec<Value>,
+    details: &Map<String, Value>,
+) -> Result<String, Error> {
     let work: Vec<String> = req.work.iter().map(ToString::to_string).collect();
     let v = json!({
         "schema": "histor.identity.v1",
@@ -255,27 +260,43 @@ fn identity(store: &Store, req: &Request, policy: &ObjectId) -> Result<String, E
         "policy": policy.to_string(),
         "work": work,
         "parts": parts,
-        "details": Value::Object(req.details.clone()),
+        "details": Value::Object(details.clone()),
     });
     Ok(sha(&canonical_bytes(&v)?))
 }
 
-/// The newest record of the same kind whose body carries this identity.
-fn repeat(txn: &Txn<'_>, kind: Kind, id: &str) -> Result<Option<RecordId>, Error> {
+/// The newest record of the same kind whose body carries this identity, or,
+/// for a call adding no details, holds an item of each of `items`' identities.
+/// §FS-keep.4 §FS-keep.9 item 1
+fn repeat(
+    txn: &Txn<'_>,
+    kind: Kind,
+    id: &str,
+    items: Option<&[String]>,
+) -> Result<Option<RecordId>, Error> {
     txn.find(|_, r| {
         r.kind == kind
             && r.body.as_ref().is_some_and(|b| {
                 txn.read_object(b)
                     .ok()
                     .and_then(|bytes| canonical::parse(&bytes).ok())
-                    .is_some_and(|v| v["details"]["identity"] == id)
+                    .is_some_and(|v| {
+                        let held = |i: &String| {
+                            v["details"]["items"]
+                                .as_array()
+                                .is_some_and(|rows| rows.iter().any(|r| r["identity"] == **i))
+                        };
+                        v["details"]["identity"] == id
+                            || items.is_some_and(|items| items.iter().all(held))
+                    })
             })
     })
 }
 
-fn item_row(p: &Part) -> Value {
+fn item_row(p: &Part, identity: &str) -> Value {
     let mut row = p.details.clone();
     row.insert("target".into(), json!(p.target));
+    row.insert("identity".into(), json!(identity));
     row.insert("status".into(), json!(p.hold.as_str()));
     let deps: Vec<Value> = p
         .dependencies
@@ -340,7 +361,14 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         }
     }
     let policy = objects::hash(&canonical_bytes(&req.policy)?);
-    let identity = identity(store, &req, &policy)?;
+    let parts: Vec<Value> = req.parts.iter().map(part_identity).collect();
+    // Each item's identity is the one a call keeping it alone would carry.
+    let item_ids: Vec<String> = parts
+        .iter()
+        .map(|p| identity(store, &req, &policy, vec![p.clone()], &Map::new()))
+        .collect::<Result<_, _>>()?;
+    let identity = identity(store, &req, &policy, parts, &req.details)?;
+    let alone = (req.details.is_empty() && !item_ids.is_empty()).then_some(item_ids.as_slice());
     let items: Vec<(String, Hold, Vec<Dep>)> = req
         .parts
         .iter()
@@ -348,7 +376,7 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         .collect();
     let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
         if req.reuse {
-            if let Some(id) = repeat(txn, req.kind, &identity)? {
+            if let Some(id) = repeat(txn, req.kind, &identity, alone)? {
                 return Ok(Plan::Reuse(id));
             }
         }
@@ -385,7 +413,13 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         details.insert("identity".into(), json!(identity));
         details.insert(
             "items".into(),
-            Value::Array(req.parts.iter().map(item_row).collect()),
+            Value::Array(
+                req.parts
+                    .iter()
+                    .zip(&item_ids)
+                    .map(|(p, id)| item_row(p, id))
+                    .collect(),
+            ),
         );
         let attributes: Map<String, Value> = req
             .parts

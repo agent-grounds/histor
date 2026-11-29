@@ -187,6 +187,46 @@ fn all_reconciles_one_scope() {
     assert_eq!(again.json()["receipt"], a["receipt"]);
 }
 
+/// §FS-keep.4 §FS-keep.9 item 1: a target already observed as one item of a
+/// multi-target `--all` record is noop with that receipt, alone or with
+/// another such target; a different observation of it still appends.
+#[test]
+fn a_target_held_inside_an_all_record_is_noop() {
+    let (env, plans, root) = setup("root-all-item");
+    let other = rhei_root(
+        &plans.join("p2"),
+        "s-9",
+        &env.dir.join("sessions/s-9.jsonl"),
+    );
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let receipt = all.json()["receipt"].clone();
+    let vault = env.vault("demo");
+    let before = head(&vault);
+    for targets in [
+        vec![root.to_str().unwrap()],
+        vec![root.to_str().unwrap(), other.to_str().unwrap()],
+    ] {
+        let r = keep(&env, &[&["--scope", "demo"], targets.as_slice()].concat());
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        assert_eq!(r.json()["status"], "noop", "{}", r.out());
+        assert_eq!(r.json()["receipt"], receipt);
+        assert_eq!(head(&vault), before, "a matching target appends nothing");
+    }
+    let work = "histor:v1:0123456789abcdef0123456789abcdef";
+    let r = keep(
+        &env,
+        &["--scope", "demo", root.to_str().unwrap(), "--work", work],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        r.json()["status"],
+        "held",
+        "another work is a new observation"
+    );
+    assert_ne!(head(&vault), before);
+}
+
 /// §FS-keep.7 item 4 §DF-unlocated-session-is-reported: an accounting-named
 /// session `--all` cannot locate is an unheld item with a `bytes_missing`
 /// finding, the receipt is null, and a repeat still reports it.
