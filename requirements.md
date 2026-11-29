@@ -560,7 +560,9 @@ requires a durable unheld observation and `receipt: null`. An explicit
 revision that cannot be held refuses or is lost exactly as under `refuse`
 ([§FS-workspace.3](requirements.md#3-loss)). Workspace, session,
 archive and disposal custody are always strict: what cannot be held refuses,
-exit 1. [§FS-workspace.4](requirements.md#4-strict-custody) The refusal's detail names each target that could not be held;
+exit 1. [§FS-workspace.4](requirements.md#4-strict-custody) The one exception is a session `keep --all` cannot locate,
+which it reports instead ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4).
+The refusal's detail names each target that could not be held;
 its candidates stay empty ([§FS-output.5](requirements.md#5-historerrorv1)). A `--scope` naming a scope that does not
 own the target is `scope_forbidden`, exit 2, whose detail names the
 authorized scopes that do.
@@ -600,6 +602,13 @@ authorized scopes that do.
    `{schema: "histor.dry-run.v1", operation, locators}`, one
    `{locator, roots, sessions}` row per plan-root pattern, in byte order.
    `--dry-run` with `--publish-witness` is exit 2.
+4. An accounting-named session whose transcript cannot be located (its
+   accounting names no transcript path) is never dropped: it is an `unheld`
+   item of the record, `part-of` its root, with an `accounting-transcripts`
+   gap, and the result carries a `bytes_missing` finding naming it, so the
+   receipt is `null`. The call still exits 0, and a repeat that matches the
+   record reports the same finding. A named transcript that cannot be read
+   refuses, exit 1. [§DF-unlocated-session-is-reported](docs/decisions/functional/unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate)
 
 ### 8. Old work
 
@@ -1608,7 +1617,8 @@ same file refuses the call, exit 1.
 ### 4. Strict custody
 
 Only revision capture may follow `on_failure = "warn"` ([§FS-keep.5](requirements.md#5-strictness)).
-Workspace, session, archive and disposal custody are always strict.
+Workspace, session, archive and disposal custody are always strict, except
+that `keep --all` reports a session it cannot locate as unheld ([§FS-keep.7](requirements.md#7-reconciling-a-scope)).
 
 ### 5. Retirement
 

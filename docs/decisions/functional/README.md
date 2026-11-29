@@ -48,5 +48,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-workspace-selector](workspace-selector.md#df-workspace-selector-a-disposals-workspace-target-is-a-selector) | D30: a disposal's workspace target is a selector |
 | [§DF-git-modes](git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry) | File modes follow git; an empty directory is an entry |
 | [§DF-disposal-latest](disposal-latest.md#df-disposal-latest-a-disposal-restores-as-the-worktree-it-was) | A disposal restores as the worktree it was |
+| [§DF-unlocated-session-is-reported](unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate) | D41: `keep --all` reports a session it cannot locate |
 
 This index is navigational — citations should target the decision ID directly, never this file.

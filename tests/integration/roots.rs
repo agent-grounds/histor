@@ -150,6 +150,51 @@ fn all_reconciles_one_scope() {
     assert_eq!(again.json()["receipt"], a["receipt"]);
 }
 
+/// §FS-keep.7 item 4 §DF-unlocated-session-is-reported: an accounting-named
+/// session `--all` cannot locate is an unheld item with a `bytes_missing`
+/// finding, the receipt is null, and a repeat still reports it.
+#[test]
+fn all_reports_a_session_it_cannot_locate() {
+    let (env, _plans, root) = setup("root-all-unlocated");
+    fs::write(
+        root.join("runtime/accounting/invocations/i2.json"),
+        r#"{"agent":"codex","cli_session":{"id":"s-x"}}"#,
+    )
+    .unwrap();
+    let sel = root_selector(&env, &root);
+    let origin = sel.trim_start_matches("rhei:").split('/').next().unwrap();
+    let missed = format!("session:{origin}/codex/s-x");
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let a = all.json();
+    assert_eq!(a["status"], "unheld");
+    assert_eq!(a["receipt"], Value::Null);
+    let row = a["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["target"] == missed.as_str())
+        .unwrap_or_else(|| panic!("{missed} is not an item: {a}"));
+    assert_eq!(row["status"], "unheld");
+    let finding = json!([{
+        "code": "bytes_missing", "record": a["record"], "object": null,
+        "detail": format!("{missed}: its accounting names no transcript path"),
+    }]);
+    assert_eq!(a["findings"], finding);
+    let b = body(&env, "demo", a["record"].as_str().unwrap());
+    assert!(b["relations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["from"] == missed.as_str() && r["type"] == "part-of" && r["to"] == sel));
+    let again = keep(&env, &["--all"]);
+    assert_eq!(again.code, 0);
+    let g = again.json();
+    assert_eq!(g["status"], "noop");
+    assert_eq!(g["receipt"], Value::Null);
+    assert_eq!(g["findings"], finding);
+}
+
 /// §FS-witness.3: with the witness off publication is `not_configured`; an
 /// append-only witness gets one canonical line per new checkpoint.
 #[test]
