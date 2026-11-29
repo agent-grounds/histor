@@ -605,25 +605,20 @@ fn archive(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
         n => n,
     };
     let mut p = Part::new(target.clone(), Hold::Held);
-    let (state, detail) = match &native {
-        Native::Verified => ("present", String::new()),
-        Native::Unsupported(d) => ("unsupported", d.clone()),
+    let (state, verdict, detail) = match &native {
+        Native::Verified => ("present", "verified", String::new()),
+        Native::Unsupported(d) => ("unsupported", "unsupported", d.clone()),
         Native::Failed(_) => unreachable!("refused above"),
     };
     p.coverage
         .push(coverage(&target, "native-verify", state, &detail));
-    p.inventory = json!({"run": run, "digest": digest});
+    // The verdict is part of the identity: an improved one is a new record.
+    // §FS-keep.6 item 4
+    p.inventory = json!({"run": run, "digest": digest, "native": verdict});
     p.details.insert("kind".into(), json!("archive"));
     p.details.insert("run".into(), json!(run));
     p.details.insert("digest".into(), json!(digest));
-    p.details.insert(
-        "native".into(),
-        json!(if state == "present" {
-            "verified"
-        } else {
-            "unsupported"
-        }),
-    );
+    p.details.insert("native".into(), json!(verdict));
     let name = tar
         .file_name()
         .map(|n| n.as_bytes().to_vec())

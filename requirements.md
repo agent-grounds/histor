@@ -511,6 +511,10 @@ exit 1. [§FS-workspace.4](requirements.md#4-strict-custody)
    the one verified while the original is recorded as verified.
 3. Evidence the installed native verifier does not support becomes
    `unsupported` coverage, never a failed keep.
+4. The verification state, `verified` or `unsupported`, is part of the
+   capture's inventory and so of its identity ([§FS-keep.9](requirements.md#9-the-capture-record)): a keep under the
+   same state reuses the earlier record, and a keep whose native verification
+   improved appends a new one. [§DF-archive-verification-identity](docs/decisions/functional/archive-verification-identity.md#df-archive-verification-identity-an-archives-verification-state-is-part-of-its-identity)
 
 ### 7. Reconciling a scope
 
