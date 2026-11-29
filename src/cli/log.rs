@@ -7,7 +7,7 @@ use super::{
     ambiguous_in, cut, emit, parse_selector, resolve_object, resolve_read, resolve_record,
     ErrorEnv, Global, Outcome,
 };
-use crate::model::ids::RecordId;
+use crate::model::ids::{ObjectId, RecordId};
 use crate::model::selectors::{HexRef, Selector};
 use crate::model::trees::Tree;
 use crate::store::records::Record;
@@ -59,9 +59,9 @@ pub fn resolve(
 }
 
 /// Whether a record's `work` array, objects (its tree and everything it
-/// references), the top-level directories of its tree or body relations
-/// mention the entity. A keep without `--work` names its targets only in its
-/// tree. §FS-log.1 §FS-keep.4
+/// references), its erasure targets, the top-level directories of its tree or
+/// body relations mention the entity. A keep without `--work` names its
+/// targets only in its tree. §FS-log.1 §FS-keep.4 §DF-erasure-audit
 pub fn mentions(store: &Store, id: &RecordId, r: &Record, wanted: &Wanted) -> bool {
     let entity = match wanted {
         Wanted::Record(want) => return want == id,
@@ -69,7 +69,15 @@ pub fn mentions(store: &Store, id: &RecordId, r: &Record, wanted: &Wanted) -> bo
     };
     match entity {
         Selector::Work(w) => return r.work.contains(w),
-        Selector::Object(h) => return r.objects.iter().any(|o| o.hex() == h.digits()),
+        Selector::Object(h) => {
+            let named = |o: &ObjectId| o.hex() == h.digits();
+            // An erase record names its targets only in its header. §FS-records.6
+            let erased = r
+                .erasure
+                .as_ref()
+                .is_some_and(|e| e.targets.iter().any(named));
+            return r.objects.iter().any(named) || erased;
+        }
         _ => {}
     }
     let name = entity.to_string();
