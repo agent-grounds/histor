@@ -810,6 +810,10 @@ fn write_doc(staged: &Path, name: &str, v: &Value) -> Result<(), Error> {
 /// the commits fetched from the code bases, each named `refs/bases/<oid>`,
 /// then every bundle of the key unbundled, until no bundle is left or none
 /// can proceed. §FS-restore.5
+/// A shallow code base supplies each base it holds: `--update-shallow` lets
+/// git write the ref and mark the new repository shallow at that base, where
+/// a plain fetch drops the ref and leaves the base unconnected.
+/// §DF-shallow-code-base
 fn materialize_repo(staged: &Path, k: &str, format: &str, steps: &[Step]) -> Result<(), Error> {
     let fail = |d: String| Error::new("io_failed", format!("repo/{k}: {d}"));
     // Git runs inside the new repository, so a bundle's path must not be
@@ -825,7 +829,13 @@ fn materialize_repo(staged: &Path, k: &str, format: &str, steps: &[Step]) -> Res
     git(&dir, &["init", "-q", &format!("--object-format={format}")]).map_err(fail)?;
     for (cb, oids) in steps.iter().filter(|(_, o)| !o.is_empty()) {
         let cb = cb.canonicalize().map_err(|e| fail(e.to_string()))?;
-        let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head"];
+        let mut args = vec![
+            "fetch",
+            "-q",
+            "--update-shallow",
+            "--no-tags",
+            "--no-write-fetch-head",
+        ];
         let cb = cb.to_string_lossy().into_owned();
         args.push(&cb);
         let specs: Vec<String> = oids.iter().map(|o| format!("{o}:refs/bases/{o}")).collect();
