@@ -225,8 +225,10 @@ impl Session {
 }
 
 /// The sessions a root's accounting names, from
-/// `runtime/accounting/invocations/*.json`: `agent`, `cli_session.id` and
-/// `cli_session.store_path`. §FS-sources.3
+/// `runtime/accounting/invocations/*.json`: the harness, `cli_session.id` and
+/// `cli_session.store_path`. The harness is `agent_family`, or `agent` in a
+/// record written before rhei recorded the family; the agent slot itself
+/// never names a session. §FS-sources.3 §DF-session-harness-is-the-family
 pub fn accounting_sessions(root: &Path) -> Vec<Session> {
     let dir = root.join("runtime/accounting/invocations");
     let mut out: Vec<Session> = Vec::new();
@@ -241,8 +243,8 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
         let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
-        let (Some(harness), Some(id)) = (v["agent"].as_str(), v["cli_session"]["id"].as_str())
-        else {
+        let harness = v["agent_family"].as_str().or(v["agent"].as_str());
+        let (Some(harness), Some(id)) = (harness, v["cli_session"]["id"].as_str()) else {
             continue;
         };
         if out

@@ -120,6 +120,43 @@ fn sessions_need_accounting_authorization() {
     assert_eq!(other.error()["code"], "custody_refused");
 }
 
+/// §FS-identifiers.1 §FS-sources.3 §DF-session-harness-is-the-family: a
+/// session's harness is the accounting record's `agent_family`, not its agent
+/// slot, so the selector matches the enrolled harness names and a keep by that
+/// name finds it; `--all` names the same item.
+#[test]
+fn a_session_is_named_by_its_harness_family_not_its_agent_slot() {
+    let (env, _plans, root) = setup("root-session-family");
+    let transcript = env.dir.join("sessions/s-2.jsonl");
+    fs::write(&transcript, b"{}\n").unwrap();
+    fs::write(
+        root.join("runtime/accounting/invocations/i2.json"),
+        format!(
+            r#"{{"agent":"slot-3","agent_family":"claude-code","cli_session":{{"id":"s-2","store_path":"{}"}}}}"#,
+            transcript.display()
+        ),
+    )
+    .unwrap();
+    let sel = root_selector(&env, &root);
+    let origin = sel.trim_start_matches("rhei:").split('/').next().unwrap();
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let targets: Vec<String> = all.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap().to_string())
+        .collect();
+    let named = format!("session:{origin}/claude-code/s-2");
+    assert!(targets.contains(&named), "{targets:?}");
+    assert!(!targets.iter().any(|t| t.contains("slot-3")), "{targets:?}");
+    let one = keep(&env, &[&named]);
+    assert_eq!(one.code, 0, "{}", String::from_utf8_lossy(&one.stderr));
+    let slot = keep(&env, &[&format!("session:{origin}/slot-3/s-2")]);
+    assert_eq!(slot.code, 1);
+    assert_eq!(slot.error()["code"], "custody_refused");
+}
+
 /// §FS-keep.7: a dry run reports locator counts and copies nothing; `--all`
 /// holds every root and its sessions, and a repeat is noop.
 #[test]
