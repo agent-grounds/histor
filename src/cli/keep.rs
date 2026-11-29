@@ -8,6 +8,7 @@
 //! - `keep --publish-witness`
 //! - `keep --dispose DIR [--require-held|--allow-loss REASON]`
 
+use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,7 @@ use crate::sources::rhei::{self, Native, Root, Session};
 use crate::sources::scope::Declarations;
 use crate::sources::{forge, sessions, workspace};
 use crate::store::{self, canonical, objects, Error};
+use crate::trace;
 use crate::witness::publish;
 
 const OP: &str = "keep";
@@ -498,8 +500,58 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     }
     b.origin = origin.unwrap_or_else(|| d.name.clone());
     dedupe(&mut b);
+    check_review(&w, &b)?;
     let c = commit(OP, &w, b)?;
     Ok(Outcome::changed(g, &result(OP, &c), None))
+}
+
+/// A review id names one commit: binding it to a target other than the one
+/// this call or an earlier record binds it to is `identity_conflict`.
+/// §FS-revisions.1 item 4
+fn check_review(w: &Writer, b: &Batch) -> Result<(), ErrorEnv> {
+    let conflict = |review: &str, held: &str, asked: &str| {
+        ErrorEnv::new(
+            OP,
+            "identity_conflict",
+            format!("{review} reviews {held}, not {asked}"),
+        )
+    };
+    let mut bound: BTreeMap<&str, &str> = BTreeMap::new();
+    for r in b.parts.iter().flat_map(|p| &p.relations) {
+        let (Some(from), Some(to)) = (r["from"].as_str(), r["to"].as_str()) else {
+            continue;
+        };
+        if r["type"] != "reviews" {
+            continue;
+        }
+        match bound.insert(from, to) {
+            Some(prev) if prev != to => return Err(conflict(from, prev, to)),
+            _ => {}
+        }
+    }
+    if bound.is_empty() {
+        return Ok(());
+    }
+    let s = &w.store;
+    let head = s.head().map_err(|e| ErrorEnv::from_store(OP, e))?;
+    let chain = s.chain(&head).map_err(|e| ErrorEnv::from_store(OP, e))?;
+    for (_, r) in chain {
+        let Some(v) = r.body.and_then(|o| s.object(&o).ok()) else {
+            continue;
+        };
+        let Ok(v) = canonical::parse(&v) else {
+            continue;
+        };
+        for rel in trace::relations_of(&v) {
+            match bound.get(rel.from.as_str()) {
+                Some(to) if rel.ty == "reviews" && *to != rel.to => {
+                    return Err(conflict(&rel.from, &rel.to, to))
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Two targets naming the same thing are one item.
