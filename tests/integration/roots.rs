@@ -2348,7 +2348,7 @@ fn a_session_names_its_tasks_and_a_model_row_its_transcripts() {
     let node = format!("node session {s2} tasks retry,round-2");
     assert!(lines.contains(&node.as_str()), "{text}");
     let model = format!(
-        "model statement m-1 claude-code invocations 4 unknown_count 4 transcripts {s1},{s2},\
+        "model statement m-1 claude-code {sel}/run/r1 invocations 4 unknown_count 4 transcripts {s1},{s2},\
          session:{origin}/claude-code/s-3"
     );
     assert!(lines.contains(&model.as_str()), "{text}");
@@ -2475,6 +2475,48 @@ fn an_agent_spawn_without_accounting_is_a_named_gap() {
     assert_eq!(acc["state"], "present", "{t}");
 }
 
+/// §FS-sources.1 §FS-trace.4 §FS-trace.5 §DF-model-row-names-its-run: a
+/// model row names what it counts. A run query reaches the whole root, yet
+/// run r1's row counts r1's invocation and spend alone, its sibling run's
+/// row names r2, and a record naming no run counts under the root.
+#[test]
+fn a_model_row_names_the_run_or_root_it_counts() {
+    let (env, _plans, root) = setup("root-model-subject");
+    let inv = root.join("runtime/accounting/invocations");
+    let write = |name: &str, run: &str, micro: u32| {
+        let body = format!(
+            r#"{{"agent":"a-1","agent_family":"claude-code","model":"m-1","state":"implement",{run}"task_id":"t1","pricing":{{"status":"priced","currency":"USD","amount_micro":{micro}}}}}"#
+        );
+        fs::write(inv.join(name), body).unwrap();
+    };
+    write("i1.json", r#""run_id":"r1","#, 100);
+    write("i2.json", r#""run_id":"r2","#, 200);
+    write("i3.json", "", 7);
+    let sel = root_selector(&env, &root);
+    let run = format!("{sel}/run/r1");
+    let r = env.histor(&["trace", "--scope", "demo", &run, "--json"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    let got: Vec<Value> = v["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| json!([m["subject"], m["invocations"], m["known_micro_usd"]]))
+        .collect();
+    let want = vec![
+        json!([sel, "1", "7"]),
+        json!([run, "1", "100"]),
+        json!([format!("{sel}/run/r2"), "1", "200"]),
+    ];
+    assert_eq!(got, want, "{v}");
+    let text = env.histor(&["trace", "--scope", "demo", &run, "--models"]);
+    let text = String::from_utf8_lossy(&text.stdout).into_owned();
+    let line = format!(
+        "model implement m-1 claude-code {run} invocations 1 known_micro_usd 100 unknown_count 0"
+    );
+    assert!(text.lines().any(|l| l == line), "{text}");
+}
+
 /// §FS-sources.1 §FS-coverage.6 §DF-models-from-accounting: a root's
 /// invocation records establish its model rows, one per (state, model,
 /// harness), with exact recorded micro-USD apart from a count of unknown
@@ -2561,7 +2603,7 @@ fn a_root_establishes_its_model_rows() {
     let text = env.histor(&["trace", "--scope", "demo", &sel, "--models"]);
     let text = String::from_utf8_lossy(&text.stdout).into_owned();
     let line = format!(
-        "model implement m-1 claude-code invocations 2 known_micro_usd 250000 unknown_count 1 \
+        "model implement m-1 claude-code {sel}/run/r1 invocations 2 known_micro_usd 250000 unknown_count 1 \
          transcripts session:{origin}/claude-code/s-1"
     );
     assert!(text.lines().any(|l| l == line), "{text}");

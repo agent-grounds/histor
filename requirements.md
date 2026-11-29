@@ -891,7 +891,7 @@ stays the byte-stable projection. [§DF-text-string-lists](docs/decisions/functi
 | node | `node <kind> <id>[ <attribute> <value>]…`, attributes in key order, `null` and objects left out |
 | relation | `relation <from> <type> <to> <basis>` |
 | review | `review <review_id> <verdict> <reviewed_oid>[ landed <landed_oid>]` |
-| model | `model <role> <model> <harness>[ invocations <n>][ known_micro_usd <n>][ unknown_count <n>][ prompts <list>][ transcripts <list>]`, an empty list left out §DF-session-names-its-tasks |
+| model | `model <role> <model> <harness> <subject>[ invocations <n>][ known_micro_usd <n>][ unknown_count <n>][ prompts <list>][ transcripts <list>]`, an empty list left out §DF-session-names-its-tasks |
 | artifact | `artifact <path> <state>[ <kind>][ <object>][ bytes <n>][ dependencies <n>]`, a null kind or object left out, a `path_b64` as `path_b64 <b64>`, the dependencies as their count |
 | candidate | `candidate <kind> <id>[ <reason>]` |
 | gap | `gap <code> <subject>[ <detail>]` |
@@ -919,7 +919,7 @@ when no resolver answered ([§FS-trace.10](requirements.md#10-resolving-the-quer
 | relations | `{id, from, to, type, basis, evidence}` | (from, type, to, basis, id) |
 | coverage | `{subject, profile, source, state, reason, evidence}` | (subject, source) |
 | gaps | `{subject, code, detail, evidence}` | (subject, code, detail) |
-| models | `{model, harness, role, invocations, source_unit, known_micro_usd, unknown_count, prompts, transcripts, evidence}` | (role, model, harness, source_unit) |
+| models | `{subject, model, harness, role, invocations, source_unit, known_micro_usd, unknown_count, prompts, transcripts, evidence}` | (role, model, harness, source_unit, subject) |
 | reviews | `{review_id, reviewed_oid, verdict, landed_oid, evidence}` | (review_id, reviewed_oid, evidence.record) |
 | artifacts | `{object, kind, path\|path_b64, bytes, state, dependencies}` | (path, kind, object) |
 | candidates | `{kind, id, reason, evidence}` | (kind, id) |
@@ -2280,8 +2280,10 @@ but that no invocation record names, is no task of the run; it is a named
 `accounting` gap instead ([§FS-sources.5](requirements.md#5-prompts) item 3). [§DF-uncovered-agent-task-is-a-gap](docs/decisions/functional/uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)
 
 The same invocation records establish the root's model rows (§FS-trace.5),
-one per distinct (`state`, `model`, harness), the harness named as for a
-session (§FS-sources.3) and a missing field `null`: `role` is the `state`,
+one per distinct (run, `state`, `model`, harness), the harness named as for a
+session (§FS-sources.3) and a missing field `null`: `subject` is the run the
+records name, or the root when they name none, so a row says what it counts
+and a run's row counts that run's records alone; `role` is the `state`,
 `source_unit` is `invocation`, `invocations` counts the records,
 `known_micro_usd` sums `pricing.amount_micro` over the records whose
 `pricing.status` is `priced` in `currency` `USD` (`null` when none is), and
@@ -2289,6 +2291,7 @@ session (§FS-sources.3) and a missing field `null`: `role` is the `state`,
 records name, `prompts` is empty, and the evidence is the row's first record
 by path. A newer capture of the root replaces an older one's rows, so
 cumulative spend is never counted twice (§FS-coverage.6). §DF-models-from-accounting
+[§DF-model-row-names-its-run](docs/decisions/functional/model-row-names-its-run.md#df-model-row-names-its-run-a-model-row-names-the-run-or-root-it-counts)
 
 ### 2. Joining
 
