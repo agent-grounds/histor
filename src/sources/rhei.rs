@@ -322,7 +322,7 @@ pub fn read_file(path: &Path, rel: Vec<u8>) -> Result<File, Error> {
             Error::io(&path.display().to_string(), e)
         }
     })?;
-    let exec = m.permissions().mode() & 0o111 != 0;
+    let exec = m.permissions().mode() & 0o100 != 0; // git's rule: the owner's execute bit
     Ok(File {
         path: rel,
         kind: "file",
@@ -331,8 +331,14 @@ pub fn read_file(path: &Path, rel: Vec<u8>) -> Result<File, Error> {
     })
 }
 
+/// Walks a root; a directory found empty is kept as a `directory` entry.
+/// §FS-workspace.1 §DF-git-modes
 fn walk(dir: &Path, rel: &[u8], inv: &mut Inventory) -> Result<(), Error> {
-    for e in sorted_dir(dir) {
+    let entries = sorted_dir(dir);
+    if entries.is_empty() && !rel.is_empty() {
+        inv.files.push(File::directory(rel.to_vec()));
+    }
+    for e in entries {
         let mut r = rel.to_vec();
         if !r.is_empty() {
             r.push(b'/');

@@ -915,7 +915,7 @@ JSON is `{schema: "histor.log.v1", scope, head, records}`, with one row
    record the walk reaches ([§FS-trace.9](requirements.md#9-what-the-walk-reads)), whether or not it reaches a
    work: a held revision, root or receipt record without a work exports its
    bytes. Restore refuses with `bytes_missing`, exit 1, only when the walk
-   reaches no record. [§DF-restore-held-bytes](docs/decisions/functional/restore-held-bytes.md)
+   reaches no record. [§DF-restore-held-bytes](docs/decisions/functional/restore-held-bytes.md#df-restore-held-bytes-restore-exports-what-is-held-with-or-without-a-work)
 
 ### 2. Layout
 
@@ -952,8 +952,9 @@ recovered/
    [§DF-restore-unsafe-symlinks](docs/decisions/functional/restore-unsafe-symlinks.md#df-restore-unsafe-symlinks-restore-omits-an-unsafe-symlink-and-continues)
 5. **Manifest.** `manifest.json` is canonical `histor.restore.v1`
    `{schema, scope, head, query, files, omitted, gaps, repositories}`: one
-   file row `{path, object, bytes, kind, record, source, run, harness,
-   original_path}` per exported file, the omitted parts with their reasons
+   file row `{path, object, bytes, kind, mode, record, source, run, harness,
+   original_path}` per exported file, `mode` being the entry's tree mode,
+   the omitted parts with their reasons
    (an unsafe symlink as `{path|path_b64, reason: "unsafe_symlink",
    link|link_b64}`, its recovery-tree path and its link text),
    the gap rows of [§FS-trace.5](requirements.md#5-json), and per repo-key its bundles, prerequisites
@@ -970,6 +971,9 @@ never refuses over an unsafe symlink: it writes no link, records the omission
 in `manifest.json` ([§FS-restore.2](requirements.md#2-layout) item 5) and
 continues, with or without `--allow-partial`.
 [§DF-restore-unsafe-symlinks](docs/decisions/functional/restore-unsafe-symlinks.md#df-restore-unsafe-symlinks-restore-omits-an-unsafe-symlink-and-continues)
+It writes a file as git checks one out, `0666`, or `0777` for `"100755"`,
+under the caller's umask, and a `directory` entry as an empty directory.
+[§DF-git-modes](docs/decisions/functional/git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry)
 No lock, PID, socket, ownership or budget journal is restored as
 live authority.
 
@@ -1312,7 +1316,9 @@ UTF-8) or `path_b64` (unpadded standard base64 of the raw path bytes).
    paths are rejected.
 3. **Modes.** `"100644"`, `"100755"` and `"120000"`; a symlink's target is
    stored as an object. `"040000"` marks a directory, with `object: null` and
-   `bytes: "0"`.
+   `bytes: "0"`. Modes follow git: a file is `"100755"` when its owner's
+   execute bit is set and `"100644"` otherwise; no other permission bit is kept.
+   [§DF-git-modes](docs/decisions/functional/git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry)
 4. **Kinds.** `kind` says what the bytes are: `file`, `directory`, `symlink`,
    `prompt`, `config`, `transcript`, `archive`, `bundle` or `forge`.
 
@@ -1540,7 +1546,8 @@ produced record of a root:
 
 It omits build output, locks, rendered dashboards and repro scratch, each with
 a stated reason in `omitted`. Observed revisions are each kept, never one
-final overwrite.
+final overwrite. A directory the walk finds empty is kept as a `directory`
+entry. [§DF-git-modes](docs/decisions/functional/git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry)
 
 A rhei root is a directory that directly holds a `*.rhei.md` plan, found
 under an origin's plan roots; the search does not enter a root. Its id is 32
@@ -1554,7 +1561,7 @@ keeps its id. [§DF-root-identity](docs/decisions/functional/root-identity.md#df
 whole boundary and deletes nothing.
 
 1. It captures every contained root, every authorized uncommitted file (path,
-   mode and bytes, with no invented git oid) and every required shared
+   git's mode ([§FS-objects.2](requirements.md#2-trees) item 3) and bytes, with no invented git oid) and every required shared
    snapshot or output. Rebuildable caches go in as omissions.
 2. Unknown ownership refuses without copying a byte. A required file that
    changed, missing bytes or a full disk also refuse, exit 1, and the files

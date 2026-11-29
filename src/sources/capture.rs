@@ -50,6 +50,23 @@ pub struct File {
     pub bytes: Vec<u8>,
 }
 
+impl File {
+    /// An empty directory: mode `040000`, no object. §FS-objects.2 item 3
+    pub fn directory(path: Vec<u8>) -> File {
+        File {
+            path,
+            kind: "directory",
+            mode: Mode::Directory,
+            bytes: Vec::new(),
+        }
+    }
+
+    /// The object the entry names: none for a directory.
+    fn object(&self) -> Option<&[u8]> {
+        (self.mode != Mode::Directory).then_some(&self.bytes)
+    }
+}
+
 /// A custodian dependency `{custodian, repository, base}`. §FS-revisions.4 item 3
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dep {
@@ -210,7 +227,7 @@ fn identity(store: &Store, req: &Request, policy: &ObjectId) -> Result<String, E
                 .iter()
                 .map(|f| {
                     let (k, v) = path_field(&f.path);
-                    json!({k: v, "kind": f.kind, "mode": f.mode.as_str(), "object": sha(&f.bytes)})
+                    json!({k: v, "kind": f.kind, "mode": f.mode.as_str(), "object": f.object().map(sha)})
                 })
                 .collect();
             let omitted: Vec<Value> = p.omitted.iter().map(|(o, r)| omission(o, r)).collect();
@@ -332,12 +349,12 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         let mut omitted = Vec::new();
         for p in &req.parts {
             for f in &p.files {
-                let object = txn.put_object(&f.bytes)?;
+                let object = f.object().map(|b| txn.put_object(b)).transpose()?;
                 entries.push(Entry {
                     path: full_path(p, &f.path),
                     kind: f.kind.to_string(),
                     mode: f.mode,
-                    object: Some(object),
+                    object,
                     bytes: f.bytes.len() as u64,
                 });
             }

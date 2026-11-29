@@ -11,7 +11,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -422,6 +422,7 @@ fn file_row(p: &Path, o: &ObjectId, e: &Entry, l: &Loaded<'_>, original: &[u8]) 
         "object": o.to_string(),
         "bytes": canonical::decimal(e.bytes),
         "kind": e.kind,
+        "mode": e.mode.as_str(),
         "record": l.id.to_string(),
         "source": l.source(),
         "run": run_of(l),
@@ -443,11 +444,15 @@ fn write_one(w: &Walk<'_>, staged: &Path, p: &Path, planned: &Planned) -> Result
                 .store
                 .ok_or_else(|| Error::new("bytes_missing", "no store"))?;
             let bytes = store.object(o)?;
-            let mut f = fs::File::create(&full).map_err(|e| Error::io("stage", e))?;
-            f.write_all(&bytes).map_err(|e| Error::io("stage", e))?;
-            let mode = if planned.exec { 0o755 } else { 0o644 };
-            f.set_permissions(fs::Permissions::from_mode(mode))
+            // As git checks a file out: 0666 or 0777 under the umask. §DF-git-modes
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(if planned.exec { 0o777 } else { 0o666 })
+                .open(&full)
                 .map_err(|e| Error::io("stage", e))?;
+            f.write_all(&bytes).map_err(|e| Error::io("stage", e))?;
             f.sync_all().map_err(|e| Error::io("fsync", e))
         }
     }

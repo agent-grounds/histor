@@ -117,6 +117,9 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>) -> Result<(), Error> {
         }
         let mut entries: Vec<_> = fs::read_dir(path).into_iter().flatten().flatten().collect();
         entries.sort_by(|x, y| x.file_name().as_bytes().cmp(y.file_name().as_bytes()));
+        if entries.is_empty() && !rel.is_empty() {
+            b.files.push(File::directory(rel.clone())); // §DF-git-modes
+        }
         for e in entries {
             let mut r = rel.clone();
             if !r.is_empty() {

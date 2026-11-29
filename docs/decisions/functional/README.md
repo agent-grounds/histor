@@ -46,5 +46,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-custodian-tips](custodian-tips.md#df-custodian-tips-custodian-tips-are-read-where-the-custodian-holds-them) | Custodian tips are read at the custodian's locator, never in the checkout |
 | [§DF-restore-unsafe-symlinks](restore-unsafe-symlinks.md#df-restore-unsafe-symlinks-restore-omits-an-unsafe-symlink-and-continues) | D11: restore omits an unsafe symlink and continues |
 | [§DF-workspace-selector](workspace-selector.md#df-workspace-selector-a-disposals-workspace-target-is-a-selector) | D30: a disposal's workspace target is a selector |
+| [§DF-git-modes](git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry) | File modes follow git; an empty directory is an entry |
 
 This index is navigational — citations should target the decision ID directly, never this file.
