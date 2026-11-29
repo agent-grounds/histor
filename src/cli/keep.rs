@@ -21,7 +21,7 @@ use crate::git;
 use crate::model::ids::{encode_component, ObjectId};
 use crate::model::selectors::{ForgeKind, Selector};
 use crate::model::trees::Mode;
-use crate::sources::capture::{coverage, File, Hold, Part};
+use crate::sources::capture::{coverage, evidence, relation, File, Hold, Part};
 use crate::sources::revisions::{self, Ask, Revision};
 use crate::sources::rhei::{self, Native, Root, Session};
 use crate::sources::scope::Declarations;
@@ -284,6 +284,20 @@ pub fn root_part(root: &Root) -> Result<(Part, Vec<Failure>), Error> {
     p.details.insert("locator".into(), json!(root.locator));
     p.details
         .insert("source_time".into(), rhei::source_time(inv.latest));
+    // Each run the held records name is `part-of` the root, its tasks the
+    // run node's attributes. §FS-sources.1 §DF-runs-from-accounting
+    for run in rhei::runs(&p.files) {
+        let sel = root.run_selector(&run.id);
+        let object = ObjectId::from_hex(&run.evidence_sha);
+        p.relations.push(relation(
+            &sel,
+            "part-of",
+            &p.target,
+            "recorded",
+            evidence(object.as_ref(), Some(&run.evidence)),
+        ));
+        p.nodes.insert(sel, json!({"tasks": run.tasks}));
+    }
     Ok((p, lost))
 }
 

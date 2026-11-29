@@ -73,14 +73,18 @@ pub fn unheld(root: &Root, s: &Session, detail: &str) -> Part {
     p
 }
 
-/// The session is `part-of` the root whose accounting names it.
+/// The session is `part-of` the root whose accounting names it, and of the
+/// run that accounting names. §DF-runs-from-accounting
 fn part_of(p: &mut Part, root: &Root, s: &Session) {
     let object = ObjectId::from_hex(&s.invocation_sha);
-    p.relations.push(relation(
-        &p.target,
-        "part-of",
-        &root.selector(),
-        "recorded",
-        evidence(object.as_ref(), Some(&s.invocation)),
-    ));
+    let to = std::iter::once(root.selector()).chain(s.run.iter().map(|r| root.run_selector(r)));
+    for to in to {
+        p.relations.push(relation(
+            &p.target,
+            "part-of",
+            &to,
+            "recorded",
+            evidence(object.as_ref(), Some(&s.invocation)),
+        ));
+    }
 }

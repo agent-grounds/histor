@@ -50,6 +50,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-disposal-latest](disposal-latest.md#df-disposal-latest-a-disposal-restores-as-the-worktree-it-was) | A disposal restores as the worktree it was |
 | [§DF-unlocated-session-is-reported](unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate) | D41: `keep --all` reports a session it cannot locate |
 | [§DF-session-harness-is-the-family](session-harness-is-the-family.md#df-session-harness-is-the-family-a-session-is-named-by-its-harness-family-not-its-agent-slot) | A session is named by its harness family, not its agent slot |
+| [§DF-runs-from-accounting](runs-from-accounting.md#df-runs-from-accounting-a-root-establishes-its-runs-and-their-tasks-as-run-attributes) | A root establishes its runs; tasks are run attributes |
 | [§DF-bound-root-is-part-of-its-work](bound-root-is-part-of-its-work.md#df-bound-root-is-part-of-its-work-a-root-bound-by-begin-is-part-of-its-work) | D16: a root bound by `begin` is `part-of` its work |
 
 This index is navigational — citations should target the decision ID directly, never this file.

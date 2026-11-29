@@ -108,6 +108,9 @@ pub struct Part {
     /// Facts about the target as a node, merged into `details.attributes`
     /// under its selector. §FS-trace.9 item 3
     pub attributes: Map<String, Value>,
+    /// Facts about further nodes the part establishes, such as a root's
+    /// runs, as `{<selector>: {...}}`. §FS-trace.9 item 3
+    pub nodes: Map<String, Value>,
 }
 
 impl Part {
@@ -124,6 +127,7 @@ impl Part {
             coverage: Vec::new(),
             relations: Vec::new(),
             attributes: Map::new(),
+            nodes: Map::new(),
         }
     }
 }
@@ -386,8 +390,11 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         let attributes: Map<String, Value> = req
             .parts
             .iter()
-            .filter(|p| !p.attributes.is_empty())
-            .map(|p| (p.target.clone(), Value::Object(p.attributes.clone())))
+            .flat_map(|p| {
+                let own = (!p.attributes.is_empty())
+                    .then(|| (p.target.clone(), Value::Object(p.attributes.clone())));
+                own.into_iter().chain(p.nodes.clone())
+            })
             .collect();
         if !attributes.is_empty() {
             details.insert("attributes".into(), Value::Object(attributes));
