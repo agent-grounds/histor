@@ -73,6 +73,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-landing-without-base](landing-without-base.md#df-landing-without-base-a-landing-the-checkout-cannot-tell-is-a-gap) | R2-28: a landing the checkout cannot tell is a gap |
 | [§DF-observed-refs](observed-refs.md#df-observed-refs-a-revision-records-the-refs-it-was-observed-under) | E2E-43: a revision records the refs it was observed under |
 | [§DF-pr-node](pr-node.md#df-pr-node-a-pull-requests-node-says-when-it-merged-and-from-which-head) | E2E-81: a pull request's node says when it merged and from which head |
+| [§DF-unheld-is-reached](unheld-is-reached.md#df-unheld-is-reached-an-unheld-observation-is-reached-through-its-target) | E2E round 1: an unheld observation is reached through its target |
 | [§DF-staging-reclaimed](staging-reclaimed.md#df-staging-reclaimed-the-locks-next-holder-reclaims-staging) | D74: the lock's next holder reclaims `tmp/` staging |
 | [§DF-abandoned-work](abandoned-work.md#df-abandoned-work-a-closed-pull-request-reads-as-no-landing-observed) | E2E: a closed pull request reads as no landing observed |
 | [§DF-heads-need-review](heads-need-review.md#df-heads-need-review-every-produced-head-is-graded-on-its-own-review) | E2E: every produced head is graded on its own review |

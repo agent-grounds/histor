@@ -203,6 +203,9 @@ pub struct Loaded<'a> {
     pub targets: BTreeSet<String>,
     /// For a `loss` record, the targets of its lost items. §FS-workspace.3
     pub lost: BTreeSet<String>,
+    /// The targets of its unheld items: a durable unheld observation answers
+    /// for what it could not hold. §FS-trace.9 item 2 §DF-unheld-is-reached
+    pub unheld: BTreeSet<String>,
 }
 
 impl Loaded<'_> {
@@ -258,14 +261,14 @@ pub fn top_level(path: &[u8]) -> Option<String> {
     crate::sources::capture::untop(std::str::from_utf8(first).ok()?)
 }
 
-/// The targets of a loss body's items whose status is `loss`.
-/// §FS-workspace.3
-fn lost_targets(body: &Value) -> BTreeSet<String> {
+/// The targets of a body's items in `status`: a loss record's `loss` items
+/// (§FS-workspace.3) or any record's `unheld` ones (§FS-trace.9 item 2).
+fn item_targets(body: &Value, status: &str) -> BTreeSet<String> {
     body["details"]["items"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|i| i["status"] == "loss")
+        .filter(|i| i["status"] == status)
         .filter_map(|i| i["target"].as_str().map(str::to_string))
         .collect()
 }
@@ -330,7 +333,11 @@ impl<'a> Walk<'a> {
                 );
             }
             let lost = match &body {
-                Body::Ok(v) if rec.kind == Kind::Loss => lost_targets(v),
+                Body::Ok(v) if rec.kind == Kind::Loss => item_targets(v, "loss"),
+                _ => BTreeSet::new(),
+            };
+            let unheld = match &body {
+                Body::Ok(v) => item_targets(v, "unheld"),
                 _ => BTreeSet::new(),
             };
             records.push(Loaded {
@@ -341,6 +348,7 @@ impl<'a> Walk<'a> {
                 tree,
                 targets,
                 lost,
+                unheld,
             });
         }
         Walk {
@@ -402,7 +410,8 @@ impl<'a> Walk<'a> {
                     .iter()
                     .any(|w| self.component.contains(&w.to_string()))
                     || l.targets.iter().any(|t| self.component.contains(t))
-                    || l.lost.iter().any(|t| self.component.contains(t));
+                    || l.lost.iter().any(|t| self.component.contains(t))
+                    || l.unheld.iter().any(|t| self.component.contains(t));
                 if !self.reached[i] && (touches || named) {
                     self.reached[i] = true;
                     changed = true;
