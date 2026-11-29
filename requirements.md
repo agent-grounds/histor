@@ -2410,7 +2410,12 @@ It carries no content, labels, paths or times, though its cadence leaks.
 2. Independent trust needs a pinned, authenticated `verifier` and controls the
    writer cannot rewrite or delete. A signature, or a branch protected by the
    same admin, is not enough. No waiver lets a non-independent witness count.
-3. An endpoint rejects a decreasing sequence and a conflicting head.
+3. An endpoint rejects a decreasing sequence and a conflicting head: its last
+   checkpoint must name the publishing chain's own record at that `seq`, one
+   the chain would verify `equal` or `behind`
+   ([§FS-witness.4](requirements.md#4-verifying)). A forked chain therefore
+   never publishes past another chain's checkpoint: nothing is written and the
+   publication fails with `witness_failed`.
 
 ### 3. Publishing
 

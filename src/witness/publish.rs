@@ -13,6 +13,7 @@ use super::checkpoint::{payload, State};
 use crate::git;
 use crate::model::ids::RecordId;
 use crate::model::trees::parse_decimal;
+use crate::store::chain::walk;
 use crate::store::{canonical, lock, publish_file, Store};
 
 /// The file a `git-backup` witness repository holds.
@@ -27,20 +28,32 @@ fn last_line(text: &str) -> Option<(u64, String)> {
     ))
 }
 
-/// An endpoint rejects a decreasing sequence and a conflicting head.
-/// Returns whether the checkpoint is new. §FS-witness.2 item 3
-fn admit(existing: Option<(u64, String)>, seq: u64, head: &str) -> Result<bool, String> {
-    match existing {
-        Some((s, _)) if s > seq => Err(format!("the witness is at seq {s}, beyond {seq}")),
-        Some((s, h)) if s == seq && h != head => Err(format!("the witness holds {h} at seq {s}")),
-        Some((s, _)) if s == seq => Ok(false),
-        _ => Ok(true),
+/// The publishing chain's record id at a `seq` no later than its head's.
+type At<'a> = &'a dyn Fn(u64) -> Result<String, String>;
+
+/// An endpoint rejects a decreasing sequence and a conflicting head: its last
+/// checkpoint must name the publishing chain's own record at that `seq`, so a
+/// forked chain never publishes past another's checkpoint. Returns whether
+/// the checkpoint is new. §FS-witness.2 item 3
+fn admit(existing: Option<(u64, String)>, seq: u64, head: &str, at: At) -> Result<bool, String> {
+    let Some((s, h)) = existing else {
+        return Ok(true);
+    };
+    if s > seq {
+        return Err(format!("the witness is at seq {s}, beyond {seq}"));
     }
+    let ours = if s == seq { head.to_string() } else { at(s)? };
+    if h != ours {
+        return Err(format!(
+            "the witness holds {h} at seq {s}, which this chain does not"
+        ));
+    }
+    Ok(s < seq)
 }
 
-fn append_only(path: &Path, line: &[u8], seq: u64, head: &str) -> Result<(), String> {
+fn append_only(path: &Path, line: &[u8], seq: u64, head: &str, at: At) -> Result<(), String> {
     let existing = fs::read_to_string(path).ok().and_then(|t| last_line(&t));
-    if !admit(existing, seq, head)? {
+    if !admit(existing, seq, head, at)? {
         return Ok(());
     }
     let mut f = OpenOptions::new()
@@ -53,10 +66,10 @@ fn append_only(path: &Path, line: &[u8], seq: u64, head: &str) -> Result<(), Str
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn git_backup(repo: &Path, line: &[u8], seq: u64, head: &str) -> Result<(), String> {
+fn git_backup(repo: &Path, line: &[u8], seq: u64, head: &str, at: At) -> Result<(), String> {
     let file = repo.join(GIT_FILE);
     let existing = fs::read_to_string(&file).ok().and_then(|t| last_line(&t));
-    if !admit(existing, seq, head)? {
+    if !admit(existing, seq, head, at)? {
         return Ok(());
     }
     fs::write(&file, line).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -112,9 +125,14 @@ pub fn publish(store: &Store, mode: &str, path: Option<&str>) -> Result<State, S
     let v = payload(&scope, record.seq, &head, previous.as_ref());
     let line = canonical::to_bytes(&v)?;
     let h = head.to_string();
+    let at = |s: u64| match walk(&store.vault, &head).nth((record.seq - s) as usize) {
+        Some(Ok((id, _))) => Ok(id.to_string()),
+        Some(Err(e)) => Err(e.detail),
+        None => Err(format!("the chain holds no record at seq {s}")),
+    };
     match mode {
-        "append-only" => append_only(Path::new(path), &line, record.seq, &h)?,
-        "git-backup" => git_backup(Path::new(path), &line, record.seq, &h)?,
+        "append-only" => append_only(Path::new(path), &line, record.seq, &h, &at)?,
+        "git-backup" => git_backup(Path::new(path), &line, record.seq, &h, &at)?,
         other => return Err(format!("unknown witness mode {other}")),
     }
     publish_file(&store.vault, &last_file, &line).map_err(|e| e.detail)?;
@@ -133,10 +151,13 @@ mod tests {
     #[test]
     fn endpoints_refuse_going_back_or_forking() {
         let h = "record:a".to_string();
-        assert_eq!(admit(None, 1, &h), Ok(true));
-        assert_eq!(admit(Some((1, h.clone())), 1, &h), Ok(false));
-        assert!(admit(Some((2, h.clone())), 1, &h).is_err());
-        assert!(admit(Some((1, "record:b".into())), 1, &h).is_err());
-        assert_eq!(admit(Some((1, h.clone())), 2, "record:c"), Ok(true));
+        let at: At = &|_| Ok("record:a".to_string());
+        assert_eq!(admit(None, 1, &h, at), Ok(true));
+        assert_eq!(admit(Some((1, h.clone())), 1, &h, at), Ok(false));
+        assert!(admit(Some((2, h.clone())), 1, &h, at).is_err());
+        assert!(admit(Some((1, "record:b".into())), 1, &h, at).is_err());
+        assert_eq!(admit(Some((1, h.clone())), 2, "record:c", at), Ok(true));
+        // Another chain's checkpoint at an earlier seq is a conflicting head.
+        assert!(admit(Some((1, "record:b".into())), 2, "record:c", at).is_err());
     }
 }
