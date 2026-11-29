@@ -64,6 +64,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-session-named-once](session-named-once.md#df-session-named-once-a-session-several-records-name-is-held-from-the-one-that-locates-it) | A session several records name is held from the one that locates it |
 | [§DF-held-blame](held-blame.md#df-held-blame-a-line-query-by-logical-repository-blames-the-held-revision) | D24: a line query by logical repository blames the held revision |
 | [§DF-trailer-joins](trailer-joins.md#df-trailer-joins-a-held-commits-trailer-joins-it-to-its-work) | E2E-2: a held commit's trailer joins it to its work |
+| [§DF-reconcile-keeps-trailered-commits](reconcile-keeps-trailered-commits.md#df-reconcile-keeps-trailered-commits-keep---all-holds-the-commits-that-carry-a-work-the-scope-holds) | R2-9: keep --all holds the commits that carry a work the scope holds |
 | [§DF-pr-joins](pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works) | E2E-3: a kept pull request's block joins it to its works |
 | [§DF-forge-query](forge-query.md#df-forge-query-an-online-pull-request-is-asked-of-the-forges-graphql-api) | E2E-22: an online pull request is asked of the forge's GraphQL API |
 | [§DF-merge-styles](merge-styles.md#df-merge-styles-every-commit-a-merged-pull-request-landed-lands-it) | E2E-23: every commit a merged pull request landed lands it |

@@ -8,7 +8,7 @@
 //! - `keep --publish-witness`
 //! - `keep --dispose DIR [--require-held|--allow-loss REASON]`
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use super::capture::{commit, resolve, result, work, Batch, Failure, Writer};
 use super::{emit, parse_selector, ErrorEnv, Global, Outcome, ResultEnv};
 use crate::git;
-use crate::model::ids::{encode_component, ObjectId};
+use crate::model::ids::{encode_component, ObjectId, WorkId};
 use crate::model::selectors::{ForgeKind, Selector};
 use crate::model::trees::{path_field, Mode};
 use crate::sources::capture::{coverage, evidence, relation, Body, File, Hold, Part};
@@ -779,10 +779,70 @@ fn dry_run(g: &Global, d: &Declarations) -> Outcome {
     ))
 }
 
+/// The works some record of the scope names. §FS-keep.7 item 1
+fn recorded_works(store: &store::Store) -> Result<BTreeSet<String>, ErrorEnv> {
+    let head = store.head().map_err(|e| ErrorEnv::from_store(OP, e))?;
+    let chain = store
+        .chain(&head)
+        .map_err(|e| ErrorEnv::from_store(OP, e))?;
+    Ok(chain
+        .iter()
+        .flat_map(|(_, r)| r.work.iter().map(ToString::to_string))
+        .collect())
+}
+
+/// The commits that carry one of `works`: each declared checkout's commits
+/// whose `Histor-Work:` trailer names one, kept `produced` so the trailer
+/// joins them. A checkout that cannot be read adds none.
+/// §FS-keep.7 item 1 §DF-reconcile-keeps-trailered-commits
+fn push_carriers(b: &mut Batch, d: &Declarations, works: &BTreeSet<String>) {
+    let wanted = |v: &str| WorkId::parse(v).is_some_and(|w| works.contains(&w.to_string()));
+    let mut seen = BTreeSet::new();
+    for repo in &d.repositories {
+        for path in &repo.paths {
+            let dir = Path::new(path);
+            let (Ok(format), Ok(oids)) = (
+                git::cli::object_format(dir),
+                git::revision::carrying(dir, revisions::TRAILER, wanted),
+            ) else {
+                continue;
+            };
+            let k = Ask {
+                repo: dir.to_path_buf(),
+                repository: repo.id.clone(),
+                format: format.clone(),
+                role: Role::Produced.as_str(),
+                review: None,
+                supersedes: None,
+            };
+            for oid in oids {
+                let target = revisions::selector(&format, &oid);
+                if !seen.insert(target.clone()) {
+                    continue;
+                }
+                match revisions::revision(d, &k, &oid) {
+                    Ok(Revision::Part(p)) => b.parts.push(*p),
+                    Ok(Revision::Missing { target, detail }) if d.warn => {
+                        b.parts.push(revisions::unheld(&k, &target, &detail));
+                    }
+                    Ok(Revision::Missing { target, detail }) => b.failures.push(Failure {
+                        target,
+                        code: "custody_refused",
+                        detail,
+                        path: None,
+                    }),
+                    Err(e) => b.failures.push(failure(target, e)),
+                }
+            }
+        }
+    }
+}
+
 /// The parts of `--all`: every enrolled root, the sessions their accounting
-/// names, each once (§DF-session-named-once), and the custodian tips as
-/// the `custodian_refs` details. §FS-keep.7 item 1 §FS-revisions.5 item 1
-fn all_batch(d: &Declarations) -> Batch {
+/// names, each once (§DF-session-named-once), the commits that carry a work
+/// the scope holds, and the custodian tips as the `custodian_refs` details.
+/// §FS-keep.7 item 1 §FS-revisions.5 item 1
+fn all_batch(d: &Declarations, works: &BTreeSet<String>) -> Batch {
     let mut b = Batch::new(d.origins.first().map_or(d.name.clone(), |o| o.name.clone()));
     let roots = rhei::roots(d);
     let named = if d.sessions_enrolled {
@@ -801,6 +861,7 @@ fn all_batch(d: &Declarations) -> Batch {
             }
         }
     }
+    push_carriers(&mut b, d, works);
     let mut tips: Vec<Value> = Vec::new();
     for c in &d.custodians {
         let Some(repo) = d.repository(&c.repository) else {
@@ -830,7 +891,8 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     if a.dry_run {
         return Ok(dry_run(g, &w.decl));
     }
-    let b = all_batch(&w.decl);
+    let works = recorded_works(&w.store)?;
+    let b = all_batch(&w.decl, &works);
     // An observed custodian tip is something to keep even with no item: it
     // is appended as a record without items. §FS-keep.7 item 1
     let observed = b

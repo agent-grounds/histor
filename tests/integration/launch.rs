@@ -894,6 +894,71 @@ fn a_kept_commits_trailer_joins_it_to_its_work() {
     }
 }
 
+/// §FS-keep.7 item 1, §FS-sources.1: the logs-alone flow (begin, a trailered
+/// commit, `keep --all`, trace) holds the commit, so its line reaches the
+/// work; a commit naming no work the scope holds, or none, stays unheld, and
+/// a repeat over the unchanged repository is a noop.
+#[test]
+fn keep_all_holds_the_commits_that_carry_a_work_the_scope_holds() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("all-trailers");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let w = env
+        .histor_in(&app, &["begin"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    let plain = commit(&app, "g.txt", "g\n", "plain");
+    let other = commit(
+        &app,
+        "h.txt",
+        "h\n",
+        &format!("other\n\nHistor-Work: {WORK_B}\n"),
+    );
+    let c = commit(
+        &app,
+        "f.txt",
+        "a\n",
+        &format!("agent\n\nHistor-Work: {w}\n"),
+    );
+
+    let all = env.histor_in(&app, &["--json", "keep", "--all"], &[], b"");
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let v = all.json();
+    let targets: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap())
+        .collect();
+    let sel = format!("git:sha1:{c}");
+    assert_eq!(targets, [sel.as_str()], "{v}");
+    assert!(!targets
+        .iter()
+        .any(|t| t.contains(&plain) || t.contains(&other)));
+
+    let t = env.histor_in(&app, &["--json", "trace", "line:f.txt:1"], &[], b"");
+    let v = t.json();
+    assert_ne!(v["status"], "no_record", "{v}");
+    assert!(
+        v["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["from"] == sel.as_str()
+                && r["type"] == "part-of"
+                && r["to"] == w.as_str()
+                && r["basis"] == "recorded"),
+        "{v}"
+    );
+
+    let again = env.histor_in(&app, &["--json", "keep", "--all"], &[], b"");
+    assert_eq!(again.json()["status"], "noop");
+}
+
 fn pre_push_formats(format: &str) {
     let env = Env::new(&format!("hook-push-{format}"));
     let app = repo(&env.dir.join("app"), format);

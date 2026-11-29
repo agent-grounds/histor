@@ -132,6 +132,38 @@ pub fn trailers(dir: &Path, oid: &str, key: &str) -> Result<Vec<String>, String>
         .collect())
 }
 
+/// The commits `git log --all` reaches, from every ref and worktree `HEAD`,
+/// with a `key` trailer value that `wanted` accepts, sorted. A commit whose message has no line starting with `key` is never
+/// parsed. §FS-keep.7 item 1
+pub fn carrying(
+    dir: &Path,
+    key: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    let format = format!("--format=%H%x00%(trailers:key={key},valueonly,separator=%x00)");
+    let grep = format!("--grep=^{key}");
+    let args = [
+        "log",
+        "--all",
+        "--no-show-signature",
+        "--regexp-ignore-case",
+        &grep,
+        &format,
+        "--",
+    ];
+    let mut out: Vec<String> = cli::text(dir, &args)?
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split('\0');
+            let oid = f.next()?;
+            f.any(|v| wanted(v.trim())).then(|| oid.to_string())
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
 /// How a merged pull request landed, and the commits that landed it, newest
 /// first. §FS-revisions.7 item 1 §DF-merge-styles
 #[derive(Debug, PartialEq, Eq)]
