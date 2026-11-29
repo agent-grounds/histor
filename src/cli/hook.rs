@@ -85,8 +85,9 @@ fn trailer(g: &Global) -> Option<(PathBuf, WorkId)> {
 /// past any `---` line, as git reads a commit's trailers. A message
 /// without a final newline gets one first, or git would join the trailer to
 /// the last paragraph; an empty or comment-only message stays as it is, so
-/// git still aborts; a `Histor-Work:` line in the body moves into the
-/// trailer block. Writes nothing. §FS-hook.1 §DF-squash-trailers
+/// git still aborts; a `Histor-Work:` line where git parses no trailer, in
+/// the body or quoted by `git merge --squash`, moves into the trailer block.
+/// Writes nothing. §FS-hook.1 §DF-squash-trailers
 /// §DF-trailer-past-divider
 fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     let mut msg = match std::fs::read(msgfile) {
@@ -126,11 +127,14 @@ fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     }
 }
 
-/// `msg` without the well-formed `Histor-Work:` lines of its body, the
-/// paragraphs between the subject and the last one above any scissors line,
-/// where git parses no trailer, and the works they name in order. A paragraph
-/// they leave empty takes its following blank line with it. A squash leaves
-/// the earlier commit's trailer there. §FS-hook.1 item 3 §DF-squash-trailers
+/// `msg` without the well-formed `Histor-Work:` lines where git parses no
+/// trailer, above any scissors line, and the works they name in order: one in
+/// the body, the paragraphs between the subject and the last one, as a
+/// `rebase -i` squash leaves the earlier commit's trailer, and one indented by
+/// four spaces in a paragraph below the subject indented so throughout, as
+/// `git merge --squash` quotes each squashed commit's message. A paragraph
+/// they leave empty takes its preceding blank line with it.
+/// §FS-hook.1 item 3 §DF-squash-trailers
 fn body_trailers(msg: &[u8]) -> (Vec<u8>, Vec<WorkId>) {
     let lines: Vec<&[u8]> = msg.split_inclusive(|&b| b == b'\n').collect();
     let blank = |l: &[u8]| l.trim_ascii().is_empty();
@@ -159,26 +163,42 @@ fn body_trailers(msg: &[u8]) -> (Vec<u8>, Vec<WorkId>) {
     };
     let mut keep = vec![true; lines.len()];
     let mut works = Vec::new();
-    for i in first..last {
-        if let Some(w) = work(lines[i]) {
-            keep[i] = false;
-            works.push(w);
-        }
-    }
     let mut i = first;
-    while i < last {
+    while i < end {
+        if blank(lines[i]) {
+            i += 1;
+            continue;
+        }
+        // Past `first`, a paragraph always follows a blank line.
         let start = i;
-        while i < last && !blank(lines[i]) {
+        while i < end && !blank(lines[i]) {
             i += 1;
         }
-        if i > start && !keep[start..i].contains(&true) {
-            keep[i] = false;
+        let quoted = lines[start..i].iter().all(|l| l.starts_with(QUOTE));
+        for j in start..i {
+            let w = if quoted {
+                work(&lines[j][QUOTE.len()..])
+            } else if j < last {
+                work(lines[j])
+            } else {
+                None
+            };
+            if let Some(w) = w {
+                keep[j] = false;
+                works.push(w);
+            }
         }
-        i += 1;
+        if !keep[start..i].contains(&true) {
+            keep[start - 1] = false;
+        }
     }
     let out = lines.iter().zip(&keep).filter(|(_, k)| **k);
     (out.flat_map(|(l, _)| l.iter().copied()).collect(), works)
 }
+
+/// The indent `git merge --squash` quotes each squashed commit's message
+/// with, as `git log` prints it.
+const QUOTE: &[u8] = b"    ";
 
 /// The line `git commit -v` puts above its diff, after the comment string;
 /// git reads no message below it.

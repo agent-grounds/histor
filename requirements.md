@@ -544,12 +544,15 @@ back.
    scissors line: git still aborts the commit as empty, as it does unbound,
    instead of committing the trailer alone. [§DF-empty-message](docs/decisions/functional/empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding)
 3. Existing trailers are preserved, and one joined harness exiting closes
-   nothing. When it appends, a well-formed `Histor-Work:` line in the body,
-   a paragraph between the subject and the last one, where git parses no
-   trailer, moves into the trailer block the same way, so the commit joins
-   that work too. A squash leaves the earlier
-   commit's trailer there. The subject and the last paragraph stay as
-   written, and a paragraph the move leaves empty goes with it. [§DF-squash-trailers](docs/decisions/functional/squash-trailers.md#df-squash-trailers-a-trailer-left-in-the-body-moves-into-the-trailer-block)
+   nothing. When it appends, a well-formed `Histor-Work:` line where git
+   parses no trailer moves into the trailer block the same way, so the
+   commit joins that work too: one in the body, a paragraph between the
+   subject and the last one, where a `squash` leaves the earlier commit's
+   trailer, and one indented by exactly four spaces in a paragraph below
+   the subject indented so throughout, the last included, as
+   `git merge --squash` quotes each squashed commit's message. The subject
+   and the last paragraph otherwise stay as written, and a paragraph the
+   move leaves empty goes with it. [§DF-squash-trailers](docs/decisions/functional/squash-trailers.md#df-squash-trailers-a-trailer-left-in-the-body-moves-into-the-trailer-block)
 4. Exit 0, or 1 when MSGFILE cannot be read.
 5. commit-msg runs only where git runs it: for `git commit`, `--amend`
    included, for the merge commit `git merge` or `git pull` writes, unless
@@ -566,6 +569,9 @@ back.
      keeps git's `Revert "…"` message;
    - a rebase: `git rebase --exec 'git commit --amend --no-edit' BASE`, or a
      `reword` for one commit;
+   - a squash merge: `git merge --squash X && git commit --no-edit`, which
+     moves the trailers git quotes from X's commits (item 3); committed
+     unbound, the squash keeps them quoted and joins none of their works;
    - anything else, `git am` included: `git commit --amend --no-edit` on the
      commit it wrote.
 
