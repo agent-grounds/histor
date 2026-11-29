@@ -487,10 +487,22 @@ back.
 3. Existing trailers are preserved, and one joined harness exiting closes
    nothing.
 4. Exit 0, or 1 when MSGFILE cannot be read.
-
-A plain `git cherry-pick` does not run commit-msg. A covered backport runs
-`git cherry-pick --no-commit X && git commit -C X` under a binding, which keeps
-both works' trailers once each.
+5. commit-msg runs only where git runs it: for `git commit`, `--amend`
+   included, for the merge commit `git merge` or `git pull` writes, unless
+   `--no-verify` is given, and for a `reword` in `git rebase -i`. Every other
+   command under a binding writes its commits without the binding's trailer:
+   `git cherry-pick` and `git revert`, edited or not, `git rebase` replays,
+   `squash` and `fixup` included, and `git am`. A replay keeps the trailers
+   its message already carries. The covered form makes each commit with
+   `git commit` under the binding:
+   - a backport: `git cherry-pick --no-commit X && git commit -C X`, which
+     keeps both works' trailers once each;
+   - a revert: `git revert --no-commit X && git commit --no-edit`, which
+     keeps git's `Revert "…"` message;
+   - a rebase: `git rebase --exec 'git commit --amend --no-edit' BASE`, or a
+     `reword` for one commit;
+   - anything else, `git am` included: `git commit --amend --no-edit` on the
+     commit it wrote.
 
 ### 2. pre-push
 
@@ -2136,7 +2148,7 @@ the zstd reader. A placeholder digest fails.
 | Legacy answers | With originals hidden, line, commit, pull-request and issue queries reproduce the legacy pack's answer: exit 0 ordinarily and 3 strict; absent work 0 and 4; a missing file at `HEAD` without `--rev` is 2. |
 | Native custody and recovery | Prune fixture originals, restore with prerequisites, and compare tar hashes, every prompt and config, inventories and native findings. Diff A against C. A missing base refuses, except with `--allow-partial`. |
 | Answer equality | Raw trace bytes are equal across reindex, relocation, HOME, TZ and locale changes, alias rename and policy edits, for complete, partial and erased stores. Encoding fixtures include DEL and the tie rules. |
-| Binding, launches, hooks | Second-tree and same-tree work, joins, a cleared launch, a reused tree, raw residue, two detached starts reusing W, and no false terminal receipt. The child's exit takes precedence. Multi-ref and deletion pre-push for SHA-1 and SHA-256. A covered backport has W1 and W2 once each. |
+| Binding, launches, hooks | Second-tree and same-tree work, joins, a cleared launch, a reused tree, raw residue, two detached starts reusing W, and no false terminal receipt. The child's exit takes precedence. Multi-ref and deletion pre-push for SHA-1 and SHA-256. A covered backport has W1 and W2 once each; a covered revert and rebase carry W, and a plain cherry-pick, revert, rebase or am carries none. |
 | Rewrites | Review-start custody; a completion target that drifted; missing A, B or OLD stops before the rebase; missing C stops the push; OLD equal to B; failure of the atomic successor. |
 | Topologies | Self-contained and custodian-dependent bundles, a missing base, a zero-distance receipt, the orphan fallback, all merge bases with ties, plus stack, retarget, release-only, queue, squash with and without forge, multi-work squash, merge parents and abandoned work. |
 | Disposal | The retirement gap plus worktree custody; two roots plus an uncommitted output; unowned refusal; a changed boundary; a full disk; durable loss; continuous writer exclusion. Nothing automatically deletes the archive. |
