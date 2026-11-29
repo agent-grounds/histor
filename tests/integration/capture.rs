@@ -1296,6 +1296,7 @@ fn a_pull_requests_node_shows_when_it_merged_and_from_which_head() {
             "merge_style": null,
             "merged_at": "2026-01-01T00:00:00Z",
             "state": "merged",
+            "title": null,
         })
     );
     let text = env.histor(&["trace", "--scope", "demo", target]);
@@ -1374,6 +1375,72 @@ fn an_online_pull_request_is_held_whatever_gh_pr_view_knows() {
     assert_eq!(held, format!("{pull}\n").into_bytes(), "held byte-for-byte");
     let b = body(&env, "demo", v["record"].as_str().unwrap());
     assert_eq!(b["details"]["items"][0]["base_oid"], base.as_str());
+}
+
+/// §FS-sources.6 item 1 §FS-revisions.7 item 3 §DF-pr-title: online, the
+/// query asks the forge for the pull request's `title`, and its node names it
+/// in JSON and in the text trace, so the answer says what the pull request was.
+#[test]
+fn a_pull_requests_node_names_its_title() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-pr-title");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let pull = r#"{"state":"OPEN","title":"Fix the widget","body":""}"#;
+    let bin = env.dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    // A gh that answers the GraphQL query with whatever the query selected.
+    let gh = bin.join("gh");
+    fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n\
+             case \"$1 $2\" in\n\
+             'api graphql') printf '%s\\n' '{pull}';;\n\
+             *) exit 1;;\nesac\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let target = "pr:forge.example/acme/app#7";
+    let r = env.histor_with(&["keep", "--scope", "demo", target], &[("PATH", &path)]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stdout));
+    let args = fs::read_to_string(bin.join("gh.args")).unwrap();
+    let query = args
+        .lines()
+        .find_map(|a| a.strip_prefix("query="))
+        .unwrap_or_else(|| panic!("{args}"));
+    assert!(
+        query
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == "title"),
+        "{query}"
+    );
+    let tr = env.histor(&["trace", "--scope", "demo", target, "--json"]);
+    assert_eq!(tr.code, 0, "{}", String::from_utf8_lossy(&tr.stderr));
+    let a: serde_json::Value = serde_json::from_slice(&tr.stdout).unwrap();
+    let node = a["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == target)
+        .unwrap_or_else(|| panic!("{a}"));
+    assert_eq!(node["attributes"]["title"], "Fix the widget", "{node}");
+    let text = env.histor(&["trace", "--scope", "demo", target]);
+    let out = String::from_utf8_lossy(&text.stdout);
+    assert!(out.contains(r#"title "Fix the widget""#), "{out}");
 }
 
 /// §FS-revisions.7 (squash row), §FS-revisions.8 item 5, §FS-trace.7 item 1: a kept

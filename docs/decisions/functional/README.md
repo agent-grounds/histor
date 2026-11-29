@@ -79,6 +79,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-landing-names-the-lack](landing-names-the-lack.md#df-landing-names-the-lack-keep-names-what-an-undetermined-landing-lacks) | E2E r3: keep names what an undetermined landing lacks |
 | [§DF-observed-refs](observed-refs.md#df-observed-refs-a-revision-records-the-refs-it-was-observed-under) | E2E-43: a revision records the refs it was observed under |
 | [§DF-pr-node](pr-node.md#df-pr-node-a-pull-requests-node-says-when-it-merged-and-from-which-head) | E2E-81: a pull request's node says when it merged and from which head |
+| [§DF-pr-title](pr-title.md#df-pr-title-a-pull-requests-node-names-its-title) | E2E r2: a pull request's node names its title |
 | [§DF-unheld-is-reached](unheld-is-reached.md#df-unheld-is-reached-an-unheld-observation-is-reached-through-its-target) | E2E round 1: an unheld observation is reached through its target |
 | [§DF-line-blame-runs](line-blame-runs.md#df-line-blame-runs-a-line-answer-maps-each-run-of-lines-to-its-revision) | E2E round 1: a line answer maps each run of lines to its revision |
 | [§DF-staging-reclaimed](staging-reclaimed.md#df-staging-reclaimed-the-locks-next-holder-reclaims-staging) | D74: the lock's next holder reclaims `tmp/` staging |
