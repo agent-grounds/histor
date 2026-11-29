@@ -30,6 +30,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-dispose-holds-head](dispose-holds-head.md#df-dispose-holds-head-a-disposal-holds-the-commits-only-head-or-a-local-branch-keeps) | E2E-9/D9: a disposal holds what only HEAD or a local branch keeps |
 | [§DF-dispose-holds-own-repository](dispose-holds-own-repository.md#df-dispose-holds-own-repository-disposing-a-main-checkout-holds-what-only-its-git-directory-keeps) | E2E r2: disposing a main checkout holds what only its git directory keeps |
 | [§DF-dispose-lists-after-reading](dispose-lists-after-reading.md#df-dispose-lists-after-reading-a-disposal-lists-its-boundary-after-its-last-read) | E2E r2: a disposal lists its boundary after its last read |
+| [§DF-dispose-names-unheld-head](dispose-names-unheld-head.md#df-dispose-names-unheld-head-a-disposal-names-a-head-it-does-not-hold) | E2E r3: a disposal names a head it does not hold |
 | [§DF-dispose-observes-refs](dispose-observes-refs.md#df-dispose-observes-refs-a-disposal-records-the-refs-each-held-tip-was-read-under) | E2E r2: a disposal records the refs each held tip was read under |
 | [§DF-dispose-records-deletions](dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted) | E2E-31/D31: a disposal records the tracked files the worktree deleted |
 | [§DF-dispose-records-prefix](dispose-records-prefix.md#df-dispose-records-prefix-a-disposal-records-where-its-boundary-sits-in-head) | E2E r3: a disposal records where its boundary sits in head |

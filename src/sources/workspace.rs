@@ -58,6 +58,10 @@ pub struct Boundary {
     /// The names each of `tips` was read under, in the same order: `HEAD`
     /// and the refs whose commit it is. §FS-workspace.2 item 3 §DF-dispose-observes-refs
     pub tip_refs: Vec<Vec<String>>,
+    /// The names `head` was read under when no tip is `head`, because a
+    /// remote-tracking or custodian ref keeps it; empty otherwise.
+    /// §FS-workspace.2 item 3 §DF-dispose-names-unheld-head
+    pub head_refs: Vec<String>,
     /// Paths of `head`, relative to `dir`, the worktree no longer has as a
     /// file, sorted. §FS-workspace.2 item 1 §DF-dispose-records-deletions
     pub deleted: Vec<Vec<u8>>,
@@ -644,6 +648,11 @@ fn head(decl: &Declarations, b: &mut Boundary, id: &str) -> Result<(), Error> {
         b.tips.dedup();
     }
     b.tip_refs = git::revision::ref_names(&b.dir, b.head.as_deref(), &b.tips).map_err(io)?;
+    // A head a remote keeps is named, not held. §DF-dispose-names-unheld-head
+    if let Some(h) = b.head.clone().filter(|h| !b.tips.contains(h)) {
+        let names = git::revision::ref_names(&b.dir, Some(&h), std::slice::from_ref(&h));
+        b.head_refs = names.map_err(io)?.pop().unwrap_or_default();
+    }
     Ok(())
 }
 

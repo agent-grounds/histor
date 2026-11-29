@@ -250,6 +250,10 @@ pub struct Loaded<'a> {
     /// Each held item's target and the commits its bundle carries besides it.
     /// §FS-revisions.4 item 5
     pub carried: BTreeMap<String, BTreeSet<String>>,
+    /// The `head` of each workspace item, held or not: the record names it,
+    /// but a head it does not hold never reaches it.
+    /// §FS-workspace.2 item 3 §DF-dispose-names-unheld-head
+    pub heads: BTreeSet<String>,
 }
 
 impl Loaded<'_> {
@@ -318,6 +322,21 @@ fn item_carries(body: &Value) -> BTreeMap<String, BTreeSet<String>> {
             let cs = cs.iter().filter_map(|c| c.as_str().map(str::to_string));
             Some((t.to_string(), cs.collect()))
         })
+        .collect()
+}
+
+/// The `head` each workspace item of a body names. §FS-workspace.2 item 3
+fn workspace_heads(body: &Value) -> BTreeSet<String> {
+    let items = body.pointer("/details/items").and_then(Value::as_array);
+    items
+        .into_iter()
+        .flatten()
+        .filter(|i| {
+            i["target"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("workspace:"))
+        })
+        .filter_map(|i| i["head"].as_str().map(str::to_string))
         .collect()
 }
 
@@ -421,6 +440,10 @@ impl<'a> Walk<'a> {
                 Body::Ok(v) => item_carries(v),
                 _ => BTreeMap::new(),
             };
+            let heads = match &body {
+                Body::Ok(v) => workspace_heads(v),
+                _ => BTreeSet::new(),
+            };
             records.push(Loaded {
                 id,
                 rec,
@@ -431,6 +454,7 @@ impl<'a> Walk<'a> {
                 lost,
                 unheld,
                 carried,
+                heads,
             });
         }
         Walk {
@@ -468,8 +492,8 @@ impl<'a> Walk<'a> {
         out
     }
 
-    /// The entities one record names: its works, relation endpoints and
-    /// tree targets.
+    /// The entities one record names: its works, relation endpoints, tree
+    /// targets and a disposal's head. §FS-workspace.2 item 3
     pub fn named_by(&self, l: &Loaded<'_>) -> Vec<String> {
         let mut out: Vec<String> = l.rec.work.iter().map(ToString::to_string).collect();
         for r in &l.relations {
@@ -477,6 +501,7 @@ impl<'a> Walk<'a> {
             out.push(r.to.clone());
         }
         out.extend(l.targets.iter().cloned());
+        out.extend(l.heads.iter().cloned());
         out.sort();
         out.dedup();
         out
