@@ -222,6 +222,30 @@ fn global_rules_and_dropped_options() {
     }
 }
 
+/// §FS-output.5: a usage refusal says what it needs in `detail`, so a
+/// missing required argument is named, not cut off after the colon.
+#[test]
+fn a_missing_required_argument_is_named_in_the_detail() {
+    let env = Env::new("missingarg");
+    env.init("demo");
+    let to = env.dir.join("never");
+    for (args, needed) in [
+        (&["show"][..], "<SELECTOR>"),
+        (
+            &["restore", "--to", to.to_str().unwrap()],
+            "<SELECTOR|--scope-image>",
+        ),
+    ] {
+        let r = env.histor(args);
+        assert_eq!(r.code, 2, "{args:?}");
+        assert!(r.stdout.is_empty());
+        let e = r.error();
+        assert_eq!(e["code"], "usage", "{args:?}");
+        let want = format!("the following required arguments were not provided: {needed}");
+        assert_eq!(e["detail"], want, "{args:?}");
+    }
+}
+
 /// §FS-cli.3 item 2
 #[test]
 fn an_explicit_scope_outside_the_authorized_ones_is_exit_2() {

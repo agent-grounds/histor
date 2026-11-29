@@ -380,7 +380,8 @@ another's terms, such as begin's keep on exit, still fails as that verb. `candid
 selectors for an ambiguous or malformed selector, the authorized scope names
 when the ambiguity is between scopes ([§FS-identifiers.7](requirements.md#7-ambiguity-and-absence)), and is empty
 otherwise: a refusal that is not about the selector, such as `scope_forbidden`
-or a target that cannot be held, says what it needs in `detail`. [§DF-error-candidates](docs/decisions/functional/error-candidates.md#df-error-candidates-candidates-are-for-the-selector-alone)
+or a target that cannot be held, says what it needs in `detail`; a `usage`
+refusal names the argument it is missing or the values an option accepts. [§DF-error-candidates](docs/decisions/functional/error-candidates.md#df-error-candidates-candidates-are-for-the-selector-alone)
 
 ### 6. Other schemas
 
