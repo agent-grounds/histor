@@ -33,6 +33,43 @@ pub fn locate(d: &Declarations, s: &Session) -> Option<PathBuf> {
     })
 }
 
+/// A session the scope names, with the index of the root whose record names it.
+pub struct Named {
+    pub root: usize,
+    pub session: Session,
+}
+
+/// Every session the accounting of these roots names, once each, from the
+/// first naming record that carries its transcript path, else the first:
+/// roots in the order given, records in byte order. §FS-sources.3
+/// §DF-session-named-once
+pub fn named(roots: &[Root]) -> Vec<Named> {
+    let mut out: Vec<Named> = Vec::new();
+    for (i, r) in roots.iter().enumerate() {
+        for s in rhei::accounting_sessions(&r.path) {
+            let kept = out.iter_mut().find(|k| {
+                roots[k.root].origin == r.origin
+                    && k.session.harness == s.harness
+                    && k.session.native_id == s.native_id
+            });
+            match kept {
+                None => out.push(Named {
+                    root: i,
+                    session: s,
+                }),
+                Some(k) if k.session.store_path.is_none() && s.store_path.is_some() => {
+                    *k = Named {
+                        root: i,
+                        session: s,
+                    };
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    out
+}
+
 /// The part holding one named session's transcript, or why it cannot be
 /// held: `None` when nothing locates it (an unheld item under `--all`,
 /// §FS-keep.7 item 4), `Err` when the located bytes are missing.

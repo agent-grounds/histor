@@ -216,7 +216,8 @@ fn classify(a: &Args, t: &str) -> Result<Tgt, ErrorEnv> {
     Err(usage(format!("{t}: a git revision needs --repo")))
 }
 
-/// The enrolled root whose accounting names this session. §FS-sources.3
+/// The enrolled root whose accounting names this session.
+/// §FS-sources.3 §DF-session-named-once
 pub fn session_root(
     d: &Declarations,
     origin: &str,
@@ -226,15 +227,13 @@ pub fn session_root(
     if !d.sessions_enrolled {
         return None;
     }
-    rhei::roots(d)
-        .into_iter()
-        .filter(|r| r.origin == origin)
-        .find_map(|r| {
-            let s = rhei::accounting_sessions(&r.path)
-                .into_iter()
-                .find(|s| s.harness == harness && s.native_id == native)?;
-            Some((r, s))
-        })
+    let roots = rhei::roots(d);
+    let n = sessions::named(&roots).into_iter().find(|n| {
+        roots[n.root].origin == origin
+            && n.session.harness == harness
+            && n.session.native_id == native
+    })?;
+    Some((roots[n.root].clone(), n.session))
 }
 
 fn pr_host(d: &Declarations, host: &Option<String>) -> Option<String> {
@@ -699,24 +698,22 @@ fn verify_held(w: &Writer, tar: &Path, bytes: &[u8], digest: &str) -> Result<Nat
 }
 
 /// The authorized locator counts of `--all --dry-run`, one row per
-/// plan-root pattern in byte order. §FS-keep.7 item 3
+/// plan-root pattern in byte order, each session once under the root that
+/// names it. §FS-keep.7 item 3 §DF-session-named-once
 fn dry_run(g: &Global, d: &Declarations) -> Outcome {
     let roots = rhei::roots(d);
+    let named = if d.sessions_enrolled {
+        sessions::named(&roots)
+    } else {
+        Vec::new()
+    };
     let mut rows: Vec<(String, usize, usize)> = Vec::new();
     for o in &d.origins {
         for pattern in &o.plan_roots {
-            let mine: Vec<&Root> = roots
-                .iter()
-                .filter(|r| r.origin == o.name && r.locator == *pattern)
-                .collect();
-            let sessions = if d.sessions_enrolled {
-                mine.iter()
-                    .map(|r| rhei::accounting_sessions(&r.path).len())
-                    .sum()
-            } else {
-                0
-            };
-            rows.push((pattern.clone(), mine.len(), sessions));
+            let mine = |r: &Root| r.origin == o.name && r.locator == *pattern;
+            let count = roots.iter().filter(|r| mine(r)).count();
+            let sessions = named.iter().filter(|n| mine(&roots[n.root])).count();
+            rows.push((pattern.clone(), count, sessions));
         }
     }
     rows.sort_by(|x, y| x.0.as_bytes().cmp(y.0.as_bytes()));
@@ -737,24 +734,23 @@ fn dry_run(g: &Global, d: &Declarations) -> Outcome {
 }
 
 /// The parts of `--all`: every enrolled root, the sessions their accounting
-/// names, and the custodian tips as observed details. §FS-keep.7 item 1
+/// names, each once (§DF-session-named-once), and the custodian tips as
+/// observed details. §FS-keep.7 item 1
 fn all_batch(d: &Declarations) -> Batch {
     let mut b = Batch::new(d.origins.first().map_or(d.name.clone(), |o| o.name.clone()));
-    let mut seen: Vec<String> = Vec::new();
-    for root in rhei::roots(d) {
-        push_root(&mut b, &root);
-        if !d.sessions_enrolled {
-            continue;
-        }
-        for s in rhei::accounting_sessions(&root.path) {
+    let roots = rhei::roots(d);
+    let named = if d.sessions_enrolled {
+        sessions::named(&roots)
+    } else {
+        Vec::new()
+    };
+    for (i, root) in roots.iter().enumerate() {
+        push_root(&mut b, root);
+        for s in named.iter().filter(|n| n.root == i).map(|n| &n.session) {
             let target = s.selector(&root.origin);
-            if seen.contains(&target) {
-                continue;
-            }
-            seen.push(target.clone());
-            match sessions::part(d, &root, &s) {
+            match sessions::part(d, root, s) {
                 Ok(Some(p)) => b.parts.push(p),
-                Ok(None) => b.parts.push(sessions::unheld(&root, &s, UNLOCATED)),
+                Ok(None) => b.parts.push(sessions::unheld(root, s, UNLOCATED)),
                 Err(e) => b.failures.push(failure(target, e)),
             }
         }

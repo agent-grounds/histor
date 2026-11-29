@@ -252,6 +252,8 @@ impl Session {
 /// `cli_session.store_path`. The harness is `agent_family`, or `agent` in a
 /// record written before rhei recorded the family; the agent slot itself
 /// never names a session. §FS-sources.3 §DF-session-harness-is-the-family
+/// A session several records name is one, from the first record in byte
+/// order that names its transcript path, else the first. §DF-session-named-once
 pub fn accounting_sessions(root: &Path) -> Vec<Session> {
     let dir = root.join("runtime/accounting/invocations");
     let mut out: Vec<Session> = Vec::new();
@@ -270,13 +272,7 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
         let (Some(harness), Some(id)) = (harness, v["cli_session"]["id"].as_str()) else {
             continue;
         };
-        if out
-            .iter()
-            .any(|s| s.harness == harness && s.native_id == id)
-        {
-            continue;
-        }
-        out.push(Session {
+        let s = Session {
             harness: harness.into(),
             native_id: id.into(),
             store_path: v["cli_session"]["store_path"].as_str().map(PathBuf::from),
@@ -286,7 +282,15 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
                 String::from_utf8_lossy(name.as_bytes())
             ),
             invocation_sha: hex(&Sha256::digest(&bytes)),
-        });
+        };
+        match out
+            .iter_mut()
+            .find(|k| k.harness == s.harness && k.native_id == s.native_id)
+        {
+            None => out.push(s),
+            Some(k) if k.store_path.is_none() && s.store_path.is_some() => *k = s,
+            Some(_) => {}
+        }
     }
     out
 }

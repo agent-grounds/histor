@@ -1695,6 +1695,13 @@ A session's transcript is the file its invocation record's
 `cli_session.store_path` names; a record naming none locates it through the
 scope's locators for its harness by its native id ([§FS-scope-file.3](requirements.md#3-keys) item 4).
 [§DF-sessions-located-by-id](docs/decisions/functional/sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id)
+A session that several invocation records name, in one root or in several
+roots of an origin, is one session, held once and counted once by
+`keep --all --dry-run`. Its naming record is the first of them that carries a
+`cli_session.store_path`, else the first, with roots in `keep --all` order and
+records in byte order; the session is `part-of` that record's root and run, and
+the dry run counts it under that root's plan-root pattern.
+[§DF-session-named-once](docs/decisions/functional/session-named-once.md#df-session-named-once-a-session-several-records-name-is-held-from-the-one-that-locates-it)
 
 ### 4. Decoding is not histor's
 
