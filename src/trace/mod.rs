@@ -50,7 +50,7 @@ pub const STATES: [&str; 6] = [
 ];
 
 /// The gap codes, each added to the spec before it is emitted. §FS-trace.6
-pub const GAP_CODES: [&str; 10] = [
+pub const GAP_CODES: [&str; 11] = [
     "missing_required",
     "erased",
     "unsupported",
@@ -58,6 +58,7 @@ pub const GAP_CODES: [&str; 10] = [
     "no_target",
     "no_landing_observed",
     "cause_unknown",
+    "work_unknown",
     "editor_unavailable",
     "retired_plan_unindexed_phase1",
     "loss",
@@ -841,12 +842,18 @@ pub fn answer(
         }
     }
 
+    // Anything held is an answer: a reached record without a work is
+    // partial, and only a query nothing held matches is no_record.
+    // §FS-trace.9 item 7 §FS-trace.9 item 8 §DF-held-is-an-answer
     let reached_any = w.reached_any();
-    if works.is_empty() {
+    if !reached_any {
         let d = "no retained record reaches a work";
         push_gap(&mut gaps, gap(&q.id, "cause_unknown", d, Value::Null));
+    } else if works.is_empty() {
+        let d = "the held records reach no work";
+        push_gap(&mut gaps, gap(&q.id, "work_unknown", d, Value::Null));
     }
-    let status = if works.is_empty() {
+    let status = if !reached_any {
         "no_record"
     } else if gaps.is_empty() {
         "complete"
