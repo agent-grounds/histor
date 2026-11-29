@@ -1370,8 +1370,13 @@ independent `equal`.
 1. Erase takes one authorized, full 64-digit object id, never a record or an
    abbreviation; anything else is exit 2. The scope must hold or register
    the object: its closure ([§FS-erase.4](requirements.md#4-registered-containment)) reaches a record of the scope,
-   so a member held only inside an archive is erased by its own hash. An
-   object nothing references or registers is `selector_invalid`, exit 2.
+   so a member held only inside an archive is erased by its own hash. Bytes
+   in `objects/` that no record names, a crash's leftover
+   ([§FS-append.2](requirements.md#2-crashes) item 1), are held too: erased
+   alone, with an empty blast radius.
+   [§DF-erase-crash-leftover](docs/decisions/functional/erase-crash-leftover.md#df-erase-crash-leftover-erase-removes-the-bytes-a-crash-left-behind)
+   An object the scope neither holds, references nor registers is
+   `selector_invalid`, exit 2.
 2. CODE is `owner_request` (the default), `secret_exposure`,
    `privacy_removal` or `retention_request`.
 3. `--dry-run` computes and prints the closure, the blast radius, and changes
@@ -1734,7 +1739,8 @@ A call that publishes no record at step 6 (a refusal such as
 its step 4 created before it releases the lock, so the store is as it was and
 stdout stays empty ([§FS-cli.5](requirements.md#5-the-store-is-never-silent-about-a-change) item 2). An object file that was already there
 stays. Only a crash leaves staged objects behind, as informational
-`unreferenced_object` findings. [§DF-refusal-leaves-no-objects](docs/decisions/functional/refusal-leaves-no-objects.md#df-refusal-leaves-no-objects-a-call-that-appends-no-record-leaves-no-object)
+`unreferenced_object` findings; later appends and reindex leave them, and
+erase removes one by its id ([§FS-erase.1](requirements.md#1-arguments) item 1). [§DF-refusal-leaves-no-objects](docs/decisions/functional/refusal-leaves-no-objects.md#df-refusal-leaves-no-objects-a-call-that-appends-no-record-leaves-no-object)
 
 Step 4 streams. Each source file is read once, under the lock, and hashed as
 it is staged in `tmp/` through one fixed buffer, so the bytes an id names are

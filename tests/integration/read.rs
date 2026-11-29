@@ -1,5 +1,6 @@
 //! `histor log` (§FS-log) and `histor show` (§FS-show) over a hand-built
-//! chain, and a torn append that confers nothing (§FS-append.2).
+//! chain, a torn append that confers nothing (§FS-append.2), and erasing
+//! the bytes a crash left behind (§FS-erase.1).
 
 use std::fs;
 
@@ -155,6 +156,62 @@ fn a_torn_append_confers_nothing() {
     // A retry publishes HEAD and only then confers the record.
     set_head(&vault, &orphan);
     assert_eq!(env.histor(&["log", WORK_A]).out().lines().count(), 1);
+}
+
+/// §FS-append.1 §FS-erase.1 item 1: an object a crash left in `objects/`,
+/// which verify reports as `unreferenced_object` and reindex never touches,
+/// is erased by its id alone, with a tombstone; an id the vault neither holds
+/// nor references stays `selector_invalid`.
+#[test]
+fn erase_removes_an_object_a_crash_left_behind() {
+    let env = Env::new("erase-leftover");
+    let vault = env.init("demo");
+    let leftover = put_object(&vault, b"TOKEN=FAKE-LEFTOVER\n");
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    assert!(object_path(&vault, &leftover).is_file(), "reindex keeps it");
+    let codes = |env: &Env| -> Vec<String> {
+        env.histor(&["verify", "--json"]).json()["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["object"] == leftover.as_str())
+            .map(|f| f["code"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(codes(&env), vec!["unreferenced_object"]);
+
+    let erase = |env: &Env, id: &str| {
+        env.histor(&[
+            "--json",
+            "erase",
+            id,
+            "--reason",
+            "a staged secret",
+            "--reason-code",
+            "secret_exposure",
+        ])
+    };
+    let r = erase(&env, &leftover);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let rec = r.json()["record"].as_str().unwrap().to_string();
+    assert_eq!(r.json()["status"], "unheld", "{}", r.out());
+    assert!(!object_path(&vault, &leftover).exists());
+    let v = env.histor(&["verify", "--json"]);
+    assert_eq!(v.code, 0, "{}", v.out());
+    assert!(!codes(&env).contains(&"unreferenced_object".to_string()));
+    let again = erase(&env, &leftover);
+    assert_eq!(
+        (again.code, again.json()["status"].as_str()),
+        (0, Some("noop"))
+    );
+    assert_eq!(again.json()["record"], rec.as_str(), "the completion");
+
+    let absent = format!("object:{}", "0".repeat(64));
+    let r = erase(&env, &absent);
+    assert_eq!(
+        (r.code, r.error()["code"].as_str()),
+        (2, Some("selector_invalid"))
+    );
 }
 
 /// §FS-log.1 §FS-keep.4: a keep without `--work` names its target only as the

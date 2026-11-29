@@ -105,5 +105,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-store-scope](store-scope.md#df-store-scope-a-write-never-lands-in-another-scopes-vault) | E2E r1: a write never lands in another scope's vault |
 | [§DF-corrupt-is-not-missing](corrupt-is-not-missing.md#df-corrupt-is-not-missing-a-corrupt-object-is-named-as-corruption) | E2E r1: a corrupt object is named as corruption, and a repeat keep repairs it |
 | [§DF-queried-record-is-reached](queried-record-is-reached.md#df-queried-record-is-reached-a-record-the-query-names-is-reached) | E2E r2: a record the query names is reached, so an erased tree is a gap, not `no_record` |
+| [§DF-erase-crash-leftover](erase-crash-leftover.md#df-erase-crash-leftover-erase-removes-the-bytes-a-crash-left-behind) | E2E r2: erase removes the bytes a crash left behind |
 
 This index is navigational — citations should target the decision ID directly, never this file.
