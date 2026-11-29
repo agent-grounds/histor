@@ -1,7 +1,10 @@
 //! `git-blame-v1`: the line resolver trace pins. It runs
 //! `git blame --line-porcelain --root -L S,E REV -- PATH` through the
 //! hermetic runner, so external configuration, replace refs and grafts never
-//! enter the answer. §FS-trace.8 item 3 §FS-trace.10 item 3
+//! enter the answer, and holds at git's default each setting of the
+//! checkout's own that moves a line's attribution: ignored revisions,
+//! textconv and the indent heuristic. §FS-trace.8 item 3 §FS-trace.10 item 3
+//! §DF-blame-defaults
 
 use std::path::Path;
 
@@ -53,6 +56,11 @@ pub fn blame(dir: &Path, oid: &str, path: &str, start: u32, end: u32) -> Result<
         "blame",
         "--line-porcelain",
         "--root",
+        // Override `blame.ignoreRevsFile`, textconv drivers and
+        // `diff.indentHeuristic` in the checkout's config. §DF-blame-defaults
+        "--no-ignore-revs-file",
+        "--no-textconv",
+        "--indent-heuristic",
         "-L",
         &range,
         oid,

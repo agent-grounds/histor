@@ -1012,8 +1012,13 @@ Histor-Work: histor:v1:<32hex>
    record holds.
 3. Line resolution pins `git-blame-v1`:
    `git blame --line-porcelain --root -L S,E REV -- PATH` with Git 2.43.0
-   semantics, external configuration, replace refs and grafts excluded. An
-   incompatible resolver reports `unsupported`.
+   semantics and defaults, replace refs and grafts excluded. No configuration
+   enters it: not system or global, not `GIT_CONFIG_PARAMETERS` or
+   `GIT_CONFIG_COUNT` from the environment, and not the checkout's own
+   (`blame.ignoreRevsFile`, `diff.indentHeuristic`, textconv drivers), so a
+   checkout blames as the held revision does. An incompatible resolver
+   reports `unsupported`.
+   [§DF-blame-defaults](docs/decisions/functional/blame-defaults.md#df-blame-defaults-a-line-is-blamed-with-gits-defaults-whatever-the-checkout-configures)
 4. A future byte-changing projection must add `--projection` and keep
    producing `1.0` on request. [§DF-small-surface](docs/decisions/functional/small-surface.md#df-small-surface-the-smallest-option-set-plus-one)
 

@@ -1,7 +1,7 @@
-//! One runner for every git call: system and global config ignored, replace
-//! objects, grafts and lazy fetches off, `LC_ALL=C`, an argument vector and
-//! never a shell.
-//! §AR-git §FS-trace.8
+//! One runner for every git call: system, global and environment config
+//! ignored, replace objects, grafts and lazy fetches off, `LC_ALL=C`, an
+//! argument vector and never a shell.
+//! §AR-git §FS-trace.8 §DF-blame-defaults
 
 use std::io::Write;
 use std::path::Path;
@@ -31,6 +31,9 @@ fn command(dir: &Path) -> Command {
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_NAMESPACE",
         "GIT_PREFIX",
+        // Configuration a caller injects, as `git -c` does. §FS-trace.8 item 3
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
     ] {
         cmd.env_remove(v);
     }

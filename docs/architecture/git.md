@@ -4,10 +4,10 @@
 
 | File | Holds | Realizes |
 |---|---|---|
-| `cli.rs` | One runner for every git call: a controlled environment with system and global config ignored, replace objects and grafts off, `LC_ALL=C`; argument vectors, never a shell. | [§FS-trace.8](../../requirements.md#8-projection-stability) |
+| `cli.rs` | One runner for every git call: a controlled environment with system, global and environment config ignored, replace objects and grafts off, `LC_ALL=C`; argument vectors, never a shell. | [§FS-trace.8](../../requirements.md#8-projection-stability) |
 | `revision.rs` | Revision capture for `keep` and `hook pre-push`: resolving full oids, roles, the `--supersedes` pairing and ref-update tuples. | [§FS-revisions](../../requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held) [§FS-hook.2](../../requirements.md#2-pre-push) |
 | `bundle.rs` | Custodian base choice, the scratch bare repository with read-only alternates, bundle creation and verification in a clean repository. | [§FS-revisions.5](../../requirements.md#5-choosing-a-base) [§FS-revisions.6](../../requirements.md#6-constructing-a-bundle) |
-| `blame.rs` | The `git-blame-v1` line resolver. | [§FS-trace.8](../../requirements.md#8-projection-stability) |
+| `blame.rs` | The `git-blame-v1` line resolver, with the checkout's blame settings held at git's defaults. | [§FS-trace.8](../../requirements.md#8-projection-stability) |
 
 Against a source repository histor runs only reading commands: no fetch, no
 ref update, no configuration write. Everything that writes happens in a

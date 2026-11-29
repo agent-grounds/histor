@@ -692,6 +692,61 @@ fn a_line_range_ending_past_the_file_is_selector_invalid() {
     }
 }
 
+/// No configuration reaches `git-blame-v1`: the caller's `GIT_CONFIG_*`
+/// variables and the checkout's own `blame.ignoreRevsFile`, textconv driver
+/// and `diff.indentHeuristic` leave every line on the commit that changed it,
+/// byte for byte. §FS-trace.8 item 3 §DF-blame-defaults
+#[test]
+fn a_line_query_ignores_the_checkouts_blame_configuration() {
+    let fx = fixture("line-config");
+    let repo = fx.env.dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("a.txt"), "a\nb\n").unwrap();
+    fs::write(repo.join("c.txt"), "1\n2\na\n\nb\n3\n4\n").unwrap();
+    git(&repo, &["add", "a.txt", "c.txt"]);
+    git(&repo, &["commit", "-qm", "one"]);
+    fs::write(repo.join("a.txt"), "a\nB\n").unwrap();
+    fs::write(repo.join("c.txt"), "1\n2\na\n\nb\na\n\nb\n3\n4\n").unwrap();
+    git(&repo, &["commit", "-qam", "two"]);
+    let ask = |env: &[(&str, &str)]| {
+        ["line:a.txt:2", "line:c.txt:4-8"].map(|sel| {
+            let args = ["--json", "trace", "--scope", "demo", "--repo", "repo", sel];
+            let r = fx.env.histor_with(&args, env);
+            assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+            String::from_utf8(r.stdout).unwrap()
+        })
+    };
+    let plain = ask(&[]);
+    let v: Value = serde_json::from_str(&plain[0]).unwrap();
+    let two = v["query"]["revision"].as_str().unwrap().to_string();
+    assert_eq!(
+        v["query"]["lines"]["blame"][0]["revision"],
+        json!(two),
+        "{v}"
+    );
+    let ignore = fx.env.dir.join("ignore-revs");
+    fs::write(&ignore, format!("{}\n", two.rsplit(':').next().unwrap())).unwrap();
+    let file = ignore.to_str().unwrap();
+    let count = [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "blame.ignoreRevsFile"),
+        ("GIT_CONFIG_VALUE_0", file),
+    ];
+    assert_eq!(ask(&count), plain, "GIT_CONFIG_COUNT");
+    let param = format!("'blame.ignorerevsfile={file}'");
+    assert_eq!(
+        ask(&[("GIT_CONFIG_PARAMETERS", &param)]),
+        plain,
+        "GIT_CONFIG_PARAMETERS"
+    );
+    git(&repo, &["config", "blame.ignoreRevsFile", file]);
+    git(&repo, &["config", "diff.indentHeuristic", "false"]);
+    git(&repo, &["config", "diff.upper.textconv", "sed y/b/B/"]);
+    fs::write(repo.join(".git/info/attributes"), "a.txt diff=upper\n").unwrap();
+    assert_eq!(ask(&[]), plain, "the checkout's own configuration");
+}
+
 /// §FS-link
 #[test]
 fn link_declares_once_and_validates_its_endpoints() {
