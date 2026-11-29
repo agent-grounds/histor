@@ -991,11 +991,13 @@ fn a_closed_pull_request_reads_as_no_landing_observed() {
         .to_string();
     let z = commit(&app, "f.txt", "abandoned\n", "Try something");
     let body = format!("<!-- histor:v1:start -->\nHistor-Work: {w}\n<!-- histor:v1:end -->");
-    let pr = |n: u32, state: &str, head: &str, merge: Option<&str>| {
+    // The base oid makes the fast-forward landing determined, so the merged
+    // pull request carries no merge_style gap. §DF-landing-without-base
+    let pr = |n: u32, state: &str, head: &str, merge: Option<&str>, base: Option<&str>| {
         let json = env.dir.join(format!("pull{n}.json"));
         let v = serde_json::json!({
             "number": n, "state": state, "body": body, "baseRefName": "main",
-            "headRefName": format!("f{n}"), "headRefOid": head,
+            "baseRefOid": base, "headRefName": format!("f{n}"), "headRefOid": head,
             "mergeCommit": merge.map(|m| serde_json::json!({"oid": m})),
         });
         fs::write(&json, v.to_string()).unwrap();
@@ -1022,7 +1024,7 @@ fn a_closed_pull_request_reads_as_no_landing_observed() {
         g
     };
 
-    pr(20, "CLOSED", &z, None);
+    pr(20, "CLOSED", &z, None, None);
     assert_eq!(
         gaps(&w),
         [(
@@ -1033,7 +1035,7 @@ fn a_closed_pull_request_reads_as_no_landing_observed() {
     );
 
     let s = commit(&app, "f.txt", "landed\n", "Land it (#21)");
-    pr(21, "MERGED", &s, Some(&s));
+    pr(21, "MERGED", &s, Some(&s), Some(&z));
     assert_eq!(
         gaps(&w),
         [],
