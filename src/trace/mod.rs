@@ -858,17 +858,40 @@ pub fn answer(
         }
     }
 
-    // A merged pull request without a landing revision. §FS-trace.9 item 7
-    for (id, a) in &attributes {
-        let merged = a.get("state").and_then(Value::as_str) == Some("merged")
-            || a.get("merged") == Some(&Value::Bool(true));
-        let lands = relations
+    // A merged pull request without a landing revision, or a closed one whose
+    // work no pull request landed. §FS-trace.9 item 7 §DF-abandoned-work
+    let lands = |pr: &str| {
+        relations
             .iter()
-            .any(|r| rel(r, "type") == "lands" && &rel(r, "to") == id);
-        if node_kind(id) == Some("pr") && merged && !lands {
-            let d = "the pull request merged and no landing revision is retained";
-            push_gap(&mut gaps, gap(id, "no_landing_observed", d, Value::Null));
+            .any(|r| rel(r, "type") == "lands" && rel(r, "to") == pr)
+    };
+    let works_of = |pr: &str| -> BTreeSet<String> {
+        relations
+            .iter()
+            .filter(|r| rel(r, "type") == "part-of" && rel(r, "from") == pr)
+            .map(|r| rel(r, "to"))
+            .collect()
+    };
+    for (id, a) in &attributes {
+        if node_kind(id) != Some("pr") || lands(id) {
+            continue;
         }
+        let state = a.get("state").and_then(Value::as_str);
+        let d = if state == Some("merged") || a.get("merged") == Some(&Value::Bool(true)) {
+            "the pull request merged and no landing revision is retained"
+        } else if state == Some("closed") {
+            let mine = works_of(id);
+            let landed = attributes
+                .keys()
+                .any(|o| node_kind(o) == Some("pr") && lands(o) && !works_of(o).is_disjoint(&mine));
+            if landed {
+                continue;
+            }
+            "the pull request closed and no landing of its work is retained"
+        } else {
+            continue;
+        };
+        push_gap(&mut gaps, gap(id, "no_landing_observed", d, Value::Null));
     }
 
     // A line's editor needs a recorded or observed authored relation.

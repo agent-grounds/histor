@@ -875,7 +875,9 @@ Histor-Work: histor:v1:<32hex>
    `unsupported`: a required source is unsupported, or no resolver can answer
    a line query; `review_absent`: `reviewed-code` is uncovered; `no_target`: a
    review row has no reviewed oid; `no_landing_observed`: a pull request
-   whose attributes say `merged` has no `lands` relation;
+   whose attributes say `merged` has no `lands` relation, or one whose state
+   is `closed` when no `lands` relation reaches a pull request `part-of` a
+   work it is `part-of` (abandoned work, [§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles));
    `editor_unavailable`: a revision a line query resolved to has no recorded
    or observed `authored` relation ([§FS-coverage.5](requirements.md#5-line-editors));
    `retired_plan_unindexed_phase1`: a retired root has no later capture
@@ -1643,7 +1645,7 @@ delta without commits, so its bundle is cut at the base's parents instead.
 | Rebase merge | Landed commits keep their trailers, and the forge observation links them to the pull request. |
 | Squash | A retained forge squash observation links the commit to the pull request and its observed work reference. A multi-work pull request lists each work. |
 | Merge commit | Parent facts are kept, but membership never attributes edits to the merger. |
-| Abandoned work | The gap `no_landing_observed`: no landing observed in the retained inventory. |
+| Abandoned work | The gap `no_landing_observed` on a pull request observed `closed`: no landing observed in the retained inventory, unless a pull request of the same work lands ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 7). [§DF-abandoned-work](docs/decisions/functional/abandoned-work.md#df-abandoned-work-a-closed-pull-request-reads-as-no-landing-observed) |
 
 1. Keeping a merged pull request computes its landing in the first enrolled
    checkout of the repository its alias names, when that checkout has the

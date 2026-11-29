@@ -67,5 +67,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-observed-refs](observed-refs.md#df-observed-refs-a-revision-records-the-refs-it-was-observed-under) | E2E-43: a revision records the refs it was observed under |
 | [§DF-pr-node](pr-node.md#df-pr-node-a-pull-requests-node-says-when-it-merged-and-from-which-head) | E2E-81: a pull request's node says when it merged and from which head |
 | [§DF-staging-reclaimed](staging-reclaimed.md#df-staging-reclaimed-the-locks-next-holder-reclaims-staging) | D74: the lock's next holder reclaims `tmp/` staging |
+| [§DF-abandoned-work](abandoned-work.md#df-abandoned-work-a-closed-pull-request-reads-as-no-landing-observed) | E2E: a closed pull request reads as no landing observed |
 
 This index is navigational — citations should target the decision ID directly, never this file.
