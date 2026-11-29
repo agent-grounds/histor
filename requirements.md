@@ -1189,7 +1189,12 @@ live authority.
 A missing required object or bundle base refuses with exit 1 and publishes
 nothing. `--code-base REPO` supplies a custodian's repository for bundle
 prerequisites. `--allow-partial` exports what is available plus a gap list in
-`manifest.json`, never an empty substitute, and exits 0.
+`manifest.json`, never an empty substitute, and exits 0. A commit held at zero
+distance has no bundle ([§FS-revisions.5](requirements.md#5-choosing-a-base)): its oid is a prerequisite of its
+repo-key like a bundle base, its gap subject is its target, and its repository
+row lists no bundle for it. Each commit fetched from a code base is named
+`refs/bases/<oid>` in `repo/<repo-key>/`.
+[§DF-thin-bundles](docs/decisions/functional/thin-bundles.md#df-thin-bundles-bundles-are-self-contained-unless-a-custodian-retains-the-base)
 
 ### 6. Scope images
 

@@ -13,3 +13,10 @@ URL or a pull-request target is not that promise: branches are renamed,
 deleted and force-pushed. A custodian declaration makes the dependency
 explicit, the receipt says so with `held_dependent`, and recovery names the
 custodian it needs. Without a declaration, the bundle carries everything.
+
+**Zero distance.** A commit at its custodian's base holds no bundle at all:
+the custodian retains the whole revision. Recovery therefore needs that commit
+exactly as it needs a bundle's base: restore takes it from `--code-base` into
+`repo/<repo-key>/`, or refuses with `bytes_missing` and, under
+`--allow-partial`, reports the gap. A receipt that names a revision is never
+answered by an empty tree. [§FS-restore.5](../../../requirements.md#5-missing-bytes)

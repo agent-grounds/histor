@@ -755,6 +755,81 @@ fn an_undeclared_forge_repository_is_named_with_its_aliases_key() {
     assert_eq!(held.json()["items"][0]["target"], target);
 }
 
+/// §FS-restore.5 §FS-revisions.5 §DF-thin-bundles: a commit held at zero
+/// distance has no bundle, so its own oid is the prerequisite. Without a
+/// code base restore refuses `bytes_missing`; `--allow-partial` reports the
+/// gap and an unmaterialized repository row; a code base supplies the commit
+/// into `repo/<repo-key>/`, named `refs/bases/<oid>`.
+#[test]
+fn a_zero_distance_revision_restores_from_its_code_base() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-zero");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let m = git(&app, &["rev-parse", "HEAD"]);
+    commit(&app, "n.txt", "next\n", "N");
+    let cust = env.dir.join("cust.git");
+    let app_dir = app.to_str().unwrap();
+    git(&env.dir, &["clone", "-q", "--bare", app_dir, "cust.git"]);
+    env.scope("demo", &[], &[&app], &[]);
+    let id = env.repo_id("demo");
+    let key = id.replace(':', "-");
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file)
+        .unwrap()
+        .replace("bundle     = \"self-contained\"", "bundle     = \"thin\"")
+        .replace("custodians = []", "custodians = [\"m\"]");
+    let text = format!(
+        "{text}\n[custodians.m]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\nlocator = \"{}\"\n",
+        cust.display()
+    );
+    fs::write(&file, text).unwrap();
+    let w = format!("histor:v1:{}", "d".repeat(32));
+    let k = keep(&env, &["--repo", app_dir, &m, "--work", &w]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    assert_eq!(k.json()["items"][0]["tree"], serde_json::Value::Null);
+
+    let restore = |to: &str, extra: &[&str]| {
+        let mut a = vec!["--json", "restore", "--scope", "demo", &w, "--to", to];
+        a.extend_from_slice(extra);
+        env.histor(&a)
+    };
+    let refused = restore("r1", &[]);
+    assert_eq!(
+        refused.code,
+        1,
+        "{}",
+        String::from_utf8_lossy(&refused.stdout)
+    );
+    assert!(!env.dir.join("r1").exists(), "nothing is published");
+
+    let partial = restore("r2", &["--allow-partial"]);
+    assert_eq!(
+        partial.code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&partial.stderr)
+    );
+    let mf: serde_json::Value =
+        serde_json::from_slice(&fs::read(env.dir.join("r2/manifest.json")).unwrap()).unwrap();
+    let target = format!("git:sha1:{m}");
+    assert_eq!(mf["gaps"][0]["subject"], target.as_str(), "{mf}");
+    assert_eq!(mf["gaps"][0]["code"], "missing_required");
+    let row = &mf["repositories"][0];
+    assert_eq!(row["repo_key"], key.as_str());
+    assert_eq!(row["bundles"], serde_json::json!([]));
+    assert_eq!(row["prerequisites"], serde_json::json!([target]));
+    assert_eq!(row["materialized"], false);
+
+    let based = restore("r3", &["--code-base", cust.to_str().unwrap()]);
+    assert_eq!(based.code, 0, "{}", String::from_utf8_lossy(&based.stderr));
+    assert_eq!(based.json()["items"][0]["status"], "held_dependent");
+    let restored = env.dir.join(format!("r3/repo/{key}"));
+    let named = format!("refs/bases/{m}");
+    assert_eq!(git(&restored, &["rev-parse", &named]), m);
+}
+
 /// §FS-keep.2 item 4 §FS-revisions.7: a pull request's JSON is held as
 /// `pull.json`; `--offline` without `--from-json` is `source_unavailable`.
 #[test]
