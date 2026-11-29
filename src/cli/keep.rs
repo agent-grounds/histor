@@ -897,6 +897,45 @@ fn all_batch(d: &Declarations, works: &BTreeSet<String>) -> Batch {
     b
 }
 
+/// A session the scope already holds blocks nothing when its transcript
+/// cannot be read, as one its harness cleaned up: its failure is dropped, so
+/// it adds no item and no finding. Held is a `held` item of an earlier record
+/// whose objects no erasure withholds.
+/// §FS-keep.7 item 4 §DF-held-session-source-may-vanish
+fn drop_held_sessions(store: &store::Store, b: &mut Batch) -> Result<(), ErrorEnv> {
+    let session = |t: &str| t.starts_with("session:");
+    if !b.failures.iter().any(|f| session(&f.target)) {
+        return Ok(());
+    }
+    let err = |e| ErrorEnv::from_store(OP, e);
+    let head = store.head().map_err(err)?;
+    let chain = store.chain(&head).map_err(err)?;
+    let erased = &store.erasures().map_err(err)?.targets;
+    let mut held = BTreeSet::new();
+    for (_, r) in chain {
+        let Some(v) = r.body.and_then(|o| store.object(&o).ok()) else {
+            continue;
+        };
+        let Ok(v) = canonical::parse(&v) else {
+            continue;
+        };
+        for i in v["details"]["items"].as_array().into_iter().flatten() {
+            let whole = i["files"].as_array().into_iter().flatten().all(|f| {
+                f["object"]
+                    .as_str()
+                    .and_then(ObjectId::from_hex)
+                    .is_some_and(|o| !erased.contains(&o))
+            });
+            if let (true, Some(t)) = (i["status"] == "held" && whole, i["target"].as_str()) {
+                held.insert(t.to_string());
+            }
+        }
+    }
+    b.failures
+        .retain(|f| !(session(&f.target) && held.contains(&f.target)));
+    Ok(())
+}
+
 /// `keep --all [--publish-witness] [--dry-run]`: one scope per call.
 /// §FS-keep.7
 fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
@@ -905,7 +944,8 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
         return Ok(dry_run(g, &w.decl));
     }
     let works = recorded_works(&w.store)?;
-    let b = all_batch(&w.decl, &works);
+    let mut b = all_batch(&w.decl, &works);
+    drop_held_sessions(&w.store, &mut b)?;
     // An observed custodian tip is something to keep even with no item: it
     // is appended as a record without items. §FS-keep.7 item 1
     let observed = b
