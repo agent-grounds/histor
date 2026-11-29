@@ -1306,8 +1306,10 @@ repo-key like a bundle base, its gap subject is its target, and its repository
 row lists no bundle for it. Each commit fetched from a code base is named
 `refs/bases/<oid>` in `repo/<repo-key>/`. A missing base keeps out only what
 needs it: `repo/<repo-key>/` holds each bundle whose every prerequisite is in a
-supplied code base or a tip of another bundle it holds, and each commit held at
-zero distance found the same way. The repository row says `materialized:
+supplied code base or carried by another bundle it holds, a tip of that bundle
+or a commit its reached item lists in `carries`, and each commit held at zero
+distance found the same way.
+[§DF-bundle-carries](docs/decisions/functional/bundle-carries.md#df-bundle-carries-a-bundle-holds-every-commit-it-carries) The repository row says `materialized:
 false` only when nothing of the repo-key resolves.
 [§DF-thin-bundles](docs/decisions/functional/thin-bundles.md#df-thin-bundles-bundles-are-self-contained-unless-a-custodian-retains-the-base)
 A revision the query names is held only as an item of a reached record whose

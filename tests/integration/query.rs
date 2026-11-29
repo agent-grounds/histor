@@ -1811,3 +1811,73 @@ fn a_thin_held_revision_blames_with_a_code_base() {
         "{based}"
     );
 }
+
+/// A thin bundle's prerequisite that a self-contained bundle of the same
+/// revision carries resolves from that bundle: restore needs no code base,
+/// applies both bundles and reports no gap. §FS-restore.5 §FS-restore.1
+/// item 3 §DF-bundle-carries
+#[test]
+fn a_prerequisite_another_held_bundle_carries_needs_no_code_base() {
+    use crate::fixture::{commit, git as fgit, has_git, repo};
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("restore-carried-base");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let base = fgit(&app, &["rev-parse", "HEAD"]);
+    fgit(&app, &["checkout", "-q", "-b", "feature"]);
+    let f = commit(&app, "f.txt", "feature\n", "F");
+    let thin = ("bundle     = \"self-contained\"", "bundle     = \"thin\"");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[thin, ("custodians = []", "custodians = [\"origin\"]")],
+    );
+    let id = env.repo_id("demo");
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    let text = format!(
+        "{text}\n[custodians.origin]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\n"
+    );
+    fs::write(&file, &text).unwrap();
+    let dir = app.to_str().unwrap();
+    let keep = |status: &str| {
+        let r = env.histor(&["--json", "keep", "--scope", "demo", "--repo", dir, &f]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        assert_eq!(r.json()["status"], status);
+    };
+    keep("held_dependent");
+    fs::write(&file, text.replace(thin.1, thin.0)).unwrap();
+    keep("held");
+
+    let rev = format!("git:sha1:{f}");
+    let r = env.histor(&["--json", "restore", "--scope", "demo", &rev, "--to", "out"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let out = env.dir.join("out");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(out.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["gaps"], json!([]), "{manifest}");
+    let rows = manifest["repositories"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{manifest}");
+    assert_eq!(
+        rows[0]["bundles"].as_array().unwrap().len(),
+        2,
+        "{manifest}"
+    );
+    assert_eq!(rows[0]["materialized"], true, "{manifest}");
+    let key = rows[0]["repo_key"].as_str().unwrap();
+    let restored = out.join("repo").join(key);
+    let tags = fgit(
+        &restored,
+        &["for-each-ref", "--format=%(refname)", "refs/bundles/"],
+    );
+    let tags: std::collections::BTreeSet<&str> =
+        tags.lines().filter_map(|r| r.split('/').nth(2)).collect();
+    assert_eq!(tags.len(), 2, "both bundles applied");
+    fgit(
+        &restored,
+        &["cat-file", "-e", &format!("{base}^{{commit}}")],
+    );
+    fgit(&restored, &["cat-file", "-e", &format!("{f}^{{commit}}")]);
+}

@@ -195,6 +195,10 @@ pub fn tree(
     let mut workspaces: BTreeMap<String, Value> = BTreeMap::new();
     let mut bundles: BTreeMap<String, Vec<(ObjectId, Header, PathBuf)>> = BTreeMap::new();
     let mut at_base: BTreeMap<String, (String, BTreeSet<String>)> = BTreeMap::new();
+    // By repo-key, each held tip's oid and the commits its keep listed as
+    // carried below it: all present once a bundle with that tip resolves.
+    // §FS-restore.5 §DF-bundle-carries
+    let mut carried: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
     type Observation<'l, 'r> = (&'l Loaded<'r>, Vec<&'l Entry>, Vec<(String, Vec<u8>)>);
     let mut observations: Vec<Observation<'_, '_>> = Vec::new();
     let mut add = |p: PathBuf, planned: Planned| -> Result<(), Error> {
@@ -230,6 +234,28 @@ pub fn tree(
                 .or_insert((format, BTreeSet::new()))
                 .1
                 .insert(oid);
+        }
+        for i in l
+            .details("items")
+            .into_iter()
+            .filter(|i| i["kind"] == "git")
+        {
+            let (Some(r), Some(oid), Some(cs)) = (
+                i["repository"].as_str(),
+                i["oid"].as_str(),
+                i["carries"].as_array(),
+            ) else {
+                continue;
+            };
+            carried
+                .entry(repo_key(r))
+                .or_default()
+                .entry(oid.to_string())
+                .or_default()
+                .extend(
+                    cs.iter()
+                        .filter_map(|c| Some(c.as_str()?.rsplit(':').next()?.to_string())),
+                );
         }
         let hold = |o: &ObjectId| -> Option<Value> {
             let ev = evidence(Some(l.id), Some(o), Value::Null);
@@ -376,9 +402,9 @@ pub fn tree(
     }
     gaps.extend(unheld_query(w, answer));
 
-    // Bundle prerequisites, and commits held at zero distance: in a supplied
-    // code base, or a tip of another bundle of the same repository that
-    // itself resolves. A missing base keeps out only what needs it. §FS-restore.5
+    // Bundle prerequisites, and commits held at zero distance: in a code base,
+    // or carried by another resolving bundle of the repository; a missing base
+    // keeps out only what needs it. §FS-restore.5 §DF-bundle-carries
     let mut repos: Vec<Value> = Vec::new();
     let mut materialize: Vec<(String, String, Vec<Step>)> = Vec::new();
     let mut dependent = false;
@@ -405,7 +431,9 @@ pub fn tree(
                 .clone()
         };
         // The bundles that resolve, to a fixed point: each prerequisite in a
-        // code base or a tip of a bundle already resolved.
+        // code base or carried by a bundle already resolved, as its tip or
+        // listed in `carries` below that tip.
+        let below = carried.get(k.as_str());
         let mut usable = vec![false; list.len()];
         let mut tips: BTreeSet<&str> = BTreeSet::new();
         let mut grew = true;
@@ -418,7 +446,11 @@ pub fn tree(
                         .all(|p| tips.contains(p.as_str()) || locate(p).is_some())
                 {
                     usable[i] = true;
-                    tips.extend(h.refs.iter().map(|(o, _)| o.as_str()));
+                    for (o, _) in &h.refs {
+                        tips.insert(o.as_str());
+                        let under = below.and_then(|b| b.get(o.as_str()));
+                        tips.extend(under.into_iter().flatten().map(String::as_str));
+                    }
                     grew = true;
                 }
             }
