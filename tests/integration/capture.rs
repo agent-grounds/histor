@@ -712,3 +712,122 @@ fn a_kept_pull_requests_block_joins_its_squash_commit_to_the_work() {
         format!("<!-- histor:v1:start -->\nHistor-Work: {w}\n<!-- histor:v1:end -->\n")
     );
 }
+
+/// §FS-revisions.7 item 1 (rebase, merge and squash rows), §DF-merge-styles: a
+/// merged pull request kept with its repository enrolled records its merge
+/// style, and every commit it landed `lands` it, so a line from any of them
+/// reaches the pull request.
+#[test]
+fn every_commit_a_pull_request_landed_lands_it() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("pr-landing");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let rev = |spec: &str| git(&app, &["rev-parse", spec]);
+    let keep_pr = |n: u32, base: &str, head: &str, merge: &str| {
+        let pr = serde_json::json!({
+            "state": "MERGED", "body": "", "baseRefName": "main", "baseRefOid": base,
+            "headRefName": format!("f{n}"), "headRefOid": head, "mergeCommit": {"oid": merge},
+        });
+        let json = env.dir.join(format!("pull{n}.json"));
+        fs::write(&json, pr.to_string()).unwrap();
+        let target = format!("pr:forge.example/acme/app#{n}");
+        let r = keep(&env, &[&target, "--from-json", json.to_str().unwrap()]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        let v = r.json();
+        let b = body(&env, "demo", v["record"].as_str().unwrap());
+        let mut lands: Vec<String> = b["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["type"] == "lands")
+            .map(|r| r["from"].as_str().unwrap()["git:sha1:".len()..].to_string())
+            .collect();
+        lands.sort();
+        (b["details"]["items"][0]["merge_style"].clone(), lands)
+    };
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+
+    // Rebase: the feature's two commits are replayed onto a moved main.
+    git(&app, &["checkout", "-q", "-b", "f1"]);
+    let p1 = commit(&app, "f.txt", "one\n", "p1");
+    let p2 = commit(&app, "f.txt", "one\ntwo\n", "p2");
+    git(&app, &["checkout", "-q", "main"]);
+    let moved = commit(&app, "b.txt", "b\n", "main moves");
+    git(&app, &["cherry-pick", &p1, &p2]);
+    let (r1, r2) = (rev("HEAD~1"), rev("HEAD"));
+    assert_ne!((&r1, &r2), (&p1, &p2), "the rebase rewrote both commits");
+    let (style, lands) = keep_pr(1, &moved, &p2, &r2);
+    assert_eq!(style, "rebase");
+    assert_eq!(lands, sorted(vec![r1.clone(), r2.clone()]));
+
+    // The keep that holds the line's commit lets trace reach the pull request
+    // from the first rebased commit, not only from the merge oid.
+    let k = keep(&env, &["--repo", app.to_str().unwrap(), "HEAD"]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let repo_arg = app.to_str().unwrap();
+    let t = env.histor(&[
+        "trace",
+        "--scope",
+        "demo",
+        "--repo",
+        repo_arg,
+        "line:f.txt:1",
+        "--json",
+    ]);
+    assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+    let a = t.json();
+    let kinds: Vec<&str> = a["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["kind"].as_str())
+        .collect();
+    assert!(
+        kinds.contains(&"pr"),
+        "line 1 reaches the pull request: {a}"
+    );
+
+    // Merge: the merge commit and the commit behind its second parent land.
+    let before = rev("HEAD");
+    git(&app, &["checkout", "-q", "-b", "f2"]);
+    let q1 = commit(&app, "g.txt", "g\n", "q1");
+    git(&app, &["checkout", "-q", "main"]);
+    git(&app, &["merge", "-q", "--no-ff", "-m", "Merge f2", "f2"]);
+    let m = rev("HEAD");
+    let (style, lands) = keep_pr(2, &before, &q1, &m);
+    assert_eq!(style, "merge");
+    assert_eq!(lands, sorted(vec![m.clone(), q1.clone()]));
+
+    // Squash: two commits become one, so only the merge commit lands.
+    let before = rev("HEAD");
+    git(&app, &["checkout", "-q", "-b", "f3"]);
+    commit(&app, "h.txt", "h\n", "s1");
+    let s2 = commit(&app, "h.txt", "h\ni\n", "s2");
+    git(&app, &["checkout", "-q", "main"]);
+    git(&app, &["merge", "-q", "--squash", "f3"]);
+    git(&app, &["commit", "-q", "-m", "Squash f3 (#3)"]);
+    let s = rev("HEAD");
+    let (style, lands) = keep_pr(3, &before, &s2, &s);
+    assert_eq!(style, "squash");
+    assert_eq!(lands, vec![s.clone()]);
+
+    // Without the pull request's own commits the style is unknown and the
+    // observed merge commit alone lands.
+    let (style, lands) = keep_pr(4, &"0".repeat(40), &"e".repeat(40), &s);
+    assert_eq!(style, serde_json::Value::Null);
+    assert_eq!(lands, vec![s]);
+}

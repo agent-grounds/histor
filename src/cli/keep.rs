@@ -247,6 +247,18 @@ fn pr_owned(d: &Declarations, host: &Option<String>, owner: &str, repo: &str) ->
     })
 }
 
+/// The first enrolled checkout of the repository a pull request's alias
+/// names, where its landing is computed. §FS-revisions.7 item 1
+fn pr_checkout(d: &Declarations, host: &str, owner: &str, repo: &str) -> Option<PathBuf> {
+    let full = format!("{host}/{owner}/{repo}");
+    d.repositories
+        .iter()
+        .filter(|r| r.aliases.contains(&full))
+        .flat_map(|r| &r.paths)
+        .map(PathBuf::from)
+        .find(|p| git::revision::common_dir(p).is_ok())
+}
+
 fn owns(d: &Declarations, t: &Tgt, repo: Option<&Path>) -> bool {
     match t {
         Tgt::RootPath(p) => rhei::at_path(d, p).is_some(),
@@ -521,8 +533,9 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
                 );
                 let bytes = pr_bytes(g, a, &target, &host, owner, repo_name, *n)?;
                 origin.get_or_insert(host.clone());
-                b.parts
-                    .push(forge::part(&target, bytes).map_err(|e| ErrorEnv::from_store(OP, e))?);
+                let checkout = pr_checkout(d, &host, owner, repo_name);
+                let part = forge::part(&target, bytes, checkout.as_deref());
+                b.parts.push(part.map_err(|e| ErrorEnv::from_store(OP, e))?);
             }
             Tgt::Git(spec) => {
                 let repo = repo.expect("checked");
