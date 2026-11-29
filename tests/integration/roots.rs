@@ -2849,6 +2849,74 @@ fn dispose_holds_head_and_commits_no_remote_keeps() {
     assert!(!items.iter().any(|i| i["oid"] == pushed.as_str()));
 }
 
+/// §FS-workspace.2 item 3 §DF-dispose-holds-own-repository: disposing a
+/// repository's own checkout deletes its git directory, so every commit git
+/// still reaches only there (the stash, an unpushed tag's commit, a
+/// reflog-only commit, another worktree's HEAD) is held in the same record,
+/// and trace finds each; a commit the remote keeps is not copied.
+#[test]
+fn disposing_a_main_checkout_holds_what_only_its_git_directory_keeps() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-main");
+    let app = fs::canonicalize(repo(&env.dir.join("app"), "sha1")).unwrap();
+    let pushed = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["update-ref", "refs/remotes/origin/main", &pushed]);
+    fs::write(app.join("s.txt"), "wip\n").unwrap();
+    git(&app, &["add", "s.txt"]);
+    git(&app, &["stash", "-q"]);
+    let stash = git(&app, &["rev-parse", "refs/stash"]);
+    let tagged = commit(&app, "r.txt", "r\n", "release");
+    git(&app, &["tag", "-a", "v1", "-m", "v1"]);
+    git(&app, &["reset", "-q", "--hard", &pushed]);
+    let orphan = commit(&app, "o.txt", "o\n", "orphan");
+    git(&app, &["reset", "-q", "--hard", &pushed]);
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()],
+    );
+    let other = commit(&wt, "w.txt", "w\n", "other");
+    env.scope("demo", &[&env.dir.join("plans")], &[&app], &[]);
+
+    let r = keep(
+        &env,
+        &["--dispose", app.to_str().unwrap(), "--require-held"],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let mut targets: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap())
+        .collect();
+    targets.sort_unstable();
+    let ws = format!(
+        "workspace:{}",
+        app.display().to_string().replace('/', "%2F")
+    );
+    let mut want: Vec<String> = [&stash, &tagged, &orphan, &other]
+        .iter()
+        .map(|o| format!("git:sha1:{o}"))
+        .chain([ws])
+        .collect();
+    want.sort();
+    assert_eq!(targets, want);
+    for oid in [&stash, &tagged] {
+        let t = env.histor(&[
+            "trace",
+            "--scope",
+            "demo",
+            &format!("git:sha1:{oid}"),
+            "--json",
+        ]);
+        assert_ne!(t.json()["status"], "no_record", "{oid}");
+    }
+}
+
 /// §FS-keep.1 §FS-keep.3 item 5 §FS-workspace.2 §DF-dispose-takes-work: a
 /// disposal takes `--work W` as a target keep does, so the record names the
 /// work begun in that worktree, every item is `part-of` it, and trace of the

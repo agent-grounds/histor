@@ -83,6 +83,30 @@ pub fn unkept_tips(dir: &Path, head: Option<&str>, kept: &[String]) -> Result<Ve
     Ok(out)
 }
 
+/// The commits a repository's git directory alone keeps beyond `kept`: what
+/// git's own reachability counts, every ref, each worktree's HEAD and every
+/// reflog entry, that neither a remote-tracking ref nor a commit of `kept`
+/// reaches, as the fewest of those named commits that reach the rest.
+/// §FS-workspace.2 item 3 §DF-dispose-holds-own-repository
+pub fn repository_tips(dir: &Path, kept: &[String]) -> Result<Vec<String>, String> {
+    let named = cli::text(dir, &["rev-list", "--no-walk", "--all", "--reflog"])?;
+    let mut args = vec!["rev-list", "--all", "--reflog", "--not", "--remotes"];
+    args.extend(kept.iter().map(String::as_str));
+    let unkept = cli::text(dir, &args)?;
+    let unkept: std::collections::HashSet<&str> = unkept.lines().collect();
+    let mut left: Vec<&str> = named.lines().filter(|c| unkept.contains(c)).collect();
+    left.sort_unstable();
+    left.dedup();
+    if left.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec!["merge-base", "--independent"];
+    args.extend(left);
+    let mut out: Vec<String> = cli::text(dir, &args)?.lines().map(str::to_string).collect();
+    out.sort();
+    Ok(out)
+}
+
 /// The full ref name `spec` resolves through, as `git rev-parse
 /// --symbolic-full-name` prints it: `refs/heads/release/1` for `release/1`,
 /// the checked-out branch for `HEAD`; none for an oid or an expression.

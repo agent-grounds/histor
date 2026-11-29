@@ -386,8 +386,9 @@ fn deleted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
 }
 
 /// The worktree's HEAD and the tips only HEAD or a local branch keeps: on
-/// no remote-tracking ref and not reached by a custodian ref of `id`.
-/// §FS-workspace.2 item 3 §DF-dispose-holds-head
+/// no remote-tracking ref and not reached by a custodian ref of `id`; for a
+/// main checkout, also every commit only its git directory keeps.
+/// §FS-workspace.2 item 3 §DF-dispose-holds-head §DF-dispose-holds-own-repository
 fn head(decl: &Declarations, b: &mut Boundary, id: &str) -> Result<(), Error> {
     let io = |d: String| Error::new("io_failed", d);
     b.format = git::cli::object_format(&b.dir).map_err(io)?;
@@ -404,6 +405,18 @@ fn head(decl: &Declarations, b: &mut Boundary, id: &str) -> Result<(), Error> {
         .map(|t| t.oid)
         .collect();
     b.tips = git::revision::unkept_tips(&b.dir, b.head.as_deref(), &kept).map_err(io)?;
+    // A main checkout's removal deletes the repository, and with it every
+    // commit only its git directory reaches. §DF-dispose-holds-own-repository
+    if git::revision::common_dir(&b.dir)
+        .map_err(io)?
+        .starts_with(&b.dir)
+    {
+        let held: Vec<String> = kept.into_iter().chain(b.tips.iter().cloned()).collect();
+        b.tips
+            .extend(git::revision::repository_tips(&b.dir, &held).map_err(io)?);
+        b.tips.sort();
+        b.tips.dedup();
+    }
     Ok(())
 }
 

@@ -2238,8 +2238,15 @@ records is a path, and a path names no work. [§DF-dispose-takes-work](docs/deci
    or outside git). Each HEAD or local-branch tip that no remote-tracking ref
    and no custodian ref of the repository reaches is held, in the same record,
    as a `produced` revision ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)), so a commit only HEAD or a
-   local branch keeps survives the removal. A tip whose objects are missing
-   refuses like missing bytes. [§DF-dispose-holds-head](docs/decisions/functional/dispose-holds-head.md#df-dispose-holds-head-a-disposal-holds-the-commits-only-head-or-a-local-branch-keeps)
+   local branch keeps survives the removal. A boundary holding the
+   repository's own git directory, its main checkout, deletes the repository
+   with it: that `.git` is the worktree's repository, not a nested one (item
+   2), and every commit git still reaches only there, from any other ref (a
+   tag, `refs/stash`), any worktree's HEAD or any reflog entry, that no
+   remote-tracking ref, no custodian ref and no tip above reaches is held
+   alike, one `produced` revision for each of the fewest such commits that
+   reach them all. A tip whose objects are missing refuses like missing
+   bytes. [§DF-dispose-holds-own-repository](docs/decisions/functional/dispose-holds-own-repository.md#df-dispose-holds-own-repository-disposing-a-main-checkout-holds-what-only-its-git-directory-keeps) [§DF-dispose-holds-head](docs/decisions/functional/dispose-holds-head.md#df-dispose-holds-head-a-disposal-holds-the-commits-only-head-or-a-local-branch-keeps)
 
 The caller's sequence:
 
@@ -2250,7 +2257,8 @@ The caller's sequence:
 3. Check the receipt against the unchanged inventory: every path is either
    held, in the tree of the receipt's items with its mode and hash, or in the
    receipt's `omitted` with its reason ([§FS-output.3](requirements.md#3-historresultv1) item 7).
-4. Remove the tree with `git -C "$MAIN" worktree remove --force "$WT"`.
+4. Remove the tree with `git -C "$MAIN" worktree remove --force "$WT"`, or,
+   for a main checkout, which git never removes as a worktree, delete it.
 5. Release the exclusion.
 
 The exclusion is held from before the inventory through removal. Process
