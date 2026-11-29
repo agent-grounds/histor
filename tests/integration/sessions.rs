@@ -171,7 +171,9 @@ fn a_session_named_twice_is_held_from_the_record_that_locates_it() {
         roots.iter().any(|r| r["to"] == sel.as_str()),
         "{s9} part-of {sel}: {roots:?}"
     );
+    // Kept alone, the session is the item `--all` already holds. §FS-keep.4
     let one = keep(&env, &[&s9]);
     assert_eq!(one.code, 0, "{}", String::from_utf8_lossy(&one.stderr));
-    assert_eq!(one.json()["status"], "held");
+    assert_eq!(one.json()["status"], "noop", "{}", one.out());
+    assert_eq!(one.json()["receipt"], rec);
 }

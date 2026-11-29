@@ -232,8 +232,10 @@ fn review_start_drift_rewrite_and_old_equal_to_b() {
     let old = keep(&env, &["--repo", repo, &b, "--as", "superseded"]);
     assert_eq!(old.code, 0);
     let ov = old.json();
-    assert_eq!(ov["status"], "held", "OLD equal to B is still captured");
-    assert_ne!(ov["record"], v["record"]);
+    // OLD equal to B is held superseded by the rewrite's record. §FS-keep.4
+    assert_eq!(ov["status"], "noop", "OLD equal to B is still captured");
+    assert_eq!(ov["receipt"], v["record"]);
+    assert_eq!(ov["items"][0]["target"], format!("git:sha1:{b}").as_str());
 }
 
 /// §FS-keep.3 item 3: a revision never supersedes itself. A predecessor that

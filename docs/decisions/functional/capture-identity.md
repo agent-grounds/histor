@@ -7,7 +7,9 @@ asserted relations — and records it in the event body. The inventory of a
 file target is its tree of content hashes; the inventory of a git target is
 its repository, object format, full oid and chosen base, never the bundle
 bytes. A later keep with the same identity and record kind reuses the earlier
-record and stages nothing. [§FS-keep.9](../../../requirements.md#9-the-capture-record) [§FS-append.3](../../../requirements.md#3-idempotency)
+record and stages nothing. Each item carries the identity a keep of it alone
+would carry, so a keep that adds no details of its own also reuses the newest
+record holding all of its items, such as a root `keep --all` held beside others. [§FS-keep.9](../../../requirements.md#9-the-capture-record) [§FS-append.3](../../../requirements.md#3-idempotency)
 
 **Why.** `observed_at` changes on every call, so the body's own hash can never
 recognize a repeat, and time alone must never make a new observation. Git does
@@ -17,4 +19,6 @@ record. The identity holds exactly what makes two observations the same, and
 nothing that varies between equal ones.
 
 **Alternatives.** A derived index of identities was left out: a missing or
-stale index never establishes a fact, so the authoritative chain is walked.
+stale index never establishes a fact, so the authoritative chain is walked. Matching a multi-target record only as a whole was left out: a root kept
+alone after `keep --all` held it would be appended twice for one unchanged
+observation, and trace would repeat its coverage.
