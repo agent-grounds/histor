@@ -79,7 +79,7 @@ A matrix assertion the merged histor does not meet is logged as
 | Check | Covered | Not covered, and why |
 |---|---|---|
 | `ingest_idempotency` | keep twice, a new review, changed bytes | |
-| `legacy_answers` | line, commit, pull-request and issue queries with originals hidden; strict exits; absent work; missing file at `HEAD` | review rows, model rows and the patch-id candidate: no adapter emits them (known deviations). |
+| `legacy_answers` | line, commit, pull-request and issue queries with originals hidden; strict exits; absent work; missing file at `HEAD` | review rows and the patch-id candidate: no adapter emits them (known deviations). |
 | `native_custody_recovery` | restore from the vault alone, prompts and configs byte-equal, hash-named exports, inventory, native findings, diff A against C, missing base, `--allow-partial`, custodian base | the archive is checked through `show --raw`: `keep --archive` takes no `--work`, so no restore by work reaches it (known deviation) |
 | `answer_equality` | raw trace bytes across reindex, relocation, HOME/TZ/locale, alias and policy edits, for complete, partial and erased stores; DEL | tie rules: no fixture yet |
 | `binding_launches_hooks` | bind, child exit, reused root, commit-msg trailer, multi-ref and deletion pre-push for SHA-1 and SHA-256 | second-tree work, joins, cleared launch, raw residue, two detached starts, false terminal receipt, covered backport: these need the fleet's launch scripts, outside this repository |

@@ -261,18 +261,14 @@ pub fn pr(a: &Answer) -> Vec<u8> {
         if a.links.pr_cost {
             let mut known: u64 = 0;
             let mut unknown: u64 = 0;
+            // `unknown_count` counts a row's units of unknown cost; a row
+            // with neither figure is one unknown. §FS-coverage.6 item 2
             for r in rows(v, "models") {
-                match r["known_micro_usd"]
-                    .as_str()
-                    .and_then(|s| s.parse::<u64>().ok())
-                {
-                    Some(n) => known = known.saturating_add(n),
-                    None => unknown += 1,
-                }
-                let more = r["unknown_count"]
-                    .as_str()
-                    .and_then(|s| s.parse::<u64>().ok());
-                unknown = unknown.saturating_add(more.unwrap_or(0));
+                let num = |k: &str| r[k].as_str().and_then(|s| s.parse::<u64>().ok());
+                let (k, u) = (num("known_micro_usd"), num("unknown_count"));
+                known = known.saturating_add(k.unwrap_or(0));
+                let more = u.unwrap_or(u64::from(k.is_none()));
+                unknown = unknown.saturating_add(more);
             }
             out.push_str(&format!(
                 "Histor-Cost: {known} micro-USD exactly as recorded; {unknown} of unknown cost\n"

@@ -141,9 +141,32 @@ pub fn legacy_answers(c: &mut Ctx) {
         !v["candidates"].as_array().is_none_or(|a| a.is_empty()),
         "the patch-id pairing with the landed commit is a candidate (no adapter infers candidates)",
     );
-    c.known(
-        !v["models"].as_array().is_none_or(|a| a.is_empty()),
-        "model rows carry the recorded micro-USD (no adapter emits model rows)",
+    // One row per role, model and harness, with the exact recorded spend.
+    // §FS-coverage.6 §DF-models-from-accounting
+    let models: Vec<String> = v["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            let f = |k: &str| r[k].as_str().unwrap_or("null").to_string();
+            let keys = [
+                "role",
+                "model",
+                "harness",
+                "invocations",
+                "known_micro_usd",
+                "unknown_count",
+            ];
+            keys.map(f).join(" ")
+        })
+        .collect();
+    c.check(
+        models
+            == [
+                "implement synthetic-model-a codex 2 2700000 0",
+                "review synthetic-model-b claude-code 1 756789 0",
+            ],
+        "model rows carry the recorded micro-USD",
     );
     let gaps = col(&v, "gaps", "code");
     c.check(

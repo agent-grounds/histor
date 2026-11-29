@@ -676,7 +676,7 @@ pub fn answer(
     let mut relations: BTreeMap<String, Value> = BTreeMap::new();
     let mut coverage: Vec<Value> = q.coverage.clone();
     let mut gaps: Vec<Value> = q.gaps.clone();
-    let mut models: Vec<Value> = Vec::new();
+    let mut model_rows: BTreeMap<String, (usize, Vec<Value>)> = BTreeMap::new();
     let mut reviews: Vec<Value> = Vec::new();
     let mut candidates: Vec<Value> = Vec::new();
     let mut artifacts = artifacts::Artifacts::default();
@@ -779,6 +779,15 @@ pub fn answer(
             }
         }
         for row in l.details("models").into_iter().filter(|r| w.admits(r)) {
+            // A newer capture of a subject replaces an older one's rows.
+            // §FS-coverage.6 item 4 §DF-models-from-accounting
+            let subject = row["subject"]
+                .as_str()
+                .map_or(l.id.to_string(), String::from);
+            let slot = model_rows.entry(subject).or_insert((i, Vec::new()));
+            if slot.0 != i {
+                *slot = (i, Vec::new());
+            }
             let keys = [
                 "model",
                 "harness",
@@ -793,7 +802,7 @@ pub fn answer(
                 let refs = row.get(k).filter(|v| v.is_array()).cloned();
                 m[k] = refs.unwrap_or_else(|| json!([]));
             }
-            models.push(m);
+            slot.1.push(m);
         }
         for row in l.details("reviews").into_iter().filter(|r| w.admits(r)) {
             let keys = ["review_id", "reviewed_oid", "verdict", "landed_oid"];
@@ -825,6 +834,7 @@ pub fn answer(
         }
     }
     coverage.extend(observed.into_values().flat_map(|(_, rows)| rows));
+    let mut models: Vec<Value> = model_rows.into_values().flat_map(|(_, r)| r).collect();
     // Each work's launches, in chain order. §FS-trace.9 item 3
     for (wk, list) in launches {
         let slot = attributes.entry(wk).or_default();

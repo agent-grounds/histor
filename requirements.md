@@ -2023,6 +2023,17 @@ run node's `tasks` attribute, the sorted `task_id`s its invocation records
 name; a task is no node of its own. Each accounting-named session is also
 `part-of` the run its invocation record names. [§DF-runs-from-accounting](docs/decisions/functional/runs-from-accounting.md#df-runs-from-accounting-a-root-establishes-its-runs-and-their-tasks-as-run-attributes)
 
+The same invocation records establish the root's model rows (§FS-trace.5),
+one per distinct (`state`, `model`, harness), the harness named as for a
+session (§FS-sources.3) and a missing field `null`: `role` is the `state`,
+`source_unit` is `invocation`, `invocations` counts the records,
+`known_micro_usd` sums `pricing.amount_micro` over the records whose
+`pricing.status` is `priced` in `currency` `USD` (`null` when none is), and
+`unknown_count` counts the others. `transcripts` lists the sessions the
+records name, `prompts` is empty, and the evidence is the row's first record
+by path. A newer capture of the root replaces an older one's rows, so
+cumulative spend is never counted twice (§FS-coverage.6). §DF-models-from-accounting
+
 ### 2. Joining
 
 Sources are joined by retained producer keys, never by time or working

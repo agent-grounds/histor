@@ -318,6 +318,7 @@ fn root_part(root: &Root) -> Result<(Part, Vec<Failure>), Error> {
         ));
         p.nodes.insert(sel, json!({"tasks": run.tasks}));
     }
+    p.models = rhei::models(&p.files, &root.origin, &p.target);
     Ok((p, lost))
 }
 

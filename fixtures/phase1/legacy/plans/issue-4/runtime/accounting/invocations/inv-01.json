@@ -1,1 +1,1 @@
-{"agent":"codex","cli_session":{"id":"s-cdx-1","store_path":"@PACK@/sessions/codex/s-cdx-1.jsonl"},"cost":{"micro_usd":1500000},"model":"synthetic-model-a","run":"run-a"}
+{"agent":"codex","cli_session":{"id":"s-cdx-1","store_path":"@PACK@/sessions/codex/s-cdx-1.jsonl"},"model":"synthetic-model-a","pricing":{"status":"priced","currency":"USD","amount_micro":1500000,"priced_amount_micro":1500000,"price_book_id":"synthetic"},"run":"run-a","state":"implement"}
