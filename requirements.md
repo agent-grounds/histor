@@ -2311,6 +2311,11 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
    ignored files are captured. Outside a git worktree a cache directory is
    known by its name alone. A secrets file ([§FS-privacy.3](requirements.md#3-what-histor-never-takes))
    goes in as a `secret` omission. [§DF-git-decides-authored](docs/decisions/functional/git-decides-authored.md#df-git-decides-authored-git-decides-what-a-disposal-holds)
+   A skip-worktree or assume-unchanged bit decides nothing: git status never
+   reads such a file, so the disposal compares its mode and bytes on disk with
+   the index entry and holds it when they differ. An assume-unchanged file
+   gone from disk is a deletion; a skip-worktree file absent from disk lies
+   outside a sparse checkout and is none. [§DF-dispose-reads-flagged-files](docs/decisions/functional/dispose-reads-flagged-files.md#df-dispose-reads-flagged-files-a-disposal-reads-the-files-git-is-told-not-to)
    Git lists no special file, so the disposal searches the boundary's
    directories, outside `.git`, contained roots and omitted paths, and each
    one it meets, in a tracked, untracked or ignored directory, goes in as a
