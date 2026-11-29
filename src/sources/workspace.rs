@@ -40,8 +40,9 @@ pub struct Boundary {
     /// Uncommitted files, relative to `dir`.
     pub files: Vec<File>,
     pub omitted: Vec<(Vec<u8>, String)>,
-    /// Listed files whose bytes could not be read.
-    pub missing: Vec<String>,
+    /// Listed files whose bytes could not be read, relative to `dir`, each
+    /// lost alone. §FS-workspace.3
+    pub missing: Vec<(Vec<u8>, Error)>,
 }
 
 fn unknown(detail: String) -> Error {
@@ -79,10 +80,10 @@ fn under_plan_root(decl: &Declarations, dir: &Path) -> bool {
 }
 
 fn push_file(b: &mut Boundary, path: &Path, rel: Vec<u8>) -> Result<(), Error> {
-    match read_file(path, rel) {
+    match read_file(path, rel.clone()) {
         Ok(f) => b.files.push(f),
-        Err(e) if e.code == "bytes_missing" => b.missing.push(path.display().to_string()),
-        Err(e) => return Err(e),
+        Err(e) if e.code == "disk_full" => return Err(e),
+        Err(e) => b.missing.push((rel, e)),
     }
     Ok(())
 }
@@ -101,7 +102,8 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>) -> Result<(), Error> {
     let m = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(_) => {
-            b.missing.push(path.display().to_string());
+            let gone = format!("{} vanished", path.display());
+            b.missing.push((rel, Error::new("bytes_missing", gone)));
             return Ok(());
         }
     };

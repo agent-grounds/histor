@@ -256,9 +256,18 @@ fn owns(d: &Declarations, t: &Tgt, repo: Option<&Path>) -> bool {
 }
 
 /// The part of one rhei root: its explicit inventory, with the source's own
-/// latest modification time beside `observed_at`. §FS-workspace.1 §FS-keep.8
-pub fn root_part(root: &Root) -> Result<Part, Error> {
+/// latest modification time beside `observed_at`, and a failure for each file
+/// whose bytes could not be read. §FS-workspace.1 §FS-keep.8 §FS-workspace.3
+pub fn root_part(root: &Root) -> Result<(Part, Vec<Failure>), Error> {
     let inv = rhei::inventory(root)?;
+    let lost = inv
+        .lost
+        .into_iter()
+        .map(|(path, e)| Failure {
+            path: Some(path),
+            ..failure(root.selector(), e)
+        })
+        .collect();
     let mut p = Part::new(root.selector(), Hold::Held);
     p.files = inv.files;
     p.omitted = inv.omitted;
@@ -272,7 +281,7 @@ pub fn root_part(root: &Root) -> Result<Part, Error> {
     p.details.insert("locator".into(), json!(root.locator));
     p.details
         .insert("source_time".into(), rhei::source_time(inv.latest));
-    Ok(p)
+    Ok((p, lost))
 }
 
 fn failure(target: String, e: Error) -> Failure {
@@ -280,12 +289,16 @@ fn failure(target: String, e: Error) -> Failure {
         target,
         code: e.code,
         detail: e.detail,
+        path: None,
     }
 }
 
 fn push_root(b: &mut Batch, root: &Root) {
     match root_part(root) {
-        Ok(p) => b.parts.push(p),
+        Ok((p, lost)) => {
+            b.parts.push(p);
+            b.failures.extend(lost);
+        }
         Err(e) => b.failures.push(failure(root.selector(), e)),
     }
 }
@@ -328,6 +341,7 @@ pub fn git_part(
             target,
             code: "custody_refused",
             detail,
+            path: None,
         })),
     }
 }
@@ -476,6 +490,7 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
                         target: s.selector(&root.origin),
                         code: "bytes_missing",
                         detail: "its accounting names no transcript path".into(),
+                        path: None,
                     }),
                     Err(e) => b.failures.push(failure(s.selector(&root.origin), e)),
                 }
@@ -831,11 +846,10 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
     p.details
         .insert("repository".into(), json!(bound.repository));
     p.details.insert("roots".into(), json!(roots));
-    for m in bound.missing {
+    for (path, e) in bound.missing {
         b.failures.push(Failure {
-            target: target.clone(),
-            code: "bytes_missing",
-            detail: format!("{m} vanished"),
+            path: Some(path),
+            ..failure(target.clone(), e)
         });
     }
     b.parts.push(p);

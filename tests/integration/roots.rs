@@ -555,3 +555,87 @@ fn dispose_holds_the_whole_boundary_and_deletes_nothing() {
     assert_eq!(unowned.error()["code"], "ownership_unknown");
     assert_eq!(head(&env.vault("demo")), before);
 }
+
+/// §FS-workspace.3 §FS-keep.3: loss is per file. One unreadable file of a
+/// contained root refuses a disposal without `--allow-loss`; with it, the
+/// record holds every readable plan and task file and names only that file,
+/// in the item's `loss` and in `omitted` with reason `loss`.
+#[test]
+fn an_unreadable_root_file_is_lost_alone() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-loss");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let root = rhei_root(
+        &wt.join("panta/p"),
+        "s-4",
+        &env.dir.join("sessions/s-4.jsonl"),
+    );
+    let z = root.join("tasks/z.md");
+    fs::write(&z, "z\n").unwrap();
+    fs::set_permissions(&z, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&z).is_ok() {
+        return; // a superuser reads it anyway
+    }
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+    let dir = wt.to_str().unwrap();
+
+    let before = head(&env.vault("demo"));
+    let strict = keep(&env, &["--dispose", dir]);
+    assert_eq!(
+        strict.code,
+        1,
+        "{}",
+        String::from_utf8_lossy(&strict.stdout)
+    );
+    assert_eq!(head(&env.vault("demo")), before, "nothing was published");
+
+    let r = keep(&env, &["--dispose", dir, "--allow-loss", "accepted"]);
+    fs::set_permissions(&z, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "loss");
+    assert_eq!(v["receipt"], Value::Null);
+    let rec = v["record"].as_str().unwrap();
+    assert_eq!(read_record(&env.vault("demo"), rec)["kind"], "loss");
+    let target = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["target"].as_str().unwrap().starts_with("rhei:"))
+        .unwrap();
+    assert_eq!(target["status"], "loss");
+    let top = target["target"].as_str().unwrap().replace('/', "%2F");
+    let paths: Vec<String> = tree(&env, "demo", rec).into_iter().map(|e| e.0).collect();
+    for held in ["demo.rhei.md", "tasks/demo.1.md"] {
+        assert!(paths.contains(&format!("{top}/{held}")), "{paths:?}");
+    }
+    assert!(
+        !paths.iter().any(|p| p.ends_with("tasks/z.md")),
+        "{paths:?}"
+    );
+    let b = body(&env, "demo", rec);
+    let lost = format!("{top}/tasks/z.md");
+    assert!(b["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|o| o["path"] == lost.as_str() && o["reason"] == "loss"));
+    let row = b["details"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["target"] == target["target"])
+        .unwrap()
+        .clone();
+    let rows = row["loss"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{row}");
+    assert_eq!(rows[0]["path"], "tasks/z.md");
+}

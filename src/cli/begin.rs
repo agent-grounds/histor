@@ -352,10 +352,11 @@ fn exec(
 /// `--keep-on-exit` keeps the bound root with the work, exactly as
 /// `histor keep` would. §FS-begin.5 item 1
 fn keep_root(w: &Writer, wk: &WorkId, root: &Root) -> Result<&'static str, ErrorEnv> {
-    let p = root_part(root).map_err(|e| ErrorEnv::from_store("keep", e))?;
+    let (p, lost) = root_part(root).map_err(|e| ErrorEnv::from_store("keep", e))?;
     let mut b = Batch::new(root.origin.clone());
     b.work = vec![wk.clone()];
     b.parts.push(p);
+    b.failures = lost;
     let c = commit("keep", w, b)?;
     Ok(result("keep", &c).status.as_str())
 }
