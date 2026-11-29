@@ -30,41 +30,84 @@ pub struct Base {
     pub distance: u64,
 }
 
+/// A custodian as base choice reads it: its name, its `locator` if declared,
+/// and its ref patterns. §FS-revisions.5 item 1
+pub type Custodian = (String, Option<String>, Vec<String>);
+
+/// Every `(refname, oid)` the custodian holds, annotated tags peeled: listed
+/// at `locator` by `git ls-remote`, which only reads, or the repository's own
+/// refs without one. An unreachable locator lists nothing. §DF-custodian-tips
+fn listed(dir: &Path, locator: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    let Some(locator) = locator else {
+        let format = "--format=%(refname)%00%(objectname)%00%(*objectname)";
+        let raw = cli::run(dir, &["for-each-ref", format])?;
+        return Ok(String::from_utf8_lossy(&raw)
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\0').collect();
+                let oid = f.get(2).filter(|p| !p.is_empty()).or(f.get(1))?;
+                Some((f[0].to_string(), oid.to_string()))
+            })
+            .collect());
+    };
+    let Ok(raw) = cli::run(dir, &["ls-remote", "--", locator]) else {
+        return Ok(Vec::new());
+    };
+    let mut refs: Vec<(String, String)> = Vec::new();
+    for (oid, name) in String::from_utf8_lossy(&raw)
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+    {
+        match name.strip_suffix("^{}") {
+            Some(tag) => refs
+                .iter_mut()
+                .filter(|r| r.0 == tag)
+                .for_each(|r| r.1 = oid.to_string()),
+            None => refs.push((name.to_string(), oid.to_string())),
+        }
+    }
+    Ok(refs)
+}
+
+/// `*` and `?` within one ref component.
+fn wildcard(pat: &[u8], s: &[u8]) -> bool {
+    match (pat.first(), s.first()) {
+        (None, None) => true,
+        (Some(b'*'), _) => {
+            wildcard(&pat[1..], s)
+                || s.first().is_some_and(|&c| c != b'/') && wildcard(pat, &s[1..])
+        }
+        (Some(b'?'), Some(&c)) if c != b'/' => wildcard(&pat[1..], &s[1..]),
+        (Some(a), Some(b)) if a == b => wildcard(&pat[1..], &s[1..]),
+        _ => false,
+    }
+}
+
+/// Whether `refname` matches `pattern` as `git for-each-ref` matches it:
+/// whole, up to a `/`, or as a glob. §FS-revisions.5 item 1
+fn matches(pattern: &str, refname: &str) -> bool {
+    let rest = refname.strip_prefix(pattern);
+    rest.is_some_and(|r| r.is_empty() || r.starts_with('/') || pattern.ends_with('/'))
+        || wildcard(pattern.as_bytes(), refname.as_bytes())
+}
+
 /// Resolves each custodian's declared ref patterns to full tips, each
-/// pattern's refs in byte order. `custodians` is `(name, patterns)` in
-/// declaration order. §FS-revisions.5 items 1-2
-pub fn tips(dir: &Path, custodians: &[(String, Vec<String>)]) -> Result<Vec<Tip>, String> {
+/// pattern's refs in byte order, in declaration order. §FS-revisions.5 items 1-2
+pub fn tips(dir: &Path, custodians: &[Custodian]) -> Result<Vec<Tip>, String> {
     let mut out: Vec<Tip> = Vec::new();
-    for (decl, (name, patterns)) in custodians.iter().enumerate() {
+    for (decl, (name, locator, patterns)) in custodians.iter().enumerate() {
+        let held = listed(dir, locator.as_deref())?;
         for pattern in patterns {
-            let raw = cli::run(
-                dir,
-                &[
-                    "for-each-ref",
-                    "--format=%(refname)%00%(objectname)%00%(*objectname)",
-                    pattern,
-                ],
-            )?;
-            let mut refs: Vec<(String, String)> = String::from_utf8_lossy(&raw)
-                .lines()
-                .filter_map(|l| {
-                    let f: Vec<&str> = l.split('\0').collect();
-                    let oid = if f.get(2).is_some_and(|p| !p.is_empty()) {
-                        f[2]
-                    } else {
-                        f.get(1)?
-                    };
-                    Some((f[0].to_string(), oid.to_string()))
-                })
-                .collect();
+            let mut refs: Vec<&(String, String)> =
+                held.iter().filter(|r| matches(pattern, &r.0)).collect();
             refs.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
             for (refname, oid) in refs {
-                if !out.iter().any(|t| t.decl == decl && t.refname == refname) {
+                if !out.iter().any(|t| t.decl == decl && t.refname == *refname) {
                     out.push(Tip {
                         decl,
                         custodian: name.clone(),
-                        refname,
-                        oid,
+                        refname: refname.clone(),
+                        oid: oid.clone(),
                     });
                 }
             }
@@ -291,5 +334,21 @@ mod tests {
             "the base oid last"
         );
         assert_eq!(pick(vec![]), None);
+    }
+
+    /// §FS-revisions.5 item 1: patterns match as `git for-each-ref` does.
+    #[test]
+    fn patterns_match_like_for_each_ref() {
+        assert!(matches("refs/heads/main", "refs/heads/main"));
+        assert!(matches("refs/heads", "refs/heads/main"));
+        assert!(matches("refs/heads/", "refs/heads/main"));
+        assert!(!matches("refs/heads/ma", "refs/heads/main"));
+        assert!(matches("refs/heads/release-*", "refs/heads/release-1"));
+        assert!(!matches("refs/heads/*", "refs/heads/a/b"));
+        assert!(matches("refs/heads/?ain", "refs/heads/main"));
+        assert!(!matches(
+            "refs/heads/main",
+            "refs/remotes/o/refs/heads/main"
+        ));
     }
 }

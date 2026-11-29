@@ -1455,7 +1455,13 @@ git -C "$WT" push --no-verify --force-with-lease="$BRANCH:$OLD" "$REMOTE" "HEAD:
 
 ### 5. Choosing a base
 
-1. Resolve the declared refs to full tips, and record the observation.
+1. Resolve the declared refs to full tips where the custodian holds them, and
+   record the observation: at its `locator` with `git ls-remote`, which only
+   reads, or, with no `locator`, in the repository itself, which is then the
+   custodian. Patterns match as `git for-each-ref` matches them, with `*` and
+   `?` inside one component. A tip whose commit the repository lacks has no
+   merge base, and an unreachable locator gives no tips, so the bundle falls
+   back to self-contained. [§DF-custodian-tips](docs/decisions/functional/custodian-tips.md#df-custodian-tips-custodian-tips-are-read-where-the-custodian-holds-them)
 2. Expand the declared patterns in byte order.
 3. For each tip, enumerate **all** merge bases with the revision.
 4. Choose the base that minimizes `git rev-list --count BASE..REV`.

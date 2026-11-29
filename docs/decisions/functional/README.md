@@ -43,5 +43,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-scope-unknown](scope-unknown.md#df-scope-unknown-an-unknown-name-is-a-usage-error-a-missing-vault-is-not) | E2E #61: an unknown scope name is exit 2, a missing vault exit 1 |
 | [§DF-noop-receipt](noop-receipt.md#df-noop-receipt-a-repeat-reports-the-receipt-the-first-call-reported) | E2E #62: a repeat reports the receipt the first call reported |
 | [§DF-restore-held-bytes](restore-held-bytes.md#df-restore-held-bytes-restore-exports-what-is-held-with-or-without-a-work) | D39: restore exports what is held, with or without a work |
+| [§DF-custodian-tips](custodian-tips.md#df-custodian-tips-custodian-tips-are-read-where-the-custodian-holds-them) | Custodian tips are read at the custodian's locator, never in the checkout |
 
 This index is navigational — citations should target the decision ID directly, never this file.

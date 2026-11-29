@@ -425,6 +425,66 @@ fn thin_bundles_depend_on_the_custodian_base() {
     assert_eq!(ov["items"][0]["dependencies"], serde_json::json!([]));
 }
 
+/// §FS-revisions.5 item 1 §DF-custodian-tips: a custodian with a `locator`
+/// is read there, never in the checkout. A local `main` ahead of the
+/// custodian does not become the base, so the custodian alone supplies the
+/// prerequisite; an unreachable custodian makes the bundle self-contained.
+#[test]
+fn custodian_tips_are_read_at_the_locator() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-locator");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let m = git(&app, &["rev-parse", "HEAD"]);
+    let cust = env.dir.join("cust.git");
+    git(
+        &env.dir,
+        &["clone", "-q", "--bare", app.to_str().unwrap(), "cust.git"],
+    );
+    commit(&app, "u.txt", "unpushed\n", "U");
+    git(&app, &["checkout", "-q", "-b", "f"]);
+    let f = commit(&app, "f.txt", "feature\n", "F");
+    env.scope("demo", &[], &[&app], &[]);
+    let id = env.repo_id("demo");
+    let file = env.scope_file("demo");
+    let thin = fs::read_to_string(&file)
+        .unwrap()
+        .replace("bundle     = \"self-contained\"", "bundle     = \"thin\"")
+        .replace("custodians = []", "custodians = [\"m\"]");
+    let declare = |locator: &Path| {
+        let text = format!(
+            "{thin}\n[custodians.m]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\nlocator = \"{}\"\n",
+            locator.display()
+        );
+        fs::write(&file, text).unwrap();
+    };
+    let repo = app.to_str().unwrap();
+
+    declare(&cust);
+    let r = keep(&env, &["--repo", repo, &f]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held_dependent");
+    let dep = &v["items"][0]["dependencies"][0];
+    assert_eq!(dep["base"], format!("git:sha1:{m}").as_str());
+    let rec = v["record"].as_str().unwrap();
+    let t = tree(&env, "demo", rec);
+    let bytes = object(&env, "demo", t[0].2.as_deref().unwrap());
+    assert_eq!(unbundle(&env, &bytes, "sha1", Some(&cust)), f);
+
+    declare(&env.dir.join("gone.git"));
+    let g = commit(&app, "g.txt", "more\n", "G");
+    let r = keep(&env, &["--repo", repo, &g]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(
+        v["status"], "held",
+        "an unreachable custodian holds no base"
+    );
+    assert_eq!(v["items"][0]["dependencies"], serde_json::json!([]));
+}
+
 /// §FS-keep.2 item 4 §FS-revisions.7: a pull request's JSON is held as
 /// `pull.json`; `--offline` without `--from-json` is `source_unavailable`.
 #[test]
