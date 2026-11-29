@@ -182,3 +182,48 @@ fn log_selects_a_record_that_names_the_entity_only_in_its_tree() {
         .collect();
     assert_eq!(ids, vec![rec]);
 }
+
+/// §FS-log.1: `log W` lists the records whose `work` array, tree or relations
+/// mention W, so a keep without `--work` whose body joins a trailered commit
+/// `part-of` W is listed with the bind record.
+#[test]
+fn log_selects_a_record_that_names_the_work_only_in_its_relations() {
+    if !crate::fixture::has_git() {
+        return;
+    }
+    let env = Env::new("log-relation");
+    let app = crate::fixture::repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let w = env
+        .histor_in(&app, &["begin"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    let c = crate::fixture::commit(&app, "f.txt", "a\n", &format!("one\n\nHistor-Work: {w}\n"));
+    let tree = app.to_str().unwrap();
+    let kept = env.histor_in(
+        &app,
+        &["--json", "keep", "--repo", tree, &format!("git:{c}")],
+        &[],
+        b"",
+    );
+    assert_eq!(kept.code, 0, "{}", String::from_utf8_lossy(&kept.stderr));
+    let rec = kept.json()["record"].as_str().unwrap().to_string();
+
+    let got = env.histor_in(&app, &["--json", "log", &w], &[], b"");
+    assert_eq!(got.code, 0, "{}", String::from_utf8_lossy(&got.stderr));
+    let rows: Vec<(String, String)> = got.json()["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["record"].as_str().unwrap().into(),
+                r["kind"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0], (rec, "capture".to_string()));
+    assert_eq!(rows[1].1, "bind");
+}
