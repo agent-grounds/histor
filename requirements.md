@@ -507,7 +507,13 @@ Without a command, begin prints `W` and a newline, or with `--json` one
 
 With `-- CMD ARG...`, begin runs the command once under the binding. It leaves
 the child's stdin, stdout and stderr untouched and forwards the signals it
-receives to the child. A signal begin inherits as ignored (`nohup`'s SIGHUP, a
+receives to the child, but not one the child already received: a signal the
+terminal sends (Ctrl-C's SIGINT, Ctrl-\'s SIGQUIT, a hangup's SIGHUP) goes to
+the whole foreground process group, so while the child is still in begin's
+process group begin does not forward it and the child receives it once, as it
+would without begin. The hangup the kernel sends a session leader reaches the
+leader alone, so begin forwards it when it leads its session
+([§DF-terminal-signals](docs/decisions/functional/terminal-signals.md#df-terminal-signals-begin-does-not-forward-what-the-terminal-already-sent-the-child)). A signal begin inherits as ignored (`nohup`'s SIGHUP, a
 script's `trap '' INT`) it does not receive, so it neither catches nor forwards
 it, and the child inherits it ignored, as it would without begin. Once the
 child is launched begin writes nothing to stdout: its report carries what it appended
