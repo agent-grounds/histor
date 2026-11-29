@@ -467,7 +467,8 @@ The five forms are mutually exclusive; mixing them is exit 2.
 
 1. `--as` takes `reviewed`, `produced` or `superseded`, applies to git targets
    only, and defaults to `produced`. [§FS-revisions.1](requirements.md#1-roles)
-2. `--review ID` requires `--as reviewed`.
+2. `--review ID` requires `--as reviewed`, and binds ID to one commit
+   ([§FS-revisions.1](requirements.md#1-roles) item 4).
 3. `--supersedes GIT-ID` requires exactly one git target with role `produced`
    in the same repository, and writes the revision and its predecessor
    declaration in one append. [§DF-review-start-custody](docs/decisions/functional/review-start-custody.md#df-review-start-custody-reviewed-code-is-held-from-the-start-of-its-review)
@@ -1246,6 +1247,10 @@ never makes a new observation.
 2. A role alone is never approval; the verdict evidence is. Approval of A
    never transfers to B or C.
 3. A review is of a commit, never of whatever `HEAD` is.
+4. A review id names one commit. A keep that would bind a review id to a
+   target other than the one an earlier record or the same call binds it to
+   is exit 2 with `identity_conflict`, and nothing is changed; repeating the
+   same binding is not a conflict. [§DF-one-commit-per-review](docs/decisions/functional/one-commit-per-review.md#df-one-commit-per-review-a-review-id-names-one-commit)
 
 ### 2. The review sequence
 

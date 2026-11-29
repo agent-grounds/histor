@@ -161,3 +161,53 @@ fn an_archive_keep_refuses_the_tars_own_hash_without_a_verifier() {
     assert_eq!(r.error()["code"], "native_verify_failed");
     assert!(r.stdout.is_empty(), "nothing was appended");
 }
+
+/// §FS-revisions.1 item 4: a review id names one commit. Binding it to a
+/// second, different commit, here through a `HEAD` that drifted, refuses with
+/// `identity_conflict` and changes nothing; repeating the binding is a noop
+/// and one call cannot bind it to two commits either.
+#[test]
+fn a_review_id_bound_to_one_commit_refuses_another() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("rv-rebind");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let a = commit(&app, "r.txt", "reviewed\n", "A");
+    env.scope("demo", &[], &[&app], &[]);
+    let dir = app.to_str().unwrap();
+    let review = |target: &[&str]| {
+        let mut args = vec!["--json", "keep", "--repo", dir];
+        args.extend_from_slice(target);
+        args.extend_from_slice(&["--as", "reviewed", "--review", "o/r/t/1"]);
+        env.histor(&args)
+    };
+    let first = review(&[&a]);
+    assert_eq!(first.code, 0, "{}", first.out());
+    let vault = env.vault("demo");
+    let before = head(&vault);
+
+    let b = commit(&app, "b.txt", "two\n", "drift");
+    let drift = review(&["HEAD"]);
+    assert_eq!(drift.code, 2, "{}", drift.out());
+    assert_eq!(drift.error()["code"], "identity_conflict");
+    assert!(drift.stdout.is_empty());
+    let both = review(&[&a, &b]);
+    assert_eq!(both.code, 2, "{}", both.out());
+    assert_eq!(both.error()["code"], "identity_conflict");
+    assert_eq!(head(&vault), before, "a refused binding appended nothing");
+
+    let again = review(&[&a]);
+    assert_eq!(again.code, 0, "{}", again.out());
+    let t = env
+        .histor(&["--json", "trace", "rhei:o/r/review/t/1"])
+        .json();
+    let reviewed: Vec<&Value> = t["relations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["type"] == "reviews")
+        .map(|r| &r["to"])
+        .collect();
+    assert_eq!(reviewed, [&json!(format!("git:sha1:{a}"))]);
+}
