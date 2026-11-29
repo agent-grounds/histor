@@ -277,7 +277,7 @@ fn owns(d: &Declarations, t: &Tgt, repo: Option<&Path>) -> bool {
 /// The part of one rhei root: its explicit inventory, with the source's own
 /// latest modification time beside `observed_at`, and a failure for each file
 /// whose bytes could not be read. §FS-workspace.1 §FS-keep.8 §FS-workspace.3
-pub fn root_part(root: &Root) -> Result<(Part, Vec<Failure>), Error> {
+fn root_part(root: &Root) -> Result<(Part, Vec<Failure>), Error> {
     let inv = rhei::inventory(root)?;
     let lost = inv
         .lost
@@ -326,7 +326,7 @@ fn failure(target: String, e: Error) -> Failure {
     }
 }
 
-fn push_root(b: &mut Batch, root: &Root) {
+pub fn push_root(b: &mut Batch, root: &Root) {
     match root_part(root) {
         Ok((p, lost)) => {
             b.parts.push(p);

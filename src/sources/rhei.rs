@@ -518,9 +518,25 @@ fn prompts(target: &str, inv: &mut Inventory) {
     inv.coverage.push(state);
 }
 
-/// The explicit inventory of a root. §FS-workspace.1
+/// The explicit inventory of a root. A root is its directory, not its path:
+/// one removed or replaced since it was found holds nothing of it, so it is
+/// `bytes_missing`, never an empty inventory. §FS-workspace.1 §FS-begin.5
 pub fn inventory(root: &Root) -> Result<Inventory, Error> {
     let target = root.selector();
+    let shown = root.path.display().to_string();
+    match fs::metadata(&root.path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(Error::new("bytes_missing", format!("{shown} is gone")));
+        }
+        Err(e) => return Err(Error::io(&shown, e)),
+        Ok(_) if root_id(&root.origin_id, &root.path).ok().as_deref() != Some(&root.id) => {
+            return Err(Error::new(
+                "bytes_missing",
+                format!("{shown} is no longer the root"),
+            ));
+        }
+        Ok(_) => {}
+    }
     let mut inv = Inventory::default();
     walk(&root.path, b"", &mut inv)?;
     prompts(&target, &mut inv);

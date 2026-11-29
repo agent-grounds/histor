@@ -461,7 +461,11 @@ never terminal custody: the driver captures the terminal run later with
 ### 5. Keep on exit and the report
 
 1. `--keep-on-exit` keeps the bound root (`rhei:ROOT`) with the work after the
-   child exits, exactly as [§FS-keep](requirements.md#fs-keep-hold-targets-durably) would.
+   child exits, exactly as [§FS-keep](requirements.md#fs-keep-hold-targets-durably) would. It keeps the root it bound: when
+   that directory is gone, or another directory stands at its path
+   ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)), nothing of it can be held, so the capture fails with
+   `bytes_missing`, appends nothing and begin exits 1 ([§FS-begin.6](requirements.md#6-exit-codes) item 4);
+   a bound root is never held empty. [§DF-bound-root-must-exist](docs/decisions/functional/bound-root-must-exist.md#df-bound-root-must-exist-a-bound-root-the-child-removed-is-a-failed-capture)
 2. `--report NEW-FILE` writes the report as canonical JSON
    `{schema: "histor.begin.v1", work, record, child_exit, capture_status, loss_record}`:
    the bind record, the child's exit (128 + N for a signal N), the keep status

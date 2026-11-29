@@ -72,5 +72,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-staging-reclaimed](staging-reclaimed.md#df-staging-reclaimed-the-locks-next-holder-reclaims-staging) | D74: the lock's next holder reclaims `tmp/` staging |
 | [§DF-abandoned-work](abandoned-work.md#df-abandoned-work-a-closed-pull-request-reads-as-no-landing-observed) | E2E: a closed pull request reads as no landing observed |
 | [§DF-heads-need-review](heads-need-review.md#df-heads-need-review-every-produced-head-is-graded-on-its-own-review) | E2E: every produced head is graded on its own review |
+| [§DF-bound-root-must-exist](bound-root-must-exist.md#df-bound-root-must-exist-a-bound-root-the-child-removed-is-a-failed-capture) | A bound root the child removed is a failed capture |
 
 This index is navigational — citations should target the decision ID directly, never this file.

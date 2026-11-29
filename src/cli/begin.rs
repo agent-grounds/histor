@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use serde_json::{json, Map, Value};
 
 use super::capture::{commit, mint, other_owners, resolve, result, work, Batch, Writer};
-use super::keep::root_part;
+use super::keep::push_root;
 use super::{ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
 use crate::git;
 use crate::model::ids::{RecordId, WorkId};
@@ -420,13 +420,12 @@ fn exec(
 }
 
 /// `--keep-on-exit` keeps the bound root with the work, exactly as
-/// `histor keep` would. §FS-begin.5 item 1
+/// `histor keep` would: a root the child removed refuses, naming the root,
+/// as a missing file of it does. §FS-begin.5 item 1 §DF-bound-root-must-exist
 fn keep_root(w: &Writer, wk: &WorkId, root: &Root) -> Result<&'static str, ErrorEnv> {
-    let (p, lost) = root_part(root).map_err(|e| ErrorEnv::from_store("keep", e))?;
     let mut b = Batch::new(root.origin.clone());
     b.work = vec![wk.clone()];
-    b.parts.push(p);
-    b.failures = lost;
+    push_root(&mut b, root);
     let c = commit("keep", w, b)?;
     let r = result("keep", &c);
     match r.unsynced {
