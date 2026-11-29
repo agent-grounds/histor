@@ -36,5 +36,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-held-is-an-answer](held-is-an-answer.md#df-held-is-an-answer-anything-held-is-an-answer) | D39: anything held is an answer, `partial` with `work_unknown` when it reaches no work |
 | [§DF-coverage-per-subject](coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject) | D40: coverage is graded per subject; one present row never covers another |
 | [§DF-newest-coverage](newest-coverage.md#df-newest-coverage-the-newest-observation-is-the-coverage) | the newest reached record's rows are a `(subject, source)`'s coverage |
+| [§DF-link-endpoints](link-endpoints.md#df-link-endpoints-a-link-joins-two-different-entities-histor-can-name) | E2E #56: link endpoints histor can name, never a self-relation |
 
 This index is navigational — citations should target the decision ID directly, never this file.
