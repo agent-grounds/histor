@@ -563,6 +563,73 @@ fn link_declares_once_and_validates_its_endpoints() {
     }
 }
 
+/// §FS-show item 4: an entity prints its node and the relations with it as an
+/// endpoint, exactly as its trace computes those rows.
+#[test]
+fn show_of_an_entity_prints_its_node_and_the_relations_that_touch_it() {
+    let fx = fixture("show-entity");
+    let pr = "pr:github.com/o/r#7";
+    let link = ["link", "--scope", "demo", pr, WORK_A, "--as", "answers"];
+    assert_eq!(fx.env.histor(&link).code, 0);
+    let show = |sel: &str, extra: &[&str]| {
+        let mut args = vec!["show", "--scope", "demo", sel];
+        args.extend_from_slice(extra);
+        fx.env.histor(&args)
+    };
+    let full = trace(&fx, &[]).json();
+    let rel = |from: &str| -> Value {
+        full["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["from"] == from)
+            .cloned()
+            .unwrap()
+    };
+    let node = |id: &str| -> Value {
+        full["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == id)
+            .cloned()
+            .unwrap()
+    };
+
+    // The revision's trace reaches the pull request through the work, but
+    // only the relation it is an endpoint of touches it.
+    let r = show(REV, &["--format", "json"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let want = json!({"node": node(REV), "relations": [rel(REV)]});
+    assert_eq!(r.stdout, canonical(&want), "{}", r.out());
+    let text = show(REV, &[]).out();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(
+        lines[0].starts_with("node {") && lines[0].contains(REV),
+        "{text}"
+    );
+    assert!(lines[1].starts_with("relation {"), "{text}");
+
+    let v = show(WORK_A, &["--format", "json"]).json();
+    assert_eq!(v["node"], node(WORK_A));
+    assert_eq!(v["relations"], json!([rel(REV), rel(pr)]), "{v}");
+    // A cut before the link answers from that prefix.
+    let v = show(WORK_A, &["--at", &fx.capture, "--format", "json"]).json();
+    assert_eq!(v["relations"], json!([rel(REV)]), "{v}");
+
+    let unheld = show("pr:github.com/o/r#9", &[]);
+    assert_eq!(
+        (unheld.code, unheld.error()["code"].clone()),
+        (1, json!("bytes_missing"))
+    );
+    for (extra, sel) in [(&[][..], "line:src/a.rs:1"), (&["--raw"][..], WORK_A)] {
+        let r = show(sel, extra);
+        assert_eq!(r.code, 2, "{sel} {extra:?}: {}", r.out());
+        assert_eq!(r.error()["operation"], "show");
+    }
+}
+
 /// §FS-restore.2 §FS-restore.3 §FS-restore.5
 #[test]
 fn restore_lays_out_a_recovery_tree_and_refuses_an_existing_destination() {

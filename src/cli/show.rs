@@ -3,6 +3,7 @@
 
 use serde_json::{json, Map, Value};
 
+use super::trace::{prepare, resolve};
 use super::{
     ambiguous_in, cut, emit, parse_selector, render_text, resolve_object, resolve_read,
     resolve_record, ErrorEnv, Global, Outcome,
@@ -10,6 +11,7 @@ use super::{
 use crate::model::selectors::Selector;
 use crate::store::records::{self, display_map};
 use crate::store::{canonical, Store};
+use crate::trace::{self, render, Walk};
 
 const OP: &str = "show";
 
@@ -66,14 +68,7 @@ fn show(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let what = match &sel {
         Selector::Record(_) => "record",
         Selector::Object(_) => "object",
-        // §FS-show item 4 prints trace rows, which land with trace (T4).
-        _ => {
-            return Err(ErrorEnv::new(
-                OP,
-                "not_implemented",
-                "show of an entity lands with trace",
-            ))
-        }
+        _ => return entity(g, &a, &sel),
     };
     let target = resolve_read(g, OP, Some(&probe))?.ok_or_else(|| missing(what))?;
     let store = target.open(OP)?;
@@ -127,4 +122,70 @@ fn show(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             Ok(Outcome::answer(emit(g, &Value::Object(m))))
         }
     }
+}
+
+/// An entity's node and the relations with it as an endpoint, exactly as its
+/// trace at the same cut computes them; one no record names is
+/// `bytes_missing`, and a line, which names no node, is `selector_invalid`.
+/// §FS-show item 4
+fn entity(g: &Global, a: &Args, sel: &Selector) -> Result<Outcome, ErrorEnv> {
+    if let Selector::Line { .. } = sel {
+        return Err(ErrorEnv::new(
+            OP,
+            "selector_invalid",
+            "a line names no node; trace it instead",
+        ));
+    }
+    if a.raw {
+        return Err(ErrorEnv::new(
+            OP,
+            "usage",
+            "an entity has no bytes for --raw",
+        ));
+    }
+    // The resolution is trace's, so its refusals name this operation.
+    let ours = |mut e: ErrorEnv| {
+        e.operation = OP.to_string();
+        e
+    };
+    let pre = prepare(&a.selector, None, None).map_err(ours)?;
+    let probe = |s: &Store| {
+        let Ok((_, chain)) = cut(OP, s, a.at.as_deref()) else {
+            return false;
+        };
+        let mut w = Walk::new(Some(s), &chain);
+        match resolve(&pre, &w) {
+            Ok(q) => {
+                w.start(&q.seeds);
+                w.reached_any()
+            }
+            Err(e) => ambiguous_in(&e),
+        }
+    };
+    let target = resolve_read(g, OP, Some(&probe))?.ok_or_else(|| missing("entity"))?;
+    let store = target.open(OP)?;
+    let (start, chain) = cut(OP, &store, a.at.as_deref())?;
+    let mut w = Walk::new(Some(&store), &chain);
+    let q = resolve(&pre, &w).map_err(ours)?;
+    w.start(&q.seeds);
+    if !w.reached_any() {
+        return Err(missing("entity"));
+    }
+    let answer = trace::answer(&w, &q, Some(&start), None, None, true);
+    let id = Value::String(q.id.clone());
+    let rows = |k: &str| answer.value[k].as_array().cloned().unwrap_or_default();
+    let node = rows("nodes")
+        .into_iter()
+        .find(|r| r["id"] == id)
+        .ok_or_else(|| missing("entity"))?;
+    let relations: Vec<Value> = rows("relations")
+        .into_iter()
+        .filter(|r| r["from"] == id || r["to"] == id)
+        .collect();
+    let doc = json!({"node": node, "relations": relations});
+    Ok(Outcome::answer(if g.json() {
+        canonical::to_bytes(&doc).expect("an entity serializes")
+    } else {
+        render::entity(&doc)
+    }))
 }

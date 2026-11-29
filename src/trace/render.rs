@@ -78,6 +78,16 @@ pub fn text(a: &Answer, models: bool) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// An entity's `{node, relations}` as trace text prints those rows.
+/// §FS-show item 4
+pub fn entity(v: &Value) -> Vec<u8> {
+    let mut out = format!("node {}\n", line(&v["node"]));
+    for r in rows(v, "relations") {
+        out.push_str(&format!("relation {}\n", line(r)));
+    }
+    out.into_bytes()
+}
+
 /// A token safe for a public block: short, and only `[A-Za-z0-9._:@+-]`.
 /// Anything else, a path or free text included, prints as `unknown`.
 fn token(v: &Value) -> String {
