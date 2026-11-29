@@ -54,6 +54,9 @@ pub struct Boundary {
     /// HEAD and local-branch tips no remote-tracking ref and no custodian
     /// reaches: held as produced revisions. §FS-workspace.2 item 3
     pub tips: Vec<String>,
+    /// The names each of `tips` was read under, in the same order: `HEAD`
+    /// and the refs whose commit it is. §FS-workspace.2 item 3 §DF-dispose-observes-refs
+    pub tip_refs: Vec<Vec<String>>,
     /// Paths of `head`, relative to `dir`, the worktree no longer has as a
     /// file, sorted. §FS-workspace.2 item 1 §DF-dispose-records-deletions
     pub deleted: Vec<Vec<u8>>,
@@ -466,6 +469,7 @@ fn head(decl: &Declarations, b: &mut Boundary, id: &str) -> Result<(), Error> {
         b.tips.sort();
         b.tips.dedup();
     }
+    b.tip_refs = git::revision::ref_names(&b.dir, b.head.as_deref(), &b.tips).map_err(io)?;
     Ok(())
 }
 

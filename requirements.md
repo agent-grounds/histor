@@ -2119,7 +2119,9 @@ delta without commits, so its bundle is cut at the base's parents instead.
    the ref its target resolves through, as `git rev-parse
    --symbolic-full-name` prints it (none for an oid or an expression); the
    pre-push hook ([§FS-hook.2](requirements.md#2-pre-push)) records the remote refs whose head it keeps; keeping
-   a merged pull request records `refs/heads/<base>` for each commit it lands.
+   a merged pull request records `refs/heads/<base>` for each commit it lands;
+   a disposal records `HEAD` and the refs naming each tip it holds
+   ([§FS-workspace.2](requirements.md#2-disposal) item 3).
    The names are part of a git item's identity, so the same oid observed under
    another ref appends, and trace shows every name its reached records
    observed. A revision kept from a release branch thus reads as observed on
@@ -2260,7 +2262,13 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
    or outside git). Each HEAD or local-branch tip that no remote-tracking ref
    and no custodian ref of the repository reaches is held, in the same record,
    as a `produced` revision ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)), so a commit only HEAD or a
-   local branch keeps survives the removal. A boundary holding the
+   local branch keeps survives the removal. Each held tip records as its
+   `observed_on` ([§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) item 2) `HEAD` when it is the worktree's HEAD
+   and every ref whose commit it is, so trace of the workspace names the
+   held commit its files apply to and the branch each tip was after the
+   worktree and the branch are gone; a commit held only through a reflog
+   entry or another worktree's HEAD records no name.
+   [§DF-dispose-observes-refs](docs/decisions/functional/dispose-observes-refs.md#df-dispose-observes-refs-a-disposal-records-the-refs-each-held-tip-was-read-under) A boundary holding the
    repository's own git directory, its main checkout, deletes the repository
    with it: that `.git` is the worktree's repository, not a nested one (item
    2), and every commit git still reaches only there, from any other ref (a
