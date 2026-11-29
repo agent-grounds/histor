@@ -11,6 +11,7 @@ append. [§FS-revisions.2](../../../requirements.md#2-the-review-sequence) [§FS
 | Interrupted review | A's bytes are held; the review supplies no approval. |
 | `HEAD` drifted from A to B during review | The review is recorded for A, regardless of `HEAD`. |
 | OLD equals B | OLD is still captured as `superseded`; objects deduplicate, so this adds one role assertion and no bytes. |
+| The rebase changed nothing, so C equals B | C's keep declares no predecessor and the push goes on. [§DF-noop-rewrite-supersedes-nothing](noop-rewrite-supersedes-nothing.md#df-noop-rewrite-supersedes-nothing-a-rewrite-that-changed-nothing-declares-no-predecessor) |
 | The successor capture fails | Nothing was published and the push stops; a lost response is recovered by a retry that returns the same receipt. |
 
 **Why.** Holding A at the start closes the only window in which reviewed code

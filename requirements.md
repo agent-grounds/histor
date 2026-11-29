@@ -685,7 +685,9 @@ The five forms are mutually exclusive; mixing them is exit 2.
 3. `--supersedes GIT-ID` requires exactly one git target with role `produced`
    in the same repository, and writes the revision and its predecessor
    declaration in one append. A revision never supersedes itself: a GIT-ID
-   that resolves to the target's own commit is exit 2. [§DF-review-start-custody](docs/decisions/functional/review-start-custody.md#df-review-start-custody-reviewed-code-is-held-from-the-start-of-its-review)
+   that resolves to the target's own commit declares a rewrite that changed
+   nothing, so the keep is the target's plain `produced` keep, with no
+   `superseded` item and no `supersedes` relation. [§DF-review-start-custody](docs/decisions/functional/review-start-custody.md#df-review-start-custody-reviewed-code-is-held-from-the-start-of-its-review) [§DF-noop-rewrite-supersedes-nothing](docs/decisions/functional/noop-rewrite-supersedes-nothing.md#df-noop-rewrite-supersedes-nothing-a-rewrite-that-changed-nothing-declares-no-predecessor)
 4. `--observation ID` names the caller's observation identity for idempotency
    ([§FS-append.3](requirements.md#3-idempotency)).
 5. `--work W` associates the work: the record's `work` array names it and
@@ -2038,6 +2040,8 @@ git -C "$WT" push --no-verify --force-with-lease="$BRANCH:$OLD" "$REMOTE" "HEAD:
    retry.
 5. **One append for C.** C and its predecessor declaration are one append. If
    it fails, the push stops; a failed C capture cannot undo the local rebase.
+   A rebase that changed nothing leaves C equal to B; the same call then
+   declares no predecessor and the push goes on ([§FS-keep.3](requirements.md#3-roles-and-options) item 3).
 6. **Hooks are bypassed.** A shipping script that pushes with `--no-verify`
    relies on these direct calls; the pre-push hook ([§FS-hook.2](requirements.md#2-pre-push)) covers
    everyone else.
