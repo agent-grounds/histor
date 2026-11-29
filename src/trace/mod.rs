@@ -913,6 +913,20 @@ pub fn answer(
         .difference(&named_by("superseded-code"))
         .map(|h| h.to_string())
         .collect();
+    // A revision that lands a pull request is the forge's copy of that pull
+    // request's head, so its review is graded through the head it merged
+    // from. §FS-trace.9 item 6 §DF-landed-copy-is-graded-through-its-head
+    let mut through: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for r in relations.iter().filter(|r| rel(r, "type") == "lands") {
+        let (from, pr) = (rel(r, "from"), rel(r, "to"));
+        let head = attributes.get(&pr).and_then(|a| a.get("head_oid"));
+        if let (Some((format, _)), Some(oid)) =
+            (from.rsplit_once(':'), head.and_then(Value::as_str))
+        {
+            let head = format!("{format}:{oid}");
+            through.entry(from).or_default().push(head);
+        }
+    }
     for work in &works {
         let Some((pl, policy)) = w.policy(std::slice::from_ref(work)) else {
             continue;
@@ -960,12 +974,21 @@ pub fn answer(
                 }
             }
             let named = !subjects.is_empty();
+            let covers = |st: &[&str]| {
+                st.iter()
+                    .any(|t| matches!(*t, "present" | "not_applicable"))
+            };
+            let via_head = |subject: &str| {
+                s == "reviewed-code"
+                    && through
+                        .get(subject)
+                        .into_iter()
+                        .flatten()
+                        .any(|h| subjects.get(h.as_str()).is_some_and(|st| covers(st)))
+            };
             let graded: Vec<(String, Option<String>)> = subjects
-                .into_iter()
-                .filter(|(_, st)| {
-                    !st.iter()
-                        .any(|t| matches!(*t, "present" | "not_applicable"))
-                })
+                .iter()
+                .filter(|(subject, st)| !covers(st) && !via_head(subject))
                 .map(|(subject, st)| (subject.to_string(), st.first().map(|t| t.to_string())))
                 .collect();
             let mut uncovered: Vec<(String, String)> = Vec::new();
