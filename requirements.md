@@ -996,8 +996,12 @@ Histor-Work: histor:v1:<32hex>
 2. **Reached records.** A record of the cut is reached when a relation of its
    body touches the component, its `work` array names a work in it, a
    top-level directory of its tree names an entity in it (a node, or an
-   object: a native archive is held under `object:<sha256>/`), it is a `loss`
-   record with a lost item (a `details.items` row in status `loss`) whose
+   object: a native archive is held under `object:<sha256>/`), it has a held
+   item (a `details.items` row in status `held` or `held_dependent`) whose
+   target is in it, as a commit held at zero distance is, with no tree entry
+   ([§FS-keep.9](requirements.md#9-the-capture-record) item 3) and its oid a prerequisite ([§FS-restore.5](requirements.md#5-missing-bytes)),
+   [§DF-zero-distance-is-reached](docs/decisions/functional/zero-distance-is-reached.md#df-zero-distance-is-reached-a-commit-held-at-zero-distance-is-reached-through-its-item)
+   it is a `loss` record with a lost item (a `details.items` row in status `loss`) whose
    target is in it, or it has an unheld item (a `details.items` row in status
    `unheld`) whose target is in it: a durable unheld observation, such as the
    one `warn` records for a pushed-over head whose objects are missing
@@ -1143,10 +1147,13 @@ Histor-Work: histor:v1:<32hex>
 ### 1. Selection
 
 Log lists records newest first, from `HEAD` or the `--at` cut. With a
-selector, it lists the records whose `work` array, tree or relations mention
-that entity: a tree mentions it when one of its top-level directories names
+selector, it lists the records whose `work` array, tree, held items or
+relations mention that entity: a tree mentions it when one of its top-level directories names
 it ([§FS-keep.4](requirements.md#4-one-call-one-record)), so a keep without
-`--work` is listed by its targets. An erase record mentions every object its
+`--work` is listed by its targets. A held item (a `details.items` row in
+status `held` or `held_dependent`) mentions its target, so a commit held at
+zero distance, which has no tree entry, lists its record too
+([§DF-zero-distance-is-reached](docs/decisions/functional/zero-distance-is-reached.md#df-zero-distance-is-reached-a-commit-held-at-zero-distance-is-reached-through-its-item)). An erase record mentions every object its
 erasure header names ([§FS-records.6](requirements.md#6-erasure-header)), so
 `log object:<id>` shows when and why that object was erased
 ([§DF-erasure-audit](docs/decisions/functional/erasure-audit.md#df-erasure-audit-an-objects-log-shows-its-erasure)).

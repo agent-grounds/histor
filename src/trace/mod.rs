@@ -237,9 +237,10 @@ pub struct Loaded<'a> {
     pub body: Body,
     pub relations: Vec<Rel>,
     pub tree: Option<Tree>,
-    /// The entities its tree's top-level directories name, and the
-    /// workspaces it captured: a workspace is no node, but its selector
-    /// reaches its captures. §FS-identifiers.1
+    /// The entities its tree's top-level directories name, its held items'
+    /// targets (§FS-trace.9 item 2), and the workspaces it captured: a
+    /// workspace is no node, but its selector reaches its captures.
+    /// §FS-identifiers.1
     pub targets: BTreeSet<String>,
     /// For a `loss` record, the targets of its lost items. §FS-workspace.3
     pub lost: BTreeSet<String>,
@@ -320,6 +321,12 @@ fn item_carries(body: &Value) -> BTreeMap<String, BTreeSet<String>> {
         .collect()
 }
 
+/// Whether an item row holds its target: status `held` or `held_dependent`.
+/// §FS-output.3 item 2
+pub fn is_held(item: &Value) -> bool {
+    matches!(item["status"].as_str(), Some("held" | "held_dependent"))
+}
+
 /// The targets of a body's items in `status`: a loss record's `loss` items
 /// (§FS-workspace.3) or any record's `unheld` ones (§FS-trace.9 item 2).
 fn item_targets(body: &Value, status: &str) -> BTreeSet<String> {
@@ -381,16 +388,20 @@ impl<'a> Walk<'a> {
                 .filter_map(|e| top_level(&e.path))
                 .filter(|t| names_entity(t) || t.starts_with("workspace:"))
                 .collect();
-            // A disposal names its workspace even when no file is held under
-            // it. §FS-identifiers.1 §FS-keep.9 item 4
+            // A disposal names its workspace with no file held under it, and a
+            // held item its target with no tree entry, as at zero distance.
+            // §FS-keep.9 item 4 §FS-trace.9 item 2 §DF-zero-distance-is-reached
             if let Body::Ok(b) = &body {
                 let items = b.pointer("/details/items").and_then(Value::as_array);
                 targets.extend(
                     items
                         .into_iter()
                         .flatten()
-                        .filter_map(|i| i.get("target").and_then(Value::as_str))
-                        .filter(|t| t.starts_with("workspace:"))
+                        .filter_map(|i| {
+                            let t = i.get("target").and_then(Value::as_str)?;
+                            let held = is_held(i) && names_entity(t);
+                            (t.starts_with("workspace:") || held).then_some(t)
+                        })
                         .map(str::to_string),
                 );
             }
