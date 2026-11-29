@@ -804,7 +804,8 @@ pub fn verify_staged(
 /// SHA-256 of its bytes, and the same for every member that itself reads as a
 /// tar, at any depth, so the closure reaches the held tar from a nested
 /// member. Bytes that are not a tar ending in a zero block are an error at
-/// the top; a member that is not one is only bytes. §FS-keep.6 item 5
+/// the top; a member that is not one is only bytes. A tar holding a member
+/// histor cannot list is an error at any depth. §FS-keep.6 item 5
 /// §FS-erase.4
 pub fn archive_members(
     id: &ObjectId,
@@ -812,13 +813,15 @@ pub fn archive_members(
 ) -> Result<BTreeSet<(ObjectId, ObjectId)>, String> {
     let mut rows = BTreeSet::new();
     let mut seen = BTreeSet::from([id.clone()]);
-    let mut todo = vec![(id.clone(), tar_members(tar)?)];
+    let mut todo = vec![(id.clone(), tar_members(tar).map_err(Unread::text)?)];
     while let Some((container, members)) = todo.pop() {
         for data in members {
             let m = objects::hash(data);
             if seen.insert(m.clone()) {
-                if let Ok(nested) = tar_members(data) {
-                    todo.push((m.clone(), nested));
+                match tar_members(data) {
+                    Ok(nested) => todo.push((m.clone(), nested)),
+                    Err(Unread::NotTar(_)) => {}
+                    Err(e @ Unread::Unlistable(_)) => return Err(e.text()),
                 }
             }
             rows.insert((container.clone(), m));
@@ -827,44 +830,75 @@ pub fn archive_members(
     Ok(rows)
 }
 
-/// The bytes of each regular-file member of a tar, in order.
-fn tar_members(tar: &[u8]) -> Result<Vec<&[u8]>, String> {
+/// Why bytes give no member list: they are not a tar, or they are a tar
+/// holding a member whose stored bytes are not the file's bytes.
+#[derive(Debug, PartialEq)]
+enum Unread {
+    NotTar(&'static str),
+    Unlistable(&'static str),
+}
+
+impl Unread {
+    fn text(self) -> String {
+        match self {
+            Unread::NotTar(d) => format!("not a tar: {d}"),
+            Unread::Unlistable(d) => format!("unreadable tar: it holds {d}"),
+        }
+    }
+}
+
+/// The bytes of each regular-file member of a tar, in order. A member of a
+/// type tar does not know is a regular file, as POSIX has tar extract it; a
+/// sparse member (type `S` or pax `GNU.sparse.*` records) or a multi-volume
+/// continuation (type `M`) stores bytes that are not the file's, so the tar
+/// cannot be listed. §FS-keep.6 item 5
+/// §DF-unlistable-archive-members
+fn tar_members(tar: &[u8]) -> Result<Vec<&[u8]>, Unread> {
+    use Unread::{NotTar, Unlistable};
     let mut out = Vec::new();
     let (mut at, mut pax_size) = (0usize, None);
     loop {
         let h = tar
             .get(at..at + 512)
-            .ok_or("not a tar: it ends before its end-of-archive block")?;
+            .ok_or(NotTar("it ends before its end-of-archive block"))?;
         if h.iter().all(|&b| b == 0) {
             return Ok(out);
         }
-        let stored = tar_number(&h[148..156]).ok_or("not a tar: bad header checksum")?;
+        let stored = tar_number(&h[148..156]).ok_or(NotTar("bad header checksum"))?;
         let sum: u64 = h
             .iter()
             .enumerate()
             .map(|(i, &b)| u64::from(if (148..156).contains(&i) { b' ' } else { b }))
             .sum();
         if stored != sum {
-            return Err("not a tar: bad header checksum".into());
+            return Err(NotTar("bad header checksum"));
         }
-        let own = tar_number(&h[124..136]).ok_or("not a tar: bad member size")?;
+        let own = tar_number(&h[124..136]).ok_or(NotTar("bad member size"))?;
         let flag = h[156];
-        let meta = matches!(flag, b'x' | b'g' | b'L' | b'K');
+        let meta = matches!(flag, b'x' | b'X' | b'g' | b'L' | b'K');
         let size = if meta {
             own
         } else {
             pax_size.take().unwrap_or(own)
         };
-        let size = usize::try_from(size).map_err(|_| "not a tar: member too large")?;
+        let size = usize::try_from(size).map_err(|_| NotTar("member too large"))?;
         let start = at + 512;
         let data = start
             .checked_add(size)
             .and_then(|end| tar.get(start..end))
-            .ok_or("not a tar: a member is truncated")?;
+            .ok_or(NotTar("a member is truncated"))?;
+        let sparse = || {
+            pax_records(data)
+                .iter()
+                .any(|(k, _)| k.starts_with(b"GNU.sparse."))
+        };
         match flag {
-            b'x' => pax_size = pax_record(data, "size"),
-            0 | b'0' | b'7' => out.push(data),
-            _ => {}
+            b'S' => return Err(Unlistable("a sparse member")),
+            b'x' | b'X' | b'g' if sparse() => return Err(Unlistable("a sparse member")),
+            b'M' => return Err(Unlistable("a multi-volume continuation")),
+            b'x' | b'X' => pax_size = pax_record(data, "size"),
+            b'1'..=b'6' | b'g' | b'L' | b'K' => {}
+            _ => out.push(data),
         }
         at = start + size.div_ceil(512) * 512;
     }
@@ -891,20 +925,34 @@ fn tar_number(field: &[u8]) -> Option<u64> {
 }
 
 /// The numeric value of `key` in a pax extended header, if present.
-fn pax_record(mut data: &[u8], key: &str) -> Option<u64> {
-    let mut found = None;
+fn pax_record(data: &[u8], key: &str) -> Option<u64> {
+    let (_, v) = pax_records(data)
+        .into_iter()
+        .rfind(|(k, _)| *k == key.as_bytes())?;
+    std::str::from_utf8(v).ok()?.parse().ok()
+}
+
+/// The `key=value` records of a pax extended header, up to the first
+/// malformed one.
+fn pax_records(mut data: &[u8]) -> Vec<(&[u8], &[u8])> {
+    let mut out = Vec::new();
     while let Some(sp) = data.iter().position(|&b| b == b' ') {
-        let len: usize = std::str::from_utf8(&data[..sp]).ok()?.parse().ok()?;
-        let rec = data.get(sp + 1..len.checked_sub(1)?)?;
-        if let Some(v) = rec
-            .strip_prefix(key.as_bytes())
-            .and_then(|r| r.strip_prefix(b"="))
-        {
-            found = std::str::from_utf8(v).ok()?.parse().ok();
-        }
-        data = data.get(len..)?;
+        let len = std::str::from_utf8(&data[..sp])
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok());
+        let rec = len
+            .and_then(|len| data.get(sp + 1..len.checked_sub(1)?))
+            .and_then(|rec| {
+                let eq = rec.iter().position(|&b| b == b'=')?;
+                Some((&rec[..eq], &rec[eq + 1..]))
+            });
+        let (Some(rec), Some(rest)) = (rec, len.and_then(|len| data.get(len..))) else {
+            break;
+        };
+        out.push(rec);
+        data = rest;
     }
-    found
+    out
 }
 
 /// The source's own latest modification time, as a canonical time.
@@ -932,6 +980,10 @@ mod tests {
         assert_eq!(pax_record(b"99 size=1\n", "size"), None);
         assert!(tar_members(b"").is_err());
         assert_eq!(tar_members(&[0; 1024]), Ok(Vec::new()));
+        assert_eq!(
+            pax_records(b"18 GNU.sparse.x=1\n10 size=7\n9 bad\n"),
+            vec![(&b"GNU.sparse.x"[..], &b"1"[..]), (&b"size"[..], &b"7"[..])]
+        );
     }
 
     #[test]
