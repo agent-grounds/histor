@@ -1162,8 +1162,11 @@ recovered/
 5. **Manifest.** `manifest.json` is canonical `histor.restore.v1`
    `{schema, scope, head, query, files, omitted, gaps, repositories,
    workspaces}`: one
-   file row `{path, object, bytes, kind, mode, record, source, run, harness,
-   original_path}` per exported file, `mode` being the entry's tree mode,
+   file row `{path|path_b64, object, bytes, kind, mode, record, source, run,
+   harness, original_path}` per exported file, its recovery-tree path in
+   `path_b64` when that path is not valid UTF-8 ([§FS-objects.2](requirements.md#2-trees))
+   [§DF-restore-path-b64](docs/decisions/functional/restore-path-b64.md#df-restore-path-b64-a-restored-file-keeps-its-own-row-whatever-its-name),
+   `mode` being the entry's tree mode,
    `run` the run the evidence ties the file to: the `run` its capture item
    records (an archive kept with `--run`), else the run its item's target is
    `part-of` in the record's relations (a session its accounting names under

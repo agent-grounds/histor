@@ -97,5 +97,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-restore-code-gaps](restore-code-gaps.md#df-restore-code-gaps-a-code-id-no-repo-holds-is-a-gap-that-never-refuses) | A code id no `repo/` holds is a gap that never refuses |
 | [§DF-restore-run-from-evidence](restore-run-from-evidence.md#df-restore-run-from-evidence-a-restored-file-names-only-the-run-its-evidence-ties-it-to) | A restored file names only the run its evidence ties it to |
 | [§DF-restore-workspace-base](restore-workspace-base.md#df-restore-workspace-base-a-restored-disposal-names-the-commit-its-files-apply-to) | A restored disposal names the commit its files apply to |
+| [§DF-restore-path-b64](restore-path-b64.md#df-restore-path-b64-a-restored-file-keeps-its-own-row-whatever-its-name) | A restored file keeps its own row, whatever its name |
 
 This index is navigational — citations should target the decision ID directly, never this file.

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -188,7 +188,8 @@ pub fn tree(
     staged: &Path,
 ) -> Result<Exported, Error> {
     let mut plan: BTreeMap<PathBuf, Planned> = BTreeMap::new();
-    let mut rows: BTreeMap<String, Value> = BTreeMap::new();
+    // Keyed by raw path bytes, one row per exported file. §DF-restore-path-b64
+    let mut rows: BTreeMap<Vec<u8>, Value> = BTreeMap::new();
     let mut gaps: Vec<Value> = Vec::new();
     let mut omitted: Vec<Value> = Vec::new();
     let mut workspaces: BTreeMap<String, Value> = BTreeMap::new();
@@ -294,10 +295,8 @@ pub fn tree(
                         exec: false,
                     },
                 )?;
-                rows.insert(
-                    p.to_string_lossy().into_owned(),
-                    file_row(&p, o, e, l, &e.path),
-                );
+                let row = file_row(&p, o, e, l, &e.path);
+                rows.insert(p.into_os_string().into_vec(), row);
             }
         }
         let prefix = format!("workspace/observations/{}", l.id.hex());
@@ -679,7 +678,7 @@ fn omissions(l: &Loaded<'_>) -> Vec<(Vec<u8>, String)> {
 /// §FS-restore.3 §DF-restore-unsafe-symlinks
 fn place(
     add: &mut impl FnMut(PathBuf, Planned) -> Result<(), Error>,
-    rows: &mut BTreeMap<String, Value>,
+    rows: &mut BTreeMap<Vec<u8>, Value>,
     omitted: &mut Vec<Value>,
     w: &Walk<'_>,
     l: &Loaded<'_>,
@@ -727,23 +726,24 @@ fn place(
         )?;
     }
     rows.insert(
-        p.to_string_lossy().into_owned(),
+        p.as_os_str().as_bytes().to_vec(),
         file_row(p, o, e, l, &e.path),
     );
     Ok(())
 }
 
-/// A manifest row: file, source identity, run, harness, original path.
-/// §FS-restore.2 item 5
+/// A manifest row: file, source identity, run, harness, original path; the
+/// recovery-tree path in `path`, or `path_b64` when it is not valid UTF-8.
+/// §FS-restore.2 item 5 §DF-restore-path-b64
 fn file_row(p: &Path, o: &ObjectId, e: &Entry, l: &Loaded<'_>, original: &[u8]) -> Value {
+    let (pk, pv) = path_field(p.as_os_str().as_bytes());
     let (k, v) = path_field(original);
     let harness = if e.kind == "transcript" {
         json!(key(&e.path))
     } else {
         Value::Null
     };
-    json!({
-        "path": p.to_string_lossy(),
+    let mut row = json!({
         "object": o.to_string(),
         "bytes": canonical::decimal(e.bytes),
         "kind": e.kind,
@@ -753,7 +753,9 @@ fn file_row(p: &Path, o: &ObjectId, e: &Entry, l: &Loaded<'_>, original: &[u8]) 
         "run": run_of(l, e),
         "harness": harness,
         "original_path": {k: v},
-    })
+    });
+    row[pk] = json!(pv);
+    row
 }
 
 fn write_one(w: &Walk<'_>, staged: &Path, p: &Path, planned: &Planned) -> Result<(), Error> {
