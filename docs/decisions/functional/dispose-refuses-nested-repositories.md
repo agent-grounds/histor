@@ -8,7 +8,11 @@ submodule's gitlink, and whether or not a git worktree surrounds the boundary.
 A disposal of a linked worktree whose git directory holds `modules/` refuses
 alike, since a deinitialized submodule's repository stays there. A nested repository inside a `rebuildable-cache` omission goes with
 that omission, and one inside a contained rhei root follows the root's
-inventory ([§FS-workspace.1](../../../requirements.md#1-what-a-rhei-root-keeps)). [§FS-workspace.2](../../../requirements.md#2-disposal)
+inventory ([§FS-workspace.1](../../../requirements.md#1-what-a-rhei-root-keeps)). Neither a declaration of the nested
+repository nor `--allow-loss` changes the refusal, and its detail names the
+way out: dispose the nested repository on its own, which its declaration
+allows, or push its commits, then remove it; for a submodule, push its
+commits, deinitialize it and remove its repository from `modules/`. [§FS-workspace.2](../../../requirements.md#2-disposal)
 
 **Why.** The walk skipped every `.git` directory, so a repository cloned or
 initialized under an ignored `scratch/` directory had its working files held
@@ -29,3 +33,14 @@ omitting them with a reason, would answer held for a repository no scope
 declared. The caller pushes, moves or disposes the nested repository first,
 and for a submodule pushes its commits, then deinitializes it and removes its
 repository from `modules/`.
+
+A declaration does not make the enclosing disposal hold the nested
+repository: that would need a second workspace item, with its own HEAD, tips
+and deletions, in a record that holds one repository's commits, and a restore
+that rebuilds both. Disposing the nested repository on its own already holds
+exactly that with no new surface, and the declaration is what lets a scope own
+that disposal ([§FS-scope-file.5](../../../requirements.md#5-ownership)). `--allow-loss` loses bytes that cannot
+be read ([§FS-workspace.3](../../../requirements.md#3-loss)); a nested repository's bytes can be read, and losing
+its commits under a reason meant for unreadable files would hide a loss the
+caller can still avoid. The earlier detail, that no scope declares the nested
+repository, sent the caller to declare it, which changed nothing.

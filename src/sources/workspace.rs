@@ -95,12 +95,25 @@ fn unknown(detail: String) -> Error {
 }
 
 /// A nested repository is unknown ownership, untracked, ignored or outside
-/// git: its commits are not the worktree's. §FS-workspace.2 item 2
-/// §DF-dispose-refuses-nested-repositories
+/// git: its commits are not the worktree's. Neither its declaration nor
+/// `--allow-loss` changes that, so the detail names the way out: dispose it on
+/// its own, which its declaration allows, or push its commits, then remove it.
+/// §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories
 fn nested(dir: &Path) -> Error {
+    let dir = dir.display();
     unknown(format!(
-        "{} is a nested repository this disposal does not hold",
-        dir.display()
+        "{dir} is a nested repository, which a disposal around it never holds \
+         or loses, declared or not, --allow-loss or not: dispose it on its own \
+         (histor keep --dispose {dir}) or push its commits, then remove it"
+    ))
+}
+
+/// A submodule's repository goes with its worktree's removal; the way out is
+/// git's. §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories
+fn submodule(what: String, way: &str) -> Error {
+    unknown(format!(
+        "{what}, which a disposal of its worktree never holds or loses, \
+         --allow-loss or not: {way}"
     ))
 }
 
@@ -257,7 +270,10 @@ fn submodules(b: &Boundary, at: &Place) -> Result<(), Error> {
         };
         let abs = at.top.join(std::ffi::OsStr::from_bytes(&entry[tab + 1..]));
         if fs::symlink_metadata(abs.join(".git")).is_ok() {
-            return Err(nested(&abs));
+            let what = format!("{} is a submodule", abs.display());
+            let way =
+                "push its commits, then deinitialize it and remove its repository from modules/";
+            return Err(submodule(what, way));
         }
     }
     if b.dir != at.top {
@@ -268,10 +284,11 @@ fn submodules(b: &Boundary, at: &Place) -> Result<(), Error> {
     let linked =
         fs::canonicalize(&dir).ok() != Some(git::revision::common_dir(&at.top).map_err(io)?);
     if linked && dir.join("modules").is_dir() {
-        return Err(unknown(format!(
-            "{} holds submodule repositories this disposal does not hold",
+        let what = format!(
+            "{} holds submodule repositories",
             dir.join("modules").display()
-        )));
+        );
+        return Err(submodule(what, "push their commits, then remove them"));
     }
     Ok(())
 }

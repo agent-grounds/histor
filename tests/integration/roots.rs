@@ -2231,3 +2231,58 @@ fn dispose_receipt_lists_omissions_and_names_the_held_inventory() {
     assert_eq!(again.json()["status"], "noop");
     assert_eq!(again.json()["omitted"], v["omitted"]);
 }
+
+/// §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories: neither a
+/// declaration of the nested repository nor `--allow-loss` lets the disposal
+/// around it hold or lose it, and the refusal names the way out: dispose it
+/// on its own, which its declaration allows, then remove it.
+#[test]
+fn dispose_names_the_way_out_of_a_nested_repository() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-nested-way-out");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let dep = wt.join("vendor/dep");
+    fs::create_dir_all(&dep).unwrap();
+    git(&dep, &["init", "-q", "-b", "main"]);
+    commit(&dep, "lib.txt", "v1\n", "only-here");
+    env.scope("demo", &[&env.dir.join("plans")], &[&app, &dep], &[]);
+    let vault = env.vault("demo");
+    let before = head(&vault);
+    let outer = wt.to_str().unwrap();
+
+    for flags in [&["--require-held"][..], &["--allow-loss", "accepted"]] {
+        let r = keep(&env, &[&["--dispose", outer][..], flags].concat());
+        assert_eq!(
+            r.code,
+            1,
+            "{flags:?}: {}",
+            String::from_utf8_lossy(&r.stdout)
+        );
+        assert_eq!(r.error()["code"], "ownership_unknown", "{flags:?}");
+        let detail = r.error()["detail"].as_str().unwrap().to_string();
+        assert!(
+            detail.contains(&format!("histor keep --dispose {}", dep.display()))
+                && detail.contains("--allow-loss")
+                && !detail.contains("no scope declares"),
+            "{flags:?}: {detail}"
+        );
+        assert_eq!(head(&vault), before, "{flags:?}: nothing appended");
+    }
+
+    let r = keep(
+        &env,
+        &["--dispose", dep.to_str().unwrap(), "--require-held"],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    fs::remove_dir_all(&dep).unwrap();
+    let r = keep(&env, &["--dispose", outer, "--require-held"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+}
