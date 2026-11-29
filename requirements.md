@@ -797,8 +797,12 @@ section; JSON always carries the model rows.
 Each row prints on one readable line, in JSON order: the row's name, then
 its fields separated by single spaces. Record, object and git ids abbreviate
 to 12 hex digits ([§FS-identifiers.3](requirements.md#3-abbreviation)); every other id prints in full. A
-string that is not one plain word prints as a JSON string, an array as its
-length, and evidence only in JSON, which stays the byte-stable projection.
+string that is not one plain word prints as a JSON string. An array of
+strings prints its elements, each in that short form, joined by `,` when
+there is at least one and none holds a comma or is not a plain word
+(`observed_on refs/heads/main`), otherwise as a JSON array; any other array
+prints as its length (`launches 2`). Evidence prints only in JSON, which
+stays the byte-stable projection. [§DF-text-string-lists](docs/decisions/functional/text-string-lists.md#df-text-string-lists-trace-text-prints-a-list-of-names-not-its-count)
 
 | Row | Line |
 |---|---|
@@ -807,7 +811,7 @@ length, and evidence only in JSON, which stays the byte-stable projection.
 | relation | `relation <from> <type> <to> <basis>` |
 | review | `review <review_id> <verdict> <reviewed_oid>[ landed <landed_oid>]` |
 | model | `model <role> <model> <harness>[ invocations <n>][ known_micro_usd <n>][ unknown_count <n>]` |
-| artifact | `artifact <kind> <object> <state>[ bytes <n>][ dependencies <n>]` |
+| artifact | `artifact <kind> <object> <state>[ bytes <n>][ dependencies <n>]`, the dependencies as their count |
 | candidate | `candidate <kind> <id>[ <reason>]` |
 | gap | `gap <code> <subject>[ <detail>]` |
 
