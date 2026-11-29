@@ -681,14 +681,20 @@ authorized scopes that do.
 5. The keep registers the tar's containment ([§FS-erase.4](requirements.md#4-registered-containment)): one
    `details.contains` row `{container, member}` per distinct regular-file
    member, the member being the SHA-256 of its bytes, so erasing a member
-   takes the whole tar. A member that itself reads as a tar is listed the
+   takes the whole tar. A member of a type tar does not know is a regular
+   file, as POSIX has tar extract it. A member that itself reads as a tar is listed the
    same way, its own members' rows naming it as their container, at any
    depth, so the closure reaches the held tar from a member nested in it; a
    member that does not read as a tar is only bytes.
    [§DF-nested-archive-containment](docs/decisions/functional/nested-archive-containment.md#df-nested-archive-containment-a-tar-inside-a-kept-tar-registers-its-members)
    Bytes histor cannot read as a tar are refused
    `native_verify_failed`, exit 1, verifier or not: a held archive whose
-   members are unknown would let a member outlive its erasure. A tar with an
+   members are unknown would let a member outlive its erasure. So is a tar
+   holding, at any depth, a member whose stored bytes are not the file's: a
+   sparse member (type `S` or pax `GNU.sparse.*` records) or a multi-volume
+   continuation (type `M`).
+   [§DF-unlistable-archive-members](docs/decisions/functional/unlistable-archive-members.md#df-unlistable-archive-members-a-tar-with-a-sparse-member-is-refused)
+   A tar with an
    erased member is refused `erased`, exit 1, checked again under the lock:
    holding it would re-import the erased bytes inside it
    ([§FS-erase.3](requirements.md#3-rules) item 2), and archives are held whole, never repacked.

@@ -552,22 +552,45 @@ fn verify_runs_the_native_verifier_on_held_archives() {
 
 /// A ustar archive of `(name, bytes)` members; `None` is a directory.
 fn ustar(members: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
+    let typed: Vec<_> = members
+        .iter()
+        .map(|(name, data)| {
+            let flag = if name.ends_with('/') { b'5' } else { b'0' };
+            (
+                header(flag, name, data.unwrap_or_default().len(), &[]),
+                data.unwrap_or_default(),
+            )
+        })
+        .collect();
+    tar_of(&typed)
+}
+
+/// A ustar header of type `flag` for `name` holding `size` stored bytes, with
+/// `extra` `(offset, bytes)` fields written before the checksum.
+fn header(flag: u8, name: &str, size: usize, extra: &[(usize, &[u8])]) -> [u8; 512] {
+    let mut h = [0u8; 512];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    h[100..107].copy_from_slice(b"0000644");
+    h[108..115].copy_from_slice(b"0000000");
+    h[116..123].copy_from_slice(b"0000000");
+    h[124..135].copy_from_slice(format!("{size:011o}").as_bytes());
+    h[136..147].copy_from_slice(b"00000000000");
+    h[148..156].copy_from_slice(b"        ");
+    h[156] = flag;
+    h[257..265].copy_from_slice(b"ustar\x0000");
+    for (at, field) in extra {
+        h[*at..at + field.len()].copy_from_slice(field);
+    }
+    let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+    h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    h
+}
+
+/// A tar of `(header, stored bytes)` members and its end-of-archive blocks.
+fn tar_of(members: &[([u8; 512], &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
-    for (name, data) in members {
-        let data = data.unwrap_or_default();
-        let mut h = [0u8; 512];
-        h[..name.len()].copy_from_slice(name.as_bytes());
-        h[100..107].copy_from_slice(b"0000644");
-        h[108..115].copy_from_slice(b"0000000");
-        h[116..123].copy_from_slice(b"0000000");
-        h[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
-        h[136..147].copy_from_slice(b"00000000000");
-        h[148..156].copy_from_slice(b"        ");
-        h[156] = if name.ends_with('/') { b'5' } else { b'0' };
-        h[257..265].copy_from_slice(b"ustar\x0000");
-        let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
-        h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
-        out.extend_from_slice(&h);
+    for (h, data) in members {
+        out.extend_from_slice(h);
         out.extend_from_slice(data);
         out.resize(out.len().div_ceil(512) * 512, 0);
     }
@@ -705,6 +728,85 @@ fn erasing_a_member_of_a_nested_tar_takes_the_outer_archive() {
     let r = archive("again.tar", &again);
     let e = r.error();
     assert_eq!((r.code, &e["code"]), (1, &json!("erased")), "{e}");
+}
+
+/// §FS-keep.6 item 5 §FS-erase.2 item 1 §FS-erase.4: a sparse member stores
+/// bytes that are not the file's, GNU type `S` or pax `GNU.sparse.*` records
+/// alike, at the top or in a nested tar, so the keep refuses the tar
+/// `native_verify_failed` and holds nothing rather than a tar whose secret
+/// would outlive its erasure; a member of a type tar does not know is a
+/// regular file, registered so erasing it takes the tar.
+/// §DF-unlistable-archive-members
+#[test]
+fn a_tar_with_a_sparse_member_is_refused() {
+    let (env, _plans, root) = setup("archive-sparse");
+    let secret: &[u8] = b"TOKEN=SYNTHETIC-0301\n";
+    fs::write(root.join("t.txt"), secret).unwrap();
+    root_selector(&env, &root);
+    let manifest = "c".repeat(64);
+    let archive = |name: &str, bytes: &[u8]| {
+        let tar = env.dir.join(name);
+        fs::write(&tar, bytes).unwrap();
+        let bin = fake_rhei(&env.dir, &sha256(bytes));
+        let args = [
+            "--json",
+            "keep",
+            "--archive",
+            tar.to_str().unwrap(),
+            "--run",
+            "r1",
+            "--digest",
+            &manifest,
+        ];
+        env.histor_with(&args, &[("PATH", bin.to_str().unwrap())])
+    };
+    // GNU `S`: one 512-byte chunk at 1 MiB of a 2 MiB file.
+    let chunk = [secret, &[0; 512][secret.len()..]].concat();
+    let map: &[(usize, &[u8])] = &[
+        (257, b"ustar  \0"),
+        (386, b"00004000000\0"),
+        (398, b"00000001000\0"),
+        (483, b"00010000000\0"),
+    ];
+    let gnu = tar_of(&[(header(b'S', "s.bin", 512, map), &chunk)]);
+    // pax sparse 1.0: the map, then the chunk, under a `GNU.sparse` header.
+    let recs = b"22 GNU.sparse.major=1\n22 GNU.sparse.minor=0\n";
+    let map: &[u8] = b"1\n1048576\n512\n";
+    let stored = [map, &vec![0; 512 - map.len()], &chunk].concat();
+    let pax = tar_of(&[
+        (header(b'x', "PaxHeaders/s.bin", recs.len(), &[]), recs),
+        (
+            header(b'0', "GNUSparseFile.0/s.bin", stored.len(), &[]),
+            &stored,
+        ),
+    ]);
+    let nested = ustar(&[("inner.tar", Some(&gnu))]);
+    for (name, bytes) in [
+        ("gnu.tar", &gnu),
+        ("pax.tar", &pax),
+        ("nested.tar", &nested),
+    ] {
+        let r = archive(name, bytes);
+        let e = r.error();
+        assert_eq!(
+            (r.code, &e["code"]),
+            (1, &json!("native_verify_failed")),
+            "{name}: {e}"
+        );
+        assert!(
+            e["detail"].as_str().unwrap().contains("sparse"),
+            "{name}: {e}"
+        );
+        let raw = env.histor(&["show", "--raw", &format!("object:{}", sha256(bytes))]);
+        assert!(raw.code != 0 && raw.stdout.is_empty(), "{name} is not held");
+    }
+
+    let odd = tar_of(&[(header(b'Z', "t.txt", secret.len(), &[]), secret)]);
+    let r = archive("odd.tar", &odd);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let b = body(&env, "demo", r.json()["record"].as_str().unwrap());
+    let row = json!([{"container": format!("object:{}", sha256(&odd)), "member": format!("object:{}", sha256(secret))}]);
+    assert_eq!(b["details"]["contains"], row, "{b}");
 }
 
 /// §FS-erase.1 item 1 §FS-erase.4 §FS-keep.6 item 5: a member held only

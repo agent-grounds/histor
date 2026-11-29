@@ -87,6 +87,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-launch-report](launch-report.md#df-launch-report-a-launch-reports-its-custody-in-its-report-not-on-stdout) | A launch reports its custody in its report, not on stdout |
 | [§DF-bundle-carries](bundle-carries.md#df-bundle-carries-a-bundle-holds-every-commit-it-carries) | E2E round 1: a bundle holds every commit it carries |
 | [§DF-nested-archive-containment](nested-archive-containment.md#df-nested-archive-containment-a-tar-inside-a-kept-tar-registers-its-members) | E2E-R1: a tar inside a kept tar registers its members |
+| [§DF-unlistable-archive-members](unlistable-archive-members.md#df-unlistable-archive-members-a-tar-with-a-sparse-member-is-refused) | E2E-R2: a tar with a sparse member is refused |
 | [§DF-bundle-containment](bundle-containment.md#df-bundle-containment-a-held-bundle-registers-its-blobs) | E2E-R1: a held bundle registers its blobs |
 | [§DF-absent-evidence-is-a-gap](absent-evidence-is-a-gap.md#df-absent-evidence-is-a-gap-a-root-that-recorded-nothing-is-a-gap-not-not_applicable) | legacy prompts: a root that recorded no prompt or invocation is a `gap`, not `not_applicable` |
 | [§DF-unreadable-invocation-is-reported](unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped) | D41: an invocation record histor cannot read is reported, never skipped |
