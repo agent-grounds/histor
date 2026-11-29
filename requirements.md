@@ -670,7 +670,10 @@ authorized scopes that do.
    member, the member being the SHA-256 of its bytes, so erasing a member
    takes the whole tar. Bytes histor cannot read as a tar are refused
    `native_verify_failed`, exit 1, verifier or not: a held archive whose
-   members are unknown would let a member outlive its erasure.
+   members are unknown would let a member outlive its erasure. A tar with an
+   erased member is refused `erased`, exit 1, checked again under the lock:
+   holding it would re-import the erased bytes inside it
+   ([§FS-erase.3](requirements.md#3-rules) item 2), and archives are held whole, never repacked.
 
 ### 7. Reconciling a scope
 
@@ -1275,7 +1278,9 @@ Both records carry the erasure header ([§FS-records.6](requirements.md#6-erasur
    keep, nor `--at` an older cut. Required erased bytes cannot be re-imported
    to issue held custody: a keep whose live source still has them refuses
    with `erased`, exit 1, and with `--allow-loss` loses that file alone
-   ([§FS-workspace.3](requirements.md#3-loss)).
+   ([§FS-workspace.3](requirements.md#3-loss)). No body registers an erased
+   member in `details.contains`: an archive holding one is refused `erased`
+   whole ([§FS-keep.6](requirements.md#6-native-archives) item 5).
 3. Archives are removed whole, never repacked.
 4. Unknown copies, producer stores and other scopes are outside the claimed
    closure. An external copy counts as erased only with a registered deletion
