@@ -46,9 +46,9 @@ $ HISTOR_WORK=histor:v1:<h#4> HISTOR_WORKTREE=$W/app256 [app] histor --scope bin
 ok   another tree's binding adds nothing
 $ HISTOR_WORK=histor:v1:<h#4> HISTOR_WORKTREE=$W/app [app] histor --json --scope bind hook pre-push origin https://forge.example/acme/app
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha1:aaee6270fd0a06f34fc024180e3c36526aac498f","tree":"object:<H#4>"},{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha1:c5c8028b3cc72bb5bd1e700bff9bbbd1f58c8a36","tree":"object:<H#4>"}],"operation":"hook","receipt":"record:<H#5>","record":"record:<H#5>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha1:aaee6270fd0a06f34fc024180e3c36526aac498f","tree":"object:<H#4>"},{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha1:c5c8028b3cc72bb5bd1e700bff9bbbd1f58c8a36","tree":"object:<H#4>"}],"omitted":[],"operation":"hook","receipt":"record:<H#5>","record":"record:<H#5>","schema":"histor.result.v1","status":"held"}
 ok   sha1: pre-push keeps the replaced and the deleted head, once each
 $ HISTOR_WORK=histor:v1:<h#4> HISTOR_WORKTREE=$W/app256 [app256] histor --json --scope bind hook pre-push origin https://forge.example/acme/app
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha256:<H#6>","tree":"object:<H#7>"},{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha256:<H#1>","tree":"object:<H#7>"}],"operation":"hook","receipt":"record:<H#8>","record":"record:<H#8>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha256:<H#6>","tree":"object:<H#7>"},{"dependencies":[],"policy":"object:<H#3>","status":"held","target":"git:sha256:<H#1>","tree":"object:<H#7>"}],"omitted":[],"operation":"hook","receipt":"record:<H#8>","record":"record:<H#8>","schema":"histor.result.v1","status":"held"}
 ok   sha256: pre-push keeps the replaced and the deleted head, once each

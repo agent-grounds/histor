@@ -183,6 +183,8 @@ pub struct Committed {
     pub tree: Option<ObjectId>,
     pub policy: ObjectId,
     pub items: Vec<(String, Hold, Vec<Dep>)>,
+    /// The body's `omitted` rows, which the receipt repeats. §FS-output.3 item 7
+    pub omitted: Vec<Value>,
 }
 
 /// The tree's top-level directory of a target: its canonical selector with
@@ -374,6 +376,14 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         .iter()
         .map(|p| (p.target.clone(), p.hold, p.dependencies.clone()))
         .collect();
+    // The identity covers every part's omissions, so a matched record's body
+    // lists these same rows. §FS-objects.3 §DF-capture-identity
+    let omitted: Vec<(Vec<u8>, String)> = req
+        .parts
+        .iter()
+        .flat_map(|p| p.omitted.iter().map(|(o, r)| (full_path(p, o), r.clone())))
+        .collect();
+    let omitted_rows = sorted(omitted.iter().map(|(p, r)| omission(p, r)).collect());
     let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
         if req.reuse {
             if let Some(id) = repeat(txn, req.kind, &identity, alone)? {
@@ -382,7 +392,6 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         }
         build_bundles(store, &mut req.parts)?;
         let mut entries = Vec::new();
-        let mut omitted = Vec::new();
         for p in &req.parts {
             for f in &p.files {
                 let object = f.object().map(|b| txn.put_object(b)).transpose()?;
@@ -393,9 +402,6 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
                     object,
                     bytes: f.bytes.len() as u64,
                 });
-            }
-            for (o, reason) in &p.omitted {
-                omitted.push((full_path(p, o), reason.clone()));
             }
         }
         let tree = if entries.is_empty() {
@@ -447,7 +453,7 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
                 c["profile"] = req.policy["scope"]["coverage"]["profile"].clone();
                 c
             }).collect()),
-            "omitted": sorted(omitted.iter().map(|(p, r)| omission(p, r)).collect()),
+            "omitted": omitted_rows.clone(),
             "details": Value::Object(details),
         });
         let mut draft = Draft::new(req.kind);
@@ -465,6 +471,7 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         tree,
         policy,
         items,
+        omitted: omitted_rows,
     })
 }
 

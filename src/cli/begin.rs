@@ -325,7 +325,8 @@ fn bind_answer(g: &Global, wk: &WorkId, c: &capture::Committed) -> Outcome {
         policy: Some(c.policy.clone()),
         dependencies: Vec::new(),
     };
-    let r = ResultEnv::appended(OP, c.record.clone(), vec![item], Vec::new());
+    let r = ResultEnv::appended(OP, c.record.clone(), vec![item], Vec::new())
+        .with_omitted(c.omitted.clone());
     Outcome::changed(g, &r, None)
 }
 

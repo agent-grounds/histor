@@ -329,11 +329,14 @@ impl Ctx {
             .to_string()
     }
 
-    /// The normalized transcript and the failed assertions.
+    /// The normalized transcript and the failed assertions. The work
+    /// directory is replaced in each encoding it appears in, a tree path's
+    /// `%252F` included. §FS-keep.4
     pub fn finish(self) -> (String, Vec<String>) {
         let dir = self.dir.to_string_lossy().into_owned();
         let text = self
             .log
+            .replace(&dir.replace('/', "%252F"), "$W")
             .replace(&dir.replace('/', "%2F"), "$W")
             .replace(&dir, "$W");
         (normalize(&text, &self.labels), self.failures)

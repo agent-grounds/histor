@@ -12,10 +12,10 @@ $ [.] histor --scope era log
 ok   the log of a new scope answers
 $ [.] histor --json keep --scope era $W/native/plans/native-7 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"omitted":[{"path":"rhei:local%2F<h#2>/.rhei","reason":"coordination-state"},{"path":"rhei:local%2F<h#2>/native.rhei.md.lock","reason":"lock"},{"path":"rhei:local%2F<h#2>/runtime/dashboard.html","reason":"rendered-dashboard"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json keep --scope era session:local/claude-code/s-nat-1 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-nat-1","tree":"object:<H#5>"}],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-nat-1","tree":"object:<H#5>"}],"omitted":[],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --scope era show --raw object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>
 -> exit 0
 | You are a synthetic agent. Teach hello to wave.
@@ -39,11 +39,11 @@ $ [.] histor trace --scope era histor:v1:<h#1> --json
 ok   the intent already withholds the bytes
 $ [.] histor --json --scope era erase object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268> --reason synthetic --dry-run
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"noop","target":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","tree":null},{"dependencies":[],"policy":null,"status":"noop","target":"record:<H#4>","tree":null}],"operation":"erase","receipt":null,"record":null,"schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"noop","target":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","tree":null},{"dependencies":[],"policy":null,"status":"noop","target":"record:<H#4>","tree":null}],"omitted":[],"operation":"erase","receipt":null,"record":null,"schema":"histor.result.v1","status":"noop"}
 ok   a dry run prints the closure and changes nothing
 $ [.] histor --json --scope era erase object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268> --reason synthetic
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"unheld","target":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","tree":null}],"operation":"erase","receipt":null,"record":"record:<H#13>","schema":"histor.result.v1","status":"unheld"}
+| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"unheld","target":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","tree":null}],"omitted":[],"operation":"erase","receipt":null,"record":"record:<H#13>","schema":"histor.result.v1","status":"unheld"}
 ok   the erasure completes
 $ [.] histor trace --scope era histor:v1:<h#1> --json
 -> exit 0

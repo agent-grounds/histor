@@ -295,8 +295,8 @@ ending in its single LF.
 
 ### 3. histor.result.v1
 
-`{schema, operation, status, record, receipt, items, findings}`, on stdout
-for every mutation and for `restore`.
+`{schema, operation, status, record, receipt, items, omitted, findings}`, on
+stdout for every mutation and for `restore`.
 
 1. `operation` is the verb's name.
 2. `status` is `held`, `held_dependent`, `unheld`, `loss` or `noop`:
@@ -319,6 +319,12 @@ for every mutation and for `restore`.
    `{custodian, repository, base}` rows.
 6. `findings` has rows `{code, record, object, detail}`, sorted as
    [§FS-verify.3](requirements.md#3-findings) sorts them.
+7. `omitted` repeats the `omitted` rows of the appended or matched record's
+   body ([§FS-objects.3](requirements.md#3-omissions)), each `{path|path_b64, reason}` with the tree's path,
+   and is empty when there is no record or nothing was left out. The held
+   paths are one read away: `histor show <tree> --json` lists each with its
+   mode, size and object id, the SHA-256 of its bytes.
+   [§DF-receipt-lists-omissions](docs/decisions/functional/receipt-lists-omissions.md#df-receipt-lists-omissions-a-receipt-lists-what-it-left-out)
 
 ### 4. histor.verify.v1
 
@@ -1633,7 +1639,9 @@ The caller's sequence:
 1. Exclude every writer from the worktree.
 2. Run `histor keep --dispose "$WT" --require-held --json > "$RECEIPT_FILE"`,
    with the receipt file outside the boundary.
-3. Check the receipt against the unchanged inventory.
+3. Check the receipt against the unchanged inventory: every path is either
+   held, in the tree of the receipt's items with its mode and hash, or in the
+   receipt's `omitted` with its reason ([§FS-output.3](requirements.md#3-historresultv1) item 7).
 4. Remove the tree with `git -C "$MAIN" worktree remove --force "$WT"`.
 5. Release the exclusion.
 

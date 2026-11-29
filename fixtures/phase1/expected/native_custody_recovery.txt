@@ -10,19 +10,19 @@ $ [.] histor init native --sources both --plan-root $W/native/plans --repo $W/ap
 | status unheld
 $ [.] histor --json keep --scope native $W/native/plans/native-7 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"omitted":[{"path":"rhei:local%2F<h#2>/.rhei","reason":"coordination-state"},{"path":"rhei:local%2F<h#2>/native.rhei.md.lock","reason":"lock"},{"path":"rhei:local%2F<h#2>/runtime/dashboard.html","reason":"rendered-dashboard"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json keep --scope native session:local/claude-code/s-nat-1 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-nat-1","tree":"object:<H#5>"}],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-nat-1","tree":"object:<H#5>"}],"omitted":[],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json keep --scope native --repo $W/app <fx:A> --as reviewed --review local/native-7/native.1/1 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<fx:A>","tree":"object:<H#7>"}],"operation":"keep","receipt":"record:<H#8>","record":"record:<H#8>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<fx:A>","tree":"object:<H#7>"}],"omitted":[],"operation":"keep","receipt":"record:<H#8>","record":"record:<H#8>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json keep --scope native --repo $W/app <fx:C> --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<fx:C>","tree":"object:<H#9>"}],"operation":"keep","receipt":"record:<H#10>","record":"record:<H#10>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<fx:C>","tree":"object:<H#9>"}],"omitted":[],"operation":"keep","receipt":"record:<H#10>","record":"record:<H#10>","schema":"histor.result.v1","status":"held"}
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope native --archive $W/native/archive/run-1.tar --run run-1 --digest <fx:native/plans/native-7/runtime/evidence/manifest.json>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"object:<fx:native/archive/run-1.tar>","tree":"object:<H#11>"}],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"object:<fx:native/archive/run-1.tar>","tree":"object:<H#11>"}],"omitted":[],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"held"}
 ok   the archive is held under its manifest digest
 # scope native: "bundle     = \"self-contained\"" -> "bundle     = \"thin\""
 # scope native: "custodians = []" -> "custodians = [\"origin\"]"
@@ -30,11 +30,11 @@ ok   the archive is held under its manifest digest
 # the custodian keeps a bare copy of the repository
 $ [.] histor --json keep --scope native --repo $W/app <fx:D> --work histor:v1:<h#3>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[{"base":"git:sha256:<H#13>","custodian":"origin","repository":"local:<h#4>"}],"policy":"object:<H#14>","status":"held_dependent","target":"git:sha256:<fx:D>","tree":"object:<H#15>"}],"operation":"keep","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"held_dependent"}
+| {"findings":[],"items":[{"dependencies":[{"base":"git:sha256:<H#13>","custodian":"origin","repository":"local:<h#4>"}],"policy":"object:<H#14>","status":"held_dependent","target":"git:sha256:<fx:D>","tree":"object:<H#15>"}],"omitted":[],"operation":"keep","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"held_dependent"}
 # originals hidden: native/plans, native/sessions, native/archive, app
 $ [.] histor --json restore --scope native histor:v1:<h#1> --to rec
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"held","target":"histor:v1:<h#1>","tree":null}],"operation":"restore","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"held","target":"histor:v1:<h#1>","tree":null}],"omitted":[],"operation":"restore","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"noop"}
 ok   the work restores from the vault alone
 # restored files:
 #   BUILD.json
@@ -85,10 +85,10 @@ $ [.] histor --json restore --scope native histor:v1:<h#3> --to rec2
 ok   a missing base refuses and publishes nothing
 $ [.] histor --json restore --scope native histor:v1:<h#3> --to rec3 --allow-partial
 -> exit 0
-| {"findings":[{"code":"object_missing","detail":"prerequisite git:sha256:<H#13> is in no supplied --code-base","object":"object:<H#19>","record":null}],"items":[{"dependencies":[],"policy":null,"status":"unheld","target":"histor:v1:<h#3>","tree":null}],"operation":"restore","receipt":null,"record":"record:<H#16>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[{"code":"object_missing","detail":"prerequisite git:sha256:<H#13> is in no supplied --code-base","object":"object:<H#19>","record":null}],"items":[{"dependencies":[],"policy":null,"status":"unheld","target":"histor:v1:<h#3>","tree":null}],"omitted":[],"operation":"restore","receipt":null,"record":"record:<H#16>","schema":"histor.result.v1","status":"noop"}
 ok   --allow-partial exports what is there
 $ [.] histor --json restore --scope native histor:v1:<h#3> --to rec4 --code-base $W/custodian.git
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"held_dependent","target":"histor:v1:<h#3>","tree":null}],"operation":"restore","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"held_dependent","target":"histor:v1:<h#3>","tree":null}],"omitted":[],"operation":"restore","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"noop"}
 ok   the custodian's repository supplies the base
 ok   the partial export lists its gaps

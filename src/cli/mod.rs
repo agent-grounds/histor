@@ -329,7 +329,7 @@ pub struct Item {
 }
 
 /// `histor.result.v1`: `{schema, operation, status, record, receipt, items,
-/// findings}`. §FS-output.3
+/// omitted, findings}`. §FS-output.3
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResultEnv {
     pub operation: String,
@@ -337,6 +337,8 @@ pub struct ResultEnv {
     pub record: Option<RecordId>,
     pub receipt: Option<RecordId>,
     pub items: Vec<Item>,
+    /// The record's omitted parts, as its body lists them. §FS-output.3 item 7
+    pub omitted: Vec<Value>,
     pub findings: Vec<Finding>,
 }
 
@@ -390,8 +392,16 @@ impl ResultEnv {
             record,
             receipt,
             items,
+            omitted: Vec::new(),
             findings,
         }
+    }
+
+    /// The same result listing `omitted`, the record body's rows.
+    /// §FS-output.3 item 7 §DF-receipt-lists-omissions
+    pub fn with_omitted(mut self, omitted: Vec<Value>) -> ResultEnv {
+        self.omitted = omitted;
+        self
     }
 
     pub fn to_value(&self) -> Value {
@@ -418,6 +428,7 @@ impl ResultEnv {
             "record": self.record.as_ref().map(ToString::to_string),
             "receipt": self.receipt.as_ref().map(ToString::to_string),
             "items": items,
+            "omitted": self.omitted,
             "findings": self.findings.iter().map(Finding::to_value).collect::<Vec<_>>(),
         })
     }
