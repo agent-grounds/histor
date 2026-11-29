@@ -157,8 +157,8 @@ fn in_root(b: &Boundary, path: &Path) -> bool {
 /// contained roots and leaving secrets out. Caches are left out only where
 /// `cacheable`: git ignores the path, or there is no git to ask; a tracked or
 /// untracked, not ignored path is authored. §DF-git-decides-authored A
-/// `.git` directory outside a cache refuses as a nested repository.
-/// §DF-dispose-refuses-nested-repositories
+/// `.git` outside a cache, a directory or a submodule's or worktree's pointer
+/// file, refuses as a nested repository. §DF-dispose-refuses-nested-repositories
 fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<(), Error> {
     if in_root(b, path) {
         return Ok(());
@@ -172,13 +172,13 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<
             return Ok(());
         }
     };
+    if name == b".git" && !(cacheable && is_cache(&rel, m.is_dir())) {
+        return Err(nested(path.parent().unwrap_or(path)));
+    }
     if m.is_dir() {
         if cacheable && is_cache(&rel, true) {
             b.omitted.push((rel, "rebuildable-cache".into()));
             return Ok(());
-        }
-        if name == b".git" {
-            return Err(nested(path.parent().unwrap_or(path)));
         }
         let mut entries: Vec<_> = fs::read_dir(path).into_iter().flatten().flatten().collect();
         entries.sort_by(|x, y| x.file_name().as_bytes().cmp(y.file_name().as_bytes()));
@@ -240,6 +240,38 @@ fn uncommitted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
             return Err(nested(&abs));
         }
         walk(b, &abs, rel, xy == b"!!")?;
+    }
+    Ok(())
+}
+
+/// Refuses a submodule checked out under the boundary, which `git status`
+/// lists only when it changed, and a linked worktree whose git directory holds
+/// `modules/`: their repositories go with the removal, which `git worktree
+/// remove` refuses unless forced. §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories
+fn submodules(b: &Boundary, at: &Place) -> Result<(), Error> {
+    let io = |d: String| Error::new("io_failed", d);
+    let raw = git::cli::run(&at.top, &["ls-files", "-s", "-z", "--", &at.spec]).map_err(io)?;
+    for entry in raw.split(|c| *c == 0).filter(|e| e.starts_with(b"160000 ")) {
+        let Some(tab) = entry.iter().position(|c| *c == b'\t') else {
+            continue;
+        };
+        let abs = at.top.join(std::ffi::OsStr::from_bytes(&entry[tab + 1..]));
+        if fs::symlink_metadata(abs.join(".git")).is_ok() {
+            return Err(nested(&abs));
+        }
+    }
+    if b.dir != at.top {
+        return Ok(());
+    }
+    let args = ["rev-parse", "--path-format=absolute", "--git-dir"];
+    let dir = PathBuf::from(git::cli::text(&at.top, &args).map_err(io)?);
+    let linked =
+        fs::canonicalize(&dir).ok() != Some(git::revision::common_dir(&at.top).map_err(io)?);
+    if linked && dir.join("modules").is_dir() {
+        return Err(unknown(format!(
+            "{} holds submodule repositories this disposal does not hold",
+            dir.join("modules").display()
+        )));
     }
     Ok(())
 }
@@ -326,6 +358,7 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
     }
     if let Some(id) = b.repository.clone() {
         let at = place(&b.dir)?;
+        submodules(&b, &at)?;
         uncommitted(&mut b, &at)?;
         head(decl, &mut b, &id)?;
         deleted(&mut b, &at)?;

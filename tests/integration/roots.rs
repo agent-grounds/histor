@@ -1826,6 +1826,71 @@ fn dispose_refuses_a_nested_repository() {
     assert!(cached.join(".git").is_dir());
 }
 
+/// §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories: a
+/// submodule checked out in a linked worktree keeps its repository under the
+/// worktree's git directory, which the removal deletes, so it refuses as a
+/// nested repository, as `git worktree remove` does: clean, with a commit
+/// only it holds, and deinitialized while its repository stays behind.
+#[test]
+fn dispose_refuses_a_submodule() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-submodule");
+    let lib = repo(&env.dir.join("lib"), "sha1");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let file = ["-c", "protocol.file.allow=always"];
+    git(
+        &app,
+        &[
+            &file[..],
+            &["submodule", "add", "-q", lib.to_str().unwrap(), "sub"],
+        ]
+        .concat(),
+    );
+    git(&app, &["commit", "-q", "-m", "sub"]);
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    git(
+        &wt,
+        &[&file[..], &["submodule", "update", "--init", "-q"]].concat(),
+    );
+    env.scope("demo", &[&env.dir.join("plans")], &[&app], &[]);
+    let vault = env.vault("demo");
+    let before = head(&vault);
+    let refuses = |case: &str| {
+        let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+        assert_eq!(r.code, 1, "{case}: {}", String::from_utf8_lossy(&r.stdout));
+        assert_eq!(r.error()["code"], "ownership_unknown", "{case}");
+        assert_eq!(head(&vault), before, "{case}: nothing appended");
+    };
+
+    refuses("clean");
+    let only = commit(
+        &wt.join("sub"),
+        "l.txt",
+        "l2\n",
+        "only-in-worktree-submodule",
+    );
+    refuses("a commit only the submodule holds");
+    git(&wt, &["submodule", "deinit", "-q", "-f", "sub"]);
+    let modules = PathBuf::from(git(&wt, &["rev-parse", "--absolute-git-dir"])).join("modules");
+    assert!(modules.is_dir());
+    refuses("deinitialized");
+    assert_eq!(
+        git(&modules.join("sub"), &["cat-file", "-t", &only]),
+        "commit"
+    );
+
+    fs::remove_dir_all(&modules).unwrap();
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+}
+
 /// §FS-workspace.2 item 1 §DF-dispose-records-deletions: a tracked file the
 /// worktree deleted, staged or not, is recorded on the workspace item as a
 /// `deleted` path, so the disposed state is `head` minus those paths plus the
