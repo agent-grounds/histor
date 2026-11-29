@@ -179,7 +179,8 @@ candidates.
 2. A readable enrolled checkout may resolve an omitted revision to its `HEAD`,
    once. The resolved full oid is printed and becomes part of the query.
 3. A logical repository id never invents a `HEAD`: a line query against one
-   needs `--rev`.
+   needs `--rev`, and blames the held revision
+   ([§FS-trace.10](requirements.md#10-resolving-the-query) item 3).
 4. A path or line missing at the resolved revision is exit 2, never a search
    through history.
 
@@ -682,7 +683,7 @@ binding reaches answers `partial` with the gap `work_unknown`
 
 ## FS-trace: walk back from anything to how it was made
 
-`histor trace SELECTOR [--repo DIR|REPO-ID] [--rev GIT-ID] [--at RECORD] [--models] [--require-complete] [--format text|json|pr]`
+`histor trace SELECTOR [--repo DIR|REPO-ID] [--rev GIT-ID] [--code-base REPO]... [--at RECORD] [--models] [--require-complete] [--format text|json|pr]`
 
 ### 1. The walk
 
@@ -884,7 +885,15 @@ Histor-Work: histor:v1:<32hex>
    directory, at `--rev` or the checkout's `HEAD`; its seeds are the blamed
    revisions. A path missing at the revision is `path_missing` and a range
    beyond the file is `selector_invalid`, both exit 2. A logical repository id
-   never invents a `HEAD`.
+   never invents a `HEAD`: with `--rev` it blames the held revision instead.
+   Every bundle of that repository the cut holds is unbundled into a scratch
+   repository under the vault's `tmp/`, after the prerequisites of a thin
+   bundle and the custodian bases of the held items are fetched from the
+   `--code-base` repositories that have them; trace blames there and removes
+   the scratch repository, and nothing else is written. A revision that does
+   not materialize is the resolver row `unsupported`, never `selector_invalid`.
+   `--code-base` is read for nothing else.
+   [§DF-held-blame](docs/decisions/functional/held-blame.md#df-held-blame-a-line-query-by-logical-repository-blames-the-held-revision)
    `query.repository` is the logical repository id `--repo` names, else
    `null`: a checkout resolves the revision and the blame but never names a
    repository, so the answer is the same from the vault, from its scope image
