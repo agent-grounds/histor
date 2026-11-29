@@ -35,6 +35,21 @@ fn load(g: &Global, op: &str, name: &str) -> Result<(Target, Declarations), Erro
     Ok((target, decl))
 }
 
+/// The authorized scopes other than `own` whose declarations satisfy `owns`,
+/// sorted. §FS-scope-file.5 item 2
+pub fn other_owners(
+    g: &Global,
+    op: &str,
+    own: &str,
+    owns: &dyn Fn(&Declarations) -> bool,
+) -> Vec<String> {
+    authorized_scopes()
+        .into_iter()
+        .filter(|name| name != own)
+        .filter(|name| load(g, op, name).is_ok_and(|(_, d)| owns(&d)))
+        .collect()
+}
+
 fn open(op: &str, (target, decl): (Target, Declarations)) -> Result<Writer, ErrorEnv> {
     Ok(Writer {
         store: target.open(op)?,

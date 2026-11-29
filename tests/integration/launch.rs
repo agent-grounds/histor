@@ -167,6 +167,48 @@ fn a_command_that_cannot_spawn_still_reports_the_bind() {
     assert_eq!(t.out(), format!("{w}\n"));
 }
 
+/// §FS-begin.1 item 4 §FS-scope-file.5 item 2 §DF-explicit-binding: a root's
+/// scope never binds into a worktree whose repository another scope owns,
+/// named or resolved; a worktree no scope enrolls still binds.
+#[test]
+fn begin_refuses_a_worktree_another_scope_owns() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-foreign-worktree");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    env.scope("logs", &[], &[&app], &[]);
+    env.scope("plans", &[&plans], &[], &[]);
+    let rp = root.to_str().unwrap();
+    let before = head(&env.vault("plans"));
+    for args in [
+        &["--scope", "plans", "begin", "--rhei", rp, "--", "true"][..],
+        &["--scope", "plans", "begin", "--rhei", rp],
+        &["begin", "--rhei", rp, "--", "true"],
+    ] {
+        let r = env.histor_in(&app, args, &[], b"");
+        assert_eq!(r.code, 2, "{args:?}");
+        assert!(r.stdout.is_empty(), "{args:?}");
+        assert_eq!(r.error()["code"], "scope_forbidden", "{args:?}");
+        assert_eq!(r.error()["candidates"][0], "logs", "{args:?}");
+        assert_eq!(head(&env.vault("plans")), before, "nothing is bound");
+    }
+    let loose = repo(&env.dir.join("loose"), "sha1");
+    let r = env.histor_in(
+        &loose,
+        &["--scope", "plans", "begin", "--rhei", rp],
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+}
+
 /// §FS-begin.2 §FS-begin.5: a root's work is reused across launches, a
 /// conflicting join refuses, a new root at a reused path gets its own work,
 /// and `--keep-on-exit` keeps the root into a report outside the workspace.

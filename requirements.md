@@ -380,6 +380,11 @@ worktree. [§DF-explicit-binding](docs/decisions/functional/explicit-binding.md#
 3. Every begin appends one `bind` record, which is one launch: its work, its
    worktree, its enrolled repository or `null` and, with `--rhei`, its root.
    Trace shows each launch on its work's node ([§FS-trace.9](requirements.md#9-what-the-walk-reads)).
+4. The scope a begin binds in must not leave the worktree to another owner:
+   when another authorized scope enrolls the worktree's repository and the
+   bound scope does not, begin refuses with `scope_forbidden`, exit 2, names
+   that scope as a candidate and binds nothing ([§FS-scope-file.5](requirements.md#5-ownership)). A
+   worktree no scope enrolls still binds.
 
 ### 2. Which work
 

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use serde_json::{json, Map, Value};
 
-use super::capture::{commit, mint, resolve, result, work, Batch, Writer};
+use super::capture::{commit, mint, other_owners, resolve, result, work, Batch, Writer};
 use super::keep::root_part;
 use super::{ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
 use crate::git;
@@ -234,6 +234,23 @@ fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             "no authorized scope declares the launch",
         )
     })?;
+    if revisions::enrolled(&w.decl, &top).is_none() {
+        // A root's scope never binds a worktree another scope owns. §FS-begin.1 item 4
+        let enrolls = |d: &Declarations| revisions::enrolled(d, &top).is_some();
+        let others = other_owners(g, OP, &w.decl.name, &enrolls);
+        if !others.is_empty() {
+            return Err(ErrorEnv::new(
+                OP,
+                "scope_forbidden",
+                format!(
+                    "scope {} does not own the worktree {}; another scope does",
+                    w.decl.name,
+                    top.display()
+                ),
+            )
+            .with_candidates(others));
+        }
+    }
     let root = rhei_path.as_deref().and_then(|p| rhei::at_path(&w.decl, p));
     let bound = match &root {
         Some(r) => bound_work(&w.store, &r.selector())?,
