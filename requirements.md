@@ -1624,6 +1624,11 @@ delta without commits, so its bundle is cut at the base's parents instead.
    observed. A revision kept from a release branch thus reads as observed on
    that branch, with no landing observed on main; anything more about branches
    waits for RM-phase-2. [§DF-observed-refs](docs/decisions/functional/observed-refs.md#df-observed-refs-a-revision-records-the-refs-it-was-observed-under)
+3. A pull request's node carries `state` in lowercase, `base_ref`,
+   `head_ref`, `head_oid`, `merge_oid` and `merged_at`, each as its newest
+   reached observation recorded it, `null` when the forge gave none, so a
+   trace of the pull request says from which head it merged and when.
+   `merged_at` is the forge's UTC timestamp, kept as given. [§DF-pr-node](docs/decisions/functional/pr-node.md#df-pr-node-a-pull-requests-node-says-when-it-merged-and-from-which-head)
 
 ### 8. Links in commits and pull requests
 

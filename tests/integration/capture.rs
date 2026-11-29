@@ -568,6 +568,61 @@ fn a_pull_request_is_held_from_its_json() {
     assert_eq!(mail.code, 1);
 }
 
+/// §FS-revisions.7 item 3 §DF-pr-node: a pull request's node shows when it
+/// merged and from which head, in JSON and in the text trace.
+#[test]
+fn a_pull_requests_node_shows_when_it_merged_and_from_which_head() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-pr-node");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let json = env.dir.join("pull.json");
+    let (head, merge) = ("c".repeat(40), "b".repeat(40));
+    let pr = format!(
+        r#"{{"state":"MERGED","baseRefName":"main","headRefName":"feat","headRefOid":"{head}","mergeCommit":{{"oid":"{merge}"}},"mergedAt":"2026-01-01T00:00:00Z","body":""}}"#
+    );
+    fs::write(&json, &pr).unwrap();
+    let target = "pr:forge.example/acme/app#7";
+    let r = keep(&env, &[target, "--from-json", json.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let tr = env.histor(&["trace", "--scope", "demo", target, "--json"]);
+    assert_eq!(tr.code, 0, "{}", String::from_utf8_lossy(&tr.stderr));
+    let a: serde_json::Value = serde_json::from_slice(&tr.stdout).unwrap();
+    let node = a["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == target)
+        .unwrap_or_else(|| panic!("{a}"));
+    assert_eq!(
+        node["attributes"],
+        serde_json::json!({
+            "base_ref": "main",
+            "head_oid": head,
+            "head_ref": "feat",
+            "merge_oid": merge,
+            "merged_at": "2026-01-01T00:00:00Z",
+            "state": "merged",
+        })
+    );
+    let text = env.histor(&["trace", "--scope", "demo", target]);
+    assert_eq!(text.code, 0, "{}", String::from_utf8_lossy(&text.stderr));
+    let out = String::from_utf8_lossy(&text.stdout);
+    assert!(out.contains("2026-01-01T00:00:00Z"), "{out}");
+    // Text rows print an oid abbreviated to twelve digits.
+    assert!(out.contains(&format!("head_oid {}", &head[..12])), "{out}");
+}
+
 /// §FS-sources.6 §FS-keep.2 item 4 §FS-revisions.7 §DF-forge-query: online, the
 /// pull request is asked of the forge's GraphQL API through `gh api`, never
 /// through `gh pr view`'s own field list, so a gh whose `pr view` lacks
