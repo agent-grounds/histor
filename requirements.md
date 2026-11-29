@@ -1382,7 +1382,10 @@ prerequisites. `--allow-partial` exports what is available plus a gap list in
 distance has no bundle ([§FS-revisions.5](requirements.md#5-choosing-a-base)): its oid is a prerequisite of its
 repo-key like a bundle base, its gap subject is its target, and its repository
 row lists no bundle for it. Each commit fetched from a code base is named
-`refs/bases/<oid>` in `repo/<repo-key>/`. A missing base keeps out only what
+`refs/bases/<oid>` in `repo/<repo-key>/`. A shallow code base supplies every
+base it holds, as a full one does; `repo/<repo-key>/` is then shallow at that
+base, as git records it.
+[§DF-shallow-code-base](docs/decisions/functional/shallow-code-base.md#df-shallow-code-base-a-shallow-code-base-supplies-the-bases-it-holds) A missing base keeps out only what
 needs it: `repo/<repo-key>/` holds each bundle whose every prerequisite is in a
 supplied code base or carried by another bundle it holds, a tip of that bundle
 or a commit its reached item lists in `carries`, and each commit held at zero

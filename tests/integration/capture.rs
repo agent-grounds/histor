@@ -923,6 +923,74 @@ fn a_zero_distance_revision_restores_from_its_code_base() {
     assert_eq!(git(&restored, &["rev-parse", &named]), m);
 }
 
+/// §FS-restore.5 §DF-shallow-code-base: a shallow clone of the custodian
+/// that holds a bundle's base supplies it like a full clone. Restore fetches
+/// the base into `repo/<repo-key>/`, which is then shallow at that base, and
+/// unbundles the thin bundle on top of it.
+#[test]
+fn a_shallow_code_base_supplies_the_base_it_holds() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-shallow-base");
+    let app = repo(&env.dir.join("app"), "sha1");
+    commit(&app, "b.txt", "base\n", "B");
+    let b = git(&app, &["rev-parse", "HEAD"]);
+    let cust = env.dir.join("cust.git");
+    let app_dir = app.to_str().unwrap();
+    git(&env.dir, &["clone", "-q", "--bare", app_dir, "cust.git"]);
+    env.scope("demo", &[], &[&app], &[]);
+    let id = env.repo_id("demo");
+    let key = id.replace(':', "-");
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file)
+        .unwrap()
+        .replace("bundle     = \"self-contained\"", "bundle     = \"thin\"")
+        .replace("custodians = []", "custodians = [\"m\"]");
+    let text = format!(
+        "{text}\n[custodians.m]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\nlocator = \"{}\"\n",
+        cust.display()
+    );
+    fs::write(&file, text).unwrap();
+    git(&app, &["checkout", "-qb", "f"]);
+    commit(&app, "b.txt", "branch\n", "X");
+    let x = git(&app, &["rev-parse", "HEAD"]);
+    let k = keep(&env, &["--scope", "demo", "--repo", app_dir, &x]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    assert_eq!(k.json()["items"][0]["status"], "held_dependent");
+
+    let url = format!("file://{}", cust.display());
+    git(
+        &env.dir,
+        &["clone", "-q", "--bare", "--depth", "1", &url, "shallow.git"],
+    );
+    let shallow = env.dir.join("shallow.git");
+    assert!(shallow.join("shallow").exists(), "the clone is shallow");
+    let target = format!("git:sha1:{x}");
+    let r = env.histor(&[
+        "--json",
+        "restore",
+        "--scope",
+        "demo",
+        &target,
+        "--to",
+        "out",
+        "--code-base",
+        shallow.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stdout));
+    let restored = env.dir.join(format!("out/repo/{key}"));
+    assert_eq!(
+        git(&restored, &["rev-parse", &format!("refs/bases/{b}")]),
+        b
+    );
+    assert_eq!(
+        git(&restored, &["rev-parse", &format!("{x}^{{commit}}")]),
+        x
+    );
+    assert_eq!(git(&restored, &["rev-parse", &format!("{x}^")]), b);
+}
+
 /// §FS-trace.9 item 2 §FS-log.1 §FS-restore.7 §DF-zero-distance-is-reached:
 /// the documented `keep --repo CHECKOUT main` after the merge, with no
 /// work, holds the landed commit at zero distance, so its record has no tree

@@ -135,5 +135,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-zero-distance-is-reached](zero-distance-is-reached.md#df-zero-distance-is-reached-a-commit-held-at-zero-distance-is-reached-through-its-item) | E2E r2: a commit held at zero distance is reached through its item |
 | [§DF-works-are-not-crossed](works-are-not-crossed.md#df-works-are-not-crossed-the-walk-never-passes-through-a-work-into-another-work) | E2E r2: the walk never passes through a work into another work |
 | [§DF-any-checkout](any-checkout.md#df-any-checkout-a-line-query-blames-in-any-readable-checkout) | E2E r2: a line query blames in any readable checkout |
+| [§DF-shallow-code-base](shallow-code-base.md#df-shallow-code-base-a-shallow-code-base-supplies-the-bases-it-holds) | E2E r3: a shallow code base supplies the bases it holds |
 
 This index is navigational — citations should target the decision ID directly, never this file.
