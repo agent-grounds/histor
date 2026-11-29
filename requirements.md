@@ -1388,7 +1388,12 @@ cache, the index included. Its answer is a pure function of local bytes.
    differs is `scope_mismatch`, and that id is the reported `scope`.
 3. Objects: presence, hash, native verification of archives, and bundle
    dependencies against each supplied `--code-base`. With a selector, the
-   object checks cover that entity's closure only. Native verification runs
+   object checks cover that entity's closure only: the objects of every
+   record `log` lists for it ([§FS-log.1](requirements.md#1-selection)) and of every record the walk trace and
+   restore make for it reaches ([§FS-trace.9](requirements.md#9-what-the-walk-reads) items 1-2, [§FS-trace.10](requirements.md#10-resolving-the-query)), so a selector
+   that verifies `ok` never traces or restores into a corrupt or missing
+   object at the same cut.
+   [§DF-verify-covers-the-walk](docs/decisions/functional/verify-covers-the-walk.md#df-verify-covers-the-walk-a-selector-verifies-what-its-walk-reaches) Native verification runs
    the installed verifier as keep does ([§FS-keep.6](requirements.md#6-native-archives)) on each held archive, once
    per archive and recorded digest, against a private copy staged outside the
    vault: a rejection is `native_verify_failed`; no verifier, or one that

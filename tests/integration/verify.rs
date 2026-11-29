@@ -6,8 +6,8 @@ use std::fs;
 use serde_json::Value;
 
 use crate::common::{
-    append, canonical, head, object_path, read_record, record_path, set_head, write_bytes, Env,
-    WORK_A,
+    append, canonical, head, object_path, read_record, record_path, set_head, sha256, write_bytes,
+    Env, WORK_A,
 };
 
 fn codes(v: &Value) -> Vec<String> {
@@ -387,4 +387,51 @@ fn a_forged_head_scope_mismatches_against_the_genesis() {
             .collect();
         assert_eq!(blamed, vec![forged.as_str()], "{args:?}");
     }
+}
+
+/// §FS-verify.2 item 3 §FS-trace.9 items 1-2 §FS-trace.10 item 4: a
+/// selector's object checks cover every record the walk trace and restore
+/// make for it reaches, so `verify record:R` fails on a corrupt object of a
+/// later capture of R's root, as trace R and restore R do.
+/// §DF-verify-covers-the-walk
+#[test]
+fn a_selector_verifies_what_the_walk_reaches() {
+    let env = Env::new("verify-walk");
+    let plans = env.dir.join("plans");
+    let root = plans.join("p1");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("p.rhei.md"), "# Plan\n").unwrap();
+    env.scope("demo", &[&plans], &[], &[]);
+    let vault = env.vault("demo");
+    let r = root.to_str().unwrap();
+    let keep = ["--offline", "--json", "keep", "--scope", "demo", r];
+    let k = env.histor(&keep);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let first = k.json()["record"].as_str().unwrap().to_string();
+    fs::write(root.join("b.txt"), "b\n").unwrap();
+    assert_eq!(env.histor(&keep).code, 0);
+    let b = format!("object:{}", sha256(b"b\n"));
+    let evil = zstd::stream::encode_all(&b"evil"[..], 3).unwrap();
+    fs::write(object_path(&vault, &b), evil).unwrap();
+
+    let t = env.histor(&["--offline", "--json", "trace", "--scope", "demo", &first]);
+    let gaps = t.json()["gaps"].clone();
+    assert!(
+        gaps.as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["code"] == "object_mismatch"),
+        "{gaps}"
+    );
+    let v = env.histor(&["--json", "verify", "--scope", "demo", &first]);
+    assert_eq!(v.code, 1, "{}", v.out());
+    let doc = v.json();
+    let f = doc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["code"] == "object_mismatch")
+        .unwrap_or_else(|| panic!("{doc}"))
+        .clone();
+    assert_eq!(f["object"], b.as_str());
 }

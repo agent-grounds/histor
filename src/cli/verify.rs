@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use super::log::{mentions, resolve};
+use super::trace::{prepare, resolve as resolve_walk};
 use super::{
     at_record, code_bases, emit, parse_selector, resolve_read, resolve_record, ErrorEnv, Global,
     Outcome,
@@ -23,6 +24,7 @@ use crate::store::chain::{self, Erasures};
 use crate::store::records::{self, Record};
 use crate::store::vault::{Vault, VAULT_FORMAT};
 use crate::store::{canonical, index, objects, sort_findings, Finding, Store};
+use crate::trace::Walk;
 use crate::witness::checkpoint;
 
 const OP: &str = "verify";
@@ -53,15 +55,15 @@ pub fn run(g: &Global, a: Args) -> Outcome {
     }
 }
 
-/// The objects to check and, for each, the newest record naming it.
+/// The objects to check and, for each, the newest record naming it: every
+/// record's, or with a selector only those of the records it selects.
 fn closure(
-    store: &Store,
     cut: &[(RecordId, Record)],
-    wanted: Option<&super::log::Wanted>,
+    selected: Option<&BTreeSet<RecordId>>,
 ) -> BTreeMap<ObjectId, RecordId> {
     let mut out = BTreeMap::new();
     for (id, r) in cut {
-        if wanted.is_some_and(|w| !mentions(store, id, r, w)) {
+        if selected.is_some_and(|s| !s.contains(id)) {
             continue;
         }
         for o in &r.objects {
@@ -69,6 +71,34 @@ fn closure(
         }
     }
     out
+}
+
+/// The records a selector selects: those `log` lists for it and those the
+/// walk trace and restore make for it reaches, resolved as restore resolves
+/// it. So verify checks at least the objects trace and restore read for the
+/// same selector. §FS-verify.2 item 3 §FS-log.1 §FS-trace.9 items 1-2
+/// §FS-trace.10 §DF-verify-covers-the-walk
+fn selected(
+    store: &Store,
+    cut: &[(RecordId, Record)],
+    wanted: &super::log::Wanted,
+    text: &str,
+) -> Result<BTreeSet<RecordId>, ErrorEnv> {
+    let ours = |mut e: ErrorEnv| {
+        e.operation = OP.to_string();
+        e
+    };
+    let pre = prepare(text, None, None).map_err(ours)?;
+    let mut w = Walk::new(Some(store), cut);
+    let q = resolve_walk(&pre, &w, None).map_err(ours)?;
+    w.start(&q.seeds);
+    let mut out: BTreeSet<RecordId> = w.reached().map(|l| l.id.clone()).collect();
+    out.extend(
+        cut.iter()
+            .filter(|(id, r)| mentions(store, id, r, wanted))
+            .map(|(id, _)| id.clone()),
+    );
+    Ok(out)
 }
 
 /// Objects: presence and hash, and each tree's entries inside its record's
@@ -427,7 +457,11 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         })?),
         None => None,
     };
-    let closure = closure(&store, &cut, wanted.as_ref());
+    let selected = match (&wanted, &a.selector) {
+        (Some(w), Some(text)) => Some(selected(&store, &cut, w, text)?),
+        _ => None,
+    };
+    let closure = closure(&cut, selected.as_ref());
     check_objects(&vault, &cut, &closure, &erasures, &mut findings);
     check_bundles(
         &vault,
