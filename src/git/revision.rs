@@ -41,6 +41,12 @@ pub fn resolve(dir: &Path, spec: &str) -> Result<Option<String>, String> {
     Ok(verify(&format!("{spec}^{{commit}}")).and_then(|_| verify(spec)))
 }
 
+/// Whether the repository has the object `oid`, whatever its type.
+/// §FS-hook.2 item 3
+pub fn has(dir: &Path, oid: &str) -> bool {
+    !oid.starts_with('-') && cli::run(dir, &["cat-file", "-e", oid]).is_ok()
+}
+
 /// Whether `oid` is a commit rather than a tag object.
 pub fn is_commit(dir: &Path, oid: &str) -> bool {
     cli::text(dir, &["cat-file", "-t", oid]).is_ok_and(|t| t == "commit")

@@ -615,6 +615,10 @@ pushes.
 1. It keeps every replaced or deleted remote head as a `superseded` revision
    ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)): the object the remote named, so a replaced
    annotated tag is kept as the tag object ([§FS-revisions.4](requirements.md#4-bundles) item 4). A
+   head that does not peel to a commit, an annotated tag on a blob or a
+   tree, a tree or a blob, is kept the same way, as git bundles it: the
+   bundle's head is that object, self-contained, and it carries no commit.
+   [§DF-push-any-object](docs/decisions/functional/push-any-object.md#df-push-any-object-a-pushed-head-is-kept-whatever-object-it-is) A
    tuple whose remote oid is not all zeros names a deleted head when its
    local oid is all zeros, and a replaced head unless the remote oid is a
    commit that is an ancestor of the local oid: a fast-forward leaves that
@@ -2032,8 +2036,9 @@ git -C "$WT" push --no-verify --force-with-lease="$BRANCH:$OLD" "$REMOTE" "HEAD:
    pull-request target alone is not that commitment.
 3. A self-contained bundle is `held`; a thin one is `held_dependent`, with its
    custodian dependency in the item's `dependencies`.
-4. A revision is the object its target names, which must peel to a commit.
-   An annotated tag is held as itself, never peeled: the bundle's head is the
+4. A revision is the object its target names, which must peel to a commit,
+   except a remote head a push replaces or deletes, which may be any object
+   ([§FS-hook.2](requirements.md#2-pre-push) item 1). An annotated tag is held as itself, never peeled: the bundle's head is the
    tag object, with its commit's closure, and the item's target is the tag's
    oid. [§DF-tags-held-as-themselves](docs/decisions/functional/tags-held-as-themselves.md#df-tags-held-as-themselves-an-annotated-tag-is-held-as-the-object-it-is)
 5. A bundle holds every commit it carries, not only its head: the item's

@@ -101,8 +101,37 @@ pub fn revision(decl: &Declarations, ask: &Ask, spec: &str) -> Result<Revision, 
             detail: format!("the repository does not have {spec}"),
         });
     };
+    build(decl, ask, spec, oid, true)
+}
+
+/// Builds the part for a remote head a push replaces or deletes: the object
+/// `oid` names, whatever its type. One that does not peel to a commit is
+/// held self-contained, as git bundles it. §FS-hook.2 item 1
+/// §DF-push-any-object
+pub fn head(decl: &Declarations, ask: &Ask, oid: &str) -> Result<Revision, Error> {
+    let commit = revision::resolve(&ask.repo, oid).map_err(|d| Error::new("usage", d))?;
+    if commit.is_none() && !revision::has(&ask.repo, oid) {
+        return Ok(Revision::Missing {
+            target: label(&ask.format, oid),
+            detail: format!("the repository does not have {oid}"),
+        });
+    }
+    build(decl, ask, oid, oid.to_string(), commit.is_some())
+}
+
+fn build(
+    decl: &Declarations,
+    ask: &Ask,
+    spec: &str,
+    oid: String,
+    commit: bool,
+) -> Result<Revision, Error> {
     let target = selector(&ask.format, &oid);
-    let (base, observed) = base_choice(decl, ask, &oid)?;
+    // Only a commit has a merge base with a custodian's tip. §FS-revisions.5
+    let (base, observed) = match commit {
+        true => base_choice(decl, ask, &oid)?,
+        false => (None, Vec::new()),
+    };
     if !revision::has_closure(&ask.repo, &oid, base.as_ref().map(|b| b.base.as_str())) {
         return Ok(Revision::Missing {
             target,

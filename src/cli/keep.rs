@@ -375,7 +375,26 @@ pub fn git_part(
     spec: &str,
     strict: bool,
 ) -> Result<Result<Part, Failure>, ErrorEnv> {
-    match revisions::revision(d, ask, spec).map_err(|e| ErrorEnv::from_store(OP, e))? {
+    part(d, ask, revisions::revision(d, ask, spec), strict)
+}
+
+/// A remote head a push replaces or deletes as a part, whatever object it
+/// is, or a failure as for [`git_part`]. §FS-hook.2 items 1 and 3
+pub fn head_part(
+    d: &Declarations,
+    ask: &Ask,
+    oid: &str,
+) -> Result<Result<Part, Failure>, ErrorEnv> {
+    part(d, ask, revisions::head(d, ask, oid), false)
+}
+
+fn part(
+    d: &Declarations,
+    ask: &Ask,
+    r: Result<Revision, crate::store::Error>,
+    strict: bool,
+) -> Result<Result<Part, Failure>, ErrorEnv> {
+    match r.map_err(|e| ErrorEnv::from_store(OP, e))? {
         Revision::Part(p) => Ok(Ok(*p)),
         Revision::Missing { target, detail } if d.warn && !strict => {
             Ok(Ok(revisions::unheld(ask, &target, &detail)))

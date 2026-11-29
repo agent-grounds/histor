@@ -8,7 +8,7 @@ use clap::Subcommand;
 use serde_json::json;
 
 use super::capture::{commit, recording, resolve, result, unloadable, Batch};
-use super::keep::{ask, git_part, Role};
+use super::keep::{ask, head_part, Role};
 use super::{ErrorEnv, Global, Outcome};
 use crate::git;
 use crate::model::ids::WorkId;
@@ -281,7 +281,7 @@ fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
     b.rewrites = true;
     b.details.insert("remote".into(), json!(remote));
     for oid in oids {
-        match git_part(&w.decl, &k, oid, false)? {
+        match head_part(&w.decl, &k, oid)? {
             Ok(mut p) => {
                 // The remote refs the head was observed under.
                 // §FS-revisions.7 item 2
