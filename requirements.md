@@ -384,7 +384,8 @@ is [§FS-witness.3](requirements.md#3-publishing).
    fresh random `scope_id`, `name = S` and the generic defaults.
 3. Each `--plan-root DIR` is added, as an absolute path, to the plan roots of
    one origin named `local` with a fresh id. Each `--repo DIR` is enrolled as a
-   repository with a fresh `local:<32hex>` id and its canonical path.
+   repository with a fresh `local:<32hex>` id, its canonical path and no
+   aliases: init reads no remote ([§FS-scope-file.5](requirements.md#5-ownership) item 4).
 4. `--sources` selects the enrolled sources ([§FS-scope-file.3](requirements.md#3-keys)); without it no
    source is enrolled.
 
@@ -1370,6 +1371,12 @@ mode = "off"   # off | append-only | git-backup
    conflicting declarations refuse.
 3. **Reads.** A read resolves exactly one authorized match, with no implicit
    cross-owner union.
+4. **Forge repositories.** A `pr:` or `issue:` target is declared only by the
+   `aliases` of a `[repositories.*]` block, as `<host>/<owner>/<repo>`; no
+   remote URL declares it. A forge target no authorized scope declares
+   refuses with `ownership_unknown`, exit 1, and `detail` names the
+   `<host>/<owner>/<repo>` and the `aliases` key it is added to.
+   [§DF-declared-aliases](docs/decisions/functional/declared-aliases.md#df-declared-aliases-a-forge-repository-is-an-alias-the-owner-declares)
 
 ## FS-vault: a directory readable in ten years without histor
 

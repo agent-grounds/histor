@@ -46,6 +46,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-scope-candidates](scope-candidates.md#df-scope-candidates-a-cross-scope-ambiguity-lists-the-scopes) | E2E #58: a cross-scope ambiguity lists the scopes |
 | [§DF-error-candidates](error-candidates.md#df-error-candidates-candidates-are-for-the-selector-alone) | E2E #59: candidates are for the selector alone |
 | [§DF-selector-hints](selector-hints.md#df-selector-hints-a-malformed-selector-names-the-form-it-came-closest-to) | E2E #60: a malformed selector names the form it came closest to |
+| [§DF-declared-aliases](declared-aliases.md#df-declared-aliases-a-forge-repository-is-an-alias-the-owner-declares) | E2E r1: a forge repository is an alias the owner declares; init reads no remote |
 | [§DF-option-values](option-values.md#df-option-values-an-option-value-is-checked-against-the-form-the-option-takes) | E2E r1: an option value is refused naming the option's form |
 | [§DF-scope-unknown](scope-unknown.md#df-scope-unknown-an-unknown-name-is-a-usage-error-a-missing-vault-is-not) | E2E #61: an unknown scope name is exit 2, a missing vault exit 1 |
 | [§DF-noop-receipt](noop-receipt.md#df-noop-receipt-a-repeat-reports-the-receipt-the-first-call-reported) | E2E #62: a repeat reports the receipt the first call reported |
