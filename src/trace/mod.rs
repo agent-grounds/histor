@@ -830,7 +830,13 @@ pub fn answer(
             }
             slot.1.push(m);
         }
-        for row in l.details("reviews").into_iter().filter(|r| w.admits(r)) {
+        // A review row answers for the commit it reviewed. §FS-trace.5
+        let reviewed = |r: &&Value| {
+            r["reviewed_oid"]
+                .as_str()
+                .is_none_or(|o| w.component.contains(o))
+        };
+        for row in l.details("reviews").into_iter().filter(reviewed) {
             let keys = ["review_id", "reviewed_oid", "verdict", "landed_oid"];
             reviews.push(shaped(row, &keys, l.fill(row.get("evidence"))));
         }

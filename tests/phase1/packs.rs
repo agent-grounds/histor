@@ -133,9 +133,17 @@ pub fn legacy_answers(c: &mut Ctx) {
         reviews_b,
         "the review relation keeps the pre-rebase head it reviewed",
     );
-    c.known(
-        col(&v, "reviews", "reviewed_oid").iter().any(|o| o.ends_with(REVIEWED)),
-        "a review row keeps the reviewed oid apart from the landed oid (no adapter emits review rows)",
+    // §FS-trace.5 §DF-role-is-not-a-verdict
+    let apart = v["reviews"].as_array().is_some_and(|a| {
+        a.iter().any(|r| {
+            r["reviewed_oid"] == reviewed.as_str()
+                && r["landed_oid"].is_string()
+                && r["landed_oid"] != r["reviewed_oid"]
+        })
+    });
+    c.check(
+        apart,
+        "a review row keeps the reviewed oid apart from the landed oid",
     );
     c.known(
         !v["candidates"].as_array().is_none_or(|a| a.is_empty()),

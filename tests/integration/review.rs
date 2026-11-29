@@ -412,3 +412,63 @@ fn a_landed_copy_is_graded_through_its_pull_requests_head() {
     assert_eq!(t["status"], "complete", "{t}");
     assert!(absent(&t).is_empty(), "{t}");
 }
+
+/// §FS-revisions.1 item 2 §FS-trace.5 §DF-role-is-not-a-verdict: a review
+/// recorded by role alone is listed with a `null` verdict, so the answer shows
+/// the review happened without reading as approval; `reviewed-code` still
+/// grades custody of the reviewed commit.
+#[test]
+fn a_review_recorded_by_role_has_no_verdict() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("rv-verdict");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let a = commit(&app, "r.txt", "reviewed\n", "A");
+    let other = commit(&app, "r.txt", "other\n", "B");
+    env.scope("demo", &[], &[&app], &[]);
+    let dir = app.to_str().unwrap();
+    let r = env.histor(&["begin", "--scope", "demo", "--repo", dir]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let w = String::from_utf8(r.stdout).unwrap().trim().to_string();
+    let ga = format!("git:{a}");
+    for extra in [
+        &["--as", "produced"][..],
+        &["--as", "reviewed", "--review", "o/r/t/1"],
+    ] {
+        let mut args = vec!["keep", "--scope", "demo", "--repo", dir, "--work", &w, &ga];
+        args.extend_from_slice(extra);
+        let r = env.histor(&args);
+        assert_eq!(r.code, 0, "{}", r.out());
+    }
+    // Kept in its own call with no work, B is outside A's answer.
+    let gb = format!("git:{other}");
+    let r = env.histor(&[
+        "keep", "--scope", "demo", "--repo", dir, &gb, "--as", "reviewed", "--review", "o/r/t/2",
+    ]);
+    assert_eq!(r.code, 0, "{}", r.out());
+
+    let t = env
+        .histor(&["--json", "trace", "--scope", "demo", &w])
+        .json();
+    assert_eq!(
+        t["reviews"],
+        json!([{
+            "review_id": "rhei:o/r/review/t/1",
+            "reviewed_oid": format!("git:sha1:{a}"),
+            "verdict": null,
+            "landed_oid": null,
+            "evidence": t["reviews"][0]["evidence"],
+        }]),
+        "{t}"
+    );
+    let text = env.histor(&["trace", "--scope", "demo", &w]);
+    let line = format!("review rhei:o/r/review/t/1 null git:sha1:{}", &a[..12]);
+    assert!(
+        String::from_utf8_lossy(&text.stdout)
+            .lines()
+            .any(|l| l == line),
+        "{}",
+        text.out()
+    );
+}
