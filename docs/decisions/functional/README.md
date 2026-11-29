@@ -30,5 +30,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-push-fast-forward](push-fast-forward.md#df-push-fast-forward-a-fast-forward-push-keeps-nothing) | D50: a fast-forward push keeps nothing |
 | [§DF-empty-message](empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding) | D21: an empty commit message stays empty under a binding |
 | [§DF-tags-held-as-themselves](tags-held-as-themselves.md#df-tags-held-as-themselves-an-annotated-tag-is-held-as-the-object-it-is) | I49: an annotated tag is held as itself, never peeled |
+| [§DF-loss-is-a-gap](loss-is-a-gap.md#df-loss-is-a-gap-a-recorded-loss-stays-a-gap-in-every-answer-that-reaches-it) | D10: a recorded loss stays a `loss` gap in trace |
 
 This index is navigational — citations should target the decision ID directly, never this file.
