@@ -74,7 +74,7 @@ $ [.] histor trace --scope legacy --repo $W/app --rev 9827d6b56b1640cf3d284eefd4
 | coverage accounting-transcripts session:local/codex/s-cdx-1 present
 | coverage accounting-transcripts session:local/codex/s-cdx-2 present
 | node revision git:sha1:2a6858abe156
-| node revision git:sha1:9827d6b56b16 observed_on 1
+| node revision git:sha1:9827d6b56b16 observed_on refs/heads/main
 | node work histor:v1:<h#1>
 | node issue issue:forge.example/acme/app#4
 | node pr pr:forge.example/acme/app#5 base_ref main head_oid 9827d6b56b16 head_ref issue-4 merge_oid 9827d6b56b16 merge_style rebase merged_at <now> state merged
@@ -137,7 +137,7 @@ $ [.] histor trace --scope legacy pr:forge.example/acme/app#5
 | coverage accounting-transcripts session:local/codex/s-cdx-1 present
 | coverage accounting-transcripts session:local/codex/s-cdx-2 present
 | node revision git:sha1:2a6858abe156
-| node revision git:sha1:9827d6b56b16 observed_on 1
+| node revision git:sha1:9827d6b56b16 observed_on refs/heads/main
 | node work histor:v1:<h#1>
 | node issue issue:forge.example/acme/app#4
 | node pr pr:forge.example/acme/app#5 base_ref main head_oid 9827d6b56b16 head_ref issue-4 merge_oid 9827d6b56b16 merge_style rebase merged_at <now> state merged
@@ -194,7 +194,7 @@ $ [.] histor trace --scope legacy pr:forge.example/acme/app#5 --require-complete
 | coverage accounting-transcripts session:local/codex/s-cdx-1 present
 | coverage accounting-transcripts session:local/codex/s-cdx-2 present
 | node revision git:sha1:2a6858abe156
-| node revision git:sha1:9827d6b56b16 observed_on 1
+| node revision git:sha1:9827d6b56b16 observed_on refs/heads/main
 | node work histor:v1:<h#1>
 | node issue issue:forge.example/acme/app#4
 | node pr pr:forge.example/acme/app#5 base_ref main head_oid 9827d6b56b16 head_ref issue-4 merge_oid 9827d6b56b16 merge_style rebase merged_at <now> state merged

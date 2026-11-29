@@ -1338,3 +1338,56 @@ fn a_revision_records_the_refs_it_was_observed_under() {
     let all = serde_json::json!(["refs/heads/gone", "refs/heads/main"]);
     assert_eq!(on(&g), all);
 }
+
+/// §FS-trace.4, §FS-revisions.7 item 2, §DF-text-string-lists: text trace
+/// names the refs a revision was observed under rather than counting them,
+/// so a revision on main and a release-only one read apart; an array of
+/// anything else, a work's launches, still prints as its length.
+#[test]
+fn trace_text_names_the_refs_a_revision_was_observed_on() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("observed-refs-text");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let dir = app.to_str().unwrap();
+    let main = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["checkout", "-q", "-b", "release/1"]);
+    let rel = commit(&app, "r.txt", "release\n", "release only");
+    git(&app, &["branch", "hotfix"]);
+    for r in ["main", "release/1", "hotfix"] {
+        let k = keep(&env, &["--repo", dir, r]);
+        assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    }
+    let line = |oid: &str| {
+        let t = env.histor(&["trace", "--scope", "demo", &format!("git:sha1:{oid}")]);
+        assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+        let text = t.out();
+        let head = format!("node revision git:sha1:{} ", &oid[..12]);
+        let l = text
+            .lines()
+            .find(|l| l.starts_with(&head))
+            .map(str::to_string);
+        l.unwrap_or_else(|| panic!("no revision line in\n{text}"))
+    };
+    assert!(
+        line(&main).ends_with(" observed_on refs/heads/main"),
+        "{}",
+        line(&main)
+    );
+    let both = " observed_on refs/heads/hotfix,refs/heads/release/1";
+    assert!(line(&rel).ends_with(both), "{}", line(&rel));
+
+    // A work's launches are objects, so their line keeps the count.
+    let w = env.histor_in(&app, &["--scope", "demo", "begin", "--repo", dir], &[], b"");
+    assert_eq!(w.code, 0, "{}", String::from_utf8_lossy(&w.stderr));
+    let work = w.out().trim().to_string();
+    let t = env.histor(&["trace", "--scope", "demo", &work]);
+    let text = t.out();
+    let want = format!("node work {work} launches 1");
+    assert!(
+        text.lines().any(|l| l == want),
+        "missing {want:?} in\n{text}"
+    );
+}

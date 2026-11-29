@@ -36,21 +36,31 @@ fn short(s: &str) -> &str {
     s
 }
 
+/// Whether a string prints bare: non-empty, with no space, control or quote.
+fn plain(s: &str) -> bool {
+    !s.is_empty()
+        && !s
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '"')
+}
+
 /// One field of a row line: a string as its short form, quoted as canonical
-/// JSON unless it is one plain word; an array as its length; anything else
-/// as canonical JSON. §FS-trace.4
+/// JSON unless it is one plain word; an array of strings as their short
+/// forms joined by `,`, or as a JSON array when one is empty of words or
+/// holds a comma; any other array as its length; anything else as canonical
+/// JSON. §FS-trace.4 §DF-text-string-lists
 fn word(v: &Value) -> String {
     match v {
+        Value::String(s) if plain(short(s)) => short(s).to_string(),
         Value::String(s) => {
-            let s = short(s);
-            let plain = !s.is_empty()
-                && !s
-                    .chars()
-                    .any(|c| c.is_whitespace() || c.is_control() || c == '"');
-            if plain {
-                s.to_string()
+            canonical::to_line(&Value::String(short(s).to_string())).unwrap_or_default()
+        }
+        Value::Array(a) if a.iter().all(Value::is_string) => {
+            let s: Vec<&str> = a.iter().filter_map(Value::as_str).map(short).collect();
+            if !s.is_empty() && s.iter().all(|e| plain(e) && !e.contains(',')) {
+                s.join(",")
             } else {
-                canonical::to_line(&Value::String(s.to_string())).unwrap_or_default()
+                canonical::to_line(&Value::from(s)).unwrap_or_default()
             }
         }
         Value::Array(a) => a.len().to_string(),
@@ -94,8 +104,12 @@ fn fields(name: &str, r: &Value) -> String {
             f.push(word(&r[*k]));
         }
     }
-    if name == "artifact" && r["dependencies"].as_array().is_some_and(|d| !d.is_empty()) {
-        f.extend(["dependencies".to_string(), word(&r["dependencies"])]);
+    // An artifact's dependencies print as their count. §FS-trace.4
+    let deps = r["dependencies"]
+        .as_array()
+        .filter(|d| name == "artifact" && !d.is_empty());
+    if let Some(d) = deps {
+        f.extend(["dependencies".to_string(), d.len().to_string()]);
     }
     if let (true, Some(m)) = (name == "node", r["attributes"].as_object()) {
         let mut keys: Vec<&String> = m.keys().collect();
