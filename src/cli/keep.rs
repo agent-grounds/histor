@@ -26,11 +26,14 @@ use crate::sources::revisions::{self, Ask, Revision};
 use crate::sources::rhei::{self, Native, Root, Session};
 use crate::sources::scope::Declarations;
 use crate::sources::{forge, sessions, workspace};
-use crate::store::{self, canonical, objects, Error};
+use crate::store::{self, canonical, objects, sort_findings, Error, Finding};
 use crate::trace;
 use crate::witness::publish;
 
 const OP: &str = "keep";
+
+/// Why an accounting-named session cannot be located. §FS-keep.7 item 4
+const UNLOCATED: &str = "its accounting names no transcript path";
 
 /// The role of a git target. §FS-keep.3 item 1
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -489,7 +492,7 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
                     Ok(None) => b.failures.push(Failure {
                         target: s.selector(&root.origin),
                         code: "bytes_missing",
-                        detail: "its accounting names no transcript path".into(),
+                        detail: UNLOCATED.into(),
                         path: None,
                     }),
                     Err(e) => b.failures.push(failure(s.selector(&root.origin), e)),
@@ -737,16 +740,7 @@ fn all_batch(d: &Declarations) -> Batch {
             seen.push(target.clone());
             match sessions::part(&root, &s) {
                 Ok(Some(p)) => b.parts.push(p),
-                Ok(None) => {
-                    if let Some(rp) = b.parts.iter_mut().find(|p| p.target == root.selector()) {
-                        rp.coverage.push(coverage(
-                            &target,
-                            "accounting-transcripts",
-                            "gap",
-                            "its accounting names no transcript path",
-                        ));
-                    }
-                }
+                Ok(None) => b.parts.push(sessions::unheld(&root, &s, UNLOCATED)),
                 Err(e) => b.failures.push(failure(target, e)),
             }
         }
@@ -785,8 +779,28 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
         let r = ResultEnv::noop(OP, None, Vec::new(), Vec::new());
         return Ok(finish_witness(g, &w, a.publish_witness, r));
     }
+    let missed: Vec<String> = b
+        .parts
+        .iter()
+        .filter(|p| p.hold == Hold::Unheld)
+        .filter_map(|p| {
+            Some(format!(
+                "{}: {}",
+                p.target,
+                p.details.get("unheld")?.as_str()?
+            ))
+        })
+        .collect();
     let c = commit(OP, &w, b)?;
-    Ok(finish_witness(g, &w, a.publish_witness, result(OP, &c)))
+    let mut r = result(OP, &c);
+    // Each session `--all` could not locate is a finding too. §FS-keep.7 item 4
+    r.findings.extend(
+        missed
+            .into_iter()
+            .map(|d| Finding::new("bytes_missing", Some(&c.record), None, d)),
+    );
+    sort_findings(&mut r.findings);
+    Ok(finish_witness(g, &w, a.publish_witness, r))
 }
 
 /// Publishes after custody; a failed publication is reported beside the

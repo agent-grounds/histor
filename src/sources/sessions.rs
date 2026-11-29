@@ -14,8 +14,9 @@ use crate::model::trees::Mode;
 use crate::store::Error;
 
 /// The part holding one named session's transcript, or why it cannot be
-/// held: `None` when its accounting gives no locator (a coverage gap, not a
-/// refusal), `Err` when the named bytes are missing. §FS-sources.3
+/// held: `None` when its accounting gives no locator (an unheld item under
+/// `--all`, §FS-keep.7 item 4), `Err` when the named bytes are missing.
+/// §FS-sources.3
 pub fn part(root: &Root, s: &Session) -> Result<Option<Part>, Error> {
     let Some(path) = &s.store_path else {
         return Ok(None);
@@ -52,13 +53,34 @@ pub fn part(root: &Root, s: &Session) -> Result<Option<Part>, Error> {
         .insert("path".into(), json!(path.to_string_lossy()));
     p.coverage
         .push(coverage(&target, "accounting-transcripts", "present", ""));
+    part_of(&mut p, root, s);
+    Ok(Some(p))
+}
+
+/// What a session's accounting cannot locate: an `unheld` part, `part-of`
+/// its root, with an `accounting-transcripts` gap. §FS-keep.7 item 4
+pub fn unheld(root: &Root, s: &Session, detail: &str) -> Part {
+    let target = s.selector(&root.origin);
+    let mut p = Part::new(target.clone(), Hold::Unheld);
+    p.inventory = json!({"harness": s.harness, "native_id": s.native_id, "unheld": detail});
+    p.details.insert("kind".into(), json!("session"));
+    p.details.insert("harness".into(), json!(s.harness));
+    p.details.insert("native_id".into(), json!(s.native_id));
+    p.details.insert("unheld".into(), json!(detail));
+    p.coverage
+        .push(coverage(&target, "accounting-transcripts", "gap", detail));
+    part_of(&mut p, root, s);
+    p
+}
+
+/// The session is `part-of` the root whose accounting names it.
+fn part_of(p: &mut Part, root: &Root, s: &Session) {
     let object = ObjectId::from_hex(&s.invocation_sha);
     p.relations.push(relation(
-        &target,
+        &p.target,
         "part-of",
         &root.selector(),
         "recorded",
         evidence(object.as_ref(), Some(&s.invocation)),
     ));
-    Ok(Some(p))
 }
