@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::git::bundle_header;
 use crate::model::ids::{hex, ObjectId, RecordId};
 use crate::model::trees::{Entry, Tree};
+use crate::sources::capture::merge_attributes;
 use crate::store::records::{Kind, Record};
 use crate::store::{canonical, objects, Store};
 
@@ -686,9 +687,7 @@ pub fn answer(
             for (id, attrs) in a {
                 if let (true, Value::Object(m)) = (w.component.contains(id), attrs) {
                     let slot = attributes.entry(id.clone()).or_default();
-                    for (k, v) in m {
-                        slot.insert(k.clone(), v.clone());
-                    }
+                    merge_attributes(slot, m);
                 }
             }
         }

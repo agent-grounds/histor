@@ -5,6 +5,7 @@
 //! record and stages nothing. §FS-keep.4 §FS-keep.9 §FS-append.3
 //! §DF-capture-identity
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -108,8 +109,9 @@ pub struct Part {
     /// Facts about the target as a node, merged into `details.attributes`
     /// under its selector. §FS-trace.9 item 3
     pub attributes: Map<String, Value>,
-    /// Facts about further nodes the part establishes, such as a root's
-    /// runs, as `{<selector>: {...}}`. §FS-trace.9 item 3
+    /// Facts about further nodes the part establishes, by selector, such as
+    /// a root's runs or the ref a pull request's landed commits were observed
+    /// on, as `{<selector>: {...}}`. §FS-trace.9 item 3 §FS-revisions.7 item 2
     pub nodes: Map<String, Value>,
 }
 
@@ -129,6 +131,22 @@ impl Part {
             attributes: Map::new(),
             nodes: Map::new(),
         }
+    }
+}
+
+/// Merges one observation's facts about a node into what is known: the
+/// `observed_on` ref names accumulate, sorted and without duplicates; any
+/// other fact takes the newer value. §FS-trace.9 item 3 §FS-revisions.7 item 2
+pub fn merge_attributes(slot: &mut Map<String, Value>, from: &Map<String, Value>) {
+    for (k, v) in from {
+        let merged = match (k.as_str(), slot.get(k), v) {
+            ("observed_on", Some(Value::Array(old)), Value::Array(new)) => {
+                let all: BTreeSet<&str> = old.iter().chain(new).filter_map(Value::as_str).collect();
+                Value::Array(all.into_iter().map(|r| json!(r)).collect())
+            }
+            _ => v.clone(),
+        };
+        slot.insert(k.clone(), merged);
     }
 }
 
@@ -432,17 +450,22 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
                     .collect(),
             ),
         );
-        let attributes: Map<String, Value> = req
-            .parts
-            .iter()
-            .flat_map(|p| {
-                let own = (!p.attributes.is_empty())
-                    .then(|| (p.target.clone(), Value::Object(p.attributes.clone())));
-                own.into_iter().chain(p.nodes.clone())
-            })
-            .collect();
+        let mut attributes: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+        for p in &req.parts {
+            let own = std::iter::once((&p.target, &p.attributes));
+            let further = p
+                .nodes
+                .iter()
+                .filter_map(|(k, v)| Some((k, v.as_object()?)));
+            for (node, a) in own.chain(further) {
+                if !a.is_empty() {
+                    merge_attributes(attributes.entry(node.clone()).or_default(), a);
+                }
+            }
+        }
         if !attributes.is_empty() {
-            details.insert("attributes".into(), Value::Object(attributes));
+            let a = attributes.into_iter().map(|(k, v)| (k, Value::Object(v)));
+            details.insert("attributes".into(), Value::Object(a.collect()));
         }
         let body = json!({
             "schema": "histor.event.v1",

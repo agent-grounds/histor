@@ -157,16 +157,19 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
         None => (None, merge.map(str::to_string).into_iter().collect()),
     };
     p.details.insert("merge_style".into(), json!(style));
+    // Each landed commit was observed on the base branch. §FS-revisions.7
+    // item 2 §DF-observed-refs
+    let base = v["baseRefName"].as_str().filter(|b| !b.is_empty());
+    let on = base.map(|b| json!({"observed_on": [format!("refs/heads/{b}")]}));
     for oid in landed {
         let format = if oid.len() == 64 { "sha256" } else { "sha1" };
+        let sel = format!("git:{format}:{oid}");
+        if let Some(Value::Object(a)) = &on {
+            p.nodes.insert(sel.clone(), Value::Object(a.clone()));
+        }
         let ev = evidence(None, Some("pull.json"));
-        p.relations.push(relation(
-            &format!("git:{format}:{oid}"),
-            "lands",
-            target,
-            "observed",
-            ev,
-        ));
+        p.relations
+            .push(relation(&sel, "lands", target, "observed", ev));
     }
     p.files.push(File {
         path: b"pull.json".to_vec(),

@@ -90,7 +90,8 @@ fn a_revision_is_held_self_contained_and_a_repeat_is_noop() {
     assert_eq!(item["oid"], a.as_str());
     assert_eq!(item["prerequisites"], serde_json::json!([]));
 
-    let again = keep(&env, &["--repo", app.to_str().unwrap(), &a]);
+    // The same question, by the same ref. §FS-revisions.7 item 2
+    let again = keep(&env, &["--repo", app.to_str().unwrap(), "HEAD"]);
     assert_eq!(again.code, 0);
     let w = again.json();
     assert_eq!(w["status"], "noop");
@@ -830,4 +831,85 @@ fn every_commit_a_pull_request_landed_lands_it() {
     let (style, lands) = keep_pr(4, &"0".repeat(40), &"e".repeat(40), &s);
     assert_eq!(style, serde_json::Value::Null);
     assert_eq!(lands, vec![s]);
+}
+
+/// §FS-revisions.7 item 2, §DF-observed-refs: a revision records the refs it
+/// was observed under; a release-only revision reads as observed on its
+/// release branch, never on main. A second ref appends and accumulates; the
+/// pre-push hook and a merged pull request record theirs.
+#[test]
+fn a_revision_records_the_refs_it_was_observed_under() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("observed-refs");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let dir = app.to_str().unwrap();
+    git(&app, &["checkout", "-q", "-b", "release/1"]);
+    let rel = commit(&app, "r.txt", "release\n", "release only");
+    let on = |sel: &str| {
+        let t = env.histor(&["trace", "--scope", "demo", sel, "--json"]);
+        assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+        let a = t.json();
+        let node = a["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == sel);
+        node.expect("the revision node")["attributes"]["observed_on"].clone()
+    };
+    let sel = format!("git:sha1:{rel}");
+
+    let r = keep(&env, &["--repo", dir, "release/1"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(on(&sel), serde_json::json!(["refs/heads/release/1"]));
+
+    // By oid, nothing more is observed; under a second ref, the keep appends.
+    let r = keep(&env, &["--repo", dir, &rel]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(on(&sel), serde_json::json!(["refs/heads/release/1"]));
+    git(&app, &["branch", "hotfix"]);
+    let r = keep(&env, &["--repo", dir, "hotfix"]);
+    assert!(!r.json()["receipt"].is_null(), "another ref appends");
+    let both = serde_json::json!(["refs/heads/hotfix", "refs/heads/release/1"]);
+    assert_eq!(on(&sel), both);
+
+    // pre-push: a deleted remote head was observed under its remote ref.
+    let gone = commit(&app, "g.txt", "gone\n", "deleted remotely");
+    let zero = "0".repeat(gone.len());
+    let stdin = format!("(delete) {zero} refs/heads/gone {gone}\n");
+    let r = env.histor_in(
+        &app,
+        &["hook", "pre-push", "origin", "u"],
+        &[],
+        stdin.as_bytes(),
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let g = format!("git:sha1:{gone}");
+    assert_eq!(on(&g), serde_json::json!(["refs/heads/gone"]));
+
+    // A merged pull request's landed commit was observed on its base.
+    let pr = serde_json::json!({
+        "state": "MERGED", "body": "", "baseRefName": "main",
+        "headRefName": "f", "headRefOid": gone, "mergeCommit": {"oid": gone},
+    });
+    let json = env.dir.join("pull.json");
+    fs::write(&json, pr.to_string()).unwrap();
+    let pr_sel = "pr:forge.example/acme/app#9";
+    let r = keep(&env, &[pr_sel, "--from-json", json.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let b = body(&env, "demo", r.json()["record"].as_str().unwrap());
+    let landed = &b["details"]["attributes"][g.as_str()]["observed_on"];
+    assert_eq!(landed, &serde_json::json!(["refs/heads/main"]), "{b}");
+    let all = serde_json::json!(["refs/heads/gone", "refs/heads/main"]);
+    assert_eq!(on(&g), all);
 }

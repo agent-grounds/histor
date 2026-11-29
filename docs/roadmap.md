@@ -46,6 +46,9 @@ records fixed prompts, happen in the fleet's own repository once 2 has landed.
 Enrolled capture of what still survives — live roots and retained archives —
 by ordinary `keep`. [§DF-no-backfill](decisions/functional/no-backfill.md#df-no-backfill-old-work-is-captured-like-new-work)
 
+Branch facts beyond the refs a revision was observed under, such as which
+branches contain it. [§DF-observed-refs](decisions/functional/observed-refs.md#df-observed-refs-a-revision-records-the-refs-it-was-observed-under)
+
 ## 2. Automatic ephor retirement intake
 
 Following enrolled retirement entries, moved roots and named required
