@@ -63,6 +63,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-unlocated-session-is-reported](unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate) | D41: `keep --all` reports a session it cannot locate |
 | [§DF-session-harness-is-the-family](session-harness-is-the-family.md#df-session-harness-is-the-family-a-session-is-named-by-its-harness-family-not-its-agent-slot) | A session is named by its harness family, not its agent slot |
 | [§DF-runs-from-accounting](runs-from-accounting.md#df-runs-from-accounting-a-root-establishes-its-runs-and-their-tasks-as-run-attributes) | A root establishes its runs; tasks are run attributes |
+| [§DF-models-from-accounting](models-from-accounting.md#df-models-from-accounting-a-roots-invocation-records-are-its-model-rows) | A root's invocation records are its model rows |
 | [§DF-bound-root-is-part-of-its-work](bound-root-is-part-of-its-work.md#df-bound-root-is-part-of-its-work-a-root-bound-by-begin-is-part-of-its-work) | D16: a root bound by `begin` is `part-of` its work |
 | [§DF-sessions-located-by-id](sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id) | D41: a session without a transcript path is located by its native id |
 | [§DF-secret-transcript-is-not-taken](secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken) | a transcript that is a secrets file is never taken |

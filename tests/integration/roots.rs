@@ -1633,6 +1633,113 @@ fn a_root_establishes_its_runs_and_tasks() {
     }
 }
 
+/// §FS-sources.1 §FS-coverage.6 §DF-models-from-accounting: a root's
+/// invocation records establish its model rows, one per (state, model,
+/// harness), with exact recorded micro-USD apart from a count of unknown
+/// costs and the sessions the records name; a newer capture of the root
+/// replaces the older rows, so spend is never counted twice.
+#[test]
+fn a_root_establishes_its_model_rows() {
+    let (env, _plans, root) = setup("root-models");
+    let inv = root.join("runtime/accounting/invocations");
+    let write = |name: &str, body: &str| fs::write(inv.join(name), body).unwrap();
+    write(
+        "i1.json",
+        r#"{"agent":"a-1","agent_family":"claude-code","model":"m-1","state":"implement","run_id":"r1","task_id":"t1","cli_session":{"id":"s-1"},"pricing":{"status":"unpriced","currency":"USD","price_book_id":"pb"}}"#,
+    );
+    write(
+        "i2.json",
+        r#"{"agent":"a-1","agent_family":"claude-code","model":"m-1","state":"implement","run_id":"r1","task_id":"t2","pricing":{"status":"priced","currency":"USD","amount_micro":250000,"priced_amount_micro":250000,"price_book_id":"pb"}}"#,
+    );
+    write(
+        "i3.json",
+        r#"{"agent":"codex","model":"m-2","state":"review","run_id":"r1","task_id":"t3","pricing":{"status":"partial-price","currency":"USD","priced_amount_micro":7,"price_book_id":"pb"}}"#,
+    );
+    let sel = root_selector(&env, &root);
+    let origin = sel.trim_start_matches("rhei:").split('/').next().unwrap();
+    let models = || {
+        let r = env.histor(&["trace", "--scope", "demo", &sel, "--json"]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        r.json()["models"].clone()
+    };
+    let row = |role: &str, model: &str, harness: &str, n: &str, known: Value, unknown: &str| {
+        let transcripts = if role == "implement" {
+            json!([format!("session:{origin}/claude-code/s-1")])
+        } else {
+            json!([])
+        };
+        (
+            json!([
+                role,
+                model,
+                harness,
+                "invocation",
+                n,
+                known,
+                unknown,
+                [],
+                transcripts
+            ]),
+            "runtime/accounting/invocations/".to_string()
+                + if role == "implement" {
+                    "i1.json"
+                } else {
+                    "i3.json"
+                },
+        )
+    };
+    let check = |got: &Value, want: Vec<(Value, String)>| {
+        let rows = got.as_array().unwrap();
+        assert_eq!(rows.len(), want.len(), "{got}");
+        for (r, (w, locator)) in rows.iter().zip(want) {
+            let keys = [
+                "role",
+                "model",
+                "harness",
+                "source_unit",
+                "invocations",
+                "known_micro_usd",
+                "unknown_count",
+                "prompts",
+                "transcripts",
+            ];
+            let fields: Vec<Value> = keys.iter().map(|k| r[*k].clone()).collect();
+            assert_eq!(Value::Array(fields), w, "{got}");
+            assert_eq!(r["evidence"]["locator"], locator.as_str(), "{got}");
+            assert!(r["evidence"]["record"].is_string(), "{got}");
+        }
+    };
+    check(
+        &models(),
+        vec![
+            row("implement", "m-1", "claude-code", "2", json!("250000"), "1"),
+            row("review", "m-2", "codex", "1", Value::Null, "1"),
+        ],
+    );
+    let text = env.histor(&["trace", "--scope", "demo", &sel, "--models"]);
+    let text = String::from_utf8_lossy(&text.stdout).into_owned();
+    assert!(
+        text.lines().any(|l| l
+            == "model implement m-1 claude-code invocations 2 known_micro_usd 250000 unknown_count 1"),
+        "{text}"
+    );
+    // A later invocation and a second keep: the newer capture's rows replace
+    // the older ones instead of adding to them. §FS-coverage.6 item 4
+    write(
+        "i4.json",
+        r#"{"agent_family":"claude-code","model":"m-1","state":"implement","run_id":"r1","task_id":"t4","pricing":{"status":"priced","currency":"USD","amount_micro":100,"priced_amount_micro":100,"price_book_id":"pb"}}"#,
+    );
+    let again = keep(&env, &[root.to_str().unwrap()]);
+    assert_eq!(again.code, 0, "{}", String::from_utf8_lossy(&again.stderr));
+    check(
+        &models(),
+        vec![
+            row("implement", "m-1", "claude-code", "3", json!("250100"), "1"),
+            row("review", "m-2", "codex", "1", Value::Null, "1"),
+        ],
+    );
+}
+
 /// §FS-workspace.2 item 1 §FS-privacy.3: git decides what is authored. A
 /// tracked edit and untracked files are held whatever their directory or
 /// name (`build/`, `dist/`, a file named `build`, `credentials.rs`); only an

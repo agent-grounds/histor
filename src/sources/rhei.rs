@@ -4,7 +4,7 @@
 //! with every omission's reason. Also the call to the native verifier.
 //! §FS-workspace.1 §FS-keep.6 §FS-sources.5 §DF-root-identity
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::capture::{coverage, Body, File};
+use super::capture::{coverage, evidence, Body, File};
 use super::scope::{Declarations, Origin};
 use crate::model::ids::{encode_component, hex, ObjectId};
 use crate::model::trees::Mode;
@@ -245,13 +245,23 @@ pub struct Session {
 impl Session {
     /// `session:<origin>/<harness>/<native-id>`. §FS-identifiers.1
     pub fn selector(&self, origin: &str) -> String {
-        format!(
-            "session:{}/{}/{}",
-            encode_component(origin),
-            encode_component(&self.harness),
-            encode_component(&self.native_id)
-        )
+        session_selector(origin, &self.harness, &self.native_id)
     }
+}
+
+fn session_selector(origin: &str, harness: &str, native_id: &str) -> String {
+    format!(
+        "session:{}/{}/{}",
+        encode_component(origin),
+        encode_component(harness),
+        encode_component(native_id)
+    )
+}
+
+/// The harness an invocation record names: `agent_family`, else `agent`.
+/// §DF-session-harness-is-the-family
+fn harness(v: &Value) -> Option<&str> {
+    v["agent_family"].as_str().or(v["agent"].as_str())
 }
 
 /// The sessions a root's accounting names, from
@@ -275,8 +285,7 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
         let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
-        let harness = v["agent_family"].as_str().or(v["agent"].as_str());
-        let (Some(harness), Some(id)) = (harness, v["cli_session"]["id"].as_str()) else {
+        let (Some(harness), Some(id)) = (harness(&v), v["cli_session"]["id"].as_str()) else {
             continue;
         };
         let s = Session {
@@ -302,6 +311,8 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
     out
 }
 
+const INVOCATIONS: &[u8] = b"runtime/accounting/invocations/";
+
 /// A run a root's held records name. §FS-sources.1 §DF-runs-from-accounting
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
@@ -319,15 +330,10 @@ pub struct Run {
 /// name, and the `id` of `runtime/run.json`. §FS-sources.1
 /// §DF-runs-from-accounting
 pub fn runs(files: &[File]) -> Vec<Run> {
-    const INVOCATIONS: &[u8] = b"runtime/accounting/invocations/";
     let mut out: Vec<Run> = Vec::new();
     let named = files
         .iter()
-        .filter(|f| {
-            f.path
-                .strip_prefix(INVOCATIONS)
-                .is_some_and(|n| n.ends_with(b".json") && !n.contains(&b'/'))
-        })
+        .filter(|f| is_invocation(&f.path))
         .chain(files.iter().filter(|f| f.path == b"runtime/run.json"));
     for f in named {
         let Ok(bytes) = f.body.read() else {
@@ -364,6 +370,70 @@ pub fn runs(files: &[File]) -> Vec<Run> {
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
+}
+
+fn is_invocation(path: &[u8]) -> bool {
+    path.strip_prefix(INVOCATIONS)
+        .is_some_and(|n| n.ends_with(b".json") && !n.contains(&b'/'))
+}
+
+/// A root's model rows, from its held invocation records in path order: one
+/// per distinct (`state`, `model`, harness), a missing field `null`, with the
+/// record count, the exact sum of the USD-priced records' `amount_micro`
+/// (`null` when none is priced), the count of the others, the sessions the
+/// records name and the first record as evidence. `subject` is the root's
+/// selector, so trace keeps only the newest capture's rows. §FS-sources.1
+/// §FS-coverage.6 §DF-models-from-accounting
+pub fn models(files: &[File], origin: &str, subject: &str) -> Vec<Value> {
+    type Key = (Option<String>, Option<String>, Option<String>);
+    struct Row {
+        invocations: u64,
+        known: Option<u128>,
+        unknown: u64,
+        sessions: BTreeSet<String>,
+        evidence: Value,
+    }
+    let mut rows: BTreeMap<Key, Row> = BTreeMap::new();
+    for f in files.iter().filter(|f| is_invocation(&f.path)) {
+        let Ok(bytes) = f.body.read() else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let text = |k: &str| v[k].as_str().map(String::from);
+        let h = harness(&v);
+        let key = (text("state"), text("model"), h.map(String::from));
+        let row = rows.entry(key).or_insert_with(|| Row {
+            invocations: 0,
+            known: None,
+            unknown: 0,
+            sessions: BTreeSet::new(),
+            evidence: evidence(
+                ObjectId::from_hex(&hex(&Sha256::digest(&bytes))).as_ref(),
+                Some(&String::from_utf8_lossy(&f.path)),
+            ),
+        });
+        row.invocations += 1;
+        let p = &v["pricing"];
+        let usd = p["status"] == "priced" && p["currency"] == "USD";
+        match p["amount_micro"].as_u64().filter(|_| usd) {
+            Some(n) => row.known = Some(row.known.unwrap_or(0) + u128::from(n)),
+            None => row.unknown += 1,
+        }
+        if let (Some(h), Some(id)) = (h, v["cli_session"]["id"].as_str()) {
+            row.sessions.insert(session_selector(origin, h, id));
+        }
+    }
+    rows.into_iter()
+        .map(|((role, model, harness), r)| {
+            json!({"subject": subject, "role": role, "model": model, "harness": harness,
+                   "source_unit": "invocation", "invocations": r.invocations.to_string(),
+                   "known_micro_usd": r.known.map(|n| n.to_string()),
+                   "unknown_count": r.unknown.to_string(), "prompts": [],
+                   "transcripts": r.sessions, "evidence": r.evidence})
+        })
+        .collect()
 }
 
 /// A root's held files, omissions and coverage.

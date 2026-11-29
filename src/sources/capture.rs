@@ -176,6 +176,9 @@ pub struct Part {
     /// a root's runs or the ref a pull request's landed commits were observed
     /// on, as `{<selector>: {...}}`. §FS-trace.9 item 3 §FS-revisions.7 item 2
     pub nodes: Map<String, Value>,
+    /// Model rows the part establishes, written to `details.models`.
+    /// §FS-trace.5 §DF-models-from-accounting
+    pub models: Vec<Value>,
 }
 
 impl Part {
@@ -193,6 +196,7 @@ impl Part {
             relations: Vec::new(),
             attributes: Map::new(),
             nodes: Map::new(),
+            models: Vec::new(),
         }
     }
 }
@@ -586,6 +590,10 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         if !attributes.is_empty() {
             let a = attributes.into_iter().map(|(k, v)| (k, Value::Object(v)));
             details.insert("attributes".into(), Value::Object(a.collect()));
+        }
+        let models: Vec<Value> = req.parts.iter().flat_map(|p| p.models.clone()).collect();
+        if !models.is_empty() {
+            details.insert("models".into(), Value::Array(models));
         }
         let body = json!({
             "schema": "histor.event.v1",
