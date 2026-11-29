@@ -3,7 +3,7 @@
 //! §FS-erase §FS-witness.4
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -1158,6 +1158,15 @@ fn log_by_object_lists_the_erase_records_that_name_it() {
 #[test]
 fn a_pending_erase_withholds_and_fails_verify() {
     let fx = fixture("pending");
+    pending_intent(&fx);
+    let r = fx.env.histor(&["verify", "--scope", "demo"]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert!(r.out().contains("erase_pending"), "{}", r.out());
+    let v = trace(&fx, &[]).json();
+    assert!(v["gaps"].to_string().contains("\"erased\""), "{v}");
+}
+
+fn pending_intent(fx: &Fx) {
     let header = json!({"targets": [fx.prompt], "reason_code": "owner_request",
                         "authority_ref": null, "intent": null});
     append_record(
@@ -1169,11 +1178,62 @@ fn a_pending_erase_withholds_and_fails_verify() {
         &[],
         header,
     );
-    let r = fx.env.histor(&["verify", "--scope", "demo"]);
+}
+
+/// A scope image taken while an erasure is pending omits the tombstoned bytes,
+/// shard directories included; the retry in the image completes it there.
+/// §FS-erase.3 item 1 §FS-restore.6
+#[test]
+fn a_retry_in_a_scope_image_completes_a_pending_erase() {
+    let fx = fixture("image-pending");
+    pending_intent(&fx);
+    let img = fx.env.dir.join("img");
+    let img = img.to_str().unwrap();
+    let r = fx
+        .env
+        .histor(&["restore", "--scope", "demo", "--scope-image", "--to", img]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(!object_path(Path::new(img), &fx.prompt)
+        .parent()
+        .unwrap()
+        .exists());
+    let r = fx.env.histor(&[
+        "erase", "--store", img, &fx.prompt, "--reason", "test", "--format", "json",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let log = fx.env.histor(&["log", "--store", img, "--json"]);
+    assert_eq!(log.json()["records"][0]["kind"], json!("erase-complete"));
+    let v = fx.env.histor(&["verify", "--store", img]);
+    assert_eq!(v.code, 0, "{}", v.out());
+}
+
+/// A retry that fails appends nothing, so stdout stays empty and stderr
+/// carries the one error. §FS-erase.3 item 1 §FS-cli.5 item 2
+#[test]
+fn a_failed_retry_of_a_pending_erase_leaves_stdout_empty() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture("retry-fails");
+    pending_intent(&fx);
+    let shard = object_path(&fx.vault, &fx.prompt)
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    fs::set_permissions(&shard, fs::Permissions::from_mode(0o555)).unwrap();
+    if fs::write(shard.join("probe"), b"").is_ok() {
+        // Permissions do not bind this user (root): nothing to provoke.
+        fs::set_permissions(&shard, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let before = head(&fx.vault);
+    let r = fx.env.histor(&[
+        "erase", "--scope", "demo", &fx.prompt, "--reason", "test", "--format", "json",
+    ]);
+    fs::set_permissions(&shard, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(r.code, 1, "{}", r.out());
-    assert!(r.out().contains("erase_pending"), "{}", r.out());
-    let v = trace(&fx, &[]).json();
-    assert!(v["gaps"].to_string().contains("\"erased\""), "{v}");
+    assert_eq!(r.out(), "");
+    let e: Value = serde_json::from_slice(&r.stderr).unwrap();
+    assert_eq!(e["code"], json!("io_failed"), "{e}");
+    assert_eq!(head(&fx.vault), before);
 }
 
 fn checkpoint(fx: &Fx) -> PathBuf {
