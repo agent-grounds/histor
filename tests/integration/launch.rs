@@ -709,6 +709,57 @@ fn commit_msg_puts_the_trailer_past_a_divider_line() {
     assert_eq!(bound_git(&env, &app, &["log", "-1", f]), WORK_A);
 }
 
+/// §FS-begin.1 item 4 §FS-hook.1 item 1 §DF-unenrolled-trailer: a worktree
+/// no scope enrolls still binds through a root, and its commits follow the
+/// `commit_trailer` of the scope whose vault records the work, with or
+/// without `--scope`; a scope that never recorded it gates nothing.
+#[test]
+fn commit_msg_in_an_unenrolled_worktree_follows_the_recording_scope() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-msg-unenrolled");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let scratch = repo(&env.dir.join("scratch"), "sha1");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    env.scope("demo", &[&plans], &[&app], &[]);
+    env.scope("other", &[&env.dir.join("plans2")], &[], &[]);
+    let (rp, tree) = (root.to_str().unwrap(), scratch.to_str().unwrap());
+    let args = ["--scope", "demo", "begin", "--rhei", rp, "--repo", tree];
+    let w = env.histor_in(&env.dir, &args, &[], b"");
+    assert_eq!(w.code, 0, "{}", String::from_utf8_lossy(&w.stderr));
+    let w = w.out().trim().to_string();
+    let msg = env.dir.join("MSG");
+    let m = msg.to_str().unwrap();
+    fs::write(&msg, "Subject\n").unwrap();
+    let bound = [("HISTOR_WORK", w.as_str()), ("HISTOR_WORKTREE", tree)];
+    let trailed = format!("Subject\n\nHistor-Work: {w}\n");
+    for (args, want) in [
+        (&["hook", "commit-msg", m][..], trailed.as_str()),
+        (&["--scope", "demo", "hook", "commit-msg", m], &trailed),
+        (&["--scope", "other", "hook", "commit-msg", m], "Subject\n"),
+    ] {
+        let r = env.histor_in(&scratch, args, &bound, b"");
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        assert_eq!(r.out(), want, "{args:?}");
+    }
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("commit_trailer = true"), "{text}");
+    fs::write(
+        &file,
+        text.replace("commit_trailer = true", "commit_trailer = false"),
+    )
+    .unwrap();
+    let off = env.histor_in(&scratch, &["hook", "commit-msg", m], &bound, b"");
+    assert_eq!(off.out(), "Subject\n", "the recording scope turned it off");
+}
+
 /// §FS-hook.1 item 2 §DF-empty-message: under a binding, a message that is
 /// empty or only blank lines and comments, before any scissors line, is
 /// printed unchanged, so git still aborts the commit as empty instead of

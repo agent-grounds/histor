@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 use serde_json::json;
 
-use super::capture::{commit, resolve, result, Batch};
+use super::capture::{commit, recording, resolve, result, Batch};
 use super::keep::{ask, git_part, Role};
 use super::{ErrorEnv, Global, Outcome};
 use crate::git;
@@ -66,15 +66,18 @@ fn enrolled(top: &Path) -> impl Fn(&Declarations) -> bool + '_ {
     move |d: &Declarations| revisions::enrolled(d, top).is_some()
 }
 
-/// The trailer to add, if every condition of §FS-hook.1 item 1 holds.
+/// The trailer to add, if every condition of §FS-hook.1 item 1 holds. The
+/// bound scope is the one that enrolls the top-level or, when none does, the
+/// one whose vault records the work. §DF-unenrolled-trailer
 fn trailer(g: &Global) -> Option<(PathBuf, WorkId)> {
     let top = here()?;
     let wk = bound(&top)?;
-    let on = {
-        let owns = enrolled(&top);
-        resolve(g, OP, Some(&owns)).ok()??.decl.commit_trailer
+    let owner = resolve(g, OP, Some(&enrolled(&top))).ok()?;
+    let decl = match owner {
+        Some(w) => w.decl,
+        None => recording(g, OP, &wk)?,
     };
-    on.then_some((top, wk))
+    decl.commit_trailer.then_some((top, wk))
 }
 
 /// Prints the whole proposed message, with `Histor-Work: W` added by

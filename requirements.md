@@ -449,8 +449,11 @@ worktree. [§DF-explicit-binding](docs/decisions/functional/explicit-binding.md#
    ([§FS-scope-file.5](requirements.md#5-ownership), [§FS-output.5](requirements.md#5-historerrorv1)). A
    worktree no scope enrolls still binds, in the scope that declares the
    `--rhei` root or, without `--rhei`, in the scope `--scope` names, with
-   repository `null`. With neither, nothing declares the launch: begin
-   refuses with `ownership_unknown`, exit 1, and binds nothing.
+   repository `null`, and its commits carry the trailer by the
+   `commit_trailer` of the scope that recorded the bind
+   ([§FS-hook.1](requirements.md#1-commit-msg) item 1). With neither,
+   nothing declares the launch: begin refuses with `ownership_unknown`,
+   exit 1, and binds nothing.
 
 ### 2. Which work
 
@@ -523,8 +526,13 @@ back.
 1. It appends `Histor-Work: <W>` with
    `git interpret-trailers --no-divider --if-exists addIfDifferent` only when
    `HISTOR_WORK` is a well-formed work id, `HISTOR_WORKTREE` is set, the
-   commit's canonical git top-level equals it, and the scope's
-   `[links] commit_trailer` is true.
+   commit's canonical git top-level equals it, and the bound scope's
+   `[links] commit_trailer` is true. The bound scope is the authorized scope
+   that enrolls that top-level ([§FS-scope-file.5](requirements.md#5-ownership)); when none does, it
+   is the scope, the one `--scope` names or else one of the authorized
+   scopes, whose vault records the work, as a bind through a root records
+   it ([§FS-begin.1](requirements.md#1-the-binding-environment) item 4). No such scope, or several, adds no trailer.
+   [§DF-unenrolled-trailer](docs/decisions/functional/unenrolled-trailer.md#df-unenrolled-trailer-a-commit-no-scope-enrolls-follows-the-scope-that-recorded-its-work)
    A message whose last line has no newline, as `git merge --no-edit` writes
    it, gets one first, so the trailer starts its own paragraph and git parses
    it as a trailer rather than as part of the subject or body. A `---` line

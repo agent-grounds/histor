@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use serde_json::{json, Map, Value};
 
-use super::capture::{commit, mint, other_owners, resolve, result, work, Batch, Writer};
+use super::capture::{commit, mint, other_owners, recorded, resolve, result, work, Batch, Writer};
 use super::keep::push_root;
 use super::{ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
 use crate::git;
@@ -82,16 +82,6 @@ fn bound_work(store: &Store, root: &str) -> Result<Option<WorkId>, ErrorEnv> {
         }
     }
     Ok(None)
-}
-
-/// Whether any record of the scope names the work, the rule a link endpoint
-/// follows. §FS-begin.2 §FS-link
-fn recorded(store: &Store, wk: &WorkId) -> Result<bool, ErrorEnv> {
-    let head = store.head().map_err(|e| ErrorEnv::from_store(OP, e))?;
-    let chain = store
-        .chain(&head)
-        .map_err(|e| ErrorEnv::from_store(OP, e))?;
-    Ok(chain.into_iter().any(|(_, r)| r.work.contains(wk)))
 }
 
 /// NEW-FILE must not exist and must lie outside every source workspace.
@@ -296,7 +286,7 @@ fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             ))
         }
         (Some(b), _) => b,
-        (None, Some(e)) if recorded(&w.store, &e)? => e,
+        (None, Some(e)) if recorded(OP, &w.store, &e)? => e,
         (None, Some(e)) => {
             return Err(ErrorEnv::new(
                 OP,
