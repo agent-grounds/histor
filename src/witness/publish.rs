@@ -13,7 +13,7 @@ use super::checkpoint::{payload, State};
 use crate::git;
 use crate::model::ids::RecordId;
 use crate::model::trees::parse_decimal;
-use crate::store::{canonical, publish_file, Store};
+use crate::store::{canonical, lock, publish_file, Store};
 
 /// The file a `git-backup` witness repository holds.
 pub const GIT_FILE: &str = "histor-witness.json";
@@ -93,6 +93,9 @@ pub fn publish(store: &Store, mode: &str, path: Option<&str>) -> Result<State, S
         });
     }
     let path = path.ok_or_else(|| format!("witness mode {mode} needs a path"))?;
+    // It stages in `tmp/`, which only the lock's holder may.
+    // §FS-append.2 item 1
+    let _lock = lock::exclusive(&store.vault).map_err(|e| e.detail)?;
     let head = store.head().map_err(|e| e.detail)?;
     let record = store.record(&head).map_err(|e| e.detail)?;
     let scope = store.scope_id().map_err(|e| e.detail)?;

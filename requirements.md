@@ -1181,8 +1181,9 @@ its members ([§FS-keep.6](requirements.md#6-native-archives) item 4).
 `histor reindex`
 
 Under the lock, reindex rebuilds `index/` and `refs/` from the authoritative
-history, respecting erasures. It never touches `objects/`, `records/` or
-`HEAD`. `refs/work/<32hex>` holds `record:<64hex>` and a LF: the newest record
+history, respecting erasures, and removes the leftovers in `tmp/`
+([§FS-append.2](requirements.md#2-crashes) item 1). It never touches
+`objects/`, `records/` or `HEAD`. `refs/work/<32hex>` holds `record:<64hex>` and a LF: the newest record
 whose `work` array names that work. The result is `noop` with `record` set to
 `HEAD`.
 
@@ -1491,7 +1492,12 @@ record names it, before a receipt is reused, or in verify, streams it too.
 
 ### 2. Crashes
 
-1. A crash before step 7 leaves an orphan that confers no receipt.
+1. A crash before step 7 leaves an orphan that confers no receipt. Every
+   writer stages in `tmp/` only under the lock, so what a crashed writer left
+   there is no writer's: the next append removes it once it holds the lock,
+   before it stages, and so does reindex. Until then verify reports it as
+   `orphan_staging`; a record file `HEAD` does not reach stays.
+   [§DF-staging-reclaimed](docs/decisions/functional/staging-reclaimed.md#df-staging-reclaimed-the-locks-next-holder-reclaims-staging)
 2. After step 7, a lost response is recovered by retrying, which returns the
    existing receipt.
 3. There is no timestamp lock-stealing and no unsafe durability claim; a
@@ -1949,7 +1955,8 @@ It carries no content, labels, paths or times, though its cadence leaks.
 ### 3. Publishing
 
 1. Only `keep --all --publish-witness` and `keep --publish-witness` publish,
-   and they record the checkpoint in `witness/last-published.json`.
+   and they record the checkpoint in `witness/last-published.json` under the
+   lock.
 2. With the witness off, `keep --publish-witness` reports the state
    `not_configured`, exit 0. It prints
    `{schema: "histor.publish.v1", witness: {state, seq, head}}`, with the
