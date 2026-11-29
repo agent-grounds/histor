@@ -440,12 +440,17 @@ fn exec(
 /// `--keep-on-exit` keeps the bound root with the work, exactly as
 /// `histor keep` would: a root the child removed refuses, naming the root,
 /// as a missing file of it does. Its result keeps a `HEAD` that moved but
-/// was not fsynced beside the record it names. §FS-begin.5 item 1
-/// §DF-bound-root-must-exist §FS-append.2 item 4
+/// was not fsynced beside the record it names. Either error is begin's, so
+/// it names `begin` while the record stays keep's. §FS-begin.5 item 1
+/// §DF-bound-root-must-exist §FS-append.2 item 4 §FS-output.5
 fn keep_root(w: &Writer, wk: &WorkId, root: &Root) -> Result<ResultEnv, ErrorEnv> {
+    let as_begin = |e: ErrorEnv| ErrorEnv {
+        operation: OP.into(),
+        ..e
+    };
     let mut b = Batch::new(root.origin.clone());
     b.work = vec![wk.clone()];
     push_root(&mut b, root);
-    let c = commit("keep", w, b)?;
-    Ok(result("keep", &c))
+    let c = commit("keep", w, b).map_err(as_begin)?;
+    Ok(result(OP, &c))
 }
