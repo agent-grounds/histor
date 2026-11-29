@@ -21,6 +21,7 @@ use crate::git::cli::run as git;
 use crate::model::ids::ObjectId;
 use crate::model::trees::{base64_decode, omission, path_field, Entry, Mode};
 use crate::sources::capture::top;
+use crate::sources::revisions::repo_key;
 use crate::store::{canonical, Error};
 use crate::trace::{evidence, gap, node_kind, top_level, Answer, Body, Loaded, Walk};
 
@@ -157,6 +158,7 @@ pub fn tree(
     let mut gaps: Vec<Value> = Vec::new();
     let mut omitted: Vec<Value> = Vec::new();
     let mut bundles: BTreeMap<String, Vec<(ObjectId, Header, PathBuf)>> = BTreeMap::new();
+    let mut at_base: BTreeMap<String, (String, BTreeSet<String>)> = BTreeMap::new();
     type Observation<'l, 'r> = (&'l Loaded<'r>, Vec<&'l Entry>, Vec<(String, Vec<u8>)>);
     let mut observations: Vec<Observation<'_, '_>> = Vec::new();
     let mut add = |p: PathBuf, planned: Planned| -> Result<(), Error> {
@@ -186,6 +188,13 @@ pub fn tree(
     };
 
     for l in w.reached() {
+        for (k, format, oid) in l.details("items").into_iter().filter_map(|i| zero(w, i)) {
+            at_base
+                .entry(k)
+                .or_insert((format, BTreeSet::new()))
+                .1
+                .insert(oid);
+        }
         let mut workspace = Vec::new();
         for e in w.entries(l) {
             let hold = |o: &ObjectId| -> Option<Value> {
@@ -321,12 +330,15 @@ pub fn tree(
                                  "reason": "the latest is ambiguous across roots"})),
     }
 
-    // Bundle prerequisites: in a supplied code base, or a tip of another
-    // bundle of the same repository. §FS-restore.5
+    // Bundle prerequisites, and commits held at zero distance: in a supplied
+    // code base, or a tip of another bundle of the same repository. §FS-restore.5
     let mut repos: Vec<Value> = Vec::new();
-    let mut materialize: Vec<(String, Vec<Step>)> = Vec::new();
+    let mut materialize: Vec<(String, String, Vec<Step>)> = Vec::new();
     let mut dependent = false;
-    for (k, list) in &bundles {
+    let keys: BTreeSet<&String> = bundles.keys().chain(at_base.keys()).collect();
+    for k in keys {
+        let list = bundles.get(k).map_or(&[][..], Vec::as_slice);
+        let held = at_base.get(k);
         let tips: BTreeSet<&str> = list
             .iter()
             .flat_map(|(_, h, _)| h.refs.iter().map(|(o, _)| o.as_str()))
@@ -334,6 +346,7 @@ pub fn tree(
         let prereqs: BTreeSet<String> = list
             .iter()
             .flat_map(|(_, h, _)| h.prerequisites.iter().cloned())
+            .chain(held.into_iter().flat_map(|(_, o)| o.iter().cloned()))
             .collect();
         let mut fetch: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
         let mut missing = Vec::new();
@@ -348,17 +361,23 @@ pub fn tree(
                 None => missing.push(p.clone()),
             }
         }
-        let format = list.first().map_or("sha1", |(_, h, _)| h.format);
+        let format = list
+            .first()
+            .map(|(_, h, _)| h.format)
+            .or(held.map(|(f, _)| f.as_str()))
+            .unwrap_or("sha1");
         for p in &missing {
             let detail = format!("prerequisite git:{format}:{p} is in no supplied --code-base");
-            for (o, h, _) in list.iter().filter(|(_, h, _)| h.prerequisites.contains(p)) {
-                let _ = h;
-                gaps.push(gap(
-                    &o.to_string(),
-                    "missing_required",
-                    &detail,
-                    Value::Null,
-                ));
+            let needs = list
+                .iter()
+                .filter(|(_, h, _)| h.prerequisites.contains(p))
+                .map(|(o, _, _)| o.to_string())
+                .chain(
+                    held.filter(|(_, o)| o.contains(p))
+                        .map(|_| format!("git:{format}:{p}")),
+                );
+            for subject in needs {
+                gaps.push(gap(&subject, "missing_required", &detail, Value::Null));
             }
         }
         dependent |= !fetch.is_empty();
@@ -372,7 +391,7 @@ pub fn tree(
         if ok {
             let mut bases: Vec<Step> = fetch.into_iter().collect();
             bases.extend(list.iter().map(|(_, _, p)| (p.clone(), Vec::new())));
-            materialize.push((k.clone(), bases));
+            materialize.push((k.clone(), format.to_string(), bases));
         }
     }
 
@@ -392,8 +411,8 @@ pub fn tree(
     for (p, planned) in &plan {
         write_one(w, staged, p, planned)?;
     }
-    for (k, steps) in &materialize {
-        materialize_repo(staged, k, steps)?;
+    for (k, format, steps) in &materialize {
+        materialize_repo(staged, k, format, steps)?;
     }
     let scope = answer.value["scope"].clone();
     let head = answer.value["head"].clone();
@@ -412,6 +431,22 @@ pub fn tree(
     write_doc(staged, "manifest.json", &manifest)?;
     write_doc(staged, "BUILD.json", &build(w, answer))?;
     Ok(Exported { gaps, dependent })
+}
+
+/// A git item of the answer held at zero distance, whose base is its own
+/// target, as `(repo-key, format, oid)`: it holds no bundle, so its commit
+/// is a prerequisite of its repo-key. A tag's base is its commit, never
+/// itself, and its bundle is its delta. §FS-revisions.5 §FS-restore.5
+fn zero(w: &Walk<'_>, item: &Value) -> Option<(String, String, String)> {
+    let target = item["target"].as_str()?;
+    if item["kind"] != "git" || item["base"].as_str() != Some(target) {
+        return None;
+    }
+    w.component.contains(target).then_some((
+        repo_key(item["repository"].as_str()?),
+        item["format"].as_str()?.to_string(),
+        item["oid"].as_str()?.to_string(),
+    ))
 }
 
 /// The roots a disposal contains, by target: the disposal's workspace target
@@ -588,10 +623,11 @@ fn write_doc(staged: &Path, name: &str, v: &Value) -> Result<(), Error> {
     f.sync_all().map_err(|e| Error::io("fsync", e))
 }
 
-/// `repo/<repo-key>/`: a fresh repository holding the prerequisites fetched
-/// from the code bases, then every bundle of the key unbundled, until no
-/// bundle is left or none can proceed. §FS-restore.5
-fn materialize_repo(staged: &Path, k: &str, steps: &[Step]) -> Result<(), Error> {
+/// `repo/<repo-key>/`: a fresh repository of the key's object format holding
+/// the commits fetched from the code bases, each named `refs/bases/<oid>`,
+/// then every bundle of the key unbundled, until no bundle is left or none
+/// can proceed. §FS-restore.5
+fn materialize_repo(staged: &Path, k: &str, format: &str, steps: &[Step]) -> Result<(), Error> {
     let fail = |d: String| Error::new("io_failed", format!("repo/{k}: {d}"));
     // Git runs inside the new repository, so a bundle's path must not be
     // relative to the caller's directory, as `--to out` makes it.
@@ -603,18 +639,14 @@ fn materialize_repo(staged: &Path, k: &str, steps: &[Step]) -> Result<(), Error>
         .filter(|(_, o)| o.is_empty())
         .map(|(p, _)| p)
         .collect();
-    let format = bundles
-        .first()
-        .and_then(|p| fs::read(staged.join(p)).ok())
-        .and_then(|b| bundle_header::parse(&b))
-        .map_or("sha1", |h| h.format);
     git(&dir, &["init", "-q", &format!("--object-format={format}")]).map_err(fail)?;
     for (cb, oids) in steps.iter().filter(|(_, o)| !o.is_empty()) {
         let cb = cb.canonicalize().map_err(|e| fail(e.to_string()))?;
         let mut args = vec!["fetch", "-q", "--no-tags", "--no-write-fetch-head"];
         let cb = cb.to_string_lossy().into_owned();
         args.push(&cb);
-        args.extend(oids.iter().map(String::as_str));
+        let specs: Vec<String> = oids.iter().map(|o| format!("{o}:refs/bases/{o}")).collect();
+        args.extend(specs.iter().map(String::as_str));
         git(&dir, &args).map_err(fail)?;
     }
     let mut left: Vec<PathBuf> = bundles.iter().map(|p| staged.join(p)).collect();
