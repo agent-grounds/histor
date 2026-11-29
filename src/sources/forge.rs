@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
-use super::capture::{evidence, relation, File, Hold, Part};
+use super::capture::{evidence, relation, Body, File, Hold, Part};
 use crate::git::revision;
 use crate::model::trees::Mode;
 use crate::store::Error;
@@ -175,7 +175,7 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
         path: b"pull.json".to_vec(),
         kind: "forge",
         mode: Mode::File,
-        bytes,
+        body: Body::Bytes(bytes),
     });
     Ok(p)
 }

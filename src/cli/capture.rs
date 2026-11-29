@@ -6,12 +6,12 @@ use serde_json::{json, Map, Value};
 
 use super::{authorized_scopes, named_target, scope_file_path, Global, Target};
 use super::{Dependency, ErrorEnv, Item, ResultEnv, Status};
-use crate::model::ids::WorkId;
-use crate::model::trees::path_field;
+use crate::model::ids::{ObjectId, WorkId};
+use crate::model::trees::{path_field, Mode};
 use crate::sources::capture::{self, Committed, Hold, Part, Request};
 use crate::sources::scope::{self, Declarations};
 use crate::store::records::Kind;
-use crate::store::{objects, random_hex, Error, Store};
+use crate::store::{random_hex, Error, Store};
 
 /// The scope a write lands in, opened.
 pub struct Writer {
@@ -252,11 +252,16 @@ fn withhold_erased(store: &Store, b: &mut Batch) -> Result<(), Error> {
     }
     for p in &mut b.parts {
         for f in std::mem::take(&mut p.files) {
-            let id = objects::hash(&f.bytes);
-            if !erased.contains(&id) {
+            // A directory names no object; a file's bytes are streamed.
+            // §FS-objects.2 item 3 §FS-append.1 step 4
+            let id = match f.mode {
+                Mode::Directory => None,
+                _ => ObjectId::from_hex(&f.body.sha256()?),
+            };
+            let Some(id) = id.filter(|id| erased.contains(id)) else {
                 p.files.push(f);
                 continue;
-            }
+            };
             b.failures.push(Failure {
                 target: p.target.clone(),
                 code: "erased",

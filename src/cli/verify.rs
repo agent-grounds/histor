@@ -78,7 +78,7 @@ fn check_objects(
         if erasures.targets.contains(o) {
             continue;
         }
-        if let Err((code, detail)) = objects::read(vault, o) {
+        if let Err((code, detail)) = objects::check(vault, o) {
             findings.push(Finding::new(code, Some(rec), Some(o), detail));
         }
     }

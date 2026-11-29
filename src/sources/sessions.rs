@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use super::capture::{coverage, evidence, relation, File, Hold, Part};
+use super::capture::{coverage, evidence, relation, Body, File, Hold, Part};
 use super::rhei::{self, Root, Session};
 use super::scope::Declarations;
 use crate::model::ids::ObjectId;
@@ -79,7 +79,9 @@ pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, 
         return Ok(None);
     };
     let target = s.selector(&root.origin);
-    let bytes = fs::read(path).map_err(|e| {
+    // The transcript is read once, under the lock, as it is staged; here only
+    // its readability is checked. §FS-append.1 step 4
+    fs::File::open(path).map_err(|e| {
         Error::new(
             "bytes_missing",
             format!(
@@ -100,7 +102,7 @@ pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, 
         path: name,
         kind: "transcript",
         mode: Mode::File,
-        bytes,
+        body: Body::Path(path.clone()),
     });
     p.inventory = json!({"harness": s.harness, "native_id": s.native_id});
     p.details.insert("kind".into(), json!("session"));

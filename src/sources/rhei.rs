@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::capture::{coverage, File};
+use super::capture::{coverage, Body, File};
 use super::scope::{Declarations, Origin};
 use crate::model::ids::{encode_component, hex, ObjectId};
 use crate::model::trees::Mode;
@@ -330,7 +330,10 @@ pub fn runs(files: &[File]) -> Vec<Run> {
         })
         .chain(files.iter().filter(|f| f.path == b"runtime/run.json"));
     for f in named {
-        let Ok(v) = serde_json::from_slice::<Value>(&f.bytes) else {
+        let Ok(bytes) = f.body.read() else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
         let invocation = f.path.starts_with(INVOCATIONS);
@@ -345,7 +348,7 @@ pub fn runs(files: &[File]) -> Vec<Run> {
                     id: id.into(),
                     tasks: Vec::new(),
                     evidence: String::from_utf8_lossy(&f.path).into_owned(),
-                    evidence_sha: hex(&Sha256::digest(&f.bytes)),
+                    evidence_sha: hex(&Sha256::digest(&bytes)),
                 });
                 out.len() - 1
             }
@@ -413,10 +416,12 @@ pub fn read_file(path: &Path, rel: Vec<u8>) -> Result<File, Error> {
             path: rel,
             kind: "symlink",
             mode: Mode::Symlink,
-            bytes: target.as_os_str().as_bytes().to_vec(),
+            body: Body::Bytes(target.as_os_str().as_bytes().to_vec()),
         });
     }
-    let bytes = fs::read(path).map_err(|e| {
+    // Only readability is checked here: the bytes are read once, under the
+    // lock, as they are staged. §FS-append.1 step 4
+    fs::File::open(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             Error::new("bytes_missing", format!("{} vanished", path.display()))
         } else {
@@ -428,7 +433,7 @@ pub fn read_file(path: &Path, rel: Vec<u8>) -> Result<File, Error> {
         path: rel,
         kind: "file",
         mode: if exec { Mode::Executable } else { Mode::File },
-        bytes,
+        body: Body::Path(path.to_path_buf()),
     })
 }
 
@@ -474,7 +479,8 @@ fn prompts(target: &str, inv: &mut Inventory) {
     for f in &inv.files {
         let p = &f.path;
         if p.starts_with(b"runtime/evidence/runs/") && p.ends_with(b".start.json") {
-            if let Ok(v) = serde_json::from_slice::<Value>(&f.bytes) {
+            let parsed = f.body.read().ok();
+            if let Some(v) = parsed.and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
                 for (key, kind) in [("prompt", "prompt"), ("config", "config")] {
                     let r = &v[key];
                     if r["stored"] == "original" {
@@ -490,7 +496,7 @@ fn prompts(target: &str, inv: &mut Inventory) {
     for (h, kind) in &expected {
         let path = format!("runtime/evidence/objects/sha256/{h}");
         match inv.files.iter_mut().find(|f| f.path == path.as_bytes()) {
-            Some(f) if hex(&Sha256::digest(&f.bytes)) == *h => f.kind = kind,
+            Some(f) if f.body.sha256().is_ok_and(|s| s == *h) => f.kind = kind,
             _ => missing += 1,
         }
     }

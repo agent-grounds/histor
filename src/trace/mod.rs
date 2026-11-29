@@ -479,7 +479,7 @@ impl<'a> Walk<'a> {
             .unwrap_or(false);
         let s = if erased {
             "erased"
-        } else if objects::read(&store.vault, o).is_ok() {
+        } else if objects::check(&store.vault, o).is_ok() {
             "present"
         } else {
             "missing"

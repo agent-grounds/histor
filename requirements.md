@@ -1480,6 +1480,15 @@ stdout stays empty (§FS-cli.5 item 2). An object file that was already there
 stays. Only a crash leaves staged objects behind, as informational
 `unreferenced_object` findings. §DF-refusal-leaves-no-objects
 
+Step 4 streams. Each source file is read once, under the lock, and hashed as
+it is staged in `tmp/` through one fixed buffer, so the bytes an id names are
+the bytes held and a keep's memory does not grow with a file's size. A file
+that vanished or became a symlink since the walk refuses with
+`inventory_changed`. A repeat of the same observation discards what it staged
+([§FS-append.3](requirements.md#3-idempotency)). Checking an object, before a
+record names it, before a receipt is reused, or in verify, streams it too.
+[§DF-capture-identity](docs/decisions/functional/capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity)
+
 ### 2. Crashes
 
 1. A crash before step 7 leaves an orphan that confers no receipt.

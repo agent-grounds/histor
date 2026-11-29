@@ -247,6 +247,39 @@ impl Txn<'_> {
         Ok(id)
     }
 
+    /// Stages the bytes `src` yields, hashed as they are staged; nothing is
+    /// published until [`Txn::publish`]. §FS-append.1 step 4
+    pub fn stage(&self, src: impl std::io::Read) -> Result<objects::Staged, Error> {
+        objects::stage(self.vault, src)
+    }
+
+    /// Publishes a staged object, refusing erased bytes. One it creates is
+    /// removed again if no record follows. §FS-append.3 item 2
+    /// §DF-refusal-leaves-no-objects
+    pub fn publish(&mut self, s: objects::Staged) -> Result<ObjectId, Error> {
+        if self.erasures.targets.contains(&s.id) {
+            return Err(Error::new(
+                "erased",
+                format!("{} is erased and is not re-imported", s.id),
+            ));
+        }
+        let fresh = fs::symlink_metadata(objects::path(self.vault, &s.id)).is_err();
+        let id = objects::publish(self.vault, s)?;
+        if fresh {
+            self.created.push(id.clone());
+        }
+        Ok(id)
+    }
+
+    /// Checks an object is present and sound without holding it, withholding
+    /// erased bytes. §FS-append.1 step 4
+    pub fn check_object(&self, id: &ObjectId) -> Result<(), Error> {
+        if self.erasures.targets.contains(id) {
+            return Err(Error::new("erased", format!("{id} is erased")));
+        }
+        objects::check(self.vault, id).map_err(|(c, d)| Error::new(c, d))
+    }
+
     /// Stores a structured object in its canonical bytes.
     pub fn put_json(&mut self, value: &serde_json::Value) -> Result<ObjectId, Error> {
         let bytes = canonical::to_bytes(value).map_err(|d| Error::new("record_invalid", d))?;
@@ -287,7 +320,7 @@ impl Txn<'_> {
         record?;
         let (r, _) = records::read(self.vault, id).map_err(|(c, d)| Error::new(c, d))?;
         for o in &r.objects {
-            self.read_object(o)?;
+            self.check_object(o)?;
         }
         Ok(())
     }
@@ -368,7 +401,7 @@ fn build(txn: &Txn<'_>, d: Draft) -> Result<Record, Error> {
         objects.extend(t.objects());
     }
     for o in &objects {
-        txn.read_object(o)?;
+        txn.check_object(o)?;
     }
     let work: BTreeSet<WorkId> = d.work.into_iter().collect();
     let record = Record {
