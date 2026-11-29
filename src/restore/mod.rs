@@ -530,10 +530,15 @@ pub fn tree(
 }
 
 /// Whether a reached record lists `target` as a `held` or `held_dependent`
-/// item. §FS-restore.5
+/// item, or as a commit such an item's bundle carries. §FS-restore.5
+/// §FS-restore.1 item 3 §DF-bundle-carries
 fn held(w: &Walk<'_>, target: &str) -> bool {
     let holds = |i: &&Value| {
-        i["target"] == target && matches!(i["status"].as_str(), Some("held" | "held_dependent"))
+        let names = i["target"] == target
+            || i["carries"]
+                .as_array()
+                .is_some_and(|cs| cs.iter().any(|c| c == target));
+        names && matches!(i["status"].as_str(), Some("held" | "held_dependent"))
     };
     w.reached().any(|l| l.details("items").iter().any(holds))
 }
