@@ -1082,6 +1082,10 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
         .insert("repository".into(), json!(bound.repository));
     p.details.insert("roots".into(), json!(roots));
     p.details.insert("deleted".into(), json!(deleted));
+    // A held disposal observes its workspace, as a root's capture does its
+    // own. §FS-workspace.2 §DF-dispose-covers-workspace
+    p.coverage
+        .push(coverage(&target, "workspace", "present", ""));
     for (path, e) in bound.missing {
         b.failures.push(Failure {
             path: Some(path),

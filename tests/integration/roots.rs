@@ -2980,6 +2980,57 @@ fn a_disposal_takes_the_work_begun_in_its_worktree() {
     );
 }
 
+/// §FS-workspace.2 §FS-trace.9 item 6 §DF-dispose-covers-workspace: a held
+/// disposal is a workspace observation. Its workspace item carries a
+/// `workspace` row in state `present`, so trace of the work it is `part-of`
+/// grades the required source covered, even with no rhei root in the worktree.
+#[test]
+fn a_disposal_covers_the_workspace_of_its_work() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-covers");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir_all(wt.join("panta")).unwrap();
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+    let b = env.histor(&["begin", "--scope", "demo", "--repo", wt.to_str().unwrap()]);
+    assert_eq!(b.code, 0, "{}", String::from_utf8_lossy(&b.stderr));
+    let w = b.out().trim().to_string();
+    fs::write(wt.join("n.txt"), "edit\n").unwrap();
+    let dir = wt.to_str().unwrap();
+    let r = keep(&env, &["--dispose", dir, "--require-held", "--work", &w]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let ws = format!("workspace:{}", dir.replace('/', "%2F"));
+    let t = env
+        .histor(&["--json", "trace", "--scope", "demo", &w])
+        .json();
+    let rows: Vec<(String, String)> = t["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["source"] == "workspace")
+        .map(|c| {
+            (
+                c["subject"].as_str().unwrap().to_string(),
+                c["state"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(rows, vec![(ws, "present".to_string())], "{t}");
+    let gap = t["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|g| g["detail"] == "required source workspace is gap");
+    assert!(!gap, "{t}");
+}
+
 /// §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories: a nested
 /// repository refuses the disposal with `ownership_unknown` and appends
 /// nothing, whether git lists it ignored or untracked; its commits are not the

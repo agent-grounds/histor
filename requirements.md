@@ -2196,6 +2196,12 @@ exactly as for a target ([§FS-keep.3](requirements.md#3-roles-and-options) item
 W, so trace and restore of W reach the held files, HEAD's commits and the
 contained roots. Nothing else joins a work to a disposal: the worktree a bind
 records is a path, and a path names no work. [§DF-dispose-takes-work](docs/decisions/functional/dispose-takes-work.md#df-dispose-takes-work-a-disposal-names-its-work-by---work-never-by-its-path)
+A held disposal observes its workspace: the workspace item carries a
+`workspace` coverage row in state `present` with its `workspace:` target as
+subject, as a contained root's capture carries one for the root, so trace of W
+grades the required source `workspace` on what the disposal held whether or not
+the worktree holds a rhei root ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6). A file the disposal lost is
+the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/decisions/functional/dispose-covers-workspace.md#df-dispose-covers-workspace-a-held-disposal-covers-the-workspace-source)
 
 1. It captures every contained root, every authorized uncommitted file (path,
    git's mode ([§FS-objects.2](requirements.md#2-trees) item 3) and bytes, with no invented git oid) and every required shared
