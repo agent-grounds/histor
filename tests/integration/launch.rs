@@ -327,6 +327,51 @@ fn a_root_keeps_its_work_and_keep_on_exit_reports() {
     assert_ne!(reborn.out().trim(), w);
 }
 
+/// §FS-begin.5 item 1 §FS-begin.6 item 4 §DF-bound-root-must-exist: a root
+/// the child removed is a failed capture, never an empty held one.
+#[test]
+fn keep_on_exit_of_a_root_the_child_removed_fails() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-gone");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    env.scope("demo", &[&plans], &[&app], &[]);
+    let rp = root.to_str().unwrap();
+    let report = env.dir.join("report.json");
+    let rep = report.to_str().unwrap();
+    let r = env.histor_in(
+        &app,
+        &[
+            "begin",
+            "--rhei",
+            rp,
+            "--keep-on-exit",
+            "--report",
+            rep,
+            "--",
+            "rm",
+            "-rf",
+            rp,
+        ],
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 1, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.error()["code"], "bytes_missing");
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    assert_eq!(v["child_exit"], 0);
+    assert_eq!(v["capture_status"], "failed");
+    let bind = v["record"].as_str().unwrap();
+    assert_eq!(head(&env.vault("demo")), bind, "only the bind is appended");
+}
+
 /// §FS-begin.1 item 3 §FS-trace.9: the bind record relates the root
 /// `part-of` the work, so a later keep of the root without `--work` reaches
 /// the work, and trace of the work lists the root.
