@@ -272,6 +272,8 @@ pub struct Inventory {
     pub omitted: Vec<(Vec<u8>, String)>,
     pub coverage: Vec<Value>,
     pub latest: Option<SystemTime>,
+    /// Files whose bytes could not be read, each lost alone. §FS-workspace.3
+    pub lost: Vec<(Vec<u8>, Error)>,
 }
 
 /// Why a path is left out, or `None` to hold it. §FS-workspace.1
@@ -345,7 +347,11 @@ fn walk(dir: &Path, rel: &[u8], inv: &mut Inventory) -> Result<(), Error> {
             if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
                 inv.latest = inv.latest.max(Some(m));
             }
-            inv.files.push(read_file(&e.path(), r)?);
+            match read_file(&e.path(), r.clone()) {
+                Ok(f) => inv.files.push(f),
+                Err(err) if err.code == "disk_full" => return Err(err),
+                Err(err) => inv.lost.push((r, err)), // §FS-workspace.3: lost alone
+            }
         } else {
             inv.omitted.push((r, "special-file".into()));
         }

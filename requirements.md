@@ -1420,6 +1420,12 @@ replaces the checks.
 `receipt: null`, exit 0. It cannot be combined with `--require-held`. Failing
 to persist the loss is exit 1 with `loss_write_failed`.
 
+Loss is per file. A file of a root or a boundary whose bytes cannot be read,
+gone or unreadable, is lost alone: the record still holds every other byte,
+the target's item is `loss` and lists `{path, code, detail}` under `loss`,
+and the path is in `omitted` with reason `loss`. Without `--allow-loss` the
+same file refuses the call, exit 1.
+
 ### 4. Strict custody
 
 Only revision capture may follow `on_failure = "warn"` ([§FS-keep.5](requirements.md#5-strictness)).

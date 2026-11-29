@@ -7,6 +7,7 @@ use serde_json::{json, Map, Value};
 use super::{authorized_scopes, named_target, scope_file_path, Global, Target};
 use super::{Dependency, ErrorEnv, Item, ResultEnv, Status};
 use crate::model::ids::WorkId;
+use crate::model::trees::path_field;
 use crate::sources::capture::{self, Committed, Hold, Part, Request};
 use crate::sources::scope::{self, Declarations};
 use crate::store::records::Kind;
@@ -182,6 +183,9 @@ pub struct Failure {
     pub target: String,
     pub code: &'static str,
     pub detail: String,
+    /// The one file of the target that is lost, relative to its directory;
+    /// `None` when the whole target is. §FS-workspace.3
+    pub path: Option<Vec<u8>>,
 }
 
 /// What one keep call asks to hold.
@@ -213,7 +217,8 @@ impl Batch {
 
 /// Appends the batch as one record. A failure refuses the whole call and
 /// publishes nothing, unless `--allow-loss` turns it into one durable `loss`
-/// record holding what could be held. §FS-keep.4 §FS-keep.5 §FS-workspace.3
+/// record holding what could be held: a failure that names a file loses that
+/// file alone. §FS-keep.4 §FS-keep.5 §FS-workspace.3
 pub fn commit(op: &'static str, w: &Writer, mut b: Batch) -> Result<Committed, ErrorEnv> {
     let mut kind = Kind::Capture;
     if !b.failures.is_empty() {
@@ -244,7 +249,14 @@ pub fn commit(op: &'static str, w: &Writer, mut b: Batch) -> Result<Committed, E
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            lost.push(json!({"code": f.code, "detail": f.detail}));
+            let mut row = json!({"code": f.code, "detail": f.detail});
+            if let Some(path) = &f.path {
+                // §FS-workspace.3: the file alone is lost, named in `omitted`.
+                let (key, value) = path_field(path);
+                row[key] = json!(value);
+                p.omitted.push((path.clone(), "loss".into()));
+            }
+            lost.push(row);
             p.details.insert("loss".into(), Value::Array(lost.clone()));
             p.inventory = json!({"inventory": p.inventory, "loss": lost});
         }
