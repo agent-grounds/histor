@@ -10,16 +10,28 @@ use super::capture::{evidence, relation, File, Hold, Part};
 use crate::model::trees::Mode;
 use crate::store::Error;
 
-/// The fields asked of `gh pr view`.
-pub const FIELDS: &str = "number,url,state,body,baseRefName,baseRefOid,headRefName,headRefOid,\
-headRepository,headRepositoryOwner,mergeCommit,mergedAt,isCrossRepository";
+/// The pull request asked of the forge's GraphQL API: the fields the
+/// observation keeps, by the names `gh pr view --json` uses, so a
+/// `--from-json` file reads the same. §FS-sources.6 item 1 §DF-forge-query
+pub const QUERY: &str = "query($owner:String!,$repo:String!,$number:Int!){\
+repository(owner:$owner,name:$repo){pullRequest(number:$number){number url state body \
+baseRefName baseRefOid headRefName headRefOid headRepository{name} headRepositoryOwner{login} \
+mergeCommit{oid} mergedAt isCrossRepository}}}";
 
-/// Asks `gh` for the pull request. Refused under `--offline` by the caller.
+/// Asks `gh api graphql` for the pull request, whatever fields the installed
+/// gh's `pr view` knows. Refused under `--offline` by the caller.
+/// §FS-sources.6 item 1 §DF-forge-query
 pub fn fetch(host: &str, owner: &str, repo: &str, number: u64) -> Result<Vec<u8>, Error> {
     let out = Command::new("gh")
-        .args(["pr", "view", &number.to_string(), "--repo"])
-        .arg(format!("{host}/{owner}/{repo}"))
-        .args(["--json", FIELDS])
+        .args(["api", "graphql", "--hostname", host, "-f"])
+        .arg(format!("owner={owner}"))
+        .arg("-f")
+        .arg(format!("repo={repo}"))
+        .arg("-F")
+        .arg(format!("number={number}"))
+        .arg("-f")
+        .arg(format!("query={QUERY}"))
+        .args(["--jq", ".data.repository.pullRequest"])
         .stdin(Stdio::null())
         .output()
         .map_err(|e| Error::new("source_unavailable", format!("gh: {e}")))?;
@@ -27,9 +39,15 @@ pub fn fetch(host: &str, owner: &str, repo: &str, number: u64) -> Result<Vec<u8>
         return Err(Error::new(
             "source_unavailable",
             format!(
-                "gh pr view failed: {}",
+                "gh api graphql failed: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             ),
+        ));
+    }
+    if out.stdout.trim_ascii() == b"null" {
+        return Err(Error::new(
+            "source_unavailable",
+            format!("{host}/{owner}/{repo}#{number}: the forge has no such pull request"),
         ));
     }
     Ok(out.stdout)
