@@ -8,19 +8,19 @@ $ [.] histor init rw --sources both --repo $W/app
 | status unheld
 $ [.] histor --json keep --scope rw --repo $W/app a81855a5c57ea6c0b40b23e76b1b5e69fdcfa6a4 --as produced --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:a81855a5c57ea6c0b40b23e76b1b5e69fdcfa6a4","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:a81855a5c57ea6c0b40b23e76b1b5e69fdcfa6a4","tree":"object:<H#3>"}],"omitted":[],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
 ok   review start holds A before the reviewer runs
 $ [.] histor --json keep --scope rw --repo $W/app a81855a5c57ea6c0b40b23e76b1b5e69fdcfa6a4 --as reviewed --review local/r1/t.1/1 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:a81855a5c57ea6c0b40b23e76b1b5e69fdcfa6a4","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#5>","record":"record:<H#5>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:a81855a5c57ea6c0b40b23e76b1b5e69fdcfa6a4","tree":"object:<H#3>"}],"omitted":[],"operation":"keep","receipt":"record:<H#5>","record":"record:<H#5>","schema":"histor.result.v1","status":"held"}
 ok   the completion is about A although HEAD drifted to B
 $ [.] histor --json keep --scope rw --repo $W/app 83b2d7a3a756e047c203323b0ef305fb655366a4 --supersedes cc3240b7bf206434de284c9c8fa5e630e363fcb4 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:83b2d7a3a756e047c203323b0ef305fb655366a4","tree":"object:<H#6>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:cc3240b7bf206434de284c9c8fa5e630e363fcb4","tree":"object:<H#6>"}],"operation":"keep","receipt":"record:<H#7>","record":"record:<H#7>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:83b2d7a3a756e047c203323b0ef305fb655366a4","tree":"object:<H#6>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:cc3240b7bf206434de284c9c8fa5e630e363fcb4","tree":"object:<H#6>"}],"omitted":[],"operation":"keep","receipt":"record:<H#7>","record":"record:<H#7>","schema":"histor.result.v1","status":"held"}
 ok   C and its predecessor B are held in one append
 $ [.] histor --json keep --scope rw --repo $W/app cc3240b7bf206434de284c9c8fa5e630e363fcb4 --as superseded --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:cc3240b7bf206434de284c9c8fa5e630e363fcb4","tree":"object:<H#6>"}],"operation":"keep","receipt":"record:<H#7>","record":"record:<H#7>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:cc3240b7bf206434de284c9c8fa5e630e363fcb4","tree":"object:<H#6>"}],"omitted":[],"operation":"keep","receipt":"record:<H#7>","record":"record:<H#7>","schema":"histor.result.v1","status":"noop"}
 ok   OLD equal to B is still captured
 $ [.] histor --json keep --scope rw --repo $W/app 83b2d7a3a756e047c203323b0ef305fb655366a4 --supersedes 1111111111111111111111111111111111111111
 -> exit 1
