@@ -67,8 +67,9 @@ enum Ty {
     Bool,
     Strings(&'static [&'static str]),
     Table(&'static [(&'static str, Ty)]),
-    /// A table of named tables, each with the given keys.
-    Named(&'static [(&'static str, Ty)]),
+    /// A table of named tables, each with the given keys; the names are
+    /// any when the set is empty.
+    Named(&'static [&'static str], &'static [(&'static str, Ty)]),
 }
 
 const ANY: &[&str] = &[];
@@ -90,6 +91,9 @@ const CUSTODIAN: &[(&str, Ty)] = &[
     ("retains", Ty::Str(&["observed-ancestors"])),
     ("locator", Ty::Str(ANY)),
 ];
+/// `[agents.<harness>]`: where a harness keeps its session files.
+/// §FS-scope-file.3 item 4
+const AGENT: &[(&str, Ty)] = &[("locators", Ty::Strings(ANY))];
 const TOP: &[(&str, Ty)] = &[
     ("schema", Ty::Str(&[SCOPE_SCHEMA])),
     ("scope_id", Ty::Str(ANY)),
@@ -114,8 +118,9 @@ const TOP: &[(&str, Ty)] = &[
             ("instruction_files", Ty::Strings(ANY)),
         ]),
     ),
-    ("origins", Ty::Named(ORIGIN)),
-    ("repositories", Ty::Named(REPOSITORY)),
+    ("agents", Ty::Named(&AGENT_HARNESSES, AGENT)),
+    ("origins", Ty::Named(ANY, ORIGIN)),
+    ("repositories", Ty::Named(ANY, REPOSITORY)),
     (
         "coverage",
         Ty::Table(&[
@@ -135,7 +140,7 @@ const TOP: &[(&str, Ty)] = &[
             ("custodians", Ty::Strings(ANY)),
         ]),
     ),
-    ("custodians", Ty::Named(CUSTODIAN)),
+    ("custodians", Ty::Named(ANY, CUSTODIAN)),
     (
         "links",
         Ty::Table(&[
@@ -174,8 +179,11 @@ fn check(table: &Table, keys: &[(&str, Ty)], at: &str) -> Result<(), String> {
                 if a.iter()
                     .all(|v| v.as_str().is_some_and(|s| allowed(s, set))) => {}
             (Ty::Table(inner), Value::Table(t)) => check(t, inner, &path)?,
-            (Ty::Named(inner), Value::Table(t)) => {
+            (Ty::Named(names, inner), Value::Table(t)) => {
                 for (name, v) in t {
+                    if !allowed(name, names) {
+                        return Err(format!("unknown key {path}.{name}"));
+                    }
                     let Value::Table(entry) = v else {
                         return Err(format!("{path}.{name} is a table"));
                     };
@@ -281,9 +289,27 @@ fn toml_strings(items: &[String]) -> String {
     format!("[{}]", quoted.join(", "))
 }
 
+/// The session locators `init` writes under `home` when rhei is enrolled:
+/// one per harness whose store it knows. §FS-scope-file.2
+/// §DF-sessions-located-by-id
+pub fn default_locators(home: &str) -> Vec<(&'static str, String)> {
+    let home = home.trim_end_matches('/');
+    vec![
+        (
+            "claude-code",
+            format!("{home}/.claude*/projects/*/{{id}}.jsonl"),
+        ),
+        (
+            "codex",
+            format!("{home}/.codex/sessions/*/*/*/rollout-*-{{id}}.jsonl"),
+        ),
+    ]
+}
+
 /// The scope file `init` writes: the generic defaults of
 /// §FS-scope-file.2, the selected sources, one `local` origin holding the
-/// plan roots, and one block per repository.
+/// plan roots, one block per repository, and the session locators under
+/// `home`.
 pub fn render_generic(
     scope_id: &str,
     name: &str,
@@ -291,6 +317,7 @@ pub fn render_generic(
     origin_id: &str,
     plan_roots: &[String],
     repositories: &[Repository],
+    home: Option<&str>,
 ) -> String {
     let (agents, rhei) = match sources {
         Sources::None => (false, false),
@@ -321,6 +348,14 @@ pub fn render_generic(
         toml_strings(if agents { &harnesses } else { &[] }),
         toml_strings(&origins),
     );
+    if let (true, Some(home)) = (rhei, home) {
+        for (harness, locator) in default_locators(home) {
+            out.push_str(&format!(
+                "\n[agents.{harness}]\nlocators = {}\n",
+                toml_strings(&[locator])
+            ));
+        }
+    }
     if !plan_roots.is_empty() {
         out.push_str(&format!(
             "\n[origins.local]\nid         = \"{origin_id}\"\nplan_roots = {}\nexclude    = []\n",
@@ -387,6 +422,7 @@ mod tests {
             &"3".repeat(32),
             &["/srv/plans".into()],
             &[repo()],
+            Some("/srv/agent"),
         );
         let f = parse(&text).unwrap();
         assert_eq!(f.name, "example");
@@ -396,6 +432,7 @@ mod tests {
         assert_eq!(f.witness_mode, "off");
         assert!(text.contains("bundle     = \"self-contained\""));
         assert!(text.contains("origins           = [\"local\"]"));
+        assert!(text.contains("[agents.codex]\nlocators = [\"/srv/agent/.codex/"));
     }
 
     #[test]
@@ -407,11 +444,13 @@ mod tests {
             &"3".repeat(32),
             &[],
             &[],
+            Some("/srv/agent"),
         );
         let f = parse(&text).unwrap();
         assert_eq!(f.sources, Sources::None);
         assert!(!text.contains("[coverage]"));
         assert!(!text.contains("[origins."));
+        assert!(!text.contains("[agents."));
     }
 
     #[test]
@@ -423,8 +462,14 @@ mod tests {
             &"3".repeat(32),
             &[],
             &[],
+            Some("/srv/agent"),
         );
         assert!(parse(&format!("{base}\n[extra]\nx = 1\n")).is_err());
+        assert!(parse(&format!(
+            "{base}\n[agents.codex]\nlocators = [\"/x/{{id}}\"]\n"
+        ))
+        .is_ok());
+        assert!(parse(&format!("{base}\n[agents.other]\nlocators = []\n")).is_err());
         assert!(parse(&base.replace("mode = \"off\"", "mode = \"sometimes\"")).is_err());
         assert!(parse(&base.replace("on_failure = \"refuse\"", "on_failure = 3")).is_err());
         assert!(parse(&base.replace(&"1".repeat(32), "xyz")).is_err());

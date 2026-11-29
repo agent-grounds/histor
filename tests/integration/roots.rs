@@ -215,7 +215,7 @@ fn all_reports_a_session_it_cannot_locate() {
     assert_eq!(row["status"], "unheld");
     let finding = json!([{
         "code": "bytes_missing", "record": a["record"], "object": null,
-        "detail": format!("{missed}: its accounting names no transcript path"),
+        "detail": format!("{missed}: its accounting names no transcript path and no locator finds one"),
     }]);
     assert_eq!(a["findings"], finding);
     let b = body(&env, "demo", a["record"].as_str().unwrap());

@@ -48,6 +48,8 @@ pub struct Declarations {
     pub repositories: Vec<Repo>,
     /// `[enrollment] sessions = "accounting"`. §FS-sources.3
     pub sessions_enrolled: bool,
+    /// `[agents.<harness>] locators`, by harness. §FS-scope-file.3 item 4
+    pub session_locators: Vec<(String, Vec<String>)>,
     /// `[revisions] on_failure = "warn"`. §FS-keep.5
     pub warn: bool,
     /// `[revisions] bundle = "thin"`. §FS-revisions.4
@@ -120,6 +122,10 @@ pub fn parse(text: &str) -> Result<Declarations, String> {
             })
         })
         .collect();
+    let session_locators = sub("agents")
+        .iter()
+        .map(|(h, a)| (h.clone(), strings(a.get("locators"))))
+        .collect();
     let revisions = sub("revisions");
     let declared = sub("custodians");
     let mut custodians = Vec::new();
@@ -149,6 +155,7 @@ pub fn parse(text: &str) -> Result<Declarations, String> {
         origins,
         repositories,
         sessions_enrolled: get(&enrollment, "sessions").as_deref() == Some("accounting"),
+        session_locators,
         warn: get(&revisions, "on_failure").as_deref() == Some("warn"),
         thin: get(&revisions, "bundle").as_deref() == Some("thin"),
         custodians,
@@ -160,6 +167,14 @@ pub fn parse(text: &str) -> Result<Declarations, String> {
 }
 
 impl Declarations {
+    /// The session locators declared for a harness. §FS-scope-file.3 item 4
+    pub fn locators(&self, harness: &str) -> &[String] {
+        self.session_locators
+            .iter()
+            .find(|(h, _)| h == harness)
+            .map_or(&[], |(_, l)| l)
+    }
+
     /// The repository whose declared id this is.
     pub fn repository(&self, id: &str) -> Option<&Repo> {
         self.repositories.iter().find(|r| r.id == id)

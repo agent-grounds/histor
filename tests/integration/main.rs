@@ -10,4 +10,5 @@ mod query;
 mod read;
 mod review;
 mod roots;
+mod sessions;
 mod verify;

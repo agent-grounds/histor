@@ -234,6 +234,10 @@ fn init(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
                 &origin_id,
                 &want.plan_roots,
                 &declared,
+                std::env::var("HOME")
+                    .ok()
+                    .filter(|h| h.starts_with('/'))
+                    .as_deref(),
             );
             write_scope_file(&file_path, &text)?;
             changed = true;

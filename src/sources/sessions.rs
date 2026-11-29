@@ -4,21 +4,41 @@
 
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
 
 use serde_json::json;
 
 use super::capture::{coverage, evidence, relation, File, Hold, Part};
-use super::rhei::{Root, Session};
+use super::rhei::{self, Root, Session};
+use super::scope::Declarations;
 use crate::model::ids::ObjectId;
 use crate::model::trees::Mode;
 use crate::store::Error;
 
+/// Where a session's transcript is: the path its accounting names, else
+/// the first file a locator of its harness finds by its native id.
+/// §FS-sources.3 §FS-scope-file.3 item 4 §DF-sessions-located-by-id
+pub fn locate(d: &Declarations, s: &Session) -> Option<PathBuf> {
+    if let Some(path) = &s.store_path {
+        return Some(path.clone());
+    }
+    let id = &s.native_id;
+    if id.is_empty() || id.starts_with('.') || id.contains(['/', '*', '?', '{', '}']) {
+        return None;
+    }
+    d.locators(&s.harness).iter().find_map(|l| {
+        rhei::expand_files(&l.replace("{id}", id))
+            .into_iter()
+            .next()
+    })
+}
+
 /// The part holding one named session's transcript, or why it cannot be
-/// held: `None` when its accounting gives no locator (an unheld item under
-/// `--all`, §FS-keep.7 item 4), `Err` when the named bytes are missing.
+/// held: `None` when nothing locates it (an unheld item under `--all`,
+/// §FS-keep.7 item 4), `Err` when the located bytes are missing.
 /// §FS-sources.3
-pub fn part(root: &Root, s: &Session) -> Result<Option<Part>, Error> {
-    let Some(path) = &s.store_path else {
+pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, Error> {
+    let Some(path) = &locate(d, s) else {
         return Ok(None);
     };
     let target = s.selector(&root.origin);
