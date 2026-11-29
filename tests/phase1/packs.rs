@@ -165,15 +165,15 @@ pub fn legacy_answers(c: &mut Ctx) {
     let commit = format!("git:sha1:{LANDED}");
     let r = trace(c, "legacy", &[&commit, "--json"]);
     c.check(r.code == 0, "commit query: exit 0");
-    c.known(
+    // §FS-sources.5 item 3: the root recorded no prompt, a required gap.
+    c.check(
         r.json()["status"] == "partial",
-        "the legacy commit answer is partial: prompts, native manifest, trailer and rewrite missing \
-         (a root without native evidence grades rhei-prompts not_applicable)",
+        "the legacy commit answer is partial: prompts, native manifest, trailer and rewrite missing",
     );
     let p = trace(c, "legacy", &[PR5]);
     c.check(p.code == 0, "pull-request query: exit 0");
     let ps = trace(c, "legacy", &[PR5, "--require-complete"]);
-    c.known(ps.code == 3, "pull-request query strictly: exit 3");
+    c.check(ps.code == 3, "pull-request query strictly: exit 3");
     let i = trace(c, "legacy", &[ISSUE4, "--json"]);
     c.check(
         i.code == 0 && col(&i.json(), "nodes", "id").contains(&PR5.to_string()),
