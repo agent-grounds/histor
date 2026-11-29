@@ -3627,6 +3627,50 @@ fn dispose_refuses_what_another_scope_owns() {
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
 }
 
+/// §FS-workspace.2 §DF-dispose-takes-a-directory: DIR names a directory. A
+/// file inside a worktree the scope owns is a usage error, exit 2, never an
+/// ownership refusal, and nothing is appended.
+#[test]
+fn dispose_refuses_a_file_as_its_directory() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-file");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir_all(wt.join("panta")).unwrap();
+    fs::write(wt.join("n.txt"), "n\n").unwrap();
+    env.scope("d10", &[&wt.join("panta")], &[&app], &[]);
+    let vault = env.vault("d10");
+    let before = head(&vault);
+
+    let file = wt.join("n.txt");
+    for scope in [&["--scope", "d10"][..], &[]] {
+        let mut a = scope.to_vec();
+        a.extend(["--dispose", file.to_str().unwrap()]);
+        let r = keep(&env, &a);
+        assert_eq!(
+            r.code,
+            2,
+            "{scope:?}: {}",
+            String::from_utf8_lossy(&r.stdout)
+        );
+        let e = r.error();
+        assert_eq!(e["code"], "usage", "{scope:?}");
+        let detail = e["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("n.txt") && detail.contains("not a directory"),
+            "{detail}"
+        );
+        assert_eq!(head(&vault), before, "{scope:?}: nothing appended");
+    }
+}
+
 /// §FS-workspace.1 §FS-workspace.2: a root is found under an origin's plan
 /// roots. Committed plans outside every plan root are no roots: the disposal
 /// holds without refusing, and the search enters their directory, so an
