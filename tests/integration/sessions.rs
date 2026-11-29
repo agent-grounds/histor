@@ -177,3 +177,88 @@ fn a_session_named_twice_is_held_from_the_record_that_locates_it() {
     assert_eq!(one.json()["status"], "noop", "{}", one.out());
     assert_eq!(one.json()["receipt"], rec);
 }
+
+/// Every file under `dir`, recursively.
+fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if e.file_type().unwrap().is_dir() {
+            out.extend(files_under(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// §FS-privacy.3 §FS-sources.3 §FS-keep.7 item 4
+/// §DF-secret-transcript-is-not-taken: a transcript whose file name, as named
+/// or as a symlink resolves, is a secrets file is never taken. `--all` keeps
+/// the session as an unheld item with its transcript path as a `secret`
+/// omission, and a single-target keep of it refuses.
+#[test]
+fn a_transcript_that_is_a_secrets_file_is_never_taken() {
+    let env = Env::new("sessions-secret");
+    let plans = env.dir.join("plans");
+    let key = env.dir.join("sec/id_ed25519");
+    let root = rhei_root(&plans.join("p1"), "s-1", &key);
+    fs::write(&key, b"FAKE-NOT-A-KEY-1\n").unwrap();
+    // A transcript path that leads to a secrets file through a symlink.
+    write(&env.dir.join("sec/id_rsa"), b"FAKE-NOT-A-KEY-2\n");
+    let link = env.dir.join("sessions/s-2.jsonl");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(env.dir.join("sec/id_rsa"), &link).unwrap();
+    fs::write(
+        root.join("runtime/accounting/invocations/i2.json"),
+        format!(
+            r#"{{"agent":"claude-code","cli_session":{{"id":"s-2","store_path":"{}"}}}}"#,
+            link.display()
+        ),
+    )
+    .unwrap();
+    env.scope("demo", &[&plans], &[], &[]);
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let a = all.json();
+    assert_eq!(a["status"], "unheld", "{a}");
+    assert_eq!(a["receipt"], Value::Null, "{a}");
+    let sessions: Vec<&Value> = a["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["target"].as_str().unwrap().starts_with("session:"))
+        .collect();
+    assert_eq!(sessions.len(), 2, "{a}");
+    assert!(sessions.iter().all(|i| i["status"] == "unheld"), "{a}");
+    let secret: Vec<&str> = a["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["reason"] == "secret")
+        .map(|o| o["path"].as_str().unwrap())
+        .collect();
+    for want in ["/claude-code/id_ed25519", "/claude-code/s-2.jsonl"] {
+        assert!(secret.iter().any(|p| p.ends_with(want)), "{want} in {a}");
+    }
+    let rec = a["record"].as_str().unwrap();
+    let held: Vec<String> = tree(&env, "demo", rec)
+        .into_iter()
+        .map(|e| e.0)
+        .filter(|p| p.starts_with("session:"))
+        .collect();
+    assert!(held.is_empty(), "{held:?}");
+    for f in files_under(&env.vault("demo")) {
+        let bytes = fs::read(&f).unwrap();
+        assert!(
+            !bytes.windows(12).any(|w| w == b"FAKE-NOT-A-K"),
+            "{} holds a secrets file's bytes",
+            f.display()
+        );
+    }
+    let sel = a["items"][0]["target"].as_str().unwrap();
+    let origin = sel.trim_start_matches("rhei:").split('/').next().unwrap();
+    let one = keep(&env, &[&format!("session:{origin}/claude-code/s-1")]);
+    assert_eq!(one.code, 1, "{}", one.out());
+    assert_eq!(one.error()["code"], "custody_refused", "{:?}", one.error());
+}

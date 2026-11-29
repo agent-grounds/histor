@@ -642,8 +642,8 @@ requires a durable unheld observation and `receipt: null`. An explicit
 revision that cannot be held refuses or is lost exactly as under `refuse`
 ([§FS-workspace.3](requirements.md#3-loss)). Workspace, session,
 archive and disposal custody are always strict: what cannot be held refuses,
-exit 1. [§FS-workspace.4](requirements.md#4-strict-custody) The one exception is a session `keep --all` cannot locate,
-which it reports instead ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4).
+exit 1. [§FS-workspace.4](requirements.md#4-strict-custody) The one exception is a session `keep --all` cannot locate or
+may not take, which it reports instead ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4).
 The refusal's detail names each target that could not be held;
 its candidates stay empty ([§FS-output.5](requirements.md#5-historerrorv1)). A `--scope` naming a scope that does not
 own the target is `scope_forbidden`, exit 2, whose detail names the
@@ -714,6 +714,11 @@ authorized scopes that do.
    receipt is `null`. The call still exits 0, and a repeat that matches the
    record reports the same finding. A named transcript that cannot be read
    refuses, exit 1. [§DF-unlocated-session-is-reported](docs/decisions/functional/unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate)
+   A session whose transcript is a secrets file ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)) is
+   likewise an `unheld` item with an `accounting-transcripts` gap; its
+   transcript path is a `secret` omission of the record instead of a finding,
+   and a single-target keep of it refuses `custody_refused`, exit 1.
+   [§DF-secret-transcript-is-not-taken](docs/decisions/functional/secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken)
 
 ### 8. Old work
 
@@ -2035,6 +2040,11 @@ A session's transcript is the file its invocation record's
 `cli_session.store_path` names; a record naming none locates it through the
 scope's locators for its harness by its native id ([§FS-scope-file.3](requirements.md#3-keys) item 4).
 [§DF-sessions-located-by-id](docs/decisions/functional/sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id)
+A located transcript whose file name, as named or as its symlinks resolve, is
+a secrets file ([§FS-privacy.3](requirements.md#3-what-histor-never-takes)) is never read: the session is `unheld`, with
+its transcript path `<harness>/<file name>` as a `secret` omission
+([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4).
+[§DF-secret-transcript-is-not-taken](docs/decisions/functional/secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken)
 A session that several invocation records name, in one root or in several
 roots of an origin, is one session, held once and counted once by
 `keep --all --dry-run`. Its naming record is the first of them that carries a
@@ -2222,7 +2232,9 @@ Histor never collects credentials, keyrings, secrets files, environment values
 or whole configuration homes. A secrets file is known by its whole name:
 `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, and names ending
 in `credentials` or `credentials.json`; a source file such as
-`credentials.rs` is not one. Permitted originals are kept unredacted. A
+`credentials.rs` is not one. The rule holds whatever path leads to the file:
+a session transcript whose name, as named or as its symlinks resolve, is a
+secrets file is not taken either ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)). Permitted originals are kept unredacted. A
 redacted view is a labeled derived object that never claims the original's
 hash. Real mail, cross-scope agent queries and off-machine copies wait for
 confinement.
