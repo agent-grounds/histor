@@ -415,6 +415,18 @@ impl ResultEnv {
         self
     }
 
+    /// The same result reporting what the call enrolls and could not hold,
+    /// each a `bytes_missing` finding; any one withholds the receipt.
+    /// §FS-output.3 item 4 §FS-keep.7 item 4
+    pub fn missing(mut self, findings: Vec<Finding>) -> ResultEnv {
+        if !findings.is_empty() {
+            self.receipt = None;
+        }
+        self.findings.extend(findings);
+        crate::store::sort_findings(&mut self.findings);
+        self
+    }
+
     /// The result of an append whose `HEAD` moved but could not be fsynced:
     /// the record stays named, the receipt is withheld, and the error goes
     /// beside it. §FS-append.2 item 4 §FS-output.3 item 4

@@ -262,3 +262,52 @@ fn a_transcript_that_is_a_secrets_file_is_never_taken() {
     assert_eq!(one.code, 1, "{}", one.out());
     assert_eq!(one.error()["code"], "custody_refused", "{:?}", one.error());
 }
+
+/// §FS-keep.7 item 4 §FS-sources.1 §FS-sources.5 item 3
+/// §DF-unreadable-invocation-is-reported: an invocation record histor cannot
+/// read, as one a crash truncated, may name a session and a task. `--all`
+/// holds its bytes and reports it with a `bytes_missing` finding, so the
+/// receipt is null, on a repeat too, and the root's `accounting` row is a gap.
+#[test]
+fn an_unreadable_invocation_record_is_reported() {
+    let env = Env::new("sessions-unreadable");
+    let plans = env.dir.join("plans");
+    let transcript = env.dir.join("sessions/s-1.jsonl");
+    let root = rhei_root(&plans.join("p1"), "s-1", &transcript);
+    let full = r#"{"agent":"codex","run_id":"r1","task_id":"t2","cli_session":{"id":"s-2"}}"#;
+    let path = "runtime/accounting/invocations/i2.json";
+    fs::write(root.join(path), &full[..40]).unwrap();
+    env.scope("demo", &[&plans], &[], &[]);
+    let mut sel = String::new();
+    for status in ["held", "noop"] {
+        let all = keep(&env, &["--all"]);
+        assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+        let a = all.json();
+        assert_eq!(a["status"], status, "{a}");
+        assert_eq!(a["receipt"], Value::Null, "{a}");
+        let f = a["findings"].as_array().unwrap();
+        assert_eq!(f.len(), 1, "{a}");
+        assert_eq!(f[0]["code"], "bytes_missing", "{a}");
+        assert!(f[0]["detail"].as_str().unwrap().contains(path), "{a}");
+        let rec = a["record"].as_str().unwrap();
+        let held = tree(&env, "demo", rec);
+        assert!(held.iter().any(|e| e.0.ends_with(path)), "{held:?}");
+        sel = a["items"][0]["target"].as_str().unwrap().to_string();
+    }
+    let t = env
+        .histor(&["trace", "--scope", "demo", &sel, "--json"])
+        .json();
+    assert_eq!(t["status"], "partial", "{t}");
+    let acc: Vec<&Value> = t["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["source"] == "accounting" && r["subject"] == sel.as_str())
+        .collect();
+    assert_eq!(acc.len(), 1, "{t}");
+    assert_eq!(acc[0]["state"], "gap", "{t}");
+    assert_eq!(
+        acc[0]["reason"], "1 of 2 invocation records unreadable",
+        "{t}"
+    );
+}

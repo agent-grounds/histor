@@ -26,7 +26,7 @@ use crate::sources::revisions::{self, Ask, Revision};
 use crate::sources::rhei::{self, Native, Root, Session};
 use crate::sources::scope::Declarations;
 use crate::sources::{forge, sessions, workspace};
-use crate::store::{self, canonical, objects, sort_findings, Error, Finding};
+use crate::store::{self, canonical, objects, Error, Finding};
 use crate::trace;
 use crate::witness::publish;
 
@@ -932,15 +932,31 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
             ))
         })
         .collect();
+    // An invocation record it cannot read may name a session it enrolls.
+    // §FS-keep.7 item 4 §DF-unreadable-invocation-is-reported
+    let unread: Vec<String> = b
+        .parts
+        .iter()
+        .filter(|_| w.decl.sessions_enrolled)
+        .filter(|p| p.details.get("kind") == Some(&json!("rhei")))
+        .flat_map(|p| {
+            rhei::unreadable(&p.files).into_iter().map(move |path| {
+                format!(
+                    "{}: {path} is unreadable, so the sessions it names are unknown",
+                    p.target
+                )
+            })
+        })
+        .collect();
     let c = commit(OP, &w, b)?;
-    let mut r = result(OP, &c);
-    // Each session `--all` could not locate is a finding too. §FS-keep.7 item 4
-    r.findings.extend(
-        missed
-            .into_iter()
-            .map(|d| Finding::new("bytes_missing", Some(&c.record), None, d)),
-    );
-    sort_findings(&mut r.findings);
+    // Each session `--all` could not locate, or could not read the naming
+    // record of, is a finding too. §FS-keep.7 item 4
+    let found = missed
+        .into_iter()
+        .chain(unread)
+        .map(|d| Finding::new("bytes_missing", Some(&c.record), None, d))
+        .collect();
+    let r = result(OP, &c).missing(found);
     Ok(finish_witness(g, &w, a.publish_witness, r))
 }
 
