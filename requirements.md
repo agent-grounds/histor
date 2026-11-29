@@ -2461,6 +2461,10 @@ A session's tasks are the session node's `tasks` attribute, the sorted
 `task_id`s of the root's held invocation records that name it, left out
 when they name none, so an answer says which session ran a task.
 §DF-session-names-its-tasks
+Only the root of the session's naming record (§FS-sources.3) records them,
+so a session several roots name takes its tasks from the root it is
+`part-of`, whichever capture is newer.
+[§DF-session-tasks-from-naming-root](docs/decisions/functional/session-tasks-from-naming-root.md#df-session-tasks-from-naming-root-a-session-takes-its-tasks-from-the-root-it-is-part-of)
 An empty `run_id`, `task_id`, `id`, `cli_session.id`, `agent_family` or
 `agent` names nothing, as an absent one does, so no selector histor prints has
 an empty component ([§FS-identifiers.2](requirements.md#2-parsing)). [§DF-empty-id-names-none](docs/decisions/functional/empty-id-names-none.md#df-empty-id-names-none-an-empty-id-in-a-rhei-record-names-nothing)

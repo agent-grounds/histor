@@ -588,3 +588,71 @@ fn a_session_holds_its_directory_beside_the_transcript() {
         );
     }
 }
+
+/// §FS-sources.1 §FS-sources.3 §DF-session-named-once
+/// §DF-session-tasks-from-naming-root: a session two roots' invocation
+/// records name is `part-of` its naming record's root and run, and its
+/// `tasks` come from that root's records alone, so the answer never names a
+/// task of the other root's run, whichever record is appended later.
+#[test]
+fn a_session_named_in_two_roots_takes_its_tasks_from_its_naming_root() {
+    let env = Env::new("sessions-tasks-naming-root");
+    let plans = env.dir.join("plans");
+    let invocation = |root: &str, file: &str, task: &str, id: &str| {
+        write(
+            &plans.join(root).join("runtime/accounting/invocations").join(file),
+            format!(
+                r#"{{"agent":"slot-1","agent_family":"claude-code","run_id":"r{root}","task_id":"{task}","cli_session":{{"id":"{id}"}}}}"#
+            )
+            .as_bytes(),
+        );
+    };
+    for r in ["a", "b"] {
+        write(&plans.join(r).join("demo.rhei.md"), b"# Plan\n");
+        invocation(r, "i1.json", &format!("t{r}"), "s-x");
+    }
+    env.scope("demo", &[&plans], &[], &[]);
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let sel = |r: &str| {
+        keep(&env, &[plans.join(r).to_str().unwrap()]).json()["items"][0]["target"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (a, b) = (sel("a"), sel("b"));
+    let origin = a.trim_start_matches("rhei:").split('/').next().unwrap();
+    let x = format!("session:{origin}/claude-code/s-x");
+    let answer = || {
+        let j = env.histor(&["--json", "trace", "--scope", "demo", &x]);
+        assert_eq!(j.code, 0, "{}", String::from_utf8_lossy(&j.stderr));
+        let t = j.json();
+        let node = t["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == x.as_str());
+        let tasks = node.map_or(Value::Null, |n| n["attributes"]["tasks"].clone());
+        let runs: Vec<String> = t["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["from"] == x.as_str() && r["type"] == "part-of")
+            .filter_map(|r| r["to"].as_str().map(String::from))
+            .filter(|to| to.contains("/run/"))
+            .collect();
+        (tasks, runs, t)
+    };
+    let (tasks, runs, t) = answer();
+    assert_eq!(runs, vec![format!("{a}/run/ra")], "{t}");
+    assert_eq!(tasks, serde_json::json!(["ta"]), "{t}");
+    // A later capture of the other root names the session again: its tasks
+    // still come from the root it is part-of.
+    invocation("b", "i2.json", "tb2", "s-y");
+    let again = keep(&env, &[plans.join("b").to_str().unwrap()]);
+    assert_eq!(again.code, 0, "{}", String::from_utf8_lossy(&again.stderr));
+    assert_eq!(again.json()["status"], "held", "{} {b}", again.out());
+    let (tasks, runs, t) = answer();
+    assert_eq!(runs, vec![format!("{a}/run/ra")], "{t}");
+    assert_eq!(tasks, serde_json::json!(["ta"]), "{t}");
+}

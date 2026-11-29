@@ -293,8 +293,9 @@ fn owns(d: &Declarations, t: &Tgt, repo: Option<&Path>) -> bool {
 
 /// The part of one rhei root: its explicit inventory, with the source's own
 /// latest modification time beside `observed_at`, and a failure for each file
-/// whose bytes could not be read. §FS-workspace.1 §FS-keep.8 §FS-workspace.3
-fn root_part(root: &Root) -> Result<(Part, Vec<Failure>), Error> {
+/// whose bytes could not be read; `naming` the sessions whose naming record
+/// it holds. §FS-workspace.1 §FS-keep.8 §FS-workspace.3
+fn root_part(root: &Root, naming: &BTreeSet<String>) -> Result<(Part, Vec<Failure>), Error> {
     let inv = rhei::inventory(root)?;
     let lost = inv
         .lost
@@ -331,10 +332,13 @@ fn root_part(root: &Root) -> Result<(Part, Vec<Failure>), Error> {
         ));
         p.nodes.insert(sel, json!({"tasks": run.tasks}));
     }
-    // Each session the records name lists the tasks it ran, if any.
-    // §FS-sources.1 §DF-session-names-its-tasks
+    // Each session the records name lists the tasks it ran, if any, from
+    // its naming root alone, the root it is `part-of`. §FS-sources.1
+    // §DF-session-names-its-tasks §DF-session-tasks-from-naming-root
     for (sel, tasks) in rhei::session_tasks(&p.files, &root.origin) {
-        p.nodes.insert(sel, json!({"tasks": tasks}));
+        if naming.contains(&sel) {
+            p.nodes.insert(sel, json!({"tasks": tasks}));
+        }
     }
     p.models = rhei::models(&p.files, root);
     Ok((p, lost))
@@ -349,8 +353,36 @@ fn failure(target: String, e: Error) -> Failure {
     }
 }
 
-pub fn push_root(b: &mut Batch, root: &Root) {
-    match root_part(root) {
+/// The selectors of the sessions whose naming record `root` holds: the
+/// scope's roots in `keep --all` order, `root` after them when it is none of
+/// them. §FS-sources.3 §DF-session-named-once
+/// §DF-session-tasks-from-naming-root
+pub fn naming(d: &Declarations, root: &Root) -> BTreeSet<String> {
+    let mut roots = rhei::roots(d);
+    let i = match roots
+        .iter()
+        .position(|r| r.origin == root.origin && r.id == root.id)
+    {
+        Some(i) => i,
+        None => {
+            roots.push(root.clone());
+            roots.len() - 1
+        }
+    };
+    named_by(&sessions::named(&roots), i, root)
+}
+
+/// The selectors of the sessions `named` names from the root at `i`.
+fn named_by(named: &[sessions::Named], i: usize, root: &Root) -> BTreeSet<String> {
+    named
+        .iter()
+        .filter(|n| n.root == i)
+        .map(|n| n.session.selector(&root.origin))
+        .collect()
+}
+
+pub fn push_root(b: &mut Batch, root: &Root, naming: &BTreeSet<String>) {
+    match root_part(root, naming) {
         Ok((p, lost)) => {
             b.parts.push(p);
             b.failures.extend(lost);
@@ -584,12 +616,12 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
             Tgt::RootPath(p) => {
                 let root = rhei::at_path(d, p).expect("owned");
                 origin.get_or_insert(root.origin.clone());
-                push_root(&mut b, &root);
+                push_root(&mut b, &root, &naming(d, &root));
             }
             Tgt::RootId(o, id) => {
                 let root = rhei::by_id(d, o, id).expect("owned");
                 origin.get_or_insert(root.origin.clone());
-                push_root(&mut b, &root);
+                push_root(&mut b, &root, &naming(d, &root));
             }
             Tgt::Session(o, h, n) => {
                 let (root, s) = session_root(d, o, h, n).expect("owned");
@@ -897,14 +929,12 @@ fn push_carriers(b: &mut Batch, d: &Declarations, works: &BTreeSet<String>) {
 fn all_batch(d: &Declarations, works: &BTreeSet<String>) -> Batch {
     let mut b = Batch::new(d.origins.first().map_or(d.name.clone(), |o| o.name.clone()));
     let roots = rhei::roots(d);
-    let named = if d.sessions_enrolled {
-        sessions::named(&roots)
-    } else {
-        Vec::new()
-    };
+    let named = sessions::named(&roots);
     for (i, root) in roots.iter().enumerate() {
-        push_root(&mut b, root);
-        for s in named.iter().filter(|n| n.root == i).map(|n| &n.session) {
+        push_root(&mut b, root, &named_by(&named, i, root));
+        // Only enrolled sessions are held. §FS-sources.3
+        let held = named.iter().filter(|n| d.sessions_enrolled && n.root == i);
+        for s in held.map(|n| &n.session) {
             let target = s.selector(&root.origin);
             match sessions::part(d, root, s) {
                 Ok(Some(p)) => b.parts.push(p),
@@ -1242,7 +1272,7 @@ fn dispose_parts(
     let bound = workspace::inventory(d, dir)?;
     let mut b = Batch::new("");
     for r in &bound.roots {
-        push_root(&mut b, r);
+        push_root(&mut b, r, &naming(d, r));
     }
     let boundary = bound.dir.to_string_lossy().to_string();
     let target = format!("workspace:{}", encode_component(&boundary));
