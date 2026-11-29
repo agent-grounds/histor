@@ -9,7 +9,7 @@ use serde_json::json;
 use super::{cut, resolve_read, ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
 use crate::model::ids::ObjectId;
 use crate::store::erasure::{self, Closure};
-use crate::store::{canonical, Finding};
+use crate::store::{canonical, objects, Finding};
 
 const OP: &str = "erase";
 
@@ -84,18 +84,19 @@ fn erase(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         resolve_read(g, OP, None)?.ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
     let store = t.open_write(OP)?;
     let (_, chain) = cut(OP, &store, None)?;
-    // Held or registered: a member held only inside an archive is reached
-    // through its container's record. §FS-erase.1 item 1 §FS-erase.4
+    // Held or registered (§FS-erase.4); bytes a crash left in `objects/` are
+    // held too, and an erased target's repeat answers its completion. §FS-erase.1 item 1
     let read = |o: &ObjectId| store.object(o).ok();
     let reach = erasure::closure(&chain, read, &target);
-    if reach.radius.is_empty() {
+    let erasures = store.erasures().map_err(|e| ErrorEnv::from_store(OP, e))?;
+    let leftover = objects::path(&store.vault, &target).is_file();
+    if reach.radius.is_empty() && !leftover && !erasures.targets.contains(&target) {
         return Err(ErrorEnv::new(
             OP,
             "selector_invalid",
-            format!("no record of this scope references or registers {target}"),
+            format!("this scope neither holds, references nor registers {target}"),
         ));
     }
-    let erasures = store.erasures().map_err(|e| ErrorEnv::from_store(OP, e))?;
     if erasures.targets.contains(&target) {
         // Already erased: the completion is the matched record. A pending
         // intent falls through and is resumed. §FS-erase.3 item 2
