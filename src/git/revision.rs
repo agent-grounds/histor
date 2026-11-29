@@ -107,6 +107,45 @@ pub fn repository_tips(dir: &Path, kept: &[String]) -> Result<Vec<String>, Strin
     Ok(out)
 }
 
+/// The names each of `tips` was read under, sorted and without duplicates:
+/// `HEAD` for `head` and every ref whose commit it is, an annotated tag
+/// peeled to its commit. §FS-workspace.2 item 3 §DF-dispose-observes-refs
+pub fn ref_names(
+    dir: &Path,
+    head: Option<&str>,
+    tips: &[String],
+) -> Result<Vec<Vec<String>>, String> {
+    let refs = cli::text(
+        dir,
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(*objectname) %(refname)",
+        ],
+    )?;
+    let named: Vec<(&str, &str)> = refs
+        .lines()
+        .filter_map(|l| {
+            let (oid, rest) = l.split_once(' ')?;
+            let (peeled, name) = rest.split_once(' ')?;
+            Some((if peeled.is_empty() { oid } else { peeled }, name))
+        })
+        .collect();
+    Ok(tips
+        .iter()
+        .map(|t| {
+            let mut names: Vec<String> = named
+                .iter()
+                .filter(|(oid, _)| oid == t)
+                .map(|(_, n)| (*n).to_string())
+                .chain((head == Some(t.as_str())).then(|| "HEAD".to_string()))
+                .collect();
+            names.sort();
+            names.dedup();
+            names
+        })
+        .collect())
+}
+
 /// The full ref name `spec` resolves through, as `git rev-parse
 /// --symbolic-full-name` prints it: `refs/heads/release/1` for `release/1`,
 /// the checked-out branch for `HEAD`; none for an oid or an expression.

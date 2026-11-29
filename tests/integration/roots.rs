@@ -2849,6 +2849,114 @@ fn dispose_holds_head_and_commits_no_remote_keeps() {
     assert!(!items.iter().any(|i| i["oid"] == pushed.as_str()));
 }
 
+/// §FS-workspace.2 item 3 §FS-revisions.7 item 2 §DF-dispose-observes-refs:
+/// each tip a disposal holds records the refs it was read under as
+/// `observed_on`, `HEAD` for the worktree's HEAD and each branch whose tip it
+/// is, so trace of the workspace says which held commit its files apply to and
+/// which branch each tip was, once the worktree and its branch are gone.
+#[test]
+fn a_disposal_records_the_refs_each_held_tip_was_read_under() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-observed");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let main = git(&app, &["rev-parse", "HEAD"]);
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let branch = commit(&wt, "x.txt", "x\n", "on w");
+    git(&wt, &["checkout", "-q", "--detach"]);
+    let detached = commit(&wt, "d.txt", "d\n", "detached");
+    fs::write(wt.join("n.txt"), "n\n").unwrap();
+    let wt2 = env.dir.join("wt2");
+    git(
+        &app,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            wt2.to_str().unwrap(),
+            "-b",
+            "v",
+            &main,
+        ],
+    );
+    let wt2 = fs::canonicalize(&wt2).unwrap();
+    let attached = commit(&wt2, "v.txt", "v\n", "on v");
+    env.scope("demo", &[&env.dir.join("plans")], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let r2 = keep(
+        &env,
+        &["--dispose", wt2.to_str().unwrap(), "--require-held"],
+    );
+    assert_eq!(r2.code, 0, "{}", String::from_utf8_lossy(&r2.stderr));
+    git(
+        &app,
+        &["worktree", "remove", "--force", wt.to_str().unwrap()],
+    );
+    git(&app, &["branch", "-q", "-D", "w"]);
+
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let t = env.histor(&["trace", "--scope", "demo", &ws, "--json"]);
+    let nodes = t.json()["nodes"].clone();
+    let on = |oid: &str| {
+        nodes
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == format!("git:sha1:{oid}").as_str())
+            .map(|n| n["attributes"]["observed_on"].clone())
+    };
+    assert_eq!(on(&detached), Some(json!(["HEAD"])));
+    assert_eq!(on(&branch), Some(json!(["refs/heads/w"])));
+    assert_eq!(on(&main), Some(json!(["refs/heads/main"])));
+    let text = env.histor(&["trace", "--scope", "demo", &ws]);
+    let text = String::from_utf8_lossy(&text.stdout);
+    let short = &detached[..12];
+    assert!(
+        text.lines().any(
+            |l| l.starts_with(&format!("node revision git:sha1:{short}"))
+                && l.contains("observed_on HEAD")
+        ),
+        "{text}"
+    );
+
+    // An attached HEAD is read under HEAD and the branch it is on.
+    let items =
+        body(&env, "demo", r2.json()["record"].as_str().unwrap())["details"]["items"].clone();
+    let item = |t: &str| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["target"] == t)
+            .cloned()
+            .unwrap()
+    };
+    let rev = format!("git:sha1:{attached}");
+    let t = env.histor(&["trace", "--scope", "demo", &rev, "--json"]);
+    assert_eq!(
+        t.json()["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == rev.as_str())
+            .map(|n| n["attributes"]["observed_on"].clone()),
+        Some(json!(["HEAD", "refs/heads/v"]))
+    );
+    let ws2 = format!(
+        "workspace:{}",
+        wt2.display().to_string().replace('/', "%2F")
+    );
+    assert_eq!(item(&ws2)["head"], rev.as_str());
+}
+
 /// §FS-workspace.2 item 3 §DF-dispose-holds-own-repository: disposing a
 /// repository's own checkout deletes its git directory, so every commit git
 /// still reaches only there (the stash, an unpushed tag's commit, a
@@ -2905,15 +3013,18 @@ fn disposing_a_main_checkout_holds_what_only_its_git_directory_keeps() {
         .collect();
     want.sort();
     assert_eq!(targets, want);
-    for oid in [&stash, &tagged] {
-        let t = env.histor(&[
-            "trace",
-            "--scope",
-            "demo",
-            &format!("git:sha1:{oid}"),
-            "--json",
-        ]);
-        assert_ne!(t.json()["status"], "no_record", "{oid}");
+    // Each names the ref it was read under. §DF-dispose-observes-refs
+    for (oid, name) in [(&stash, "refs/stash"), (&tagged, "refs/tags/v1")] {
+        let id = format!("git:sha1:{oid}");
+        let t = env.histor(&["trace", "--scope", "demo", &id, "--json"]);
+        let v = t.json();
+        assert_ne!(v["status"], "no_record", "{oid}");
+        let node = v["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == id.as_str());
+        assert_eq!(node.unwrap()["attributes"]["observed_on"], json!([name]));
     }
 }
 

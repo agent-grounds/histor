@@ -1104,9 +1104,13 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
             review: None,
             supersedes: None,
         };
-        for tip in &bound.tips {
+        for (tip, refs) in bound.tips.iter().zip(&bound.tip_refs) {
             match revisions::revision(d, &k, tip)? {
-                Revision::Part(p) => b.parts.push(*p),
+                Revision::Part(mut p) => {
+                    // The refs the tip was read under. §DF-dispose-observes-refs
+                    revisions::observe(&mut p, refs.iter().cloned());
+                    b.parts.push(*p);
+                }
                 Revision::Missing { target, detail } => b.failures.push(Failure {
                     target,
                     code: "custody_refused",
