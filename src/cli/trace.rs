@@ -278,6 +278,15 @@ pub(super) fn resolve(pre: &Pre, w: &Walk<'_>) -> Result<Query, ErrorEnv> {
                 q.seeds.dedup();
             }
         }
+        // A workspace resolves to its captures and what they name.
+        // §FS-identifiers.1 §FS-keep.9 item 4
+        Selector::Workspace(_) => {
+            for l in w.records.iter().filter(|l| l.targets.contains(&q.id)) {
+                q.seeds.extend(w.named_by(l));
+            }
+            q.seeds.sort();
+            q.seeds.dedup();
+        }
         sel if git_parts(sel).is_some() => {
             let (format, hex) = git_parts(sel).unwrap_or_default();
             // The object the selector names, a tag unpeeled. §FS-trace.10 item 1

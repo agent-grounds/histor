@@ -94,7 +94,10 @@ fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, Err
         }
     };
     match &sel {
-        Selector::Record(_) | Selector::Object(_) | Selector::Line { .. } => Err(invalid(format!(
+        Selector::Record(_)
+        | Selector::Object(_)
+        | Selector::Line { .. }
+        | Selector::Workspace(_) => Err(invalid(format!(
             "{s}: a relation joins entities, not {}",
             sel.kind()
         ))),

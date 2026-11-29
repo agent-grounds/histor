@@ -196,7 +196,9 @@ pub struct Loaded<'a> {
     pub body: Body,
     pub relations: Vec<Rel>,
     pub tree: Option<Tree>,
-    /// The entities its tree's top-level directories name.
+    /// The entities its tree's top-level directories name, and the
+    /// workspaces it captured: a workspace is no node, but its selector
+    /// reaches its captures. §FS-identifiers.1
     pub targets: BTreeSet<String>,
     /// For a `loss` record, the targets of its lost items. §FS-workspace.3
     pub lost: BTreeSet<String>,
@@ -307,12 +309,25 @@ impl<'a> Walk<'a> {
                 let bytes = store?.object(t).ok()?;
                 Tree::from_value(&canonical::parse(&bytes).ok()?).ok()
             });
-            let targets = tree
+            let mut targets: BTreeSet<String> = tree
                 .iter()
                 .flat_map(|t| t.entries.iter())
                 .filter_map(|e| top_level(&e.path))
-                .filter(|t| names_entity(t))
+                .filter(|t| names_entity(t) || t.starts_with("workspace:"))
                 .collect();
+            // A disposal names its workspace even when no file is held under
+            // it. §FS-identifiers.1 §FS-keep.9 item 4
+            if let Body::Ok(b) = &body {
+                let items = b.pointer("/details/items").and_then(Value::as_array);
+                targets.extend(
+                    items
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|i| i.get("target").and_then(Value::as_str))
+                        .filter(|t| t.starts_with("workspace:"))
+                        .map(str::to_string),
+                );
+            }
             let lost = match &body {
                 Body::Ok(v) if rec.kind == Kind::Loss => lost_targets(v),
                 _ => BTreeSet::new(),

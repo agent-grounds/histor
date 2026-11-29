@@ -965,3 +965,93 @@ fn unsafe_symlinks_are_omitted_not_refused() {
     let ok = dir.join("workspace/latest/ok-link");
     assert_eq!(fs::read_link(&ok).unwrap(), Path::new("demo.rhei.md"));
 }
+
+/// §FS-identifiers.1 §FS-keep.9 item 4 §DF-workspace-selector: the
+/// `workspace:` target a disposal prints is a selector. It resolves to the
+/// workspace's captures: trace answers from them and restore exports the
+/// uncommitted files, as the receipt record does; link refuses it as no
+/// entity, and a workspace nothing captured reaches nothing.
+#[test]
+fn a_disposals_workspace_target_is_a_selector() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-workspace");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir_all(wt.join("panta")).unwrap();
+    fs::write(wt.join("n.txt"), "uncommitted\n").unwrap();
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+    let k = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let k = k.json();
+    let ws = k["items"][0]["target"].as_str().unwrap().to_string();
+    assert!(ws.starts_with("workspace:%2F"), "{ws}");
+    let record = k["record"].as_str().unwrap().to_string();
+    let held = format!("object:{}", sha256(b"uncommitted\n"));
+
+    for sel in [ws.as_str(), record.as_str()] {
+        let t = env.histor(&["--json", "trace", "--scope", "demo", sel]);
+        assert_eq!(t.code, 0, "{sel}: {}", String::from_utf8_lossy(&t.stdout));
+        let t = t.json();
+        assert_eq!(t["query"]["id"], sel);
+        let objects: Vec<&str> = t["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["object"].as_str().unwrap())
+            .collect();
+        assert_eq!(objects, vec![held.as_str()], "{sel}");
+    }
+    let t = env
+        .histor(&["--json", "trace", "--scope", "demo", &ws])
+        .json();
+    assert_eq!(t["query"]["kind"], "workspace");
+
+    for (sel, to) in [(ws.as_str(), "o-ws"), (record.as_str(), "o-record")] {
+        let out = env.histor(&["restore", "--scope", "demo", sel, "--to", to]);
+        assert_eq!(
+            out.code,
+            0,
+            "{sel}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let latest = env.dir.join(to).join("workspace/latest/n.txt");
+        assert_eq!(
+            fs::read_to_string(latest).unwrap(),
+            "uncommitted\n",
+            "{sel}"
+        );
+    }
+
+    let link = env.histor(&[
+        "--json", "link", "--scope", "demo", &ws, &record, "--as", "part-of",
+    ]);
+    assert_eq!(link.code, 2);
+    assert_eq!(link.error()["code"], "selector_invalid");
+    let detail = link.error()["detail"].as_str().unwrap().to_string();
+    assert!(
+        detail.ends_with("a relation joins entities, not workspace"),
+        "{detail}"
+    );
+
+    let rel = env.histor(&["--json", "trace", "--scope", "demo", "workspace:wt"]);
+    assert_eq!(rel.code, 2);
+    assert_eq!(rel.error()["detail"], "a workspace path is absolute");
+
+    let other = format!("{ws}%2Fother");
+    let t = env
+        .histor(&["--json", "trace", "--scope", "demo", &other])
+        .json();
+    assert_eq!(t["status"], "no_record");
+    assert_eq!(t["artifacts"], json!([]));
+    let out = env.histor(&["restore", "--scope", "demo", &other, "--to", "o-none"]);
+    assert_eq!(out.code, 1);
+    assert_eq!(out.error()["code"], "bytes_missing");
+    assert!(!env.dir.join("o-none").exists());
+}

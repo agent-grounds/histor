@@ -104,6 +104,9 @@ pub enum Selector {
     },
     /// Bare hex: a git revision, and only in a repository context.
     BareHex(String),
+    /// `workspace:<path>`: a disposal's uncommitted files, by the canonical
+    /// absolute boundary path, held decoded. §FS-identifiers.1 §FS-keep.9 item 4
+    Workspace(String),
 }
 
 /// Why a selector was refused; always exit 2. §FS-identifiers.2
@@ -310,6 +313,13 @@ pub fn parse(s: &str) -> Result<Selector, Refusal> {
             });
         }
         "line" => return line(rest),
+        "workspace" => {
+            let path = component(rest)?;
+            if !path.starts_with('/') {
+                return refuse("a workspace path is absolute");
+            }
+            return Ok(Selector::Workspace(path));
+        }
         // §FS-cli.7: archive selectors do not exist.
         "archive" => return refuse("archive: selectors do not exist"),
         _ => {}
@@ -402,6 +412,7 @@ impl Selector {
             Selector::Matter { .. } => "matter",
             Selector::Mail { .. } => "mail",
             Selector::Line { .. } => "line",
+            Selector::Workspace(_) => "workspace",
         }
     }
 }
@@ -463,6 +474,7 @@ impl fmt::Display for Selector {
                 }
             }
             Selector::BareHex(h) => f.write_str(h),
+            Selector::Workspace(p) => write!(f, "workspace:{}", e(p)),
         }
     }
 }
@@ -606,6 +618,18 @@ mod tests {
         bad("line:x.rs:9-3");
         bad("line:x.rs:-3");
         bad("line:x.rs:2147483648");
+    }
+
+    #[test]
+    fn workspace_paths_are_one_absolute_component() {
+        let s = ok("workspace:%2Fsrv%2Fwt%3A1");
+        assert_eq!(s, Selector::Workspace("/srv/wt:1".into()));
+        assert_eq!(s.to_string(), "workspace:%2Fsrv%2Fwt%3A1");
+        assert_eq!(s.kind(), "workspace");
+        assert_eq!(bad("workspace:wt").detail, "a workspace path is absolute");
+        bad("workspace:/srv/wt");
+        bad("workspace:%2fsrv");
+        bad("workspace:");
     }
 
     #[test]

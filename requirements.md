@@ -122,12 +122,21 @@ session:<origin>/<harness>/<native-id>      agent session
 matter:<origin>/<native-id>                 ephor matter
 mail:<account>/<encoded-message-id>         sent message
 line:<repo-relative-path>:<start>[-<end>]   lines (path:start[-end] is shorthand)
+workspace:<encoded-absolute-path>           a disposal's uncommitted files
 ```
 
 A run and a review are named under their root:
 `rhei:<origin>/<root-id>/run/<run-id>` and
 `rhei:<origin>/<root-id>/review/<task-id>/<attempt>`. A review identity, as
 `keep --review` takes it, is `<origin>/<root-id>/<task-id>/<attempt>`.
+
+A `workspace:` selector is the target a disposal prints
+([§FS-keep.9](requirements.md#9-the-capture-record) item 4): the canonical boundary path, absolute, as one
+percent-encoded component. A workspace is no node: the selector resolves to
+that workspace's captures, every record whose items name it, so trace and
+restore answer from them and what they name, and link refuses it as it
+refuses a record or an object.
+[§DF-workspace-selector](docs/decisions/functional/workspace-selector.md#df-workspace-selector-a-disposals-workspace-target-is-a-selector)
 
 ### 2. Parsing
 
@@ -620,7 +629,8 @@ binding reaches answers `partial` with the gap `work_unknown`
    second component is what restore places a bundle or a transcript by
    ([§FS-restore.2](requirements.md#2-layout)).
 4. **Disposal.** The uncommitted files of a disposal are one item whose target
-   is `workspace:` and the percent-encoded canonical boundary path.
+   is `workspace:` and the percent-encoded canonical boundary path. That target
+   is a selector ([§FS-identifiers.1](requirements.md#1-grammar)).
 
 ## FS-link: declare a missing association
 
