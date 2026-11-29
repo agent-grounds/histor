@@ -90,6 +90,48 @@ fn exec_sets_the_binding_and_passes_the_child_exit_through() {
     assert_eq!(killed.code, 128 + 15);
 }
 
+/// §FS-begin.6 §FS-cli.5: a command that cannot be spawned leaves the bind
+/// appended, so begin reports it as bind only would, writes no report and
+/// exits 1 with one error.
+#[test]
+fn a_command_that_cannot_spawn_still_reports_the_bind() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-nospawn");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let missing = env.dir.join("missing-cmd");
+    let missing = missing.to_str().unwrap();
+    let report = env.dir.join("report.json");
+    let args = [
+        "--json",
+        "begin",
+        "--work",
+        WORK_A,
+        "--report",
+        report.to_str().unwrap(),
+        "--",
+        missing,
+    ];
+    let r = env.histor_in(&app, &args, &[], b"");
+    assert_eq!(r.code, 1);
+    let v = r.json();
+    assert_eq!(v["schema"], "histor.result.v1");
+    assert_eq!(v["items"][0]["target"], WORK_A);
+    assert_eq!(v["items"][0]["status"], "unheld");
+    let e: serde_json::Value = serde_json::from_slice(&r.stderr).unwrap();
+    assert_eq!(e["code"], "io_failed");
+    let id = head(&env.vault("demo"));
+    assert_eq!(read_record(&env.vault("demo"), &id)["kind"], "bind");
+    assert!(v["record"].as_str().unwrap().ends_with(&id));
+    assert!(!report.exists(), "nothing ran, so no report");
+
+    let t = env.histor_in(&app, &["begin", "--work", WORK_B, "--", missing], &[], b"");
+    assert_eq!(t.code, 1);
+    assert_eq!(t.out(), format!("{WORK_B}\n"));
+}
+
 /// §FS-begin.2 §FS-begin.5: a root's work is reused across launches, a
 /// conflicting join refuses, a new root at a reused path gets its own work,
 /// and `--keep-on-exit` keeps the root into a report outside the workspace.
