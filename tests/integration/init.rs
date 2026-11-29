@@ -196,6 +196,40 @@ fn an_explicit_scope_outside_the_authorized_ones_is_exit_2() {
     assert_eq!(r.error()["code"], "scope_forbidden");
 }
 
+/// §FS-cli.3 item 4: a name with no scope file and no vault is unknown, exit
+/// 2, whether `--scope` or `HISTOR_SCOPES` names it; a known scope whose vault
+/// is missing or moved is unknown too, but operational, exit 1.
+#[test]
+fn an_unknown_scope_name_is_exit_2_and_a_missing_vault_exit_1() {
+    let env = Env::new("unknown-scope");
+    let sel = "rhei:local/00000000000000000000000000000000";
+    for (args, vars) in [
+        (vec!["trace", "--scope", "nosuch", sel], vec![]),
+        (vec!["log", "--json"], vec![("HISTOR_SCOPES", "nosuch")]),
+    ] {
+        let r = env.histor_with(&args, &vars);
+        assert_eq!(r.code, 2, "{args:?}: {}", r.out());
+        let e = r.error();
+        assert_eq!(e["code"], "scope_unknown", "{args:?}: {e}");
+        assert_eq!(e["exit_code"], 2);
+        assert!(e["detail"].as_str().unwrap().contains("nosuch"), "{e}");
+    }
+
+    let vault = env.init("mv");
+    std::fs::rename(&vault, env.dir.join("moved")).unwrap();
+    for args in [
+        vec!["verify", "--scope", "mv", "--json"],
+        vec!["log", "--json"],
+    ] {
+        let r = env.histor(&args);
+        assert_eq!(r.code, 1, "{args:?}: {}", r.out());
+        let e = r.error();
+        assert_eq!(e["code"], "scope_unknown", "{args:?}: {e}");
+        assert_eq!(e["exit_code"], 1);
+        assert!(r.stdout.is_empty());
+    }
+}
+
 trait TextStatus {
     fn json_text_status(&self) -> String;
 }
