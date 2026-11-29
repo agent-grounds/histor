@@ -2240,9 +2240,12 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
    repository nor `--allow-loss` changes the refusal: a disposal holds one
    repository's commits, and a loss is of bytes that cannot be read. The
    detail names the way out: dispose the nested repository on its own
-   (`histor keep --dispose` on it, which its declaration allows) or push its
-   commits, then remove it; for a submodule, push its commits, then
-   deinitialize it and remove its repository from `modules/`.
+   (`histor keep --dispose` on it) or push its commits, then remove it; for a
+   submodule, push its commits, then deinitialize it and remove its
+   repository from `modules/`. Only a declaration owns a repository
+   ([§FS-scope-file.5](requirements.md#5-ownership) item 1), so the disposal on its own is `ownership_unknown`
+   until a `[repositories.*]` block's `paths` names it, and the detail says
+   so: the way out works as written once followed in full.
    [§DF-dispose-refuses-nested-repositories](docs/decisions/functional/dispose-refuses-nested-repositories.md#df-dispose-refuses-nested-repositories-a-disposal-refuses-a-nested-repository)
    Mixed ownership refuses alike, since a disposal is one record in one
    scope's vault ([§FS-privacy.2](requirements.md#2-ownership-and-isolation)): when another authorized scope enrolls a

@@ -4064,6 +4064,58 @@ fn dispose_names_the_way_out_of_a_nested_repository() {
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
 }
 
+/// §FS-workspace.2 item 2 §FS-scope-file.5 item 1
+/// §DF-dispose-refuses-nested-repositories: the way out the refusal names
+/// works as written once followed in full. Disposing an undeclared nested
+/// repository on its own is `ownership_unknown`, since only a declaration
+/// owns it, so the detail says the nested repository's own disposal needs
+/// its path in a `[repositories.*]` block's `paths`; with that declared, the
+/// disposal it names holds.
+#[test]
+fn the_nested_repository_way_out_names_its_declaration() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-nested-declare");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let dep = wt.join("vendor/dep");
+    fs::create_dir_all(&dep).unwrap();
+    git(&dep, &["init", "-q", "-b", "main"]);
+    commit(&dep, "lib.txt", "v1\n", "only-here");
+    env.scope("demo", &[&env.dir.join("plans")], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 1, "{}", String::from_utf8_lossy(&r.stdout));
+    let detail = r.error()["detail"].as_str().unwrap().to_string();
+    let way = format!("histor keep --dispose {}", dep.display());
+    assert!(
+        detail.contains(&way) && detail.contains("[repositories.*]") && detail.contains("paths"),
+        "{detail}"
+    );
+
+    let dp = dep.to_str().unwrap();
+    let r = keep(&env, &["--dispose", dp, "--require-held"]);
+    assert_eq!(r.error()["code"], "ownership_unknown");
+
+    let file = env.scope_file("demo");
+    let mut text = fs::read_to_string(&file).unwrap();
+    text.push_str(&format!(
+        "\n[repositories.dep]\nid            = \"local:{}\"\naliases       = []\n\
+         paths         = [\"{dp}\"]\nobject_format = \"sha1\"\n",
+        "9".repeat(32)
+    ));
+    fs::write(&file, text).unwrap();
+    let r = keep(&env, &["--dispose", dp, "--require-held"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.json()["status"], "held");
+}
+
 /// §FS-sources.5 item 3 §FS-coverage.1 §FS-acceptance.5 item 2: a root that
 /// ran an agent but holds no recorded prompt grades `rhei-prompts` as a
 /// `gap` with reason `missing_evidence`, and a root with no invocation record

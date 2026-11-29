@@ -10,9 +10,10 @@ alike, since a deinitialized submodule's repository stays there. A nested reposi
 that omission, and one inside a contained rhei root follows the root's
 inventory ([§FS-workspace.1](../../../requirements.md#1-what-a-rhei-root-keeps)). Neither a declaration of the nested
 repository nor `--allow-loss` changes the refusal, and its detail names the
-way out: dispose the nested repository on its own, which its declaration
-allows, or push its commits, then remove it; for a submodule, push its
-commits, deinitialize it and remove its repository from `modules/`. [§FS-workspace.2](../../../requirements.md#2-disposal)
+way out: dispose the nested repository on its own, which needs its path in a
+`[repositories.*]` block's `paths`, or push its commits, then remove it; for
+a submodule, push its commits, deinitialize it and remove its repository from
+`modules/`. [§FS-workspace.2](../../../requirements.md#2-disposal)
 
 **Why.** The walk skipped every `.git` directory, so a repository cloned or
 initialized under an ignored `scratch/` directory had its working files held
@@ -43,4 +44,8 @@ that disposal ([§FS-scope-file.5](../../../requirements.md#5-ownership)). `--al
 be read ([§FS-workspace.3](../../../requirements.md#3-loss)); a nested repository's bytes can be read, and losing
 its commits under a reason meant for unreadable files would hide a loss the
 caller can still avoid. The earlier detail, that no scope declares the nested
-repository, sent the caller to declare it, which changed nothing.
+repository, sent the caller to declare it, which changed nothing. The detail
+that replaced it dropped the declaration altogether, so running its command
+verbatim on an undeclared nested repository answered that no scope owns it;
+the detail now says the disposal on its own needs the declaration, and the
+enclosing disposal, which no declaration changes, still refuses.
