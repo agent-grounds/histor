@@ -535,6 +535,57 @@ fn an_unheld_observation_answers_for_its_target() {
     assert_eq!(a["status"], "no_record", "{a}");
 }
 
+/// §FS-hook.2 item 3, §FS-output.5: a pre-push refusal over a remote head
+/// the repository lacks names the way past it, fetching the remote or
+/// setting `on_failure = "warn"`. §FS-trace.9 item 7: the `work_unknown`
+/// detail for the unheld observation `warn` then records does not call a
+/// record that holds nothing held.
+#[test]
+fn a_pre_push_refusal_names_the_way_past_it() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("push-way-past");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let local = git(&app, &["rev-parse", "HEAD"]);
+    let theirs = "1".repeat(40);
+    let stdin = format!("refs/heads/main {local} refs/heads/main {theirs}\n");
+    let push = || {
+        let args = ["--json", "hook", "pre-push", "upstream", "u"];
+        env.histor_in(&app, &args, &[], stdin.as_bytes())
+    };
+
+    let r = push();
+    assert_eq!(r.code, 1, "{}", String::from_utf8_lossy(&r.stderr));
+    let e = r.error();
+    assert_eq!(e["code"], "custody_refused");
+    let detail = e["detail"].as_str().unwrap();
+    assert!(detail.contains(&theirs), "{detail}");
+    assert!(detail.contains("fetch upstream"), "{detail}");
+    assert!(detail.contains("on_failure = \"warn\""), "{detail}");
+
+    let file = env.scope_file("demo");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let warned = text.replace("on_failure = \"refuse\"", "on_failure = \"warn\"");
+    std::fs::write(&file, warned).unwrap();
+    let r = push();
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.json()["status"], "unheld");
+    let sel = format!("git:sha1:{theirs}");
+    let t = env.histor(&["trace", "--scope", "demo", &sel, "--json"]);
+    assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+    let a = t.json();
+    assert_eq!(a["status"], "partial", "{a}");
+    let gap = &a["gaps"].as_array().unwrap()[0];
+    assert_eq!(gap["code"], "work_unknown", "{a}");
+    let d = gap["detail"].as_str().unwrap();
+    assert!(
+        !d.contains("held"),
+        "an unheld observation is not held: {d}"
+    );
+}
+
 /// §FS-revisions.5 §FS-revisions.6: under `bundle = "thin"` a branch depends
 /// on the custodian's base, a revision at the custodian's tip holds no
 /// bundle unless it is an annotated tag, and a revision with no merge base

@@ -605,8 +605,10 @@ pushes.
    pre-commit stage cannot substitute for it, because it skips deletion tuples
    and selects at most one ref.
 3. When a remote head's objects are missing locally (unknown ancestry), it
-   refuses with exit 1 under `on_failure = "refuse"`, which stops the push;
-   under `warn` it records a durable unheld observation and exits 0. The
+   refuses with exit 1 under `on_failure = "refuse"`, which stops the push,
+   and its `detail` names the way past ([§FS-output.5](requirements.md#5-historerrorv1)): fetch `REMOTE` and push
+   again, which keeps the head, or set `on_failure = "warn"`. Under `warn` it
+   records a durable unheld observation and exits 0. The
    observation names the head as an unheld item with its `observed_on` refs,
    so trace of that head reaches it ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 2).
 4. A repository that no scope enrolls is not histor's: exit 0, nothing kept.
@@ -1058,7 +1060,8 @@ Histor-Work: histor:v1:<32hex>
    evidence ([§FS-workspace.3](requirements.md#3-loss)); `cause_unknown`: the answer reaches no retained record;
    `work_unknown`: the answer reaches a retained record, such as a held root,
    archive, revision or session or an unheld observation, but no work, with
-   the query as subject. A line query that blamed grades each blamed revision
+   the query as subject; its detail calls those records reached, not held,
+   since an unheld observation holds nothing. A line query that blamed grades each blamed revision
    instead, by the walk from that revision alone and with the revision as
    subject, so a range names the lines that reach no work and gives them the
    row the lines alone would give.
