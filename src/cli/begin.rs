@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use serde_json::{json, Map, Value};
 
 use super::capture::{commit, mint, other_owners, recorded, resolve, result, work, Batch, Writer};
-use super::keep::push_root;
+use super::keep::{naming, push_root};
 use super::{ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
 use crate::git;
 use crate::model::ids::{RecordId, WorkId};
@@ -495,7 +495,7 @@ fn keep_root(w: &Writer, wk: &WorkId, root: &Root) -> Result<ResultEnv, ErrorEnv
     };
     let mut b = Batch::new(root.origin.clone());
     b.work = vec![wk.clone()];
-    push_root(&mut b, root);
+    push_root(&mut b, root, &naming(&w.decl, root));
     let c = commit("keep", w, b).map_err(as_begin)?;
     Ok(result(OP, &c))
 }
