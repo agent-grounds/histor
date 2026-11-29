@@ -2193,7 +2193,10 @@ enters it, and its files are ordinary files whose custody git decides.
 ### 2. Disposal
 
 `histor keep --dispose DIR [--work W] [--require-held|--allow-loss REASON]`
-captures the whole boundary and deletes nothing. `--work W` associates the work
+captures the whole boundary and deletes nothing. DIR names a directory: a
+path that resolves to anything else, a file included, is `usage`, exit 2,
+before any scope is resolved. [§DF-dispose-takes-a-directory](docs/decisions/functional/dispose-takes-a-directory.md#df-dispose-takes-a-directory-a-disposal-refuses-a-path-that-is-not-a-directory)
+`--work W` associates the work
 exactly as for a target ([§FS-keep.3](requirements.md#3-roles-and-options) item 5): every item of the disposal is `part-of`
 W, so trace and restore of W reach the held files, HEAD's commits and the
 contained roots. Nothing else joins a work to a disposal: the worktree a bind

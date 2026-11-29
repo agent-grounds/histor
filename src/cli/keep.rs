@@ -1290,6 +1290,14 @@ fn dispose(g: &Global, dir: &Path, a: &Args) -> Result<Outcome, ErrorEnv> {
     let w_work = a.work.as_deref().map(|s| work(OP, s)).transpose()?;
     let dir = std::fs::canonicalize(dir)
         .map_err(|e| ErrorEnv::new(OP, "bytes_missing", format!("{}: {e}", dir.display())))?;
+    // DIR names a directory; anything else is a usage error before any scope
+    // is resolved. §FS-workspace.2 §DF-dispose-takes-a-directory
+    if !dir.is_dir() {
+        return Err(usage(format!(
+            "--dispose {} is not a directory: name the worktree or directory to dispose",
+            dir.display()
+        )));
+    }
     let probe = |d: &Declarations| workspace::owns(d, &dir);
     let Some(w) = resolve(g, OP, Some(&probe))? else {
         return Err(ErrorEnv::new(

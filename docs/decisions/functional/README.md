@@ -35,6 +35,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-dispose-refuses-mixed-ownership](dispose-refuses-mixed-ownership.md#df-dispose-refuses-mixed-ownership-a-disposal-refuses-what-another-scope-enrolls) | E2E r2: a disposal refuses what another scope enrolls |
 | [§DF-dispose-omits-special-files](dispose-omits-special-files.md#df-dispose-omits-special-files-a-disposal-omits-every-special-file-in-its-boundary) | E2E r2: a disposal omits every special file in its boundary |
 | [§DF-dispose-refuses-nested-repositories](dispose-refuses-nested-repositories.md#df-dispose-refuses-nested-repositories-a-disposal-refuses-a-nested-repository) | A disposal refuses a nested repository |
+| [§DF-dispose-takes-a-directory](dispose-takes-a-directory.md#df-dispose-takes-a-directory-a-disposal-refuses-a-path-that-is-not-a-directory) | E2E r2: a disposal refuses a path that is not a directory |
 | [§DF-dispose-takes-work](dispose-takes-work.md#df-dispose-takes-work-a-disposal-names-its-work-by---work-never-by-its-path) | E2E r1: a disposal names its work by `--work`, never by its path |
 | [§DF-refusal-leaves-no-objects](refusal-leaves-no-objects.md#df-refusal-leaves-no-objects-a-call-that-appends-no-record-leaves-no-object) | E2E-32: a call that appends no record leaves no object |
 | [§DF-receipt-lists-omissions](receipt-lists-omissions.md#df-receipt-lists-omissions-a-receipt-lists-what-it-left-out) | E2E-27: a receipt lists what it left out |
