@@ -367,7 +367,9 @@ stdout for every mutation and for `restore`.
 ### 4. histor.verify.v1
 
 `{schema, scope, head, status, findings, witness}`. `status` is `ok` or
-`failed`; `witness` is `{state, seq, head}` ([§FS-witness.4](requirements.md#4-verifying)).
+`failed`; `witness` is `{state, seq, head, authenticated}`, where
+`authenticated` is `true` only when the pinned verifier accepted the
+checkpoint ([§FS-witness.4](requirements.md#4-verifying)).
 
 ### 5. histor.error.v1
 
@@ -2327,9 +2329,12 @@ authenticates bytes.
 **The verifier.** `[witness] verifier` is `<program>@sha256:<64hex>`: the
 program's own SHA-256 pins it. Verify runs it with the checkpoint file as its
 one argument, no shell and no input; exit 0 authenticates the checkpoint,
-anything else is `invalid_signature`. A program whose bytes differ from the
-pin leaves the state `unavailable`. Only an authenticated `equal` satisfies
-`--require-witness`.
+anything else is `invalid_signature`, whose finding says the verifier
+rejected the checkpoint. A program whose bytes differ from the pin leaves the
+state `unavailable`. The verify witness carries `authenticated`, `true` only
+when the verifier accepted the checkpoint, so an `equal` without it shows why
+`--require-witness` fails: only an authenticated `equal` satisfies it.
+[§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
 
 ## FS-privacy: the record is private to whoever runs histor
 

@@ -16,7 +16,7 @@ $ [.] histor --json keep --scope crash --repo $W/app <H#5> --work histor:v1:<h#1
 | {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#5>","tree":"object:<H#6>"}],"omitted":[],"operation":"keep","receipt":"record:<H#7>","record":"record:<H#7>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json --scope crash verify
 -> exit 0
-| {"findings":[],"head":"record:<H#7>","schema":"histor.verify.v1","scope":"<h#3>","status":"ok","witness":{"head":null,"seq":null,"state":"not_configured"}}
+| {"findings":[],"head":"record:<H#7>","schema":"histor.verify.v1","scope":"<h#3>","status":"ok","witness":{"authenticated":false,"head":null,"seq":null,"state":"not_configured"}}
 ok   the intact vault verifies
 # damage: a corrupt object
 $ [.] histor --json --store $W/damaged-object_mismatch verify
@@ -57,7 +57,7 @@ ok   only the retry's record was added
 # the index is deleted
 $ [.] histor --json --scope crash verify
 -> exit 0
-| {"findings":[{"code":"index_missing","detail":"index/head is absent","object":null,"record":null},{"code":"orphan_staging","detail":"a record HEAD does not reach","object":null,"record":"record:<H#11>"}],"head":"record:<H#10>","schema":"histor.verify.v1","scope":"<h#3>","status":"ok","witness":{"head":null,"seq":null,"state":"not_configured"}}
+| {"findings":[{"code":"index_missing","detail":"index/head is absent","object":null,"record":null},{"code":"orphan_staging","detail":"a record HEAD does not reach","object":null,"record":"record:<H#11>"}],"head":"record:<H#10>","schema":"histor.verify.v1","scope":"<h#3>","status":"ok","witness":{"authenticated":false,"head":null,"seq":null,"state":"not_configured"}}
 ok   a missing index is informational
 $ [.] histor --json --scope crash reindex
 -> exit 0
@@ -65,5 +65,5 @@ $ [.] histor --json --scope crash reindex
 ok   reindex rebuilds it
 $ [.] histor --json --scope crash verify
 -> exit 0
-| {"findings":[{"code":"orphan_staging","detail":"a record HEAD does not reach","object":null,"record":"record:<H#11>"}],"head":"record:<H#10>","schema":"histor.verify.v1","scope":"<h#3>","status":"ok","witness":{"head":null,"seq":null,"state":"not_configured"}}
+| {"findings":[{"code":"orphan_staging","detail":"a record HEAD does not reach","object":null,"record":"record:<H#11>"}],"head":"record:<H#10>","schema":"histor.verify.v1","scope":"<h#3>","status":"ok","witness":{"authenticated":false,"head":null,"seq":null,"state":"not_configured"}}
 ok   the rebuilt index is consistent

@@ -1312,6 +1312,53 @@ fn only_an_authenticated_equal_satisfies_require_witness() {
     assert_eq!((r.code, state(&r)), (0, json!("behind")), "{}", r.out());
 }
 
+/// §FS-output.4 §FS-witness.4: the witness says whether the pinned verifier
+/// authenticated the checkpoint, so an unauthenticated `equal` shows why
+/// `--require-witness` fails, and a rejection says the verifier rejected it.
+#[test]
+fn the_witness_reports_whether_the_checkpoint_was_authenticated() {
+    let fx = fixture("witness-auth");
+    let cp = checkpoint(&fx);
+    let cp = cp.to_str().unwrap();
+    let verify = || {
+        fx.env.histor(&[
+            "verify",
+            "--scope",
+            "demo",
+            "--format",
+            "json",
+            "--witness-file",
+            cp,
+        ])
+    };
+    let seen = |r: &Run| {
+        let w = &r.json()["witness"];
+        (r.code, w["state"].clone(), w["authenticated"].clone())
+    };
+    let r = verify();
+    assert_eq!(seen(&r), (0, json!("equal"), json!(false)), "{}", r.out());
+
+    let base = fs::read_to_string(fx.env.scope_file("demo")).unwrap();
+    verifier(&fx, "accept", 0, None);
+    let r = verify();
+    assert_eq!(seen(&r), (0, json!("equal"), json!(true)), "{}", r.out());
+
+    fs::write(fx.env.scope_file("demo"), &base).unwrap();
+    verifier(&fx, "reject", 1, None);
+    let r = verify();
+    assert_eq!(seen(&r), (1, json!("invalid_signature"), json!(false)));
+    let detail = r.error()["detail"].as_str().unwrap().to_string();
+    assert!(detail.contains("verifier rejected"), "{detail}");
+    let doc = r.json();
+    let finding = doc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["code"] == "witness_invalid_signature")
+        .unwrap();
+    assert_eq!(finding["detail"], json!(detail));
+}
+
 /// A durable loss stays visible: trace reaches a `loss` record through a lost
 /// item's target or through the record's work, and reports a `loss` gap with
 /// the recorded reason, so the answer is partial. §FS-workspace.3
