@@ -963,7 +963,9 @@ Histor-Work: histor:v1:<32hex>
 ```
 
 1. By default it holds only the opaque `Histor-Work:` lines, one per work the
-   answer reaches, sorted; a multi-work pull request lists each work.
+   answer reaches, sorted; a multi-work pull request lists each work, and a
+   work lists itself and no work it shares only an entity with
+   ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1).
 2. With `[links] pr_models` or `pr_cost`, it may add at most one line per model
    row and one cost line. These distinguish reviewed from landed revisions,
    and exact recorded cost from a rounded summary.
@@ -991,8 +993,17 @@ Histor-Work: histor:v1:<32hex>
 
 1. **The component.** The walk starts from the query's entities and adds both
    endpoints of every relation, of any basis, that touches what it holds,
-   until nothing changes. A record's `work` array joins nothing by itself:
+   until nothing changes, but it never passes through a work into another
+   work. The query's works are the works it names and those it reaches
+   without passing through a work; from them the walk goes on to every
+   entity they relate, and a relation whose other endpoint is any other
+   work is not followed and is not in the answer. So an entity part-of
+   several works joins those works when the query reaches it first, and
+   leaves the others out when the query reaches it through one of its works:
+   pull request #7 `part-of` W1 and W2 and #8 `part-of` W2 and W3 never put
+   W1 into W3's answer. A record's `work` array joins nothing by itself:
    one keep record may hold many works ([§FS-keep.4](requirements.md#4-one-call-one-record)).
+   [§DF-works-are-not-crossed](docs/decisions/functional/works-are-not-crossed.md#df-works-are-not-crossed-the-walk-never-passes-through-a-work-into-another-work)
 2. **Reached records.** A record of the cut is reached when a relation of its
    body touches the component, its `work` array names a work in it, a
    top-level directory of its tree names an entity in it (a node, or an

@@ -1720,6 +1720,84 @@ fn a_kept_pull_requests_block_joins_its_squash_commit_to_the_work() {
     );
 }
 
+/// §FS-trace.9 item 1, §FS-trace.7 item 1, §DF-works-are-not-crossed: with
+/// pull request #7 part-of W1 and W2 and #8 part-of W2 and W3, a work's block
+/// lists only the works its own entities name, and a commit only W1 made
+/// reaches W1 and its pull request, never W3 through the shared W2.
+#[test]
+fn multi_work_pull_requests_do_not_merge_works_transitively() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("pr-multi");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let begin = || {
+        let w = env.histor_in(&app, &["begin"], &[], b"").out();
+        w.trim().to_string()
+    };
+    let (w1, w2, w3) = (begin(), begin(), begin());
+    let p1 = commit(&app, "f.txt", "one\n", &format!("P1\n\nHistor-Work: {w1}"));
+    let sel = format!("git:sha1:{p1}");
+    let r = env.histor(&["--json", "keep", "--repo", app.to_str().unwrap(), &sel]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    for (n, a, b) in [(7, &w1, &w2), (8, &w2, &w3)] {
+        let body = format!(
+            "<!-- histor:v1:start -->\nHistor-Work: {a}\nHistor-Work: {b}\n<!-- histor:v1:end -->"
+        );
+        let pr = serde_json::json!({
+            "number": n, "state": "OPEN", "body": body,
+            "headRefName": format!("x{n}"), "headRefOid": null,
+        });
+        let json = env.dir.join(format!("pr{n}.json"));
+        fs::write(&json, pr.to_string()).unwrap();
+        let target = format!("pr:forge.example/acme/app#{n}");
+        let r = keep(&env, &[&target, "--from-json", json.to_str().unwrap()]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    }
+    let block = |q: &str| {
+        let r = env.histor(&["trace", "--scope", "demo", q, "--format", "pr"]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        r.out()
+    };
+    let lines = |ws: &[&String]| {
+        let mut ws: Vec<&String> = ws.to_vec();
+        ws.sort();
+        let ls: String = ws.iter().map(|w| format!("Histor-Work: {w}\n")).collect();
+        format!("<!-- histor:v1:start -->\n{ls}<!-- histor:v1:end -->\n")
+    };
+    assert_eq!(block(&w3), lines(&[&w3]), "W3's block names only W3");
+    // A multi-work pull request still lists each of its works.
+    assert_eq!(block("pr:forge.example/acme/app#8"), lines(&[&w2, &w3]));
+
+    let t = env.histor(&["trace", "--scope", "demo", &sel, "--json"]);
+    assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+    let a = t.json();
+    let mut ids: Vec<&str> = a["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "work" || n["kind"] == "pr")
+        .filter_map(|n| n["id"].as_str())
+        .collect();
+    ids.sort();
+    assert_eq!(ids, [w1.as_str(), "pr:forge.example/acme/app#7"], "{a}");
+    let dangling = a["relations"].as_array().unwrap().iter().any(|r| {
+        let node =
+            |e: &serde_json::Value| a["nodes"].as_array().unwrap().iter().any(|n| n["id"] == *e);
+        !node(&r["from"]) || !node(&r["to"])
+    });
+    assert!(!dangling, "every relation joins two nodes: {a}");
+}
+
 /// §FS-revisions.7 (abandoned work row), §FS-trace.9 item 7, §DF-abandoned-work:
 /// a pull request observed `closed` reads as `no_landing_observed` on its work's
 /// trace, until a pull request of the same work lands.

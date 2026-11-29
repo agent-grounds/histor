@@ -484,59 +484,34 @@ impl<'a> Walk<'a> {
 
     /// The component and reached records of a walk from `seeds`, leaving
     /// this walk's own unchanged. A record whose bundle carries a seed is
-    /// reached, but carriage never grows the component. §FS-trace.9 items 1-2
-    /// §DF-bundle-carries A record whose id is a seed is reached even when it
-    /// names no entity, as when its tree is erased; no relation names a
-    /// record, so it never grows the component. §FS-trace.10 item 4
-    /// §DF-queried-record-is-reached
+    /// reached, but carriage never grows the component. The walk never passes
+    /// through a work into another work: the query's works are those it
+    /// reaches without passing through one, and no other work joins after.
+    /// §FS-trace.9 items 1-2 §DF-bundle-carries §DF-works-are-not-crossed
+    /// A record whose id is a seed is reached even when it names no entity,
+    /// as when its tree is erased; no relation names a record, so it never
+    /// grows the component. §FS-trace.10 item 4 §DF-queried-record-is-reached
     pub fn reach(&self, seeds: &[String]) -> (BTreeSet<String>, Vec<bool>) {
+        let work = |e: &str| node_kind(e) == Some("work");
         let mut component: BTreeSet<String> = seeds.iter().cloned().collect();
+        self.grow(&mut component, |near| !work(near), |_| true);
+        self.grow(&mut component, |_| true, |far| !work(far));
+        // A relation reaches its record only inside the component: one into a
+        // work the walk did not enter is not followed. §DF-works-are-not-crossed
         let mut reached: Vec<bool> = self
             .records
             .iter()
             .map(|l| {
-                l.carried.values().flatten().any(|c| component.contains(c))
-                    || component.contains(&l.id.to_string())
+                let inside = |e: &String| component.contains(e);
+                l.carried.values().flatten().any(|c| seeds.contains(c))
+                    || seeds.contains(&l.id.to_string())
+                    || l.relations.iter().any(|r| inside(&r.from) && inside(&r.to))
+                    || l.rec.work.iter().any(|w| inside(&w.to_string()))
+                    || l.targets.iter().any(inside)
+                    || l.lost.iter().any(inside)
+                    || l.unheld.iter().any(inside)
             })
             .collect();
-        loop {
-            let mut changed = false;
-            for (i, l) in self.records.iter().enumerate() {
-                let touches = l
-                    .relations
-                    .iter()
-                    .any(|r| component.contains(&r.from) || component.contains(&r.to));
-                let named = l
-                    .rec
-                    .work
-                    .iter()
-                    .any(|w| component.contains(&w.to_string()))
-                    || l.targets.iter().any(|t| component.contains(t))
-                    || l.lost.iter().any(|t| component.contains(t))
-                    || l.unheld.iter().any(|t| component.contains(t));
-                if !reached[i] && (touches || named) {
-                    reached[i] = true;
-                    changed = true;
-                }
-            }
-            let mut add = Vec::new();
-            for l in self.records.iter() {
-                for r in &l.relations {
-                    let (f, t) = (component.contains(&r.from), component.contains(&r.to));
-                    if f && !t {
-                        add.push(r.to.clone());
-                    } else if t && !f {
-                        add.push(r.from.clone());
-                    }
-                }
-            }
-            for a in add {
-                changed |= component.insert(a);
-            }
-            if !changed {
-                break;
-            }
-        }
         // Each revision's oldest holder is reached; it adds nothing to the
         // component. §FS-trace.9 item 2 §DF-oldest-holder
         for c in &component {
@@ -545,6 +520,35 @@ impl<'a> Walk<'a> {
             }
         }
         (component, reached)
+    }
+
+    /// Adds the far endpoint of every relation whose near endpoint is in the
+    /// component and `spreads` and whose far one `enters`, until nothing
+    /// changes. §FS-trace.9 item 1
+    fn grow(
+        &self,
+        component: &mut BTreeSet<String>,
+        spreads: impl Fn(&str) -> bool,
+        enters: impl Fn(&str) -> bool,
+    ) {
+        loop {
+            let mut add = Vec::new();
+            for r in self.records.iter().flat_map(|l| &l.relations) {
+                for (near, far) in [(&r.from, &r.to), (&r.to, &r.from)] {
+                    if component.contains(near)
+                        && !component.contains(far)
+                        && spreads(near)
+                        && enters(far)
+                    {
+                        add.push(far.clone());
+                    }
+                }
+            }
+            if add.is_empty() {
+                return;
+            }
+            component.extend(add);
+        }
     }
 
     /// The index of the oldest record of the cut that holds revision `rev`:
@@ -789,7 +793,9 @@ pub fn answer(
             continue;
         }
         for r in &l.relations {
-            if !(w.component.contains(&r.from) || w.component.contains(&r.to)) {
+            // One into a work the walk did not enter is not in the answer.
+            // §FS-trace.9 item 1 §DF-works-are-not-crossed
+            if !(w.component.contains(&r.from) && w.component.contains(&r.to)) {
                 continue;
             }
             relations.entry(r.id.clone()).or_insert_with(|| {
