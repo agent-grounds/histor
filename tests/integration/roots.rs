@@ -1772,6 +1772,60 @@ fn dispose_holds_head_and_commits_no_remote_keeps() {
     assert!(!items.iter().any(|i| i["oid"] == pushed.as_str()));
 }
 
+/// §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories: a nested
+/// repository refuses the disposal with `ownership_unknown` and appends
+/// nothing, whether git lists it ignored or untracked; its commits are not the
+/// worktree's. One inside a cache directory goes with the cache omission.
+#[test]
+fn dispose_refuses_a_nested_repository() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-nested");
+    let app = repo(&env.dir.join("app"), "sha1");
+    commit(&app, ".gitignore", "scratch/\nnode_modules/\n", "ignore");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    env.scope("demo", &[&env.dir.join("plans")], &[&app], &[]);
+    let vault = env.vault("demo");
+    let nested = |rel: &str| {
+        let dep = wt.join(rel);
+        fs::create_dir_all(&dep).unwrap();
+        git(&dep, &["init", "-q", "-b", "main"]);
+        commit(&dep, "lib.txt", "v1\n", "only-here");
+        dep
+    };
+    let dispose = || keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+
+    let cached = nested("node_modules/dep");
+    let before = head(&vault);
+    for rel in ["scratch/dep", "dep"] {
+        let dep = nested(rel);
+        let r = dispose();
+        assert_eq!(r.code, 1, "{rel}: {}", String::from_utf8_lossy(&r.stdout));
+        assert_eq!(r.error()["code"], "ownership_unknown", "{rel}");
+        assert_eq!(head(&vault), before, "{rel}: nothing appended");
+        assert!(dep.join(".git").is_dir(), "{rel}: the files stay");
+        fs::remove_dir_all(&dep).unwrap();
+    }
+
+    let r = dispose();
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let omitted = body(&env, "demo", r.json()["record"].as_str().unwrap())["omitted"].clone();
+    let reasons: Vec<&str> = omitted
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(reasons, ["rebuildable-cache"]);
+    assert!(cached.join(".git").is_dir());
+}
+
 /// §FS-workspace.2 item 1 §DF-dispose-records-deletions: a tracked file the
 /// worktree deleted, staged or not, is recorded on the workspace item as a
 /// `deleted` path, so the disposed state is `head` minus those paths plus the

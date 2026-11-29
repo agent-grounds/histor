@@ -1904,7 +1904,14 @@ whole boundary and deletes nothing.
    disposed state is `head` minus the deleted paths plus the held files; a
    path HEAD lacks is no deletion. The deletions belong to the item's
    identity and to the inventory item 2 checks. [§DF-dispose-records-deletions](docs/decisions/functional/dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted)
-2. Unknown ownership refuses without copying a byte. A required file whose
+2. Unknown ownership refuses without copying a byte. A nested repository,
+   a directory in the boundary holding a `.git` directory, is unknown
+   ownership whether git lists it untracked or ignored or no git surrounds
+   the boundary: its commits are not the worktree's, and holding its files
+   without them would answer held for a loss. Only a nested repository inside
+   a `rebuildable-cache` omission or a contained root is left to that rule.
+   [§DF-dispose-refuses-nested-repositories](docs/decisions/functional/dispose-refuses-nested-repositories.md#df-dispose-refuses-nested-repositories-a-disposal-refuses-a-nested-repository)
+   A required file whose
    path, mode or bytes changed between the inventory and the receipt, a
    repeat's included, refuses with `inventory_changed`; missing bytes or a
    full disk also refuse. Each is exit 1, and the files stay.
