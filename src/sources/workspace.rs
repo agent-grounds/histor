@@ -254,7 +254,7 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
         )));
     }
     let mut found = Vec::new();
-    rhei::find_roots(&dir, 6, &mut found);
+    rhei::find_roots(&dir, 6, &|p| under_plan_root(decl, p), &mut found);
     let mut b = Boundary {
         dir: dir.clone(),
         repository,

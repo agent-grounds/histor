@@ -1600,6 +1600,9 @@ hex digits derived from the origin id and the root directory's own identity
 on disk, so a new root at a reused path is a new root, and a renamed root
 keeps its id. [§DF-root-identity](docs/decisions/functional/root-identity.md#df-root-identity-a-rhei-root-is-its-directory-not-its-path)
 
+A directory holding a plan outside every plan root is no root: the search
+enters it, and its files are ordinary files whose custody git decides.
+
 ### 2. Disposal
 
 `histor keep --dispose DIR [--require-held|--allow-loss REASON]` captures the
