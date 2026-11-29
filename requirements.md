@@ -234,7 +234,12 @@ are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-beg
 2. `--store DIR` names a vault directory directly, such as a replica. A
    relative `DIR` resolves against the current directory, once, before the
    verb runs. The scope's identity then comes from the vault's genesis record. A verb that
-   needs the scope file (`begin`, `keep`, `hook`) also needs `--scope`.
+   needs the scope file (`begin`, `keep`, `hook`) also needs `--scope`. A write
+   (`begin`, `keep`, `link`, `erase`, `hook`) appends only to a vault whose
+   records carry its scope file's `scope_id`; one that names another scope's
+   vault is `scope_mismatch`, exit 1, and appends nothing, so a mistyped
+   replica path never mixes two scopes ([§FS-privacy.2](requirements.md#2-ownership-and-isolation) item 2).
+   [§DF-store-scope](docs/decisions/functional/store-scope.md#df-store-scope-a-write-never-lands-in-another-scopes-vault)
 3. `--offline` forbids every network access: no `gh`, no forge request.
    Histor never fetches from git in any mode.
 4. `--format text|json` selects the output; `--json` is the same as

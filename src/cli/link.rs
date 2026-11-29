@@ -202,7 +202,7 @@ fn evidence_of(s: Option<&str>, store: &Store) -> Result<Value, ErrorEnv> {
 fn link(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let target =
         resolve_read(g, OP, None)?.ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
-    let store = target.open(OP)?;
+    let store = target.open_write(OP)?;
     let (_, chain) = cut(OP, &store, None)?;
     let w = Walk::new(Some(&store), &chain);
     let from = endpoint(&a.from, a.repo.as_ref(), &w)?;

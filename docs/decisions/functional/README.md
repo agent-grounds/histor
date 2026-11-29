@@ -99,5 +99,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-restore-workspace-base](restore-workspace-base.md#df-restore-workspace-base-a-restored-disposal-names-the-commit-its-files-apply-to) | A restored disposal names the commit its files apply to |
 | [§DF-restore-path-b64](restore-path-b64.md#df-restore-path-b64-a-restored-file-keeps-its-own-row-whatever-its-name) | A restored file keeps its own row, whatever its name |
 | [§DF-restore-staging-reclaimed](restore-staging-reclaimed.md#df-restore-staging-reclaimed-a-dead-restores-staging-is-reclaimed-by-the-next-restore) | A dead restore's staging is reclaimed by the next restore |
+| [§DF-store-scope](store-scope.md#df-store-scope-a-write-never-lands-in-another-scopes-vault) | E2E r1: a write never lands in another scope's vault |
 
 This index is navigational — citations should target the decision ID directly, never this file.

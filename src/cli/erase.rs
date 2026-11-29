@@ -82,7 +82,7 @@ fn erase(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     })?;
     let t =
         resolve_read(g, OP, None)?.ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
-    let store = t.open(OP)?;
+    let store = t.open_write(OP)?;
     let (_, chain) = cut(OP, &store, None)?;
     // Held or registered: a member held only inside an archive is reached
     // through its container's record. §FS-erase.1 item 1 §FS-erase.4
