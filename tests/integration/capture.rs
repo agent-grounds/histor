@@ -904,6 +904,82 @@ fn a_kept_pull_requests_block_joins_its_squash_commit_to_the_work() {
     );
 }
 
+/// §FS-revisions.7 (abandoned work row), §FS-trace.9 item 7, §DF-abandoned-work:
+/// a pull request observed `closed` reads as `no_landing_observed` on its work's
+/// trace, until a pull request of the same work lands.
+#[test]
+fn a_closed_pull_request_reads_as_no_landing_observed() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("pr-closed");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let w = env
+        .histor_in(&app, &["begin"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    let z = commit(&app, "f.txt", "abandoned\n", "Try something");
+    let body = format!("<!-- histor:v1:start -->\nHistor-Work: {w}\n<!-- histor:v1:end -->");
+    let pr = |n: u32, state: &str, head: &str, merge: Option<&str>| {
+        let json = env.dir.join(format!("pull{n}.json"));
+        let v = serde_json::json!({
+            "number": n, "state": state, "body": body, "baseRefName": "main",
+            "headRefName": format!("f{n}"), "headRefOid": head,
+            "mergeCommit": merge.map(|m| serde_json::json!({"oid": m})),
+        });
+        fs::write(&json, v.to_string()).unwrap();
+        let target = format!("pr:forge.example/acme/app#{n}");
+        let r = keep(&env, &[&target, "--from-json", json.to_str().unwrap()]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    };
+    let gaps = |w: &str| {
+        let t = env.histor(&["trace", "--scope", "demo", w, "--json"]);
+        assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+        let a = t.json();
+        let g: Vec<(String, String)> = a["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|g| g["code"] == "no_landing_observed")
+            .map(|g| {
+                (
+                    g["subject"].as_str().unwrap().to_string(),
+                    a["status"].to_string(),
+                )
+            })
+            .collect();
+        g
+    };
+
+    pr(20, "CLOSED", &z, None);
+    assert_eq!(
+        gaps(&w),
+        [(
+            "pr:forge.example/acme/app#20".to_string(),
+            "\"partial\"".to_string()
+        )],
+        "the closed pull request landed nothing"
+    );
+
+    let s = commit(&app, "f.txt", "landed\n", "Land it (#21)");
+    pr(21, "MERGED", &s, Some(&s));
+    assert_eq!(
+        gaps(&w),
+        [],
+        "the same work landed through another pull request"
+    );
+}
+
 /// §FS-revisions.7 item 1 (rebase, merge and squash rows), §DF-merge-styles: a
 /// merged pull request kept with its repository enrolled records its merge
 /// style, and every commit it landed `lands` it, so a line from any of them
