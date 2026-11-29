@@ -11,7 +11,9 @@ recorded; a well-formed id the scope has never recorded is refused before
 anything is bound. A root's scope never binds into a worktree whose
 repository another scope enrolls: that bind would record a repository on the
 wrong side of an ownership line, so it is refused as any explicit scope
-overriding a known owner is. [§FS-begin.1](../../../requirements.md#1-the-binding-environment) [§FS-begin.2](../../../requirements.md#2-which-work) [§FS-hook.1](../../../requirements.md#1-commit-msg)
+overriding a known owner is. A worktree no scope enrolls has no owner to
+override, so it binds in the scope the launch names: the root's, or
+`--scope`'s, whether or not a root is given. [§FS-begin.1](../../../requirements.md#1-the-binding-environment) [§FS-begin.2](../../../requirements.md#2-which-work) [§FS-hook.1](../../../requirements.md#1-commit-msg)
 
 **Why.** A trailer is public and permanent. Inheriting a parent's work by
 default, or keeping it in repository configuration, would stamp unrelated
