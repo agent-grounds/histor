@@ -1138,7 +1138,8 @@ recovered/
    path under the boundary ([§FS-keep.9](requirements.md#9-the-capture-record) item 4). It is omitted, with the reason in
    the manifest, when the latest is ambiguous across roots: the observations
    reached span more than one root, a disposal and the roots it contains
-   counting as one. [§DF-disposal-latest](docs/decisions/functional/disposal-latest.md#df-disposal-latest-a-disposal-restores-as-the-worktree-it-was)
+   counting as one, also where such a root was observed in a record of its
+   own. [§DF-disposal-latest](docs/decisions/functional/disposal-latest.md#df-disposal-latest-a-disposal-restores-as-the-worktree-it-was)
    A disposal's uncommitted files and deleted paths apply to its `head`
    ([§FS-workspace.2](requirements.md#2-disposal) item 3): the manifest's `workspaces` rows name that commit for
    the disposal's observation directory and, when it lays out the latest, for

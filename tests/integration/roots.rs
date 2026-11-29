@@ -1643,6 +1643,48 @@ fn a_disposal_restores_its_worktree_as_it_was() {
     );
 }
 
+/// §FS-restore.2 item 2 §DF-disposal-latest: a root kept on its own before
+/// its worktree is disposed counts as one root with the disposal that
+/// contains it, so the earlier observation does not make the latest
+/// ambiguous and `workspace/latest/` is the worktree as it was disposed.
+#[test]
+fn a_root_kept_before_its_disposal_does_not_make_the_latest_ambiguous() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-latest-kept");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir_all(wt.join("panta/p")).unwrap();
+    fs::write(wt.join("panta/p/demo.rhei.md"), "# demo\n").unwrap();
+    fs::write(wt.join("n.txt"), "uncommitted\n").unwrap();
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+    let k = keep(&env, &[wt.join("panta/p").to_str().unwrap()]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let k = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let record = k.json()["record"].as_str().unwrap().to_string();
+
+    let out = env.histor(&["restore", "--scope", "demo", &record, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("out/manifest.json")).unwrap()).unwrap();
+    let omitted = manifest["omitted"].as_array().unwrap();
+    assert!(
+        omitted.iter().all(|r| r["path"] != "workspace/latest"),
+        "{omitted:?}"
+    );
+    let latest = env.dir.join("out/workspace/latest");
+    let read = |p: &str| fs::read_to_string(latest.join(p)).unwrap();
+    assert_eq!(read("n.txt"), "uncommitted\n");
+    assert_eq!(read("panta/p/demo.rhei.md"), "# demo\n");
+}
+
 /// §FS-restore.2 item 5 §DF-restore-run-from-evidence: a manifest row names
 /// a run only where the evidence ties its file to that run: the transcript of
 /// a session the accounting names under run `r1`, and an archive kept with
