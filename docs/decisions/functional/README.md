@@ -29,6 +29,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-dispose-holds-head](dispose-holds-head.md#df-dispose-holds-head-a-disposal-holds-the-commits-only-head-or-a-local-branch-keeps) | E2E-9/D9: a disposal holds what only HEAD or a local branch keeps |
 | [§DF-dispose-holds-own-repository](dispose-holds-own-repository.md#df-dispose-holds-own-repository-disposing-a-main-checkout-holds-what-only-its-git-directory-keeps) | E2E r2: disposing a main checkout holds what only its git directory keeps |
 | [§DF-dispose-records-deletions](dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted) | E2E-31/D31: a disposal records the tracked files the worktree deleted |
+| [§DF-dispose-refuses-mixed-ownership](dispose-refuses-mixed-ownership.md#df-dispose-refuses-mixed-ownership-a-disposal-refuses-what-another-scope-enrolls) | E2E r2: a disposal refuses what another scope enrolls |
 | [§DF-dispose-refuses-nested-repositories](dispose-refuses-nested-repositories.md#df-dispose-refuses-nested-repositories-a-disposal-refuses-a-nested-repository) | A disposal refuses a nested repository |
 | [§DF-dispose-takes-work](dispose-takes-work.md#df-dispose-takes-work-a-disposal-names-its-work-by---work-never-by-its-path) | E2E r1: a disposal names its work by `--work`, never by its path |
 | [§DF-refusal-leaves-no-objects](refusal-leaves-no-objects.md#df-refusal-leaves-no-objects-a-call-that-appends-no-record-leaves-no-object) | E2E-32: a call that appends no record leaves no object |
