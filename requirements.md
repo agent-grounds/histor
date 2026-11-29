@@ -2029,6 +2029,9 @@ invocation record, else `runtime/run.json`) as evidence. A run's tasks are the
 run node's `tasks` attribute, the sorted `task_id`s its invocation records
 name; a task is no node of its own. Each accounting-named session is also
 `part-of` the run its invocation record names. [§DF-runs-from-accounting](docs/decisions/functional/runs-from-accounting.md#df-runs-from-accounting-a-root-establishes-its-runs-and-their-tasks-as-run-attributes)
+An empty `run_id`, `task_id`, `id`, `cli_session.id`, `agent_family` or
+`agent` names nothing, as an absent one does, so no selector histor prints has
+an empty component ([§FS-identifiers.2](requirements.md#2-parsing)). [§DF-empty-id-names-none](docs/decisions/functional/empty-id-names-none.md#df-empty-id-names-none-an-empty-id-in-a-rhei-record-names-nothing)
 An invocation record that is not a JSON object establishes no run, task,
 session or model row; it is reported instead ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4, [§FS-sources.5](requirements.md#5-prompts)
 item 3). [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)

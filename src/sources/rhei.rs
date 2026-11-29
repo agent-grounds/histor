@@ -258,10 +258,17 @@ fn session_selector(origin: &str, harness: &str, native_id: &str) -> String {
     )
 }
 
+/// An id a record field names: a non-empty string. An empty one names
+/// nothing, as an absent one does, so no selector histor prints has an empty
+/// component. §FS-identifiers.2 §DF-empty-id-names-none
+fn id_of(v: &Value) -> Option<&str> {
+    v.as_str().filter(|s| !s.is_empty())
+}
+
 /// The harness an invocation record names: `agent_family`, else `agent`.
-/// §DF-session-harness-is-the-family
+/// §DF-session-harness-is-the-family §DF-empty-id-names-none
 fn harness(v: &Value) -> Option<&str> {
-    v["agent_family"].as_str().or(v["agent"].as_str())
+    id_of(&v["agent_family"]).or(id_of(&v["agent"]))
 }
 
 /// The sessions a root's accounting names, from
@@ -286,7 +293,7 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
         let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
-        let (Some(harness), Some(id)) = (harness(&v), v["cli_session"]["id"].as_str()) else {
+        let (Some(harness), Some(id)) = (harness(&v), id_of(&v["cli_session"]["id"])) else {
             continue;
         };
         let s = Session {
@@ -299,7 +306,7 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
                 .as_str()
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute()),
-            run: v["run_id"].as_str().map(String::from),
+            run: id_of(&v["run_id"]).map(String::from),
             invocation: format!(
                 "runtime/accounting/invocations/{}",
                 String::from_utf8_lossy(name.as_bytes())
@@ -350,15 +357,14 @@ pub fn runs(files: &[File]) -> Vec<Run> {
             continue;
         };
         let invocation = f.path.starts_with(INVOCATIONS);
-        let id = if invocation { &v["run_id"] } else { &v["id"] };
-        let Some(id) = id.as_str() else {
+        let Some(run) = id_of(if invocation { &v["run_id"] } else { &v["id"] }) else {
             continue;
         };
-        let i = match out.iter().position(|r| r.id == id) {
+        let i = match out.iter().position(|r| r.id == run) {
             Some(i) => i,
             None => {
                 out.push(Run {
-                    id: id.into(),
+                    id: run.into(),
                     tasks: Vec::new(),
                     evidence: String::from_utf8_lossy(&f.path).into_owned(),
                     evidence_sha: hex(&Sha256::digest(&bytes)),
@@ -366,7 +372,7 @@ pub fn runs(files: &[File]) -> Vec<Run> {
                 out.len() - 1
             }
         };
-        if let Some(t) = v["task_id"].as_str().filter(|_| invocation) {
+        if let Some(t) = id_of(&v["task_id"]).filter(|_| invocation) {
             if !out[i].tasks.iter().any(|x| x == t) {
                 out[i].tasks.push(t.into());
             }
@@ -417,7 +423,7 @@ pub fn uncovered_tasks(files: &[File]) -> (Vec<String>, usize) {
     let covered: BTreeSet<String> = files
         .iter()
         .filter(|f| is_invocation(&f.path))
-        .filter_map(|f| json(f)?["task_id"].as_str().map(str::to_owned))
+        .filter_map(|f| id_of(&json(f)?["task_id"]).map(str::to_owned))
         .collect();
     let agent: BTreeSet<String> = files
         .iter()
@@ -428,7 +434,7 @@ pub fn uncovered_tasks(files: &[File]) -> (Vec<String>, usize) {
         })
         .filter_map(json)
         .filter(|v| v["kind"] == "agent")
-        .filter_map(|v| v["task"].as_str().map(str::to_owned))
+        .filter_map(|v| id_of(&v["task"]).map(str::to_owned))
         .collect();
     let n = agent.len();
     (agent.difference(&covered).cloned().collect(), n)
@@ -478,7 +484,7 @@ pub fn models(files: &[File], origin: &str, subject: &str) -> Vec<Value> {
             Some(n) => row.known = Some(row.known.unwrap_or(0) + u128::from(n)),
             None => row.unknown += 1,
         }
-        if let (Some(h), Some(id)) = (h, v["cli_session"]["id"].as_str()) {
+        if let (Some(h), Some(id)) = (h, id_of(&v["cli_session"]["id"])) {
             row.sessions.insert(session_selector(origin, h, id));
         }
     }
