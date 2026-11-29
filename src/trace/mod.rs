@@ -50,7 +50,7 @@ pub const STATES: [&str; 6] = [
 ];
 
 /// The gap codes, each added to the spec before it is emitted. §FS-trace.6
-pub const GAP_CODES: [&str; 9] = [
+pub const GAP_CODES: [&str; 10] = [
     "missing_required",
     "erased",
     "unsupported",
@@ -60,6 +60,7 @@ pub const GAP_CODES: [&str; 9] = [
     "cause_unknown",
     "editor_unavailable",
     "retired_plan_unindexed_phase1",
+    "loss",
 ];
 
 /// The node kind an entity id names, or `None` for anything that is not a
@@ -190,6 +191,8 @@ pub struct Loaded<'a> {
     pub tree: Option<Tree>,
     /// The entities its tree's top-level directories name.
     pub targets: BTreeSet<String>,
+    /// For a `loss` record, the targets of its lost items. §FS-workspace.3
+    pub lost: BTreeSet<String>,
 }
 
 impl Loaded<'_> {
@@ -245,6 +248,18 @@ pub fn top_level(path: &[u8]) -> Option<String> {
     crate::sources::capture::untop(std::str::from_utf8(first).ok()?)
 }
 
+/// The targets of a loss body's items whose status is `loss`.
+/// §FS-workspace.3
+fn lost_targets(body: &Value) -> BTreeSet<String> {
+    body["details"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| i["status"] == "loss")
+        .filter_map(|i| i["target"].as_str().map(str::to_string))
+        .collect()
+}
+
 /// The walk over one cut: its records, the component and what it reached.
 pub struct Walk<'a> {
     /// `None` for the empty walk of a query no authorized scope matched.
@@ -291,6 +306,10 @@ impl<'a> Walk<'a> {
                 .filter_map(|e| top_level(&e.path))
                 .filter(|t| node_kind(t).is_some())
                 .collect();
+            let lost = match &body {
+                Body::Ok(v) if rec.kind == Kind::Loss => lost_targets(v),
+                _ => BTreeSet::new(),
+            };
             records.push(Loaded {
                 id,
                 rec,
@@ -298,6 +317,7 @@ impl<'a> Walk<'a> {
                 relations,
                 tree,
                 targets,
+                lost,
             });
         }
         Walk {
@@ -358,7 +378,8 @@ impl<'a> Walk<'a> {
                     .work
                     .iter()
                     .any(|w| self.component.contains(&w.to_string()))
-                    || l.targets.iter().any(|t| self.component.contains(t));
+                    || l.targets.iter().any(|t| self.component.contains(t))
+                    || l.lost.iter().any(|t| self.component.contains(t));
                 if !self.reached[i] && (touches || named) {
                     self.reached[i] = true;
                     changed = true;
@@ -661,6 +682,21 @@ pub fn answer(
         for row in l.details("candidates").into_iter().filter(|r| w.admits(r)) {
             let keys = ["kind", "id", "reason"];
             candidates.push(shaped(row, &keys, l.fill(row.get("evidence"))));
+        }
+        // A durable loss reached through a lost target or the record's work.
+        // §FS-trace.9 item 7 §FS-workspace.3
+        let by_work = l
+            .rec
+            .work
+            .iter()
+            .any(|w2| w.component.contains(&w2.to_string()));
+        let reason = body["details"]["reason"].as_str().unwrap_or_default();
+        for t in l
+            .lost
+            .iter()
+            .filter(|t| by_work || w.component.contains(*t))
+        {
+            push_gap(&mut gaps, gap(t, "loss", reason, l.own_evidence()));
         }
         for root in l.details("retired").into_iter().filter_map(Value::as_str) {
             if w.component.contains(root) {

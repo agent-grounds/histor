@@ -604,3 +604,89 @@ fn only_an_authenticated_equal_satisfies_require_witness() {
     let r = verify(&[]);
     assert_eq!((r.code, state(&r)), (0, json!("behind")), "{}", r.out());
 }
+
+/// A durable loss stays visible: trace reaches a `loss` record through a lost
+/// item's target or through the record's work, and reports a `loss` gap with
+/// the recorded reason, so the answer is partial. §FS-workspace.3
+/// §FS-trace.9 item 2 §FS-trace.9 item 7 §FS-trace.6
+#[test]
+fn trace_reports_a_recorded_loss_as_a_gap() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("loss-gap");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let repo_arg = app.to_str().unwrap();
+    let gone = format!("git:sha1:{}", "1".repeat(40));
+    let loss_gaps = |w: &str| -> (Value, Vec<Value>) {
+        let v = env
+            .histor(&["trace", "--scope", "demo", w, "--format", "json"])
+            .json();
+        let rows = v["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|g| g["code"] == "loss")
+            .cloned()
+            .collect();
+        (v, rows)
+    };
+
+    // Reached through the lost target, once a relation joins it to a work.
+    let r = env.histor(&[
+        "--json",
+        "keep",
+        "--scope",
+        "demo",
+        "--repo",
+        repo_arg,
+        &gone,
+        "--allow-loss",
+        "gone",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let loss = r.json()["record"].as_str().unwrap().to_string();
+    let w = env
+        .histor_in(&app, &["begin", "--scope", "demo"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    let r = env.histor(&["link", "--scope", "demo", &gone, &w, "--as", "part-of"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    for q in [w.as_str(), gone.as_str()] {
+        let (v, rows) = loss_gaps(q);
+        assert_eq!(v["status"], "partial", "{v}");
+        assert_eq!(rows.len(), 1, "{v}");
+        assert_eq!(rows[0]["subject"], gone.as_str(), "{v}");
+        assert_eq!(rows[0]["detail"], "gone", "{v}");
+        assert_eq!(rows[0]["evidence"]["record"], loss.as_str(), "{v}");
+    }
+
+    // Reached through the record's work.
+    let w2 = env
+        .histor_in(&app, &["begin", "--scope", "demo"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    let gone2 = format!("git:sha1:{}", "2".repeat(40));
+    let r = env.histor(&[
+        "--json",
+        "keep",
+        "--scope",
+        "demo",
+        "--repo",
+        repo_arg,
+        &gone2,
+        "--work",
+        &w2,
+        "--allow-loss",
+        "pruned",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let (v, rows) = loss_gaps(&w2);
+    assert_eq!(v["status"], "partial", "{v}");
+    assert_eq!(rows.len(), 1, "{v}");
+    assert_eq!(rows[0]["subject"], gone2.as_str(), "{v}");
+    assert_eq!(rows[0]["detail"], "pruned", "{v}");
+}

@@ -666,9 +666,9 @@ landed oid.
 ### 6. Gap codes
 
 `missing_required`, `erased`, `unsupported`, `review_absent`, `no_target`,
-`no_landing_observed`, `cause_unknown`, `editor_unavailable` and
-`retired_plan_unindexed_phase1`. A new code is added here before code emits
-it.
+`no_landing_observed`, `cause_unknown`, `editor_unavailable`,
+`retired_plan_unindexed_phase1` and `loss`. A new code is added here before
+code emits it.
 
 ### 7. The PR block
 
@@ -711,12 +711,15 @@ Histor-Work: histor:v1:<32hex>
    until nothing changes. A record's `work` array joins nothing by itself:
    one keep record may hold many works ([§FS-keep.4](requirements.md#4-one-call-one-record)).
 2. **Reached records.** A record of the cut is reached when a relation of its
-   body touches the component, its `work` array names a work in it, or a
-   top-level directory of its tree names an entity in it.
+   body touches the component, its `work` array names a work in it, a
+   top-level directory of its tree names an entity in it, or it is a `loss`
+   record with a lost item (a `details.items` row in status `loss`) whose
+   target is in it.
 3. **Bodies.** From each reached body the walk reads `relations`, the
    `coverage` rows, and in `details`: `attributes` (`{<selector>: {...}}`,
-   merged oldest first), `models`, `reviews`, `candidates`, and `retired`
-   (the roots an ephor ledger entry retired). A row that names a `subject`
+   merged oldest first), `models`, `reviews`, `candidates`, `retired`
+   (the roots an ephor ledger entry retired), and a `loss` record's `items`
+   and `reason`. A row that names a `subject`
    outside the component is left out, as is a tree entry whose top-level
    directory names an entity outside it. A row without `evidence` gets
    `{record, object, locator}` naming its record and body.
@@ -741,7 +744,10 @@ Histor-Work: histor:v1:<32hex>
    `editor_unavailable`: a revision a line query resolved to has no recorded
    or observed `authored` relation ([§FS-coverage.5](requirements.md#5-line-editors));
    `retired_plan_unindexed_phase1`: a retired root has no later capture
-   ([§FS-workspace.5](requirements.md#5-retirement)); `cause_unknown`: the answer reaches no work.
+   ([§FS-workspace.5](requirements.md#5-retirement)); `loss`: a reached `loss` record lost an item whose
+   target is in the component, or whose `work` array names a work in it, with
+   that target as subject, the recorded reason as detail and the record as
+   evidence ([§FS-workspace.3](requirements.md#3-loss)); `cause_unknown`: the answer reaches no work.
 8. **Status.** `no_record` when the answer reaches no work, whatever facts it
    lists; otherwise `partial` when any gap exists, else `complete`. An
    unqualified query that reached no record answers with `scope`, `head` and
@@ -1447,7 +1453,10 @@ replaces the checks.
 
 `--allow-loss REASON` returns a durable `loss` record, status `loss` and
 `receipt: null`, exit 0. It cannot be combined with `--require-held`. Failing
-to persist the loss is exit 1 with `loss_write_failed`.
+to persist the loss is exit 1 with `loss_write_failed`. Trace reaches the
+record through a lost item's target or through its works and reports each lost
+item as a `loss` gap with the reason, so the answer is `partial`
+([§FS-trace.9](requirements.md#9-what-the-walk-reads)). [§DF-loss-is-a-gap](docs/decisions/functional/loss-is-a-gap.md#df-loss-is-a-gap-a-recorded-loss-stays-a-gap-in-every-answer-that-reaches-it)
 
 Loss is per file. A file of a root or a boundary whose bytes cannot be read,
 gone or unreadable, or cannot be held because they are an erased object
