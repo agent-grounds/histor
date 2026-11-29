@@ -94,6 +94,42 @@ fn an_identical_init_is_a_noop_and_a_conflicting_one_is_exit_2() {
     assert_eq!(head(&vault), g);
 }
 
+/// A repeat reports the receipt the first call reported: a genesis confers
+/// no custody, so the receipt is null on creation and on the identical
+/// repeat, and a reindex, which matches `HEAD`, names no receipt either.
+/// §FS-init.2 §FS-output.3 §DF-noop-receipt
+#[test]
+fn a_repeated_init_reports_the_same_null_receipt() {
+    let env = Env::new("reinit-receipt");
+    let first = env.histor(&["init", "demo", "--json"]);
+    assert_eq!(first.code, 0, "{}", String::from_utf8_lossy(&first.stderr));
+    let again = env.histor(&["init", "demo", "--json"]);
+    assert_eq!(again.code, 0, "{}", String::from_utf8_lossy(&again.stderr));
+    let (first, again) = (first.json(), again.json());
+    assert_eq!(
+        (&first["status"], &again["status"]),
+        (&serde_json::json!("unheld"), &serde_json::json!("noop"))
+    );
+    assert_eq!(again["record"], first["record"]);
+    assert_eq!(first["receipt"], serde_json::Value::Null);
+    assert_eq!(
+        again["receipt"], first["receipt"],
+        "same genesis, same receipt"
+    );
+
+    let reindex = env.histor(&["reindex", "--scope", "demo", "--json"]);
+    assert_eq!(
+        reindex.code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&reindex.stderr)
+    );
+    let reindex = reindex.json();
+    assert_eq!(reindex["status"], "noop");
+    assert_eq!(reindex["record"], first["record"]);
+    assert_eq!(reindex["receipt"], serde_json::Value::Null);
+}
+
 /// §FS-init.1
 #[test]
 fn init_refuses_invalid_names_and_a_vault_without_its_scope_file() {

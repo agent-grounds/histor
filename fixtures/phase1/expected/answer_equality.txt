@@ -42,7 +42,7 @@ $ [.] histor link --scope legacy pr:forge.example/acme/app#5 issue:forge.example
 $ [.] histor --scope legacy reindex
 -> exit 0
 | operation reindex
-| receipt record:<H#17>
+| receipt null
 | record record:<H#17>
 | schema histor.result.v1
 | status noop
@@ -54,7 +54,7 @@ ok   complete (pull request): trace bytes are equal
 $ [.] histor --scope legacy reindex
 -> exit 0
 | operation reindex
-| receipt record:<H#17>
+| receipt null
 | record record:<H#17>
 | schema histor.result.v1
 | status noop
@@ -69,7 +69,7 @@ $ [.] histor --json erase --scope legacy object:<fx:legacy/sessions/codex/s-cdx-
 $ [.] histor --scope legacy reindex
 -> exit 0
 | operation reindex
-| receipt record:<H#21>
+| receipt null
 | record record:<H#21>
 | schema histor.result.v1
 | status noop
@@ -81,7 +81,7 @@ ok   erased, complete (pull request): trace bytes are equal
 $ [.] histor --scope legacy reindex
 -> exit 0
 | operation reindex
-| receipt record:<H#21>
+| receipt null
 | record record:<H#21>
 | schema histor.result.v1
 | status noop

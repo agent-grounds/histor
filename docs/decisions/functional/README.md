@@ -41,5 +41,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-error-candidates](error-candidates.md#df-error-candidates-candidates-are-for-the-selector-alone) | E2E #59: candidates are for the selector alone |
 | [§DF-selector-hints](selector-hints.md#df-selector-hints-a-malformed-selector-names-the-form-it-came-closest-to) | E2E #60: a malformed selector names the form it came closest to |
 | [§DF-scope-unknown](scope-unknown.md#df-scope-unknown-an-unknown-name-is-a-usage-error-a-missing-vault-is-not) | E2E #61: an unknown scope name is exit 2, a missing vault exit 1 |
+| [§DF-noop-receipt](noop-receipt.md#df-noop-receipt-a-repeat-reports-the-receipt-the-first-call-reported) | E2E #62: a repeat reports the receipt the first call reported |
 
 This index is navigational — citations should target the decision ID directly, never this file.
