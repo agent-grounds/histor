@@ -4,6 +4,7 @@
 //! §FS-begin §FS-hook §DF-explicit-binding
 
 use std::fs;
+use std::path::Path;
 
 use crate::common::{head, read_record, Env, WORK_A, WORK_B};
 use crate::fixture::{body, commit, git, has_git, repo, rhei_root};
@@ -305,7 +306,7 @@ fn pre_push_formats(format: &str) {
     let old = git(&app, &["rev-parse", "HEAD"]);
     let gone = commit(&app, "g.txt", "gone\n", "deleted branch");
     git(&app, &["reset", "-q", "--hard", &old]);
-    let new = commit(&app, "n.txt", "new\n", "rewrite");
+    let new = amend(&app, "rewrite");
     env.scope("demo", &[], &[&app], &[]);
     let zero = "0".repeat(old.len());
     let stdin = format!(
@@ -382,7 +383,7 @@ fn pre_push_relates_a_replaced_head_by_rewrites() {
     let env = Env::new("hook-push-rewrites");
     let app = repo(&env.dir.join("app"), "sha1");
     let old = git(&app, &["rev-parse", "HEAD"]);
-    let new = commit(&app, "n.txt", "new\n", "rewrite");
+    let new = amend(&app, "rewrite");
     env.scope("demo", &[], &[&app], &[]);
     let stdin = format!("refs/heads/main {new} refs/heads/main {old}\n");
     let tree = app.to_str().unwrap();
@@ -411,6 +412,60 @@ fn pre_push_relates_a_replaced_head_by_rewrites() {
             "\"{WORK_B}\" \"rewrites\" \"{target}\" \"declared\""
         )]
     );
+}
+
+/// A commit that replaces HEAD instead of descending from it.
+fn amend(dir: &Path, msg: &str) -> String {
+    git(
+        dir,
+        &["commit", "-q", "--amend", "--allow-empty", "-m", msg],
+    );
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// §FS-hook.2 item 1 §DF-push-fast-forward: a fast-forward leaves the old
+/// head on the ref, so nothing is kept for it; in the same push a
+/// rewritten ref keeps only its replaced head.
+#[test]
+fn pre_push_keeps_nothing_for_a_fast_forward() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-push-ff");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let old = git(&app, &["rev-parse", "HEAD"]);
+    let new = commit(&app, "n.txt", "new\n", "next");
+    env.scope("demo", &[], &[&app], &[]);
+    let tree = app.to_str().unwrap();
+    let bound = [("HISTOR_WORK", WORK_A), ("HISTOR_WORKTREE", tree)];
+    let before = head(&env.vault("demo"));
+    let stdin = format!("refs/heads/main {new} refs/heads/main {old}\n");
+    let args = ["--json", "hook", "pre-push", "origin", "u"];
+    let r = env.histor_in(&app, &args, &bound, stdin.as_bytes());
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        head(&env.vault("demo")),
+        before,
+        "a fast-forward appends nothing"
+    );
+    let target = format!("git:sha1:{old}");
+    let t = env.histor(&["trace", "--scope", "demo", &target, "--json"]);
+    assert_eq!(t.json()["status"], "no_record", "{}", t.out());
+
+    let side = amend(&app, "rewrite");
+    let stdin = format!(
+        "refs/heads/main {new} refs/heads/main {old}\nrefs/heads/s {side} refs/heads/s {new}\n"
+    );
+    let r = env.histor_in(&app, &args, &bound, stdin.as_bytes());
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    let targets: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap())
+        .collect();
+    assert_eq!(targets, [format!("git:sha1:{new}")]);
 }
 
 /// §FS-hook.2 item 1 §FS-revisions.4 item 4: a replaced annotated tag is

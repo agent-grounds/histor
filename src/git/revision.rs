@@ -46,6 +46,14 @@ pub fn is_commit(dir: &Path, oid: &str) -> bool {
     cli::text(dir, &["cat-file", "-t", oid]).is_ok_and(|t| t == "commit")
 }
 
+/// Whether a pre-push tuple moving a ref from `old` to `new` is a
+/// fast-forward: `old` is a commit and an ancestor of `new`, so it stays on
+/// the ref. A tag object or an object missing locally is never one.
+/// §FS-hook.2 item 1
+pub fn is_fast_forward(dir: &Path, old: &str, new: &str) -> bool {
+    is_commit(dir, old) && cli::run(dir, &["merge-base", "--is-ancestor", old, new]).is_ok()
+}
+
 /// Whether every object reachable from `oid`, down to `base` when given, is
 /// present locally. Missing objects refuse before any rewrite.
 /// §FS-revisions.3 item 4
