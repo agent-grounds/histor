@@ -479,16 +479,44 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     check_options(a, &tgts)?;
     let w_work = a.work.as_deref().map(|s| work(OP, s)).transpose()?;
     let repo = a.repo.as_deref();
-    let probe = |d: &Declarations| tgts.iter().all(|t| owns(d, t, repo));
+    // The pull requests some probed scope declares, so a refusal can name
+    // the one none does. §FS-scope-file.5 item 4
+    let declared = std::cell::RefCell::new(vec![false; tgts.len()]);
+    let probe = |d: &Declarations| {
+        for (i, t) in tgts.iter().enumerate() {
+            if matches!(t, Tgt::Pr(..)) && owns(d, t, repo) {
+                declared.borrow_mut()[i] = true;
+            }
+        }
+        tgts.iter().all(|t| owns(d, t, repo))
+    };
     let Some(w) = resolve(g, OP, Some(&probe))? else {
         let session = tgts.iter().find(|t| matches!(t, Tgt::Session(..)));
-        return Err(match session {
-            Some(_) => ErrorEnv::new(
+        let undeclared = tgts
+            .iter()
+            .zip(declared.borrow().iter())
+            .find_map(|(t, &seen)| match t {
+                Tgt::Pr(host, owner, name, _) if !seen => Some(format!(
+                    "{}/{owner}/{name}",
+                    host.as_deref().unwrap_or("<default_forge_host>")
+                )),
+                _ => None,
+            });
+        return Err(match (session, undeclared) {
+            (Some(_), _) => ErrorEnv::new(
                 OP,
                 "custody_refused",
                 "no enrolled root's accounting names the session",
             ),
-            None => ErrorEnv::new(
+            (None, Some(full)) => ErrorEnv::new(
+                OP,
+                "ownership_unknown",
+                format!(
+                    "no authorized scope declares {full}: add \"{full}\" to the aliases \
+                     of its [repositories.<name>] block in the scope file"
+                ),
+            ),
+            (None, None) => ErrorEnv::new(
                 OP,
                 "ownership_unknown",
                 "no authorized scope declares the target",

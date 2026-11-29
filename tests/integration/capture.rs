@@ -623,6 +623,60 @@ fn keep_all_observes_the_custodian_refs() {
     );
 }
 
+/// §FS-scope-file.5 item 4 §FS-init.1 item 3: init reads no remote, so an
+/// enrolled repository whose origin is the forge declares no alias; keeping
+/// its pull request refuses, naming the forge repository and the `aliases`
+/// key that declares it, and once the alias is declared the same keep holds.
+#[test]
+fn an_undeclared_forge_repository_is_named_with_its_aliases_key() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-pr-alias");
+    let app = repo(&env.dir.join("app"), "sha1");
+    git(
+        &app,
+        &["remote", "add", "origin", "https://forge.example/acme/app"],
+    );
+    env.scope("demo", &[], &[&app], &[]);
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("aliases       = []"), "{text}");
+    let json = env.dir.join("pull.json");
+    fs::write(&json, r#"{"state":"OPEN"}"#).unwrap();
+    let target = "pr:forge.example/acme/app#1";
+    let args = [
+        "--scope",
+        "demo",
+        target,
+        "--from-json",
+        json.to_str().unwrap(),
+    ];
+    let r = keep(&env, &args);
+    assert_eq!(r.code, 1);
+    assert!(r.stdout.is_empty());
+    let e = r.error();
+    assert_eq!(e["code"], "ownership_unknown");
+    assert_eq!(
+        e["detail"],
+        "no authorized scope declares forge.example/acme/app: add \"forge.example/acme/app\" \
+         to the aliases of its [repositories.<name>] block in the scope file"
+    );
+    assert_eq!(e["candidates"], serde_json::json!([]));
+    fs::write(
+        &file,
+        text.replacen(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+            1,
+        ),
+    )
+    .unwrap();
+    let held = keep(&env, &args);
+    assert_eq!(held.code, 0, "{}", String::from_utf8_lossy(&held.stderr));
+    assert_eq!(held.json()["items"][0]["target"], target);
+}
+
 /// §FS-keep.2 item 4 §FS-revisions.7: a pull request's JSON is held as
 /// `pull.json`; `--offline` without `--from-json` is `source_unavailable`.
 #[test]
