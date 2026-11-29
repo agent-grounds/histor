@@ -4,6 +4,7 @@
 //! §AR-restore §FS-restore
 
 pub mod image;
+mod links;
 pub mod publish;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +25,7 @@ use crate::sources::capture::top;
 use crate::sources::revisions::repo_key;
 use crate::store::{canonical, Error};
 use crate::trace::{corrupt_gap, evidence, gap, node_kind, top_level, Answer, Body, Loaded, Walk};
+use links::Links;
 
 /// One step of materializing a repository: a code base and the commits to
 /// fetch from it, or a staged bundle with no commits.
@@ -69,30 +71,6 @@ fn key(path: &[u8]) -> String {
         }
         _ => "unknown".to_string(),
     }
-}
-
-/// An absolute or escaping symlink target is unsafe: escaping means resolving
-/// outside the root the entry was captured under, whose name is the entry's
-/// first path component, so a link means the same under `workspace/latest/`.
-/// §FS-restore.2 item 4 §DF-restore-unsafe-symlinks
-fn safe_link(entry: &[u8], target: &[u8]) -> bool {
-    if target.is_empty() || target.starts_with(b"/") {
-        return false;
-    }
-    let mut depth = entry.split(|b| *b == b'/').count() as i64 - 2;
-    for part in target.split(|b| *b == b'/') {
-        match part {
-            b"" | b"." => {}
-            b".." => {
-                depth -= 1;
-                if depth < 0 {
-                    return false;
-                }
-            }
-            _ => depth += 1,
-        }
-    }
-    true
 }
 
 /// Every component fits a file name. §FS-restore.3
@@ -332,9 +310,10 @@ pub fn tree(
         }
         let prefix = format!("workspace/observations/{}", l.id.hex());
         workspaces.extend(bases(l, |t| format!("{prefix}/{}", top(t))));
+        let links = Links::new(w, &workspace, contained(l))?;
         for e in &workspace {
             let p = rel(&prefix, &e.path);
-            place(&mut add, &mut rows, &mut omitted, w, l, e, &p)?;
+            place(&mut add, &mut rows, &mut omitted, w, l, &links, e, &p)?;
         }
         for (path, reason) in omissions(l) {
             omitted.push(omission(
@@ -382,9 +361,10 @@ pub fn tree(
                 };
                 Some(base.join(OsStr::from_bytes(rest)))
             };
+            let links = Links::new(w, es, contained(l))?;
             for e in es {
                 if let Some(p) = at(&e.path) {
-                    place(&mut add, &mut rows, &mut omitted, w, l, e, &p)?;
+                    place(&mut add, &mut rows, &mut omitted, w, l, &links, e, &p)?;
                 }
             }
             for (path, reason) in omissions(l) {
@@ -721,14 +701,16 @@ fn omissions(l: &Loaded<'_>) -> Vec<(Vec<u8>, String)> {
 
 /// Places one workspace entry: a directory, a symlink or a file. An unsafe
 /// symlink is never written: it becomes an omitted row `{path|path_b64,
-/// reason: "unsafe_symlink", link|link_b64}` and the export continues.
-/// §FS-restore.3 §DF-restore-unsafe-symlinks
+/// reason: "unsafe_symlink", link|link_b64}` and the export continues;
+/// `links` judges it. §FS-restore.3 §DF-restore-unsafe-symlinks
+#[allow(clippy::too_many_arguments)]
 fn place(
     add: &mut impl FnMut(PathBuf, Planned) -> Result<(), Error>,
     rows: &mut BTreeMap<Vec<u8>, Value>,
     omitted: &mut Vec<Value>,
     w: &Walk<'_>,
     l: &Loaded<'_>,
+    links: &Links,
     e: &Entry,
     p: &Path,
 ) -> Result<(), Error> {
@@ -747,7 +729,7 @@ fn place(
             .map(|s| s.object(o))
             .transpose()?
             .unwrap_or_default();
-        if !safe_link(&e.path, &target) {
+        if !links.safe(&e.path, &target) {
             let mut row = omission(p.as_os_str().as_bytes(), "unsafe_symlink");
             let (k, v) = path_field(&target);
             let k = if k == "path" { "link" } else { "link_b64" };
@@ -945,14 +927,6 @@ fn build(w: &Walk<'_>, answer: &Answer) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn symlinks_stay_inside_their_observation() {
-        assert!(safe_link(b"t/a/link", b"../b"));
-        assert!(safe_link(b"t/link", b"x/y"));
-        assert!(!safe_link(b"t/link", b"../../etc"));
-        assert!(!safe_link(b"t/link", b"/etc/passwd"));
-    }
 
     #[test]
     /// §FS-restore.2 item 5: a deleted path is omitted where it would be exported.
