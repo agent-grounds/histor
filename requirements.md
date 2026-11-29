@@ -411,6 +411,9 @@ back.
    `git interpret-trailers --if-exists addIfDifferent` only when `HISTOR_WORK`
    is a well-formed work id, `HISTOR_WORKTREE` is set, the commit's canonical
    git top-level equals it, and the scope's `[links] commit_trailer` is true.
+   A message whose last line has no newline, as `git merge --no-edit` writes
+   it, gets one first, so the trailer starts its own paragraph and git parses
+   it as a trailer rather than as part of the subject or body.
 2. Otherwise it prints the message unchanged.
 3. Existing trailers are preserved, and one joined harness exiting closes
    nothing.

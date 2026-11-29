@@ -231,6 +231,38 @@ fn commit_msg_adds_the_trailer_only_under_a_matching_binding() {
     assert_eq!(missing.code, 1);
 }
 
+/// §FS-hook.1: a message without a final newline, as `git merge --no-edit`
+/// writes it, still gets the trailer in its own paragraph, where git parses
+/// it, instead of on the subject line.
+#[test]
+fn commit_msg_puts_the_trailer_after_a_message_without_final_newline() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-msg-eol");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let msg = env.dir.join("MSG");
+    let m = msg.to_str().unwrap();
+    let bound = [
+        ("HISTOR_WORK", WORK_A),
+        ("HISTOR_WORKTREE", app.to_str().unwrap()),
+    ];
+    for (raw, want) in [
+        ("Merge branch 'side'", "Merge branch 'side'\n\n"),
+        ("Subject\n\nBody.", "Subject\n\nBody.\n\n"),
+    ] {
+        fs::write(&msg, raw).unwrap();
+        let r = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        assert_eq!(r.out(), format!("{want}Histor-Work: {WORK_A}\n"));
+        assert_eq!(fs::read_to_string(&msg).unwrap(), raw, "writes nothing");
+        fs::write(&msg, r.out()).unwrap();
+        let parsed = git(&app, &["interpret-trailers", "--parse", m]);
+        assert_eq!(parsed.trim(), format!("Histor-Work: {WORK_A}"));
+    }
+}
+
 fn pre_push_formats(format: &str) {
     let env = Env::new(&format!("hook-push-{format}"));
     let app = repo(&env.dir.join("app"), format);

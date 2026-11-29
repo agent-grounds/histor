@@ -78,10 +78,11 @@ fn trailer(g: &Global) -> Option<(PathBuf, WorkId)> {
 }
 
 /// Prints the whole proposed message, with `Histor-Work: W` added by
-/// `git interpret-trailers --if-exists addIfDifferent` when bound. Writes
-/// nothing. §FS-hook.1
+/// `git interpret-trailers --if-exists addIfDifferent` when bound. A message
+/// without a final newline gets one first, or git would join the trailer to
+/// the last paragraph. Writes nothing. §FS-hook.1
 fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
-    let msg = match std::fs::read(msgfile) {
+    let mut msg = match std::fs::read(msgfile) {
         Ok(m) => m,
         Err(e) => {
             return Outcome::refuse(ErrorEnv::new(
@@ -94,6 +95,9 @@ fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     let Some((top, wk)) = trailer(g) else {
         return Outcome::answer(msg);
     };
+    if msg.last().is_some_and(|&b| b != b'\n') {
+        msg.push(b'\n');
+    }
     let line = format!("Histor-Work: {wk}");
     let args = [
         "interpret-trailers",
