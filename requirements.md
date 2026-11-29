@@ -836,6 +836,10 @@ authorized scopes that do.
    transcript path is a `secret` omission of the record instead of a finding,
    and a single-target keep of it refuses `custody_refused`, exit 1.
    [§DF-secret-transcript-is-not-taken](docs/decisions/functional/secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken)
+   A session whose transcript is not a regular file ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)) is
+   kept the same way with a `special-file` omission, and its single-target
+   keep refuses `custody_refused`, exit 1, naming the path.
+   [§DF-special-transcript-is-not-opened](docs/decisions/functional/special-transcript-is-not-opened.md#df-special-transcript-is-not-opened-a-transcript-that-is-not-a-regular-file-is-never-opened)
    An invocation record of a kept root that is not a JSON object, as one a
    crash truncated, may name a session histor cannot see: with sessions
    enrolled, the result carries a `bytes_missing` finding naming the root and
@@ -2525,6 +2529,11 @@ a secrets file ([§FS-privacy.3](requirements.md#3-what-histor-never-takes)) is 
 its transcript path `<harness>/<file name>` as a `secret` omission
 ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4).
 [§DF-secret-transcript-is-not-taken](docs/decisions/functional/secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken)
+A located transcript that, as its symlinks resolve, is not a regular file
+(a directory, a FIFO, a socket, a device) is never opened: the session is
+`unheld`, with its transcript path `<harness>/<file name>` as a
+`special-file` omission, as an entry of its tree would be.
+[§DF-special-transcript-is-not-opened](docs/decisions/functional/special-transcript-is-not-opened.md#df-special-transcript-is-not-opened-a-transcript-that-is-not-a-regular-file-is-never-opened)
 A session that several invocation records name, in one root or in several
 roots of an origin, is one session, held once and counted once by
 `keep --all --dry-run`. Its naming record is the first of them that carries an

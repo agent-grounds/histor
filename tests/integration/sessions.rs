@@ -263,6 +263,123 @@ fn a_transcript_that_is_a_secrets_file_is_never_taken() {
     assert_eq!(one.error()["code"], "custody_refused", "{:?}", one.error());
 }
 
+/// §FS-sources.3 §FS-keep.7 item 4 §DF-special-transcript-is-not-opened: a
+/// `store_path` naming a FIFO, a directory or a device is never opened as the
+/// transcript. `--all` finishes, keeps the root, and keeps each session as an
+/// unheld item with its transcript path as a `special-file` omission and an
+/// `accounting-transcripts` gap; a single-target keep refuses, naming the path.
+#[test]
+fn a_transcript_that_is_not_a_regular_file_is_never_opened() {
+    let env = Env::new("sessions-special");
+    let plans = env.dir.join("plans");
+    let fifo = env.dir.join("sessions/s-1.jsonl");
+    let root = rhei_root(&plans.join("p1"), "s-1", &fifo);
+    fs::remove_file(&fifo).unwrap();
+    let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+    let dir = env.dir.join("sessions/s-2.jsonl");
+    fs::create_dir_all(&dir).unwrap();
+    for (i, path) in [(2, dir.to_str().unwrap()), (3, "/dev/null")] {
+        fs::write(
+            root.join(format!("runtime/accounting/invocations/i{i}.json")),
+            format!(
+                r#"{{"agent":"claude-code","cli_session":{{"id":"s-{i}","store_path":"{path}"}}}}"#
+            ),
+        )
+        .unwrap();
+    }
+    env.scope("demo", &[&plans], &[], &[]);
+    // A FIFO opened for reading blocks until a writer comes: the call must
+    // finish without one.
+    let mut child = env
+        .command(&["--json", "keep", "--all"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > std::time::Duration::from_secs(30) {
+            child.kill().unwrap();
+            panic!("keep --all blocked on a FIFO transcript");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let a: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(a["receipt"], Value::Null, "{a}");
+    let items = a["items"].as_array().unwrap();
+    let rhei = items
+        .iter()
+        .find(|i| i["target"].as_str().unwrap().starts_with("rhei:"));
+    assert_eq!(
+        rhei.map(|i| &i["status"]),
+        Some(&Value::from("held")),
+        "{a}"
+    );
+    let sessions: Vec<&Value> = items
+        .iter()
+        .filter(|i| i["target"].as_str().unwrap().starts_with("session:"))
+        .collect();
+    assert_eq!(sessions.len(), 3, "{a}");
+    assert!(sessions.iter().all(|i| i["status"] == "unheld"), "{a}");
+    let special: Vec<&str> = a["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["reason"] == "special-file")
+        .map(|o| o["path"].as_str().unwrap())
+        .collect();
+    for want in [
+        "/claude-code/s-1.jsonl",
+        "/claude-code/s-2.jsonl",
+        "/claude-code/null",
+    ] {
+        assert!(special.iter().any(|p| p.ends_with(want)), "{want} in {a}");
+    }
+    let rec = a["record"].as_str().unwrap();
+    let held: Vec<String> = tree(&env, "demo", rec)
+        .into_iter()
+        .map(|e| e.0)
+        .filter(|p| p.starts_with("session:"))
+        .collect();
+    assert!(held.is_empty(), "{held:?}");
+    let origin = rhei.unwrap()["target"].as_str().unwrap();
+    let origin = origin
+        .trim_start_matches("rhei:")
+        .split('/')
+        .next()
+        .unwrap();
+    let t = env.histor(&[
+        "--json",
+        "trace",
+        "--scope",
+        "demo",
+        &format!("session:{origin}/claude-code/s-3"),
+    ]);
+    let rows = t.json()["coverage"].clone();
+    let row = rows.as_array().unwrap().iter().find(|r| {
+        r["source"] == "accounting-transcripts"
+            && r["subject"].as_str().is_some_and(|x| x.ends_with("/s-3"))
+    });
+    assert_eq!(
+        row.map(|r| &r["state"]),
+        Some(&Value::from("gap")),
+        "{rows}"
+    );
+    let one = keep(&env, &[&format!("session:{origin}/claude-code/s-2")]);
+    assert_eq!(one.code, 1, "{}", one.out());
+    assert_eq!(one.error()["code"], "custody_refused", "{:?}", one.error());
+    let detail = one.error()["detail"].as_str().unwrap().to_string();
+    assert!(detail.contains(dir.to_str().unwrap()), "{detail}");
+}
+
 /// §FS-keep.7 item 4 §FS-sources.1 §FS-sources.5 item 3
 /// §DF-unreadable-invocation-is-reported: an invocation record histor cannot
 /// read, as one a crash truncated, may name a session and a task. `--all`
