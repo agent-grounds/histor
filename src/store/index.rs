@@ -99,8 +99,9 @@ pub fn after_append(vault: &Vault, old_head: Option<&RecordId>, new: &RecordId, 
 }
 
 /// The index findings of verify against the chain from `HEAD`, newest first:
-/// `index_missing` and `index_stale` inform, `index_inconsistent` fails.
-/// §FS-verify.3
+/// `index_missing` and `index_stale` inform, `index_inconsistent` fails. A
+/// derived file that is absent, `index/head` or an expected `refs/work` entry,
+/// is missing; one present but wrong is inconsistent. §FS-verify.3
 pub fn check(vault: &Vault, chain: &[(RecordId, Record)]) -> Vec<Finding> {
     let Some(raw) = read_index_head(vault) else {
         return vec![Finding::new(
@@ -143,14 +144,17 @@ pub fn check(vault: &Vault, chain: &[(RecordId, Record)]) -> Vec<Finding> {
     let mut have = current(vault);
     for (w, r) in &want {
         let line = format!("{r}\n").into_bytes();
-        if have.remove(w.hex()) != Some(line) {
-            out.push(Finding::new(
-                "index_inconsistent",
-                Some(r),
-                None,
-                format!("refs/work/{}", w.hex()),
-            ));
-        }
+        let code = match have.remove(w.hex()) {
+            Some(got) if got == line => continue,
+            Some(_) => "index_inconsistent",
+            None => "index_missing",
+        };
+        out.push(Finding::new(
+            code,
+            Some(r),
+            None,
+            format!("refs/work/{}", w.hex()),
+        ));
     }
     for name in have.keys() {
         out.push(Finding::new(
