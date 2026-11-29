@@ -749,6 +749,21 @@ pub fn answer(
             .flatten()
             .filter_map(|s| s.as_str().map(str::to_string))
             .collect();
+        // With no producer source enrolled, nothing can say how code was
+        // produced. §FS-trace.9 item 6 §FS-scope-file.2
+        let sources = &policy["scope"]["sources"];
+        let producer = sources["rhei"].as_bool() == Some(true)
+            || sources["agents"].as_array().is_some_and(|a| !a.is_empty());
+        if !producer {
+            let ev = evidence(Some(pl.id), pl.rec.policy.as_ref(), Value::Null);
+            coverage.push(json!({
+                "subject": work, "profile": profile, "source": "producer-sources",
+                "state": "not_enrolled", "reason": "the policy enrolls no producer source",
+                "evidence": ev,
+            }));
+            let d = "required source producer-sources is not_enrolled";
+            push_gap(&mut gaps, gap(work, "missing_required", d, ev));
+        }
         for s in require {
             let rows: Vec<&Value> = coverage
                 .iter()

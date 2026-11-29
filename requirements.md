@@ -734,7 +734,10 @@ Histor-Work: histor:v1:<32hex>
    that names the work and has a policy; the object nests the scope file's
    tables under `scope` ([§FS-scope-file.1](requirements.md#1-location-and-effect)). A required source is covered by a row of that source
    in state `present` or `not_applicable`. An uncovered one adds a coverage
-   row in state `gap` unless a row records why.
+   row in state `gap` unless a row records why. A policy whose
+   `scope.sources` enrolls no producer source (`rhei` not true and `agents`
+   empty) also requires `producer-sources`, which nothing covers: its row is
+   in state `not_enrolled`.
 7. **Gaps.** `missing_required`: a reached record's object is missing or a
    required source is uncovered; `erased`: such an object is erased;
    `unsupported`: a required source is unsupported, or no resolver can answer
@@ -1020,6 +1023,11 @@ never the current file. [§DF-one-scope-vocabulary](docs/decisions/functional/on
 4. both link carriers on, and model and cost publication off;
 5. witness `off`;
 6. no hooks or repository configuration installed.
+
+A scope that enrolls no producer source (rhei off and no agent harness) can say
+nothing about how code was produced, so its answers carry the coverage row
+`producer-sources` in state `not_enrolled` and are `partial`, never `complete`
+([§FS-trace.9](requirements.md#9-what-the-walk-reads)). [§DF-no-producer-is-partial](docs/decisions/functional/no-producer-is-partial.md#df-no-producer-is-partial-a-scope-with-no-producer-source-never-answers-complete)
 
 `--sources agents` enrolls the agent harnesses histor's adapter knows
 (`claude-code`, `codex`, `antigravity`) with coverage profile `agents-v1`

@@ -231,6 +231,38 @@ fn trace_grades_the_retained_policys_required_sources() {
     assert_eq!(r.code, 3, "{}", r.out());
 }
 
+/// A generic scope enrolls no producer source, so its answers carry the
+/// `producer-sources` row in state `not_enrolled` and are never complete.
+/// §FS-scope-file.2 item 1 §FS-trace.9 item 6 §FS-trace.2 item 3
+#[test]
+fn a_scope_without_a_producer_source_never_answers_complete() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("generic");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let r = env.histor(&["init", "demo", "--repo", app.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let r = env.histor_in(&app, &["begin"], &[], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let w = r.out().trim().to_string();
+
+    let r = env.histor(&["trace", "--scope", "demo", &w, "--format", "json"]);
+    let v = r.json();
+    assert_eq!(v["status"], "partial", "{v}");
+    let rows = v["coverage"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{v}");
+    assert_eq!(rows[0]["subject"], w.as_str(), "{v}");
+    assert_eq!(rows[0]["source"], "producer-sources", "{v}");
+    assert_eq!(rows[0]["state"], "not_enrolled", "{v}");
+    let gaps = v["gaps"].as_array().unwrap();
+    assert_eq!(gaps.len(), 1, "{v}");
+    assert_eq!(gaps[0]["code"], "missing_required", "{v}");
+    assert_eq!(gaps[0]["subject"], w.as_str(), "{v}");
+    let r = env.histor(&["trace", "--scope", "demo", &w, "--require-complete"]);
+    assert_eq!(r.code, 3, "{}", r.out());
+}
+
 /// §FS-trace.6 item 4
 #[test]
 fn the_pr_block_carries_markers_and_the_work() {
