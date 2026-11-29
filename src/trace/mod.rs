@@ -346,6 +346,10 @@ pub struct Walk<'a> {
     /// The cut, oldest first.
     pub records: Vec<Loaded<'a>>,
     pub component: BTreeSet<String>,
+    /// The works that rewrote an entity of the component and are not works
+    /// of the query: nodes of the answer, outside the component.
+    /// §FS-trace.9 item 1 §DF-rewriter-is-not-a-producer
+    pub rewriters: BTreeSet<String>,
     /// The entities the query names, the only ones carriage answers for.
     /// §FS-trace.9 item 2
     seeds: BTreeSet<String>,
@@ -434,6 +438,7 @@ impl<'a> Walk<'a> {
             reached: vec![false; records.len()],
             records,
             component: BTreeSet::new(),
+            rewriters: BTreeSet::new(),
             seeds: BTreeSet::new(),
             states: RefCell::new(BTreeMap::new()),
         }
@@ -479,7 +484,16 @@ impl<'a> Walk<'a> {
 
     fn close(&mut self) {
         let seeds: Vec<String> = self.component.iter().cloned().collect();
-        (self.component, self.reached) = self.reach(&seeds);
+        ((self.component, self.reached), self.rewriters) = self.reach_and_rewriters(&seeds);
+    }
+
+    /// Whether relation `r` is in the answer: both endpoints in the component,
+    /// or a rewriter's `rewrites` of an entity in it. §FS-trace.9 item 1
+    /// §DF-works-are-not-crossed §DF-rewriter-is-not-a-producer
+    pub fn admits_relation(&self, r: &Rel) -> bool {
+        let inside = |e: &String| self.component.contains(e);
+        (inside(&r.from) && inside(&r.to))
+            || (r.ty == "rewrites" && self.rewriters.contains(&r.from) && inside(&r.to))
     }
 
     /// The component and reached records of a walk from `seeds`, leaving
@@ -492,10 +506,34 @@ impl<'a> Walk<'a> {
     /// as when its tree is erased; no relation names a record, so it never
     /// grows the component. §FS-trace.10 item 4 §DF-queried-record-is-reached
     pub fn reach(&self, seeds: &[String]) -> (BTreeSet<String>, Vec<bool>) {
+        self.reach_and_rewriters(seeds).0
+    }
+
+    /// [`Walk::reach`], with the works that rewrote an entity the query
+    /// reached before any work: each is the rewriter, not a work of the query,
+    /// so it stays out of the component and the walk goes on from it to
+    /// nothing. §FS-trace.9 item 1 §DF-rewriter-is-not-a-producer
+    fn reach_and_rewriters(
+        &self,
+        seeds: &[String],
+    ) -> ((BTreeSet<String>, Vec<bool>), BTreeSet<String>) {
         let work = |e: &str| node_kind(e) == Some("work");
+        // The far end is the work that rewrote the near one.
+        let rewriter =
+            |r: &Rel, near: &str, far: &str| work(far) && r.ty == "rewrites" && r.to == near;
         let mut component: BTreeSet<String> = seeds.iter().cloned().collect();
-        self.grow(&mut component, |near| !work(near), |_| true);
-        self.grow(&mut component, |_| true, |far| !work(far));
+        self.grow(&mut component, |r, near, far| {
+            !(work(near) || rewriter(r, near, far))
+        });
+        let rewriters: BTreeSet<String> = self
+            .records
+            .iter()
+            .flat_map(|l| &l.relations)
+            .filter(|r| r.ty == "rewrites" && work(&r.from) && !work(&r.to))
+            .filter(|r| component.contains(&r.to) && !component.contains(&r.from))
+            .map(|r| r.from.clone())
+            .collect();
+        self.grow(&mut component, |_, _, far| !work(far));
         // A relation reaches its record only inside the component: one into a
         // work the walk did not enter is not followed. §DF-works-are-not-crossed
         let mut reached: Vec<bool> = self
@@ -519,26 +557,18 @@ impl<'a> Walk<'a> {
                 reached[i] = true;
             }
         }
-        (component, reached)
+        ((component, reached), rewriters)
     }
 
     /// Adds the far endpoint of every relation whose near endpoint is in the
-    /// component and `spreads` and whose far one `enters`, until nothing
-    /// changes. §FS-trace.9 item 1
-    fn grow(
-        &self,
-        component: &mut BTreeSet<String>,
-        spreads: impl Fn(&str) -> bool,
-        enters: impl Fn(&str) -> bool,
-    ) {
+    /// component and that `follows` from near to far, until nothing changes.
+    /// §FS-trace.9 item 1
+    fn grow(&self, component: &mut BTreeSet<String>, follows: impl Fn(&Rel, &str, &str) -> bool) {
         loop {
             let mut add = Vec::new();
             for r in self.records.iter().flat_map(|l| &l.relations) {
                 for (near, far) in [(&r.from, &r.to), (&r.to, &r.from)] {
-                    if component.contains(near)
-                        && !component.contains(far)
-                        && spreads(near)
-                        && enters(far)
+                    if component.contains(near) && !component.contains(far) && follows(r, near, far)
                     {
                         add.push(far.clone());
                     }
@@ -795,7 +825,7 @@ pub fn answer(
         for r in &l.relations {
             // One into a work the walk did not enter is not in the answer.
             // §FS-trace.9 item 1 §DF-works-are-not-crossed
-            if !(w.component.contains(&r.from) && w.component.contains(&r.to)) {
+            if !w.admits_relation(r) {
                 continue;
             }
             relations.entry(r.id.clone()).or_insert_with(|| {
@@ -1196,6 +1226,7 @@ pub fn answer(
     let mut nodes: Vec<Value> = w
         .component
         .iter()
+        .chain(&w.rewriters)
         .filter_map(|id| {
             let kind = node_kind(id)?;
             let attrs = attributes.get(id).cloned().unwrap_or_default();
