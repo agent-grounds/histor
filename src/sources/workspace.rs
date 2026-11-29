@@ -13,7 +13,8 @@ use super::scope::Declarations;
 use crate::git;
 use crate::store::Error;
 
-/// Rebuildable caches: omitted, never held. §FS-workspace.2 item 1
+/// Cache directory names: a path git ignores under one of them is omitted,
+/// never held. §FS-workspace.2 item 1 §DF-git-decides-authored
 pub const CACHES: [&[u8]; 13] = [
     b"target",
     b"node_modules",
@@ -49,8 +50,14 @@ fn unknown(detail: String) -> Error {
     Error::new("ownership_unknown", detail)
 }
 
-fn is_cache(rel: &[u8]) -> bool {
-    rel.split(|b| *b == b'/').any(|c| CACHES.contains(&c))
+/// Whether `rel` lies in (or, for a directory, is) a cache directory. A
+/// file's own name never makes it a cache.
+fn is_cache(rel: &[u8], is_dir: bool) -> bool {
+    let mut parts: Vec<&[u8]> = rel.split(|b| *b == b'/').collect();
+    if !is_dir {
+        parts.pop();
+    }
+    parts.iter().any(|c| CACHES.contains(c))
 }
 
 /// The enrolled repository whose common git directory `dir` shares.
@@ -93,8 +100,10 @@ fn in_root(b: &Boundary, path: &Path) -> bool {
 }
 
 /// Walks files under `path` (relative `rel` to the boundary), skipping
-/// contained roots and leaving caches and secrets out.
-fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>) -> Result<(), Error> {
+/// contained roots and leaving secrets out. Caches are left out only where
+/// `cacheable`: git ignores the path, or there is no git to ask; a tracked or
+/// untracked, not ignored path is authored. §DF-git-decides-authored
+fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<(), Error> {
     if in_root(b, path) {
         return Ok(());
     }
@@ -108,7 +117,7 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>) -> Result<(), Error> {
         }
     };
     if m.is_dir() {
-        if is_cache(&rel) {
+        if cacheable && is_cache(&rel, true) {
             b.omitted.push((rel, "rebuildable-cache".into()));
             return Ok(());
         }
@@ -126,11 +135,11 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>) -> Result<(), Error> {
                 r.push(b'/');
             }
             r.extend_from_slice(e.file_name().as_bytes());
-            walk(b, &e.path(), r)?;
+            walk(b, &e.path(), r, cacheable)?;
         }
         return Ok(());
     }
-    if is_cache(&rel) {
+    if cacheable && is_cache(&rel, false) {
         b.omitted.push((rel, "rebuildable-cache".into()));
     } else if is_secret(&name) {
         b.omitted.push((rel, "secret".into()));
@@ -143,7 +152,8 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>) -> Result<(), Error> {
 }
 
 /// The uncommitted files of a git boundary: untracked, modified and ignored
-/// paths under `dir`, from `git status`, never an invented oid.
+/// paths under `dir`, from `git status`, never an invented oid. Only an
+/// ignored (`!!`) path can be a cache.
 fn uncommitted(b: &mut Boundary) -> Result<(), Error> {
     let top = git::revision::toplevel(&b.dir).map_err(|d| Error::new("io_failed", d))?;
     let rel_dir = b
@@ -195,7 +205,7 @@ fn uncommitted(b: &mut Boundary) -> Result<(), Error> {
                 abs.display()
             )));
         }
-        walk(b, &abs, rel)?;
+        walk(b, &abs, rel, xy == b"!!")?;
     }
     Ok(())
 }
@@ -232,7 +242,7 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
     if b.repository.is_some() {
         uncommitted(&mut b)?;
     } else {
-        walk(&mut b, &dir.clone(), Vec::new())?;
+        walk(&mut b, &dir.clone(), Vec::new(), true)?;
     }
     b.files.sort_by(|x, y| x.path.cmp(&y.path));
     b.omitted.sort();
@@ -245,7 +255,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn caches_are_recognized_by_any_component() {
-        assert!(is_cache(b"target") && is_cache(b"a/node_modules/x") && !is_cache(b"src/main.rs"));
+    fn caches_are_recognized_by_a_directory_component() {
+        assert!(is_cache(b"target", true) && is_cache(b"a/node_modules/x", false));
+        assert!(!is_cache(b"src/main.rs", false) && !is_cache(b"scripts/build", false));
     }
 }

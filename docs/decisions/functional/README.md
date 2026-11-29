@@ -23,6 +23,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-capture-identity](capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity) | T3: a capture is recognized by a time-free identity |
 | [§DF-root-identity](root-identity.md#df-root-identity-a-rhei-root-is-its-directory-not-its-path) | T3: a rhei root is its directory, not its path |
 | [§DF-isolated-proof](isolated-proof.md#df-isolated-proof-the-acceptance-proof-runs-isolated-or-not-at-all) | D09: the acceptance proof runs isolated |
+| [§DF-git-decides-authored](git-decides-authored.md#df-git-decides-authored-git-decides-what-a-disposal-holds) | E2E-7: git decides what a disposal holds |
 | [§DF-phase1-goldens](phase1-goldens.md#df-phase1-goldens-the-first-proof-freezes-normalized-transcripts-over-hand-written-packs) | T5: normalized goldens over hand-written packs |
 | [§DF-one-commit-per-review](one-commit-per-review.md#df-one-commit-per-review-a-review-id-names-one-commit) | D42: a review id names one commit |
 | [§DF-archive-verification-identity](archive-verification-identity.md#df-archive-verification-identity-an-archives-verification-state-is-part-of-its-identity) | D68: an archive's verification state is part of its identity |
