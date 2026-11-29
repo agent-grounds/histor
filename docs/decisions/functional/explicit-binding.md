@@ -8,7 +8,10 @@ repository configuration, a launch with neither `--rhei` nor `--work` mints a
 fresh work even when one is inherited, and a nested child never changes its
 parent's binding. A join with `--work E` names a work the scope has already
 recorded; a well-formed id the scope has never recorded is refused before
-anything is bound. [§FS-begin.1](../../../requirements.md#1-the-binding-environment) [§FS-begin.2](../../../requirements.md#2-which-work) [§FS-hook.1](../../../requirements.md#1-commit-msg)
+anything is bound. A root's scope never binds into a worktree whose
+repository another scope enrolls: that bind would record a repository on the
+wrong side of an ownership line, so it is refused as any explicit scope
+overriding a known owner is. [§FS-begin.1](../../../requirements.md#1-the-binding-environment) [§FS-begin.2](../../../requirements.md#2-which-work) [§FS-hook.1](../../../requirements.md#1-commit-msg)
 
 **Why.** A trailer is public and permanent. Inheriting a parent's work by
 default, or keeping it in repository configuration, would stamp unrelated
@@ -18,7 +21,9 @@ each covered launch and can never silently cross into another tree. A raw
 process that still inherits an old binding in the same tree is the one
 residual risk, and it is documented rather than guarded.
 Refusing an unrecorded join keeps a mistyped id out of the trailers, by the
-same rule a link endpoint follows.
+same rule a link endpoint follows. Refusing a foreign worktree keeps a bind
+record, and the trailers it licenses, inside the one scope that owns the
+repository. [§FS-scope-file.5](../../../requirements.md#5-ownership)
 
 **Alternatives.** A setting that chose between inheriting and minting
 (`nested_binding`) was dropped: R1 has exactly one behavior, so a setting
