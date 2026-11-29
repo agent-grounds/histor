@@ -537,3 +537,43 @@ fn pre_push_in_an_unenrolled_repository_keeps_nothing() {
     assert!(r.stdout.is_empty());
     assert_eq!(head(&env.vault("demo")), before);
 }
+
+/// §FS-trace.9 item 3 §FS-begin.1 item 3: a work begun twice shows two
+/// launches on its node, each with its record, worktree, repository and root,
+/// in chain order.
+#[test]
+fn trace_of_a_work_shows_each_launch() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-trace-launches");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let w = env
+        .histor_in(&app, &["begin"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    let first = head(&env.vault("demo"));
+    let r = env.histor_in(&app, &["begin", "--work", &w], &[], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let second = head(&env.vault("demo"));
+
+    let v = env
+        .histor_in(&app, &["--json", "trace", &w], &[], b"")
+        .json();
+    // The scope enrolls no producer source, so the answer is partial.
+    // §FS-trace.9 item 6
+    assert_eq!(v["status"], "partial");
+    let node = &v["nodes"][0];
+    assert_eq!(node["id"], w.as_str());
+    let repository = env.repo_id("demo");
+    let launch = |rec: &str| {
+        serde_json::json!({"record": rec, "repository": repository,
+                           "root": null, "worktree": app.to_str().unwrap()})
+    };
+    assert_eq!(
+        node["attributes"]["launches"],
+        serde_json::json!([launch(&first), launch(&second)])
+    );
+}

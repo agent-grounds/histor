@@ -568,6 +568,7 @@ pub fn answer(
     // Coverage rows per (subject, source), with the record that observed them.
     let mut observed: BTreeMap<(String, String), (usize, Vec<Value>)> = BTreeMap::new();
     let mut retired: Vec<(String, usize, &Loaded<'_>)> = Vec::new();
+    let mut launches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut seen_gaps: BTreeSet<(String, String, String)> = BTreeSet::new();
     let mut push_gap = |gaps: &mut Vec<Value>, g: Value| {
         let key = (
@@ -670,6 +671,18 @@ pub fn answer(
                 }
             }
         }
+        // A bind record is one launch of its work. §FS-begin.1 item 3
+        if l.rec.kind == Kind::Bind {
+            let d = body.get("details");
+            let field = |k: &str| d.and_then(|d| d.get(k)).cloned().unwrap_or(Value::Null);
+            let launch = json!({"record": l.id.to_string(), "repository": field("repository"),
+                                "root": field("root"), "worktree": field("worktree")});
+            for wk in l.rec.work.iter().map(ToString::to_string) {
+                if w.component.contains(&wk) {
+                    launches.entry(wk).or_default().push(launch.clone());
+                }
+            }
+        }
         for row in l.details("models").into_iter().filter(|r| w.admits(r)) {
             let keys = [
                 "model",
@@ -717,6 +730,11 @@ pub fn answer(
         }
     }
     coverage.extend(observed.into_values().flat_map(|(_, rows)| rows));
+    // Each work's launches, in chain order. §FS-trace.9 item 3
+    for (wk, list) in launches {
+        let slot = attributes.entry(wk).or_default();
+        slot.insert("launches".into(), Value::Array(list));
+    }
     let relations: Vec<Value> = relations.into_values().collect();
     let rel = |r: &Value, k: &str| r[k].as_str().unwrap_or_default().to_string();
 
