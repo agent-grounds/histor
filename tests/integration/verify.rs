@@ -197,6 +197,37 @@ fn reindex_rebuilds_what_verify_finds_stale_missing_or_inconsistent() {
     assert_eq!(fs::read_to_string(&work_ref).unwrap(), format!("{a}\n"));
 }
 
+/// A derived file that is gone is `index_missing` whichever derived directory
+/// held it; one present but wrong is `index_inconsistent`. §FS-verify.3
+/// §FS-vault.1 §FS-reindex
+#[test]
+fn a_deleted_work_ref_is_missing_not_inconsistent() {
+    let env = Env::new("index-ref");
+    let vault = env.init("demo");
+    append(&vault, &[WORK_A], None);
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    let work_ref = vault
+        .join("refs/work")
+        .join(WORK_A.strip_prefix("histor:v1:").unwrap());
+    let line = fs::read_to_string(&work_ref).unwrap();
+
+    fs::remove_file(&work_ref).unwrap();
+    let (code, doc) = verify(&env);
+    assert_eq!((code, codes(&doc)), (0, vec!["index_missing".to_string()]));
+    assert_eq!(doc["status"], "ok");
+
+    fs::write(&work_ref, "record:0\n").unwrap();
+    let (code, doc) = verify(&env);
+    assert_eq!(
+        (code, codes(&doc)),
+        (1, vec!["index_inconsistent".to_string()])
+    );
+
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    assert!(codes(&verify(&env).1).is_empty());
+    assert_eq!(fs::read_to_string(&work_ref).unwrap(), line);
+}
+
 /// §FS-witness.4 §FS-verify.4
 #[test]
 fn a_witness_file_is_compared_locally() {

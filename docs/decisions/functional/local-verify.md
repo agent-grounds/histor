@@ -20,6 +20,11 @@
    `witness_foreign`, never `conflict`; a present file whose last line is not
    one canonical checkpoint is `malformed`, which, like `unavailable`, is no
    evidence and fails only `--require-witness`. [§FS-witness.4](../../../requirements.md#4-verifying)
+6. (D71) A missing derived file reads the same whichever derived directory
+   held it: an absent `index/head` or expected `refs/work` entry is
+   `index_missing`, informational, since reindex rebuilds it from records
+   alone; a present but wrong one is `index_inconsistent`, because something
+   wrote bytes the history does not support. [§FS-verify.3](../../../requirements.md#3-findings)
 
 **Why.** A verify answer is then a pure function of local bytes, so the same
 vault always verifies the same way. And a receipt is never lost to a failure

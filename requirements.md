@@ -1109,6 +1109,11 @@ Rows `{code, record, object, detail}`, sorted by `(code, record, object)`.
 Informational: `erased`, `external_dependency_unchecked`, `orphan_staging`,
 `unreferenced_object`, `index_missing`, `index_stale`.
 
+`index/` and `refs/` are derived alike: a derived file that is absent,
+`index/head` or a `refs/work` entry the chain expects, is `index_missing`; one
+present but wrong, or naming no work in the chain, is `index_inconsistent`.
+[§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
+
 A supplied inadequate `--code-base` fails with `dependency_missing`; an
 unsupplied optional one is honestly `external_dependency_unchecked`.
 
