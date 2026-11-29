@@ -24,5 +24,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-isolated-proof](isolated-proof.md#df-isolated-proof-the-acceptance-proof-runs-isolated-or-not-at-all) | D09: the acceptance proof runs isolated |
 | [§DF-phase1-goldens](phase1-goldens.md#df-phase1-goldens-the-first-proof-freezes-normalized-transcripts-over-hand-written-packs) | T5: normalized goldens over hand-written packs |
 | [§DF-one-commit-per-review](one-commit-per-review.md#df-one-commit-per-review-a-review-id-names-one-commit) | D42: a review id names one commit |
+| [§DF-archive-verification-identity](archive-verification-identity.md#df-archive-verification-identity-an-archives-verification-state-is-part-of-its-identity) | D68: an archive's verification state is part of its identity |
 
 This index is navigational — citations should target the decision ID directly, never this file.

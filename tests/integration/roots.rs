@@ -280,6 +280,60 @@ fn archives_are_held_byte_for_byte_and_natively_verified() {
         .any(|c| c["source"] == "native-verify" && c["state"] == "unsupported"));
 }
 
+/// §FS-keep.6 item 4 §FS-append.3: the verification state is part of an
+/// archive capture's identity. A repeat under the same state reuses the
+/// record; once a verifier accepts what an earlier keep held as
+/// `unsupported`, the same tar under the same name appends a verified record.
+#[test]
+fn an_archive_keep_whose_verification_improved_appends_a_record() {
+    let (env, _plans, _root) = setup("archive-improved");
+    let tar = env.dir.join("run-1.tar");
+    fs::write(&tar, b"synthetic tar bytes\n".repeat(8)).unwrap();
+    let manifest = "c".repeat(64);
+    let empty = env.dir.join("empty-bin");
+    fs::create_dir_all(&empty).unwrap();
+    let verifier = fake_rhei(&env.dir, &"0".repeat(64));
+    let keep = |bin: &Path| {
+        let out = env.histor_with(
+            &[
+                "--json",
+                "keep",
+                "--archive",
+                tar.to_str().unwrap(),
+                "--run",
+                "run-1",
+                "--digest",
+                &manifest,
+            ],
+            &[("PATH", bin.to_str().unwrap())],
+        );
+        assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+        let v = out.json();
+        (
+            v["status"].as_str().unwrap().to_owned(),
+            v["record"].as_str().unwrap().to_owned(),
+        )
+    };
+    let (s1, r1) = keep(&empty);
+    assert_eq!(s1, "held");
+    assert_eq!(
+        body(&env, "demo", &r1)["details"]["items"][0]["native"],
+        "unsupported"
+    );
+    assert_eq!(keep(&empty), ("noop".to_owned(), r1.clone()));
+    let (s2, r2) = keep(&verifier);
+    assert_eq!(s2, "held");
+    assert_ne!(r2, r1, "an improved verification is a new observation");
+    let b = body(&env, "demo", &r2);
+    assert_eq!(b["details"]["items"][0]["native"], "verified");
+    assert!(b["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["source"] == "native-verify" && c["state"] == "present"));
+    assert_eq!(keep(&verifier), ("noop".to_owned(), r2));
+}
+
 /// §FS-keep.6 item 2 §FS-append.1: the native verifier checks the bytes
 /// histor holds, never the live path. A verifier that swaps the tar on disk
 /// before reading its argument still sees the held bytes, the swapped file is
