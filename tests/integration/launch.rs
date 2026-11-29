@@ -672,6 +672,43 @@ fn commit_msg_puts_the_trailer_after_a_message_without_final_newline() {
     }
 }
 
+/// §FS-hook.1 item 1 §DF-trailer-past-divider: a `---` line in the message is
+/// body, as git reads a commit's trailers, so the trailer lands in the final
+/// trailer block, never above it, and the commit names its work.
+#[test]
+fn commit_msg_puts_the_trailer_past_a_divider_line() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-msg-divider");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let raw = "Add a\n\nSummary.\n\n---\n\nNotes for reviewers.\n";
+    let msg = env.dir.join("MSG");
+    let m = msg.to_str().unwrap();
+    fs::write(&msg, raw).unwrap();
+    let bound = [
+        ("HISTOR_WORK", WORK_A),
+        ("HISTOR_WORKTREE", app.to_str().unwrap()),
+    ];
+    let r = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.out(), format!("{raw}\nHistor-Work: {WORK_A}\n"));
+
+    let hook = app.join(".git/hooks/commit-msg");
+    let bin = env!("CARGO_BIN_EXE_histor");
+    let script =
+        format!("#!/bin/sh\n'{bin}' hook commit-msg \"$1\" > \"$1.h\" && mv \"$1.h\" \"$1\"\n");
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(app.join("a"), "a\n").unwrap();
+    bound_git(&env, &app, &["add", "a"]);
+    bound_git(&env, &app, &["commit", "-q", "-F", m]);
+    let f = "--format=%(trailers:key=Histor-Work,valueonly)";
+    assert_eq!(bound_git(&env, &app, &["log", "-1", f]), WORK_A);
+}
+
 /// §FS-hook.1 item 2 §DF-empty-message: under a binding, a message that is
 /// empty or only blank lines and comments, before any scissors line, is
 /// printed unchanged, so git still aborts the commit as empty instead of

@@ -78,11 +78,13 @@ fn trailer(g: &Global) -> Option<(PathBuf, WorkId)> {
 }
 
 /// Prints the whole proposed message, with `Histor-Work: W` added by
-/// `git interpret-trailers --if-exists addIfDifferent` when bound. A message
+/// `git interpret-trailers --no-divider --if-exists addIfDifferent` when bound,
+/// past any `---` line, as git reads a commit's trailers. A message
 /// without a final newline gets one first, or git would join the trailer to
 /// the last paragraph; an empty or comment-only message stays as it is, so
 /// git still aborts; a `Histor-Work:` line in the body moves into the
 /// trailer block. Writes nothing. §FS-hook.1 §DF-squash-trailers
+/// §DF-trailer-past-divider
 fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     let mut msg = match std::fs::read(msgfile) {
         Ok(m) => m,
@@ -106,7 +108,12 @@ fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     let (msg, mut works) = body_trailers(&msg);
     works.push(wk);
     let lines: Vec<String> = works.iter().map(|w| format!("Histor-Work: {w}")).collect();
-    let mut args = vec!["interpret-trailers", "--if-exists", "addIfDifferent"];
+    let mut args = vec![
+        "interpret-trailers",
+        "--no-divider",
+        "--if-exists",
+        "addIfDifferent",
+    ];
     for line in &lines {
         args.extend(["--trailer", line]);
     }
