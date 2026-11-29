@@ -1745,6 +1745,94 @@ fn a_pull_request_without_its_base_oid_lands_what_its_checkout_shows() {
     assert!(gaps.contains(&"no_landing_observed"), "{a}");
 }
 
+/// §FS-revisions.7 item 1, §DF-landing-names-the-lack: a rebase-merged pull
+/// request kept in an ordinary clone, which never fetched the pull request's
+/// head, lands only its merge commit, and keep says why: a
+/// `no_landing_observed` finding names the head oid the checkout lacks and
+/// the ref to fetch it from, the receipt still standing. Once the head is
+/// fetched, a repeat keep lands every rebased commit and reports nothing.
+#[test]
+fn a_landing_the_checkout_cannot_tell_names_the_head_it_lacks() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("pr-head-missing");
+    let up = repo(&env.dir.join("up"), "sha1");
+    git(&up, &["checkout", "-q", "-b", "f5"]);
+    let p1 = commit(&up, "f.txt", "one\n", "p1");
+    let p2 = commit(&up, "f.txt", "one\ntwo\n", "p2");
+    git(&up, &["checkout", "-q", "main"]);
+    let base = commit(&up, "b.txt", "b\n", "main moves");
+    git(&up, &["cherry-pick", &p1, &p2]);
+    let merge = git(&up, &["rev-parse", "HEAD"]);
+    let r1 = git(&up, &["rev-parse", "HEAD~1"]);
+    let clone = env.dir.join("clone");
+    // A file:// clone copies only what main reaches, as a forge clone does.
+    let u = format!("file://{}", up.display());
+    let c = clone.to_str().unwrap();
+    git(
+        &env.dir,
+        &["clone", "-q", "--single-branch", "--branch", "main", &u, c],
+    );
+    let clone = fs::canonicalize(&clone).unwrap();
+    env.scope(
+        "demo",
+        &[],
+        &[&clone],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let pr = serde_json::json!({
+        "state": "MERGED", "body": "", "baseRefName": "main", "baseRefOid": base,
+        "headRefName": "f5", "headRefOid": p2, "mergeCommit": {"oid": merge},
+    });
+    let json = env.dir.join("pull5.json");
+    fs::write(&json, pr.to_string()).unwrap();
+    let target = "pr:forge.example/acme/app#5";
+    let keep_pr = || {
+        let r = keep(&env, &[target, "--from-json", json.to_str().unwrap()]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        r.json()
+    };
+
+    let v = keep_pr();
+    assert_eq!(v["status"], "held", "{v}");
+    assert_eq!(v["receipt"], v["record"], "the pull request is held: {v}");
+    let findings = v["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1, "{v}");
+    let f = &findings[0];
+    assert_eq!(f["code"], "no_landing_observed", "{v}");
+    let detail = f["detail"].as_str().unwrap();
+    for part in [target, p2.as_str(), "refs/pull/5/head"] {
+        assert!(detail.contains(part), "{detail:?} names {part}");
+    }
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(
+        b["details"]["items"][0]["merge_style"],
+        serde_json::Value::Null
+    );
+
+    // The forge's pull-request head ref, fetched, completes the landing.
+    git(&clone, &["fetch", "-q", &u, "f5"]);
+    let v = keep_pr();
+    assert_eq!(v["findings"], serde_json::json!([]), "{v}");
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(b["details"]["items"][0]["merge_style"], "rebase");
+    let mut lands: Vec<&str> = b["relations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["type"] == "lands")
+        .map(|r| &r["from"].as_str().unwrap()["git:sha1:".len()..])
+        .collect();
+    lands.sort();
+    let mut want = vec![r1.as_str(), merge.as_str()];
+    want.sort();
+    assert_eq!(lands, want);
+}
+
 /// §FS-revisions.7 item 2, §DF-observed-refs: a revision records the refs it
 /// was observed under; a release-only revision reads as observed on its
 /// release branch, never on main. A second ref appends and accumulates; the

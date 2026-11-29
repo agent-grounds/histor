@@ -1930,6 +1930,16 @@ delta without commits, so its bundle is cut at the base's parents instead.
    merge commit lands; trace then reports the landing of the other commits
    as undetermined ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 7).
    Each `lands` has basis `observed` and locator `pull.json`. [§DF-merge-styles](docs/decisions/functional/merge-styles.md#df-merge-styles-every-commit-a-merged-pull-request-landed-lands-it)
+
+   A merged pull request kept with `merge_style` `null` adds a
+   `no_landing_observed` finding to keep's result ([§FS-output.3](requirements.md#3-historresultv1) item 6),
+   detail `<target>: <cause>`, naming what was missing: an enrolled checkout
+   of its repository, its merge commit in that checkout, its head oid in that
+   checkout, with `git fetch <remote> refs/pull/<N>/head` to fetch it, or a
+   base oid when its merge commit already contains its head. The finding
+   withholds no receipt and is never recorded: the record is unchanged, a
+   repeat that appends nothing reports it again, and once the checkout has
+   what it named a repeat keep appends the complete landing. [§DF-landing-names-the-lack](docs/decisions/functional/landing-names-the-lack.md#df-landing-names-the-lack-keep-names-what-an-undetermined-landing-lacks)
 2. A revision's node carries `observed_on`: the full ref names it was
    observed under, sorted and without duplicates. `keep --repo R REF` records
    the ref its target resolves through, as `git rev-parse

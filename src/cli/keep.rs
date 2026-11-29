@@ -607,8 +607,15 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     b.origin = origin.unwrap_or_else(|| d.name.clone());
     dedupe(&mut b);
     check_review(&w, &b)?;
+    let noted: Vec<_> = b.parts.iter().flat_map(|p| p.findings.clone()).collect();
     let c = commit(OP, &w, b)?;
-    Ok(Outcome::changed(g, &result(OP, &c), None))
+    // What a part could not tell, such as a landing, is reported beside the
+    // receipt and withholds nothing. §FS-revisions.7 item 1 §DF-landing-names-the-lack
+    let noted = noted
+        .into_iter()
+        .map(|(code, d)| Finding::new(code, Some(&c.record), None, d))
+        .collect();
+    Ok(Outcome::changed(g, &result(OP, &c).noting(noted), None))
 }
 
 /// A review id names one commit: binding it to a target other than the one
