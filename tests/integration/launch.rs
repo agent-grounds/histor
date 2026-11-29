@@ -374,6 +374,54 @@ fn keep_on_exit_of_a_root_the_child_removed_fails() {
     assert_eq!(head(&env.vault("demo")), bind, "only the bind is appended");
 }
 
+/// §FS-output.5 §FS-output.3 item 1 §FS-begin.5 item 1: a failed
+/// keep-on-exit capture is begin's error, so its envelope names `begin`.
+#[test]
+fn keep_on_exit_failure_is_begins_error() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-unreadable");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    let z = root.join("z.md");
+    fs::write(&z, "z\n").unwrap();
+    fs::set_permissions(&z, fs::Permissions::from_mode(0o000)).unwrap();
+    let superuser = fs::read(&z).is_ok();
+    fs::set_permissions(&z, fs::Permissions::from_mode(0o644)).unwrap();
+    if superuser {
+        return; // a superuser reads it anyway
+    }
+    env.scope("demo", &[&plans], &[&app], &[]);
+    let zp = z.to_str().unwrap();
+    let r = env.histor_in(
+        &app,
+        &[
+            "begin",
+            "--rhei",
+            root.to_str().unwrap(),
+            "--keep-on-exit",
+            "--",
+            "chmod",
+            "000",
+            zp,
+        ],
+        &[],
+        b"",
+    );
+    fs::set_permissions(&z, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(r.code, 1, "{}", String::from_utf8_lossy(&r.stderr));
+    let e = r.error();
+    assert_eq!(e["code"], "io_failed");
+    assert_eq!(e["operation"], "begin");
+}
+
 /// §FS-cli.5 item 1 §FS-begin.4 §FS-begin.5 item 2 §DF-launch-report: once
 /// the child is launched stdout is the child's alone, and the report names
 /// the capture's record and receipt beside its status, as keep would.

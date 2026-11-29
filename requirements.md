@@ -365,7 +365,9 @@ stdout for every mutation and for `restore`.
 ### 5. histor.error.v1
 
 `{schema, operation, exit_code, code, detail, candidates}`, on stderr, in
-canonical JSON whatever `--format` says. `candidates` lists authorized typed
+canonical JSON whatever `--format` says. `operation` is the verb's name, as in
+[§FS-output.3](requirements.md#3-historresultv1) item 1: a step a verb takes on
+another's terms, such as begin's keep on exit, still fails as that verb. `candidates` lists authorized typed
 selectors for an ambiguous or malformed selector, the authorized scope names
 when the ambiguity is between scopes ([§FS-identifiers.7](requirements.md#7-ambiguity-and-absence)), and is empty
 otherwise: a refusal that is not about the selector, such as `scope_forbidden`
