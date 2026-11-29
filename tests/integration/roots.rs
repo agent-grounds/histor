@@ -319,6 +319,53 @@ fn publish_witness_reports_its_state() {
     );
 }
 
+/// §FS-witness.2 item 3 §FS-witness.3 §FS-witness.4: a forked replica never
+/// publishes past the real vault's checkpoint; the endpoint keeps naming the
+/// real chain, which still verifies `equal` while the fork reads `conflict`.
+#[test]
+fn a_forked_chain_does_not_publish_past_the_witness() {
+    let (env, _plans, root) = setup("root-witness-fork");
+    let file = env.scope_file("demo");
+    let log = env.dir.join("witness.log");
+    let text = fs::read_to_string(&file).unwrap().replace(
+        "mode = \"off\"",
+        &format!("mode = \"append-only\"\npath = \"{}\"", log.display()),
+    );
+    fs::write(&file, text).unwrap();
+    let r = root.to_str().unwrap();
+    assert_eq!(keep(&env, &[r]).code, 0);
+    let rep = env.dir.join("rep");
+    let img = rep.to_str().unwrap();
+    let restored = env.histor(&["restore", "--scope", "demo", "--scope-image", "--to", img]);
+    assert_eq!(restored.code, 0, "{}", restored.out());
+    fs::write(root.join("a.md"), "a\n").unwrap();
+    assert_eq!(keep(&env, &[r]).code, 0);
+    assert_eq!(keep(&env, &["--publish-witness"]).code, 0);
+    let before = fs::read(&log).unwrap();
+    for name in ["b.md", "c.md"] {
+        fs::write(root.join(name), "x\n").unwrap();
+        let k = keep(&env, &["--scope", "demo", "--store", img, r]);
+        assert_eq!(k.code, 0, "{}", k.out());
+    }
+    let fork = keep(
+        &env,
+        &["--scope", "demo", "--store", img, "--publish-witness"],
+    );
+    assert_eq!(fork.code, 1, "{}", fork.out());
+    assert_eq!(fork.error()["code"], "witness_failed");
+    assert_eq!(fs::read(&log).unwrap(), before, "nothing is appended");
+    let w = log.to_str().unwrap();
+    let real = env.histor(&["--json", "verify", "--witness-file", w]);
+    assert_eq!(real.json()["witness"]["state"], "equal", "{}", real.out());
+    let forked = env.histor(&["--json", "verify", "--store", img, "--witness-file", w]);
+    assert_eq!(
+        forked.json()["witness"]["state"],
+        "conflict",
+        "{}",
+        forked.out()
+    );
+}
+
 fn fake_rhei(dir: &Path, bad_digest: &str) -> PathBuf {
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
