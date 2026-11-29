@@ -1304,10 +1304,15 @@ live authority.
 
 A missing required object or bundle base refuses with `bytes_missing`, exit 1,
 and publishes nothing; a corrupt one refuses the same way with
-`object_mismatch`, so corruption is never reported as a deleted file. A
-reached record's own policy, tree and body are required objects: an erased
-tree is the gap `erased`, never an empty export. [§DF-queried-record-is-reached](docs/decisions/functional/queried-record-is-reached.md#df-queried-record-is-reached-a-record-the-query-names-is-reached)
-[§DF-corrupt-is-not-missing](docs/decisions/functional/corrupt-is-not-missing.md#df-corrupt-is-not-missing-a-corrupt-object-is-named-as-corruption) `--code-base REPO` supplies a custodian's repository for bundle
+`object_mismatch`, so corruption is never reported as a deleted file.
+[§DF-corrupt-is-not-missing](docs/decisions/functional/corrupt-is-not-missing.md#df-corrupt-is-not-missing-a-corrupt-object-is-named-as-corruption)
+The required objects are those trace grades ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 7): each reached
+record's own policy, tree and body, and the bytes of every entry of its tree
+the answer admits, so an erased tree is the gap `erased`, never an empty
+export. One that is missing, corrupt or erased has the same gap row
+in `manifest.json` as in trace and an `object_missing` or `erased` finding in
+the result, whether or not its record's tree still lays files out.
+[§DF-queried-record-is-reached](docs/decisions/functional/queried-record-is-reached.md#df-queried-record-is-reached-a-record-the-query-names-is-reached) `--code-base REPO` supplies a custodian's repository for bundle
 prerequisites. `--allow-partial` exports what is available plus a gap list in
 `manifest.json`, never an empty substitute, and exits 0. A commit held at zero
 distance has no bundle ([§FS-revisions.5](requirements.md#5-choosing-a-base)): its oid is a prerequisite of its

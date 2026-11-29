@@ -622,6 +622,31 @@ impl<'a> Walk<'a> {
         s
     }
 
+    /// The gap object `o` of record `l` leaves when its bytes are erased,
+    /// missing or corrupt, else `None`. §FS-trace.9 item 7 §FS-restore.5
+    pub fn object_gap(&self, l: &Loaded<'_>, o: &ObjectId) -> Option<Value> {
+        let ev = evidence(Some(l.id), Some(o), Value::Null);
+        match self.state(o) {
+            "present" => None,
+            "erased" => Some(gap(&o.to_string(), "erased", "erased", ev)),
+            "corrupt" => Some(corrupt_gap(o, ev)),
+            _ => Some(gap(
+                &o.to_string(),
+                "missing_required",
+                "the bytes are missing",
+                ev,
+            )),
+        }
+    }
+
+    /// A record's own objects: its policy, tree and body.
+    /// §FS-trace.9 item 7 §DF-queried-record-is-reached
+    pub fn own_objects<'b>(l: &'b Loaded<'_>) -> impl Iterator<Item = &'b ObjectId> {
+        [&l.rec.policy, &l.rec.tree, &l.rec.body]
+            .into_iter()
+            .flatten()
+    }
+
     /// The works the answer reaches: works of the component that a reached
     /// record names, sorted. A queried work nothing retains is not one.
     pub fn works(&self) -> Vec<String> {
@@ -764,27 +789,9 @@ pub fn answer(
         // The record's own objects: a missing, corrupt or erased one is a
         // gap. §FS-trace.9 item 7
         let entries = w.entries(l);
-        let mut needed: Vec<&ObjectId> = [&l.rec.policy, &l.rec.tree, &l.rec.body]
-            .into_iter()
-            .flatten()
-            .collect();
-        needed.extend(entries.iter().filter_map(|e| e.object.as_ref()));
-        for o in needed {
-            let ev = evidence(Some(l.id), Some(o), Value::Null);
-            match w.state(o) {
-                "erased" => push_gap(&mut gaps, gap(&o.to_string(), "erased", "erased", ev)),
-                "missing" => push_gap(
-                    &mut gaps,
-                    gap(
-                        &o.to_string(),
-                        "missing_required",
-                        "the bytes are missing",
-                        ev,
-                    ),
-                ),
-                "corrupt" => push_gap(&mut gaps, corrupt_gap(o, ev)),
-                _ => {}
-            }
+        let needed = Walk::own_objects(l).chain(entries.iter().filter_map(|e| e.object.as_ref()));
+        for g in needed.filter_map(|o| w.object_gap(l, o)) {
+            push_gap(&mut gaps, g);
         }
         artifacts.add(i, w, l);
         let Body::Ok(body) = &l.body else {
