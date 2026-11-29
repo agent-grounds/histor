@@ -948,6 +948,71 @@ fn malformed_selectors_refuse_with_a_typed_hint() {
     assert_eq!(head(&fx.vault), before, "nothing written");
 }
 
+/// A revision named by a ref or a revision expression is refused naming the
+/// typed form, never as lines of a file of that name; bare hex outside a
+/// repository context is refused with the `git:` spelling to retry with,
+/// naming `--repo` only where the command takes one, from any directory.
+/// §FS-identifiers.2 item 3 §FS-identifiers.3 item 3 §FS-trace.10 item 1
+/// §DF-selector-hints
+#[test]
+fn revision_like_selectors_refuse_naming_git_hex() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("revision-hints");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let oid = crate::fixture::git(&app, &["rev-parse", "HEAD"]);
+    let hex = &oid[..12];
+    let dir = app.to_str().unwrap();
+    let rev = "a revision is git:<12-64 lowercase hex>";
+    let lines = |w: &str| format!("not a selector: \"{w}\"; lines are line:{w}:<start>[-<end>]");
+    let cases = [
+        (
+            vec!["trace", "--repo", dir, "main"],
+            format!("{rev}, not \"main\""),
+        ),
+        (
+            vec!["trace", "--repo", dir, "HEAD~1"],
+            format!("{rev}, not \"HEAD~1\""),
+        ),
+        (vec!["trace", "HEAD"], format!("{rev}, not \"HEAD\"")),
+        (vec!["trace", "main^"], format!("{rev}, not \"main^\"")),
+        (
+            vec!["trace", "main@{1}"],
+            format!("{rev}, not \"main@{{1}}\""),
+        ),
+        // A word --repo resolves as no revision, and any word without
+        // --repo, keeps its line hint: the cwd never resolves a git id.
+        (vec!["trace", "--repo", dir, "README"], lines("README")),
+        (vec!["trace", "main"], lines("main")),
+        (
+            vec!["trace", hex],
+            format!("bare hex names a git revision only with --repo; write git:{hex}"),
+        ),
+        (
+            vec!["log", hex],
+            format!("bare hex is no log selector; write git:{hex}"),
+        ),
+        (
+            vec!["show", hex],
+            format!("bare hex is no show selector; write git:{hex}"),
+        ),
+    ];
+    for (args, detail) in cases {
+        let mut argv = vec![args[0], "--scope", "demo"];
+        argv.extend(&args[1..]);
+        let r = env.histor_in(&app, &argv, &[], b"");
+        let e = r.error();
+        assert_eq!(
+            (r.code, e["code"].clone(), e["detail"].clone()),
+            (2, json!("selector_invalid"), json!(detail)),
+            "{args:?}"
+        );
+        assert_eq!(e["candidates"], json!([]), "{args:?}");
+    }
+}
+
 /// An option that takes one form names that form when refused, never the
 /// positional selector's line hint, and a value spelled as the form keeps its
 /// own reason. §FS-identifiers.2 item 4 §FS-trace.3 §DF-option-values

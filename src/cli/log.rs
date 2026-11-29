@@ -51,13 +51,7 @@ pub fn resolve(
         Selector::Record(h) => resolve_record(op, h, chain)?.map(Wanted::Record),
         Selector::Object(h) => resolve_object(op, h, chain)?
             .map(|o| Wanted::Entity(Selector::Object(HexRef::Full(o.hex().to_string())))),
-        Selector::BareHex(_) => {
-            return Err(ErrorEnv::new(
-                op,
-                "selector_invalid",
-                "bare hex names a git revision only in a repository context",
-            ))
-        }
+        Selector::BareHex(h) => return Err(super::bare_hex_refused(op, h)),
         sel @ (Selector::Git { .. } | Selector::Forge { host: None, .. }) => {
             match retained(op, sel, &Walk::new(Some(store), chain).namespace())? {
                 Some(id) => Some(Wanted::Entity(parse_selector(op, &id)?)),

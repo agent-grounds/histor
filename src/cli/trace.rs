@@ -401,10 +401,27 @@ fn materialize(
     }
 }
 
+/// A colon-less word refused as lines that the `--repo` checkout resolves as
+/// a revision, such as a branch, is refused as a revision instead; the cwd
+/// never decides. §FS-identifiers.2 item 3 §FS-trace.10 item 1
+fn named_revision(e: ErrorEnv, text: &str, repo: Option<&str>) -> ErrorEnv {
+    let word = !text.contains(':') && !selectors::bare_hex(text);
+    match repo.and_then(|r| checkout(Some(r))) {
+        Some(dir) if word && matches!(crate::git::revision::resolve(&dir, text), Ok(Some(_))) => {
+            ErrorEnv::new(
+                OP,
+                "selector_invalid",
+                selectors::not_a_revision_id(text).detail,
+            )
+        }
+        _ => e,
+    }
+}
+
 /// Parses and resolves what needs no scope: the selector and, for a line
 /// query, the blame. `restore` resolves its selector the same way.
 pub(super) fn prepare(text: &str, repo: Option<&str>, rev: Option<&str>) -> Result<Pre, ErrorEnv> {
-    let sel = parse_selector(OP, text)?;
+    let sel = parse_selector(OP, text).map_err(|e| named_revision(e, text, repo))?;
     let kind = match &sel {
         Selector::Git { .. } | Selector::BareHex(_) => "revision",
         Selector::Rhei { sub: None, .. } => "root",
@@ -555,11 +572,14 @@ pub(super) fn resolve(
                     }
                 },
                 None => {
-                    if let Selector::BareHex(_) = sel {
+                    // The retry is one edit away. §FS-identifiers.3 item 3
+                    if let Selector::BareHex(h) = sel {
                         return Err(ErrorEnv::new(
                             OP,
                             "selector_invalid",
-                            "bare hex names a git revision only in a repository context",
+                            format!(
+                                "bare hex names a git revision only with --repo; write git:{h}"
+                            ),
                         ));
                     }
                     retained(OP, sel, &w.namespace())?

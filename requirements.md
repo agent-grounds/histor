@@ -152,8 +152,13 @@ refuses a record or an object, and show refuses it as it refuses a line
 3. A malformed selector's refusal names the form it came closest to, so a
    retry is one edit away. Text with no `:` that is all hex digits, at least
    4 of them (git's shortest abbreviation), is refused as a git id: shorter
-   than 12 digits, not lowercase, or longer than 64. Any other text with no
-   `:` is refused with its lines, `line:<text>:<start>[-<end>]`. Text whose
+   than 12 digits, not lowercase, or longer than 64. Text with no `:` that
+   names a revision the way git does, and not by its id, is refused as a
+   revision, `a revision is git:<12-64 lowercase hex>, not "main"`: `HEAD`,
+   `@`, or text holding `~`, `^` or `@{`, which no ref name holds; and, under
+   `trace --repo`, text that checkout resolves as a revision. Any other text
+   with no `:` is refused with its lines, `line:<text>:<start>[-<end>]`; the
+   current directory never decides which ([§FS-trace.10](requirements.md#10-resolving-the-query) item 1). Text whose
    part before the first `:` is a lowercase word that names no selector type,
    and that is no line shorthand either, is refused as that unknown type,
    listing the types. Each detail is in `detail`; `candidates` stays empty.
@@ -174,7 +179,12 @@ refuses a record or an object, and show refuses it as it refuses a line
    digits when the prefix is unique within the authorized namespace. A prefix
    that matches several ids is ambiguous ([§FS-identifiers.7](requirements.md#7-ambiguity-and-absence)).
 2. Work ids never abbreviate, and `erase` takes all 64 digits.
-3. Bare hex means a git revision, and only in a repository context.
+3. Bare hex means a git revision, and only in a repository context: a
+   command's `--repo` checkout. Elsewhere it is refused with the spelling to
+   retry with, naming `--repo` only where the command takes one:
+   `bare hex names a git revision only with --repo; write git:<hex>`, or, for
+   `log` and `show`, `bare hex is no log selector; write git:<hex>`.
+   [§DF-selector-hints](docs/decisions/functional/selector-hints.md#df-selector-hints-a-malformed-selector-names-the-form-it-came-closest-to)
 
 ### 4. Forge ids
 
