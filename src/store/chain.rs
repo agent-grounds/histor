@@ -8,7 +8,8 @@ use std::fs;
 use super::records::{self, ErasureHeader, Kind, Record};
 use super::vault::Vault;
 use super::{
-    canonical, fsync_dir, index, lock, objects, publish_file, replace_file, Error, Finding, Store,
+    canonical, fsync_dir, index, lock, objects, publish_file, reclaim_staging, replace_file, Error,
+    Finding, Store,
 };
 use crate::model::ids::{ObjectId, RecordId, ScopeId, WorkId};
 use crate::model::trees::Tree;
@@ -344,6 +345,8 @@ where
 {
     let vault = &store.vault;
     let _lock = lock::exclusive(vault)?;
+    // No writer can hold what `tmp/` holds now. §FS-append.2 item 1
+    reclaim_staging(vault);
     let head = read_head(vault)?;
     let (head_record, _) = records::read(vault, &head).map_err(|(c, d)| Error::new(c, d))?;
     let erasures = erasures(vault, &head)?;

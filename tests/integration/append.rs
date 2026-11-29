@@ -158,3 +158,60 @@ fn keeping_a_large_file_streams_it_in_bounded_memory() {
     let v = env.histor(&["--json", "verify", "--scope", "demo"]);
     assert_eq!(v.json()["status"], "ok", "{}", v.out());
 }
+
+/// What a killed writer left in `tmp/`: a staged file and a bundle scratch
+/// repository.
+fn leave_staging(vault: &std::path::Path) {
+    let tmp = vault.join("tmp");
+    fs::write(tmp.join("4242-0-1"), vec![7u8; 4096]).unwrap();
+    fs::create_dir_all(tmp.join("bundle-0011223344556677").join("objects")).unwrap();
+    fs::write(tmp.join("bundle-0011223344556677").join("HEAD"), "x\n").unwrap();
+}
+
+fn tmp_entries(vault: &std::path::Path) -> Vec<String> {
+    fs::read_dir(vault.join("tmp"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+fn orphan_staging(env: &Env) -> usize {
+    let v = env.histor(&["--json", "verify", "--scope", "demo"]);
+    v.json()["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "orphan_staging")
+        .count()
+}
+
+/// §FS-append.2 item 1 §FS-reindex: every writer stages in `tmp/` only under
+/// the lock, so what a crashed writer left there is reclaimed by the next
+/// append once it holds the lock, and by reindex; until then verify reports
+/// it as `orphan_staging`.
+#[test]
+fn the_next_append_and_reindex_reclaim_a_crashed_writers_staging() {
+    let env = Env::new("append-reclaim");
+    let plans = env.dir.join("plans");
+    let root = plans.join("p1");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("p.rhei.md"), "# Plan\n").unwrap();
+    env.scope("demo", &[&plans], &[], &[]);
+    let vault = env.vault("demo");
+    let r = root.to_str().unwrap();
+
+    leave_staging(&vault);
+    assert_eq!(orphan_staging(&env), 2);
+    let k = env.histor(&["--offline", "--json", "keep", "--scope", "demo", r]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    assert_eq!(k.json()["status"], "held");
+    assert!(tmp_entries(&vault).is_empty(), "{:?}", tmp_entries(&vault));
+    assert_eq!(orphan_staging(&env), 0);
+
+    leave_staging(&vault);
+    let x = env.histor(&["--json", "reindex", "--scope", "demo"]);
+    assert_eq!(x.code, 0, "{}", String::from_utf8_lossy(&x.stderr));
+    assert!(tmp_entries(&vault).is_empty(), "{:?}", tmp_entries(&vault));
+    let v = env.histor(&["--json", "verify", "--scope", "demo"]);
+    assert_eq!(v.json()["status"], "ok", "{}", v.out());
+}

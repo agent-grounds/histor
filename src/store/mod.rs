@@ -167,6 +167,19 @@ fn staging_name(vault: &Vault) -> PathBuf {
         .join(format!("{}-{n}-{nanos}", std::process::id()))
 }
 
+/// Removes what `tmp/` holds. Every writer stages there only under the
+/// lock, so to the lock's holder anything left is a crashed writer's and
+/// confers nothing. Best effort: a leftover that stays is still reported by
+/// verify as `orphan_staging`. §FS-append.2 item 1
+pub fn reclaim_staging(vault: &Vault) {
+    for e in fs::read_dir(vault.tmp()).into_iter().flatten().flatten() {
+        let _ = match e.file_type() {
+            Ok(t) if t.is_dir() => fs::remove_dir_all(e.path()),
+            _ => fs::remove_file(e.path()),
+        };
+    }
+}
+
 /// Stages `bytes` in the vault's `tmp/`, fsyncs it, renames it over `target`
 /// and fsyncs the touched directory links. §FS-append.1 step 5
 pub fn publish_file(vault: &Vault, target: &Path, bytes: &[u8]) -> Result<(), Error> {
