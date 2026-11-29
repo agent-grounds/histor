@@ -4577,3 +4577,75 @@ fn a_recaptured_root_lists_its_newest_capture() {
     assert_eq!(lines.len(), 1, "{text}");
     assert!(lines[0].contains("/runtime/run.log present file"), "{text}");
 }
+
+/// §FS-workspace.2 item 1 §DF-dispose-reads-flagged-files: git status trusts
+/// a skip-worktree or assume-unchanged bit and never reads the file, so the
+/// disposal compares each flagged file's mode and bytes on disk with the
+/// index itself: an edit is held, an unchanged file is not, an
+/// assume-unchanged file gone from disk is a deletion, and a skip-worktree
+/// file absent from disk lies outside the sparse checkout, no deletion.
+#[test]
+fn dispose_holds_edits_git_status_is_told_to_skip() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-flagged");
+    let app = repo(&env.dir.join("app"), "sha1");
+    for f in [
+        "skip.txt",
+        "assume.txt",
+        "same.txt",
+        "gone.txt",
+        "sparse.txt",
+    ] {
+        commit(&app, f, "a\n", f);
+    }
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    git(
+        &wt,
+        &["update-index", "--skip-worktree", "skip.txt", "sparse.txt"],
+    );
+    git(
+        &wt,
+        &[
+            "update-index",
+            "--assume-unchanged",
+            "assume.txt",
+            "same.txt",
+            "gone.txt",
+        ],
+    );
+    fs::write(wt.join("skip.txt"), "edited, only copy\n").unwrap();
+    fs::write(wt.join("assume.txt"), "edited, only copy\n").unwrap();
+    fs::remove_file(wt.join("gone.txt")).unwrap();
+    fs::remove_file(wt.join("sparse.txt")).unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    assert_eq!(v["omitted"], json!([]), "{}", r.out());
+    let rec = v["record"].as_str().unwrap().to_string();
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let top = format!("{}/", ws.replace('%', "%25").replace('/', "%2F"));
+    let held: Vec<String> = tree(&env, "demo", &rec)
+        .into_iter()
+        .filter_map(|(p, _, _)| Some(p.strip_prefix(&top)?.to_string()))
+        .collect();
+    assert_eq!(held, vec!["assume.txt".to_string(), "skip.txt".to_string()]);
+    let b = body(&env, "demo", &rec);
+    let item = b["details"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["target"] == ws.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(item["deleted"], json!([{"path": "gone.txt"}]));
+}

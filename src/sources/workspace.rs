@@ -6,7 +6,8 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::capture::File;
@@ -289,9 +290,10 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<
 /// [`deleted`]. A nested repository git lists as an untracked directory
 /// refuses, unless a contained root holds it: that root's capture omits its
 /// `.git` (§FS-workspace.2 item 2). Returns the ignored paths, which
-/// [`empty_dirs`] leaves alone.
-fn uncommitted(b: &mut Boundary, at: &Place) -> Result<HashSet<PathBuf>, Error> {
-    let mut ignored = HashSet::new();
+/// [`empty_dirs`] leaves alone, and every path listed, which [`flagged`]
+/// leaves alone.
+fn uncommitted(b: &mut Boundary, at: &Place) -> Result<Listed, Error> {
+    let (mut ignored, mut listed) = (HashSet::new(), HashSet::new());
     let raw = git::cli::run(
         &at.top,
         &[
@@ -320,10 +322,116 @@ fn uncommitted(b: &mut Boundary, at: &Place) -> Result<HashSet<PathBuf>, Error> 
         }
         walk(b, &abs, rel, xy == b"!!")?;
         if xy == b"!!" {
-            ignored.insert(abs);
+            ignored.insert(abs.clone());
+        }
+        listed.insert(abs);
+    }
+    Ok((ignored, listed))
+}
+
+/// Paths `git status` listed: (the ignored ones, all of them).
+type Listed = (HashSet<PathBuf>, HashSet<PathBuf>);
+
+/// The tracked files `git status` never reads: a skip-worktree or
+/// assume-unchanged bit tells git a file is unchanged, so each flagged index
+/// entry status did not list (whose index matches HEAD) is compared here, mode
+/// and bytes on disk against the index blob. A file that differs, or a
+/// directory where it stood, is walked and held; an assume-unchanged file gone
+/// from disk is a deletion; a skip-worktree file absent from disk lies outside
+/// a sparse checkout, no deletion. §FS-workspace.2 item 1
+/// §DF-dispose-reads-flagged-files
+fn flagged(b: &mut Boundary, at: &Place, listed: &HashSet<PathBuf>) -> Result<(), Error> {
+    let io = |d: String| Error::new("io_failed", d);
+    let args = ["ls-files", "-z", "-v", "-s", "--", &at.spec];
+    let raw = git::cli::run(&at.top, &args).map_err(io)?;
+    let mut same: Vec<(PathBuf, Vec<u8>, bool, String)> = Vec::new();
+    for entry in raw.split(|c| *c == 0) {
+        // `<tag> <mode> <oid> <stage>\t<path>`; a lowercase tag is
+        // assume-unchanged, `S` or `s` skip-worktree.
+        let Some(tab) = entry.iter().position(|c| *c == b'\t') else {
+            continue;
+        };
+        let (fields, path) = (&entry[..tab], &entry[tab + 1..]);
+        let fields: Vec<&[u8]> = fields.split(|c| *c == b' ').collect();
+        let [tag, mode, oid, b"0"] = fields[..] else {
+            continue;
+        };
+        let skip = tag.eq_ignore_ascii_case(b"s");
+        if !(skip || tag.iter().all(u8::is_ascii_lowercase)) || mode == b"160000" {
+            continue;
+        }
+        let abs = at.top.join(std::ffi::OsStr::from_bytes(path));
+        let rel = at.rel(path);
+        if listed.contains(&abs) || in_root(b, &abs) {
+            continue;
+        }
+        let m = match fs::symlink_metadata(&abs) {
+            Ok(m) => m,
+            Err(e)
+                if matches!(e.kind(), std::io::ErrorKind::NotFound)
+                    || e.raw_os_error() == Some(libc::ENOTDIR) =>
+            {
+                if !skip && !under_lost(b, &rel) {
+                    b.deleted.push(rel);
+                }
+                continue;
+            }
+            Err(e) => {
+                b.missing
+                    .push((rel, Error::io(&abs.display().to_string(), e)));
+                continue;
+            }
+        };
+        let link = m.file_type().is_symlink();
+        let disk: &[u8] = if link {
+            b"120000"
+        } else if m.permissions().mode() & 0o111 != 0 {
+            b"100755"
+        } else {
+            b"100644"
+        };
+        if m.is_dir() || ((m.is_file() || link) && disk != mode) {
+            walk(b, &abs, rel, false)?;
+        } else if m.is_file() || link {
+            same.push((abs, rel, link, String::from_utf8_lossy(oid).into_owned()));
+        }
+        // A special file here is omitted by [`special_files`].
+    }
+    if same.is_empty() {
+        return Ok(());
+    }
+    let input: Vec<u8> = same
+        .iter()
+        .flat_map(|s| format!("{}\n", s.3).into_bytes())
+        .collect();
+    let out = git::cli::run_input(&at.top, &["cat-file", "--batch"], &input).map_err(io)?;
+    let mut rest = out.as_slice();
+    for (abs, rel, link, _) in same {
+        let blob = next_blob(&mut rest);
+        let now = if link {
+            fs::read_link(&abs).map(|t| t.into_os_string().into_vec())
+        } else {
+            fs::read(&abs)
+        };
+        if blob.is_none() || now.ok().as_deref() != blob {
+            walk(b, &abs, rel, false)?;
         }
     }
-    Ok(ignored)
+    Ok(())
+}
+
+/// The next object of `git cat-file --batch` output, `None` for a missing one.
+fn next_blob<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let nl = rest.iter().position(|c| *c == b'\n')?;
+    let header = std::str::from_utf8(&rest[..nl]).ok()?.to_string();
+    *rest = &rest[nl + 1..];
+    let size: usize = header.rsplit(' ').next()?.parse().ok()?;
+    if header.ends_with(" missing") || rest.len() < size {
+        return None;
+    }
+    let (blob, tail) = rest.split_at(size);
+    *rest = tail.strip_prefix(b"\n").unwrap_or(tail);
+    Some(blob)
 }
 
 /// The empty directories of a git boundary, which `git status` hides: each
@@ -496,6 +604,7 @@ fn deleted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
         }
     }
     b.deleted.sort();
+    b.deleted.dedup();
     Ok(())
 }
 
@@ -567,7 +676,8 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
     if let Some(id) = b.repository.clone() {
         let at = place(&b.dir)?;
         submodules(&b, &at)?;
-        let ignored = uncommitted(&mut b, &at)?;
+        let (ignored, listed) = uncommitted(&mut b, &at)?;
+        flagged(&mut b, &at, &listed)?;
         empty_dirs(&mut b, &at, &ignored)?;
         special_files(&mut b, &dir, &[], &ignored)?;
         head(decl, &mut b, &id)?;
