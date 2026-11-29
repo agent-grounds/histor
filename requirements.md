@@ -1913,7 +1913,13 @@ whole boundary and deletes nothing.
    whose own git directory holds `modules/`, its submodules' repositories,
    refuses alike, as `git worktree remove` does: the removal deletes them.
    Only a nested repository inside a `rebuildable-cache` omission or a
-   contained root is left to that rule.
+   contained root is left to that rule. Neither declaring the nested
+   repository nor `--allow-loss` changes the refusal: a disposal holds one
+   repository's commits, and a loss is of bytes that cannot be read. The
+   detail names the way out: dispose the nested repository on its own
+   (`histor keep --dispose` on it, which its declaration allows) or push its
+   commits, then remove it; for a submodule, push its commits, then
+   deinitialize it and remove its repository from `modules/`.
    [§DF-dispose-refuses-nested-repositories](docs/decisions/functional/dispose-refuses-nested-repositories.md#df-dispose-refuses-nested-repositories-a-disposal-refuses-a-nested-repository)
    A required file whose
    path, mode or bytes changed between the inventory and the receipt, a
