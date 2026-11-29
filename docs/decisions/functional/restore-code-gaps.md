@@ -6,8 +6,9 @@ revision as subject. A commit reaches `repo/` only as held bytes: a held
 bundle with its ancestors, a commit held at zero distance, or a prerequisite a
 code base supplies for them. A landed commit that a pull-request observation
 only names is held once a record holds it, for instance by keeping the base
-branch after the merge (`histor keep --repo R main`); restore never fetches
-it. The gap never refuses, with or without `--allow-partial`, and does not
+branch after the merge (`histor keep --repo R main`), whose bundle the walk
+reaches as the commit's oldest holder
+([§DF-oldest-holder](oldest-holder.md#df-oldest-holder-a-revision-the-walk-reaches-is-held-by-the-oldest-record-that-holds-it)); restore never fetches it. The gap never refuses, with or without `--allow-partial`, and does not
 change the result's item.
 [§FS-restore.5](../../../requirements.md#5-missing-bytes)
 [§FS-restore.7](../../../requirements.md#7-the-recovery-check)

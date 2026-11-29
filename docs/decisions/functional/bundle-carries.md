@@ -7,7 +7,9 @@ each one's `Histor-Work:` trailers as it reads the target's, recording that
 commit `part-of` each well-formed work. Trace and restore reach the record
 when a carried commit is a seed of the walk: a git id the query names, or a
 blamed revision. Carrying relates the commit to nothing, so the walk matches
-it against the seeds only. A carried commit without a trailer answers
+it against the seeds only, apart from the oldest record that holds a
+revision of the component
+([§DF-oldest-holder](oldest-holder.md#df-oldest-holder-a-revision-the-walk-reaches-is-held-by-the-oldest-record-that-holds-it)). A carried commit without a trailer answers
 `partial` with `work_unknown` and the bundle as its artifact; restore exports
 that bundle. A commit a held bundle carries, its tip or one in its item's
 `carries`, also supplies another bundle's prerequisite, so an older thin

@@ -1000,6 +1000,11 @@ Histor-Work: histor:v1:<32hex>
    spreads through the component. [§DF-bundle-carries](docs/decisions/functional/bundle-carries.md#df-bundle-carries-a-bundle-holds-every-commit-it-carries)
    A record a record or object query starts from is reached the same way,
    matched against the seeds only ([§FS-trace.10](requirements.md#10-resolving-the-query) item 4).
+   Every revision of the component also reaches the oldest record of the
+   cut that holds it, under a top-level directory of its tree or in a held
+   item's `carries`, and no later record by that holding: a landed commit
+   that a keep of the base branch carries below its tip is held by that keep.
+   [§DF-oldest-holder](docs/decisions/functional/oldest-holder.md#df-oldest-holder-a-revision-the-walk-reaches-is-held-by-the-oldest-record-that-holds-it)
 3. **Bodies.** From each reached body the walk reads `relations`, the
    `coverage` rows, and in `details`: `attributes` (`{<selector>: {...}}`,
    merged oldest first; `observed_on` lists accumulate), `models`, `reviews`, `candidates`, `retired`
@@ -1013,7 +1018,7 @@ Histor-Work: histor:v1:<32hex>
    observation is the one the answer shows and grades. [§DF-newest-coverage](docs/decisions/functional/newest-coverage.md#df-newest-coverage-the-newest-observation-is-the-coverage) A row that names a `subject`
    outside the component is left out, as is a tree entry whose top-level
    directory names an entity outside it, unless that entity's item carries a
-   seed. A row without `evidence` gets
+   seed or a revision whose oldest holder the record is (item 2). A row without `evidence` gets
    `{record, object, locator}` naming its record and body.
 4. **Relation ids.** A relation's id is the SHA-256, in 64 hex digits, of the
    canonical `{basis, evidence, from, to, type}` its body holds. The same
@@ -1324,7 +1329,9 @@ gap. A commit reaches `repo/` only as bytes a reached record holds: a held
 bundle, its tips and ancestors, a commit held at zero distance, or a
 prerequisite fetched for them. A commit a reached record only names, as a pull
 request's `lands` names the commit it landed, is in no `repo/` until a record
-holds it, such as a keep of the base branch after the merge. Each such code id
+holds it, such as a keep of the base branch after the merge, which the walk
+reaches as the commit's oldest holder even when the branch moved on before the
+keep ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 2). Each such code id
 that no other gap names has the gap `code_unheld` with the revision as subject
 and no evidence; it never refuses, and the result's item stays as the other
 gaps make it.
