@@ -737,24 +737,11 @@ fn archive(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
 }
 
 /// Runs the native verifier on a private copy of the bytes held, staged in
-/// the vault's `tmp/` under the tar's own name and removed afterwards, so the
-/// verdict is about exactly those bytes and never a file swapped in on the
-/// live path. §FS-keep.6 item 2
+/// the vault's `tmp/` under the tar's own name. §FS-keep.6 item 2
 fn verify_held(w: &Writer, tar: &Path, bytes: &[u8], digest: &str) -> Result<Native, ErrorEnv> {
-    struct Staged(PathBuf);
-    impl Drop for Staged {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let io = |e: std::io::Error| ErrorEnv::from_store(OP, Error::io("stage archive", e));
-    let tag = store::random_hex(8).map_err(|e| ErrorEnv::from_store(OP, e))?;
-    let dir = Staged(w.store.vault.tmp().join(format!("verify-{tag}")));
-    std::fs::create_dir_all(&dir.0).map_err(io)?;
     let name = tar.file_name().unwrap_or("archive.tar".as_ref());
-    let copy = dir.0.join(name);
-    std::fs::write(&copy, bytes).map_err(io)?;
-    Ok(rhei::verify_archive(&copy, digest))
+    rhei::verify_staged(&w.store.vault.tmp(), name, bytes, digest)
+        .map_err(|e| ErrorEnv::from_store(OP, e))
 }
 
 /// The authorized locator counts of `--all --dry-run`, one row per

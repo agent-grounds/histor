@@ -502,6 +502,54 @@ fn the_native_verifier_sees_exactly_the_held_bytes() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// §FS-verify.2 item 3 §FS-verify.3: verify runs the installed native
+/// verifier on each held archive with its recorded digest. A rejection is
+/// `native_verify_failed` naming the archive; an accepting verifier, or none
+/// installed, adds no finding; nothing is staged in the vault.
+#[test]
+fn verify_runs_the_native_verifier_on_held_archives() {
+    let (env, _plans, _root) = setup("archive-verify");
+    let tar = env.dir.join("run-1.tar");
+    let bytes = ustar(&[("manifest.json", Some(b"{}\n"))]);
+    fs::write(&tar, &bytes).unwrap();
+    let manifest = "c".repeat(64);
+    let accept = fake_rhei(&env.dir, &"0".repeat(64));
+    let reject = fake_rhei(&env.dir.join("reject"), &manifest);
+    let kept = env.histor_with(
+        &[
+            "--json",
+            "keep",
+            "--archive",
+            tar.to_str().unwrap(),
+            "--run",
+            "run-1",
+            "--digest",
+            &manifest,
+        ],
+        &[("PATH", accept.to_str().unwrap())],
+    );
+    assert_eq!(kept.code, 0, "{}", String::from_utf8_lossy(&kept.stderr));
+    let verify =
+        |path: &Path| env.histor_with(&["--json", "verify"], &[("PATH", path.to_str().unwrap())]);
+    let ok = verify(&accept);
+    assert_eq!(ok.code, 0, "{}", String::from_utf8_lossy(&ok.stdout));
+    assert_eq!(ok.json()["findings"], json!([]));
+    let none = env.dir.join("empty-bin");
+    fs::create_dir_all(&none).unwrap();
+    assert_eq!(verify(&none).code, 0);
+    let bad = verify(&reject);
+    assert_eq!(bad.code, 1, "{}", String::from_utf8_lossy(&bad.stdout));
+    let v = bad.json();
+    assert_eq!(v["status"], "failed");
+    let f = &v["findings"].as_array().unwrap()[0];
+    assert_eq!(f["code"], "native_verify_failed");
+    assert_eq!(f["object"], format!("object:{}", sha256(&bytes)));
+    assert_eq!(f["record"], kept.json()["record"]);
+    let tmp = env.vault("demo").join("tmp");
+    let left: Vec<_> = fs::read_dir(&tmp).unwrap().flatten().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// A ustar archive of `(name, bytes)` members; `None` is a directory.
 fn ustar(members: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
     let mut out = Vec::new();

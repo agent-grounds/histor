@@ -763,14 +763,40 @@ pub fn verify_archive(tar: &Path, digest: &str) -> Native {
             } else {
                 codes.sort();
                 codes.dedup();
-                Native::Failed(format!(
-                    "rhei verify rejected the archive: {}",
-                    codes.join(" ")
-                ))
+                let mut d = "rhei verify rejected the archive".to_string();
+                if !codes.is_empty() {
+                    d = format!("{d}: {}", codes.join(" "));
+                }
+                Native::Failed(d)
             }
         }
         _ => Native::Failed("rhei verify ended abnormally".into()),
     }
+}
+
+/// Runs the native verifier on a private copy of `bytes`, staged as `name` in
+/// a fresh directory under `parent` and removed afterwards, so the verdict is
+/// about exactly those bytes and never a file swapped in on a live path.
+/// §FS-keep.6 item 2 §FS-verify.2 item 3
+pub fn verify_staged(
+    parent: &Path,
+    name: &std::ffi::OsStr,
+    bytes: &[u8],
+    digest: &str,
+) -> Result<Native, Error> {
+    struct Staged(PathBuf);
+    impl Drop for Staged {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let io = |e| Error::io("stage archive", e);
+    let tag = crate::store::random_hex(8)?;
+    let dir = Staged(parent.join(format!("histor-verify-{tag}")));
+    fs::create_dir_all(&dir.0).map_err(io)?;
+    let copy = dir.0.join(name);
+    fs::write(&copy, bytes).map_err(io)?;
+    Ok(verify_archive(&copy, digest))
 }
 
 /// The containment an archive keep registers for the tar `id` holds: one
