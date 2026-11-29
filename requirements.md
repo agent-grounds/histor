@@ -351,7 +351,8 @@ worktree. [§DF-explicit-binding](docs/decisions/functional/explicit-binding.md#
 2. Nothing persists in repository configuration, and a nested child's binding
    never changes its parent's.
 3. Every begin appends one `bind` record, which is one launch: its work, its
-   worktree and, with `--rhei`, its root.
+   worktree, its enrolled repository or `null` and, with `--rhei`, its root.
+   Trace shows each launch on its work's node ([§FS-trace.9](requirements.md#9-what-the-walk-reads)).
 
 ### 2. Which work
 
@@ -699,7 +700,8 @@ Histor-Work: histor:v1:<32hex>
    prefix, effective erasures, available objects, and projection and resolver
    versions, trace returns the same bytes.
 2. The current scope file, wall clock, TTY, live witness state, checkout paths
-   and dirty files never enter the answer.
+   and dirty files never enter the answer; a launch's worktree is the one its
+   record holds.
 3. Line resolution pins `git-blame-v1`:
    `git blame --line-porcelain --root -L S,E REV -- PATH` with Git 2.43.0
    semantics, external configuration, replace refs and grafts excluded. An
@@ -722,10 +724,13 @@ Histor-Work: histor:v1:<32hex>
    `coverage` rows, and in `details`: `attributes` (`{<selector>: {...}}`,
    merged oldest first), `models`, `reviews`, `candidates`, `retired`
    (the roots an ephor ledger entry retired), and a `loss` record's `items`
-   and `reason`. Coverage rows are read oldest first like `attributes`: the
-   rows of a newer reached record for a `(subject, source)` replace an older
-   record's, so the newest observation is the one the answer shows and
-   grades. [§DF-newest-coverage](docs/decisions/functional/newest-coverage.md#df-newest-coverage-the-newest-observation-is-the-coverage) A row that names a `subject`
+   and `reason`. A reached `bind` record is one launch: it adds
+   `{record, repository, root, worktree}`, from its record id and its
+   details, to the `launches` attribute of its work's node, in chain order,
+   so a work begun twice shows two launches ([§FS-begin.1](requirements.md#1-the-binding-environment)). Coverage
+   rows are read oldest first like `attributes`: the rows of a newer reached
+   record for a `(subject, source)` replace an older record's, so the newest
+   observation is the one the answer shows and grades. [§DF-newest-coverage](docs/decisions/functional/newest-coverage.md#df-newest-coverage-the-newest-observation-is-the-coverage) A row that names a `subject`
    outside the component is left out, as is a tree entry whose top-level
    directory names an entity outside it. A row without `evidence` gets
    `{record, object, locator}` naming its record and body.
