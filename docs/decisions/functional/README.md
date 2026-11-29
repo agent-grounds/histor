@@ -49,6 +49,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-git-modes](git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry) | File modes follow git; an empty directory is an entry |
 | [§DF-disposal-latest](disposal-latest.md#df-disposal-latest-a-disposal-restores-as-the-worktree-it-was) | A disposal restores as the worktree it was |
 | [§DF-unlocated-session-is-reported](unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate) | D41: `keep --all` reports a session it cannot locate |
+| [§DF-session-harness-is-the-family](session-harness-is-the-family.md#df-session-harness-is-the-family-a-session-is-named-by-its-harness-family-not-its-agent-slot) | A session is named by its harness family, not its agent slot |
 | [§DF-bound-root-is-part-of-its-work](bound-root-is-part-of-its-work.md#df-bound-root-is-part-of-its-work-a-root-bound-by-begin-is-part-of-its-work) | D16: a root bound by `begin` is `part-of` its work |
 
 This index is navigational — citations should target the decision ID directly, never this file.

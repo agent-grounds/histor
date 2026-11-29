@@ -1663,6 +1663,9 @@ twice.
 
 Phase 1 holds whole, accounting-named, authorized session blobs only
 (`sessions = "accounting"`). No arbitrary interactive transcript is taken.
+A session's `<harness>` is its invocation record's `agent_family`, or its
+`agent` when the record names no family; the agent slot a family runs under
+never names a session. [§DF-session-harness-is-the-family](docs/decisions/functional/session-harness-is-the-family.md#df-session-harness-is-the-family-a-session-is-named-by-its-harness-family-not-its-agent-slot)
 
 ### 4. Decoding is not histor's
 
