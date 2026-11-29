@@ -212,7 +212,8 @@ pub(super) fn prepare(text: &str, repo: Option<&str>, rev: Option<&str>) -> Resu
     };
     let mut co = line_query(repo, rev, &sel, &mut query)?;
     if git_parts(&sel).is_some() {
-        co = checkout(repo);
+        // Only `--repo` resolves a git id, never the cwd. §FS-trace.10 item 1 §FS-trace.8 item 2
+        co = repo.and_then(|r| checkout(Some(r)));
         if co.is_none() {
             query.repository = repo.map(str::to_string);
         }
