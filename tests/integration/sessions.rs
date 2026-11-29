@@ -656,3 +656,66 @@ fn a_session_named_in_two_roots_takes_its_tasks_from_its_naming_root() {
     assert_eq!(runs, vec![format!("{a}/run/ra")], "{t}");
     assert_eq!(tasks, serde_json::json!(["ta"]), "{t}");
 }
+
+/// §FS-sources.3 §FS-trace.9 items 1 and 6 §DF-session-named-once
+/// §DF-session-part-of-every-naming-root: a session two roots' invocation
+/// records name is held from its naming record, and the other root relates
+/// it `part-of` itself from its own record, so that root's answer reaches the
+/// session and grades it with the same `accounting-transcripts` row.
+#[test]
+fn a_session_named_in_two_roots_is_reached_from_both() {
+    let env = Env::new("sessions-reached-from-both");
+    let plans = env.dir.join("plans");
+    for r in ["a", "b"] {
+        write(&plans.join(r).join("demo.rhei.md"), b"# Plan\n");
+        write(
+            &plans.join(r).join("runtime/accounting/invocations/i1.json"),
+            format!(
+                r#"{{"agent":"slot-1","agent_family":"claude-code","run_id":"r{r}","task_id":"t{r}","cli_session":{{"id":"s-x"}}}}"#
+            )
+            .as_bytes(),
+        );
+    }
+    env.scope("demo", &[&plans], &[], &[]);
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let sel = |r: &str| {
+        keep(&env, &[plans.join(r).to_str().unwrap()]).json()["items"][0]["target"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (a, b) = (sel("a"), sel("b"));
+    let origin = a.trim_start_matches("rhei:").split('/').next().unwrap();
+    let x = format!("session:{origin}/claude-code/s-x");
+    let answer = |q: &str| {
+        let j = env.histor(&["--json", "trace", "--scope", "demo", q]);
+        assert_eq!(j.code, 0, "{}", String::from_utf8_lossy(&j.stderr));
+        let t = j.json();
+        let node = t["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["id"] == x.as_str());
+        let row: Vec<(Value, Value)> = t["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["subject"] == x.as_str() && c["source"] == "accounting-transcripts")
+            .map(|c| (c["state"].clone(), c["reason"].clone()))
+            .collect();
+        (node, row, t)
+    };
+    let (node, held, t) = answer(&a);
+    assert!(node, "{t}");
+    assert_eq!(held.len(), 1, "{t}");
+    let (node, row, t) = answer(&b);
+    assert!(node, "the other root reaches the session: {t}");
+    assert_eq!(row, held, "{t}");
+    let part_of_b = t["relations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["from"] == x.as_str() && r["type"] == "part-of" && r["to"] == b.as_str());
+    assert!(part_of_b, "{t}");
+}

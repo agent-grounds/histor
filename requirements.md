@@ -2532,6 +2532,11 @@ absolute `cli_session.store_path`, else the first, with roots in `keep --all` or
 records in byte order; the session is `part-of` that record's root and run, and
 the dry run counts it under that root's plan-root pattern.
 [§DF-session-named-once](docs/decisions/functional/session-named-once.md#df-session-named-once-a-session-several-records-name-is-held-from-the-one-that-locates-it)
+Each other root whose records name it relates it too: a keep of that root
+records the session `part-of` the root, from its own first record naming it,
+so that root's answers, and a work's bound to it, reach the session and grade
+it with its naming root's `accounting-transcripts` row.
+[§DF-session-part-of-every-naming-root](docs/decisions/functional/session-part-of-every-naming-root.md#df-session-part-of-every-naming-root-every-root-that-names-a-session-relates-it)
 
 ### 4. Decoding is not histor's
 

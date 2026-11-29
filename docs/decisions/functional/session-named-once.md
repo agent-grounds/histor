@@ -18,5 +18,6 @@ order. The dry run summed per-root counts, so it reported more sessions than
 `keep --all` holds. A record that names the path is strictly more
 information than one that does not, so preferring it makes the result depend
 on what the accounting says, not on where it was found. Keeping one naming
-record, rather than relating the session to every root that names it, keeps
-the record and its relations the size they already were.
+record keeps the record the size it already was; the other roots that name
+the session relate it from their own records
+([§DF-session-part-of-every-naming-root](session-part-of-every-naming-root.md#df-session-part-of-every-naming-root-every-root-that-names-a-session-relates-it)).
