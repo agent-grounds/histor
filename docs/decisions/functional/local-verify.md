@@ -9,7 +9,12 @@
    result, receipt included, even when a later step such as witness
    publication failed; stderr then carries `histor.error.v1` and the exit is 1.
    When nothing changed, stdout is empty on error. [§FS-cli.5](../../../requirements.md#5-the-store-is-never-silent-about-a-change)
-3. `index_missing` and `index_stale` are informational; `index_inconsistent`
+3. A `HEAD` renamed into place whose fsync failed is a changed store too: the
+   result names the record with a null receipt beside the error, exit 1, and
+   the retry fsyncs `HEAD` before it returns the receipt. The record is not
+   hidden, because `HEAD` already names it, and custody is not claimed,
+   because it is not yet durable. [§FS-append.2](../../../requirements.md#2-crashes)
+4. `index_missing` and `index_stale` are informational; `index_inconsistent`
    always fails; `record_invalid` covers shape and cardinality. [§FS-verify.3](../../../requirements.md#3-findings)
 
 **Why.** A verify answer is then a pure function of local bytes, so the same

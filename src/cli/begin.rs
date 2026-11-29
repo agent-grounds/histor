@@ -300,7 +300,9 @@ fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         None => None,
     };
     let bound = bind(&w, &wk, &top, root.as_ref())?;
-    if bind_only {
+    // A binding whose `HEAD` is not yet durable is reported, not launched
+    // under. §FS-append.2 item 4
+    if bind_only || bound.unsynced.is_some() {
         return Ok(bind_answer(g, &wk, &bound));
     }
     exec(&a, &w, &wk, &top, root.as_ref(), &bound.record, report).or_else(|e| {
@@ -316,7 +318,12 @@ fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
 /// §FS-begin.3
 fn bind_answer(g: &Global, wk: &WorkId, c: &capture::Committed) -> Outcome {
     if !g.json() {
-        return Outcome::answer(format!("{wk}\n").into_bytes());
+        let error = c.unsynced.clone().map(|e| ErrorEnv::from_store(OP, e));
+        return Outcome {
+            exit: error.as_ref().map_or(0, |e| e.exit_code),
+            stdout: format!("{wk}\n").into_bytes(),
+            error,
+        };
     }
     let item = Item {
         target: wk.to_string(),
@@ -326,7 +333,8 @@ fn bind_answer(g: &Global, wk: &WorkId, c: &capture::Committed) -> Outcome {
         dependencies: Vec::new(),
     };
     let r = ResultEnv::appended(OP, c.record.clone(), vec![item], Vec::new())
-        .with_omitted(c.omitted.clone());
+        .with_omitted(c.omitted.clone())
+        .unsynced(OP, c.unsynced.clone());
     Outcome::changed(g, &r, None)
 }
 
@@ -420,5 +428,9 @@ fn keep_root(w: &Writer, wk: &WorkId, root: &Root) -> Result<&'static str, Error
     b.parts.push(p);
     b.failures = lost;
     let c = commit("keep", w, b)?;
-    Ok(result("keep", &c).status.as_str())
+    let r = result("keep", &c);
+    match r.unsynced {
+        Some(e) => Err(e),
+        None => Ok(r.status.as_str()),
+    }
 }

@@ -340,6 +340,9 @@ pub struct ResultEnv {
     /// The record's omitted parts, as its body lists them. §FS-output.3 item 7
     pub omitted: Vec<Value>,
     pub findings: Vec<Finding>,
+    /// The error of a `HEAD` that moved but could not be fsynced, reported
+    /// beside this result. §FS-append.2 item 4
+    pub unsynced: Option<ErrorEnv>,
 }
 
 impl ResultEnv {
@@ -394,6 +397,7 @@ impl ResultEnv {
             items,
             omitted: Vec::new(),
             findings,
+            unsynced: None,
         }
     }
 
@@ -401,6 +405,17 @@ impl ResultEnv {
     /// §FS-output.3 item 7 §DF-receipt-lists-omissions
     pub fn with_omitted(mut self, omitted: Vec<Value>) -> ResultEnv {
         self.omitted = omitted;
+        self
+    }
+
+    /// The result of an append whose `HEAD` moved but could not be fsynced:
+    /// the record stays named, the receipt is withheld, and the error goes
+    /// beside it. §FS-append.2 item 4 §FS-output.3 item 4
+    pub fn unsynced(mut self, op: &str, e: Option<Error>) -> ResultEnv {
+        if let Some(e) = e {
+            self.receipt = None;
+            self.unsynced = Some(ErrorEnv::from_store(op, e));
+        }
         self
     }
 
@@ -465,6 +480,7 @@ impl Outcome {
     /// A call that changed the store always prints its result, receipt
     /// included, even when a later step failed. §FS-cli.5 item 1
     pub fn changed(g: &Global, result: &ResultEnv, later: Option<ErrorEnv>) -> Outcome {
+        let later = result.unsynced.clone().or(later);
         Outcome {
             exit: later.as_ref().map_or(0, |e| e.exit_code.max(1)),
             stdout: emit(g, &result.to_value()),

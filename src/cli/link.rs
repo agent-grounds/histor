@@ -266,7 +266,9 @@ fn link(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     })
     .map_err(|e| ErrorEnv::from_store(OP, e))?;
     let result = match appended {
-        Some(r) if r.new => ResultEnv::appended(OP, r.record, vec![item], vec![]),
+        Some(r) if r.new => {
+            ResultEnv::appended(OP, r.record, vec![item], vec![]).unsynced(OP, r.unsynced)
+        }
         Some(r) => ResultEnv::noop(OP, Some(r.record), vec![item], vec![]),
         None => ResultEnv::noop(OP, None, vec![item], vec![]),
     };

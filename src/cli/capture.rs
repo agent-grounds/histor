@@ -193,6 +193,7 @@ pub fn result(op: &str, c: &Committed) -> ResultEnv {
         .collect();
     let r = if c.new {
         ResultEnv::appended(op, c.record.clone(), items, Vec::new())
+            .unsynced(op, c.unsynced.clone())
     } else {
         ResultEnv::noop(op, Some(c.record.clone()), items, Vec::new())
     };
