@@ -1905,11 +1905,15 @@ whole boundary and deletes nothing.
    path HEAD lacks is no deletion. The deletions belong to the item's
    identity and to the inventory item 2 checks. [§DF-dispose-records-deletions](docs/decisions/functional/dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted)
 2. Unknown ownership refuses without copying a byte. A nested repository,
-   a directory in the boundary holding a `.git` directory, is unknown
-   ownership whether git lists it untracked or ignored or no git surrounds
-   the boundary: its commits are not the worktree's, and holding its files
-   without them would answer held for a loss. Only a nested repository inside
-   a `rebuildable-cache` omission or a contained root is left to that rule.
+   a directory in the boundary holding `.git`, a directory or the file a
+   submodule or linked worktree points through, is unknown ownership whether
+   git lists it untracked, ignored or as a submodule's gitlink, or no git
+   surrounds the boundary: its commits are not the worktree's, and holding
+   its files without them would answer held for a loss. A linked worktree
+   whose own git directory holds `modules/`, its submodules' repositories,
+   refuses alike, as `git worktree remove` does: the removal deletes them.
+   Only a nested repository inside a `rebuildable-cache` omission or a
+   contained root is left to that rule.
    [§DF-dispose-refuses-nested-repositories](docs/decisions/functional/dispose-refuses-nested-repositories.md#df-dispose-refuses-nested-repositories-a-disposal-refuses-a-nested-repository)
    A required file whose
    path, mode or bytes changed between the inventory and the receipt, a
