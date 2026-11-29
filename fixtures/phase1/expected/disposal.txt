@@ -8,7 +8,7 @@ $ [.] histor init disp --sources both --plan-root $W/wt/panta --repo $W/app
 | status unheld
 $ [.] histor --json keep --scope disp --dispose $W/wt --require-held
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:3dec408d26e260b2a5df26e36977a68d0febadd7","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#1>","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"workspace:$W%2Fwt","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:3dec408d26e260b2a5df26e36977a68d0febadd7","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#1>","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"workspace:$W%2Fwt","tree":"object:<H#3>"}],"omitted":[{"path":"workspace:$W%252Fwt/target","reason":"rebuildable-cache"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
 ok   two roots and the workspace are held as one boundary
 ok   disposal custody deletes nothing
 $ [.] histor --json keep --scope disp --dispose $W/stray
@@ -17,7 +17,7 @@ $ [.] histor --json keep --scope disp --dispose $W/stray
 ok   an unowned boundary is refused and nothing is appended
 $ [.] histor --json keep --scope disp --repo $W/app 2222222222222222222222222222222222222222 --allow-loss the branch is gone
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"loss","target":"git:sha1:2222222222222222222222222222222222222222","tree":null}],"operation":"keep","receipt":null,"record":"record:<H#5>","schema":"histor.result.v1","status":"loss"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"loss","target":"git:sha1:2222222222222222222222222222222222222222","tree":null}],"omitted":[],"operation":"keep","receipt":null,"record":"record:<H#5>","schema":"histor.result.v1","status":"loss"}
 ok   bytes that cannot be held are a durable loss without a receipt
 # deletion sites in histor (12):
 #   src/cli/init.rs: let _ = fs::remove_file(&staged);

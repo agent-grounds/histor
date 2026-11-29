@@ -10,46 +10,46 @@ $ [.] histor init ingest --sources both --plan-root $W/native/plans --repo $W/ap
 | status unheld
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope ingest $W/native/plans/native-7 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"omitted":[{"path":"rhei:local%2F<h#2>/.rhei","reason":"coordination-state"},{"path":"rhei:local%2F<h#2>/native.rhei.md.lock","reason":"lock"},{"path":"rhei:local%2F<h#2>/runtime/dashboard.html","reason":"rendered-dashboard"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope ingest session:local/claude-code/s-nat-1 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-nat-1","tree":"object:<H#5>"}],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-nat-1","tree":"object:<H#5>"}],"omitted":[],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"held"}
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope ingest --repo $W/app <H#7> --as reviewed --review local/native-7/native.1/1
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#7>","tree":"object:<H#8>"}],"operation":"keep","receipt":"record:<H#9>","record":"record:<H#9>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#7>","tree":"object:<H#8>"}],"omitted":[],"operation":"keep","receipt":"record:<H#9>","record":"record:<H#9>","schema":"histor.result.v1","status":"held"}
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope ingest --repo $W/app <H#10> --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#10>","tree":"object:<H#11>"}],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#10>","tree":"object:<H#11>"}],"omitted":[],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"held"}
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope ingest --archive $W/native/archive/run-1.tar --run run-1 --digest <fx:native/plans/native-7/runtime/evidence/manifest.json>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"object:<fx:native/archive/run-1.tar>","tree":"object:<H#13>"}],"operation":"keep","receipt":"record:<H#14>","record":"record:<H#14>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"object:<fx:native/archive/run-1.tar>","tree":"object:<H#13>"}],"omitted":[],"operation":"keep","receipt":"record:<H#14>","record":"record:<H#14>","schema":"histor.result.v1","status":"held"}
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope ingest $W/native/plans/native-7 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"omitted":[{"path":"rhei:local%2F<h#2>/.rhei","reason":"coordination-state"},{"path":"rhei:local%2F<h#2>/native.rhei.md.lock","reason":"lock"},{"path":"rhei:local%2F<h#2>/runtime/dashboard.html","reason":"rendered-dashboard"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"noop"}
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope ingest session:local/claude-code/s-nat-1 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-nat-1","tree":"object:<H#5>"}],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-nat-1","tree":"object:<H#5>"}],"omitted":[],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"noop"}
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope ingest --repo $W/app <H#7> --as reviewed --review local/native-7/native.1/1
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#7>","tree":"object:<H#8>"}],"operation":"keep","receipt":"record:<H#9>","record":"record:<H#9>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#7>","tree":"object:<H#8>"}],"omitted":[],"operation":"keep","receipt":"record:<H#9>","record":"record:<H#9>","schema":"histor.result.v1","status":"noop"}
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope ingest --repo $W/app <H#10> --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#10>","tree":"object:<H#11>"}],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#10>","tree":"object:<H#11>"}],"omitted":[],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"noop"}
 $ PATH=$W/native/bin:/usr/bin:/bin [.] histor --json keep --scope ingest --archive $W/native/archive/run-1.tar --run run-1 --digest <fx:native/plans/native-7/runtime/evidence/manifest.json>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"object:<fx:native/archive/run-1.tar>","tree":"object:<H#13>"}],"operation":"keep","receipt":"record:<H#14>","record":"record:<H#14>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"object:<fx:native/archive/run-1.tar>","tree":"object:<H#13>"}],"omitted":[],"operation":"keep","receipt":"record:<H#14>","record":"record:<H#14>","schema":"histor.result.v1","status":"noop"}
 ok   keeping everything twice is noop with the same receipts
 ok   the repeat adds no record and no object
 $ [.] histor --json keep --scope ingest --repo $W/app <H#7> --as reviewed --review local/native-7/native.1/1
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#7>","tree":"object:<H#8>"}],"operation":"keep","receipt":"record:<H#9>","record":"record:<H#9>","schema":"histor.result.v1","status":"noop"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#7>","tree":"object:<H#8>"}],"omitted":[],"operation":"keep","receipt":"record:<H#9>","record":"record:<H#9>","schema":"histor.result.v1","status":"noop"}
 $ [.] histor --json keep --scope ingest --repo $W/app <H#7> --as reviewed --review local/native-7/native.1/2
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#7>","tree":"object:<H#8>"}],"operation":"keep","receipt":"record:<H#15>","record":"record:<H#15>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha256:<H#7>","tree":"object:<H#8>"}],"omitted":[],"operation":"keep","receipt":"record:<H#15>","record":"record:<H#15>","schema":"histor.result.v1","status":"held"}
 ok   a new review of the same bytes keeps the same tree
 ok   a new review adds one record and its body: metadata only
 # a task file of the root changed
 $ [.] histor --json keep --scope ingest $W/native/plans/native-7 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#16>"}],"operation":"keep","receipt":"record:<H#17>","record":"record:<H#17>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#16>"}],"omitted":[{"path":"rhei:local%2F<h#2>/.rhei","reason":"coordination-state"},{"path":"rhei:local%2F<h#2>/native.rhei.md.lock","reason":"lock"},{"path":"rhei:local%2F<h#2>/runtime/dashboard.html","reason":"rendered-dashboard"}],"operation":"keep","receipt":"record:<H#17>","record":"record:<H#17>","schema":"histor.result.v1","status":"held"}
 ok   changed bytes add a version

@@ -11,25 +11,25 @@ $ [.] histor init legacy --sources both --plan-root $W/legacy/plans --repo $W/ap
 # scope legacy: "aliases       = []" -> "aliases       = [\"forge.example/acme/app\"]"
 $ [.] histor --json keep --scope legacy $W/legacy/plans/issue-4 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"}],"omitted":[{"path":"rhei:local%2F<h#2>/.rhei","reason":"coordination-state"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json keep --scope legacy session:local/codex/s-cdx-1 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/codex/s-cdx-1","tree":"object:<H#5>"}],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/codex/s-cdx-1","tree":"object:<H#5>"}],"omitted":[],"operation":"keep","receipt":"record:<H#6>","record":"record:<H#6>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json keep --scope legacy session:local/codex/s-cdx-2 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/codex/s-cdx-2","tree":"object:<H#7>"}],"operation":"keep","receipt":"record:<H#8>","record":"record:<H#8>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/codex/s-cdx-2","tree":"object:<H#7>"}],"omitted":[],"operation":"keep","receipt":"record:<H#8>","record":"record:<H#8>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json keep --scope legacy session:local/claude-code/s-cld-1 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-cld-1","tree":"object:<H#9>"}],"operation":"keep","receipt":"record:<H#10>","record":"record:<H#10>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"session:local/claude-code/s-cld-1","tree":"object:<H#9>"}],"omitted":[],"operation":"keep","receipt":"record:<H#10>","record":"record:<H#10>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json keep --scope legacy --repo $W/app 2a6858abe15699109aadbff29dd49908e8036d67 --as reviewed --review local/issue-4/legacy.1/1 --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:2a6858abe15699109aadbff29dd49908e8036d67","tree":"object:<H#11>"}],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:2a6858abe15699109aadbff29dd49908e8036d67","tree":"object:<H#11>"}],"omitted":[],"operation":"keep","receipt":"record:<H#12>","record":"record:<H#12>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json keep --scope legacy --repo $W/app 9827d6b56b1640cf3d284eefd404bd3ae09a402c --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:9827d6b56b1640cf3d284eefd404bd3ae09a402c","tree":"object:<H#13>"}],"operation":"keep","receipt":"record:<H#14>","record":"record:<H#14>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:9827d6b56b1640cf3d284eefd404bd3ae09a402c","tree":"object:<H#13>"}],"omitted":[],"operation":"keep","receipt":"record:<H#14>","record":"record:<H#14>","schema":"histor.result.v1","status":"held"}
 $ [.] histor --json keep --scope legacy pr:forge.example/acme/app#5 --from-json $W/legacy/forge/pr-5.json --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"pr:forge.example/acme/app#5","tree":"object:<H#15>"}],"operation":"keep","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"pr:forge.example/acme/app#5","tree":"object:<H#15>"}],"omitted":[],"operation":"keep","receipt":"record:<H#16>","record":"record:<H#16>","schema":"histor.result.v1","status":"held"}
 $ [.] histor link --scope legacy pr:forge.example/acme/app#5 issue:forge.example/acme/app#4 --as answers
 -> exit 0
 | operation link
@@ -64,7 +64,7 @@ $ [.] histor --scope legacy reindex
 ok   partial (line): trace bytes are equal
 $ [.] histor --json erase --scope legacy object:<fx:legacy/sessions/codex/s-cdx-1.jsonl> --reason synthetic
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"unheld","target":"object:<fx:legacy/sessions/codex/s-cdx-1.jsonl>","tree":null}],"operation":"erase","receipt":null,"record":"record:<H#21>","schema":"histor.result.v1","status":"unheld"}
+| {"findings":[],"items":[{"dependencies":[],"policy":null,"status":"unheld","target":"object:<fx:legacy/sessions/codex/s-cdx-1.jsonl>","tree":null}],"omitted":[],"operation":"erase","receipt":null,"record":"record:<H#21>","schema":"histor.result.v1","status":"unheld"}
 # erased, complete (pull request): baseline: exit 0 stdout <H#22>
 $ [.] histor --scope legacy reindex
 -> exit 0
@@ -99,7 +99,7 @@ ok   an alias rename and a policy edit change no answer
 # unpacked the encoding pack
 $ [.] histor --json keep --scope legacy pr:forge.example/acme/app#6 --from-json $W/encoding/pr-del.json --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#24>","status":"held","target":"pr:forge.example/acme/app#6","tree":"object:<H#25>"}],"operation":"keep","receipt":"record:<H#26>","record":"record:<H#26>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#24>","status":"held","target":"pr:forge.example/acme/app#6","tree":"object:<H#25>"}],"omitted":[],"operation":"keep","receipt":"record:<H#26>","record":"record:<H#26>","schema":"histor.result.v1","status":"held"}
 $ [.] histor trace --scope legacy pr:forge.example/acme/app#6 --json
 -> exit 0
 ok   DEL stays literal in canonical JSON, never escaped

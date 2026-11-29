@@ -171,7 +171,7 @@ fn status(h: Hold) -> Status {
 }
 
 /// The result of an appended or reused record. Every item names the
-/// record's tree and policy. §FS-output.3
+/// record's tree and policy; `omitted` repeats its body's. §FS-output.3
 pub fn result(op: &str, c: &Committed) -> ResultEnv {
     let items = c
         .items
@@ -191,11 +191,12 @@ pub fn result(op: &str, c: &Committed) -> ResultEnv {
                 .collect(),
         })
         .collect();
-    if c.new {
+    let r = if c.new {
         ResultEnv::appended(op, c.record.clone(), items, Vec::new())
     } else {
         ResultEnv::noop(op, Some(c.record.clone()), items, Vec::new())
-    }
+    };
+    r.with_omitted(c.omitted.clone())
 }
 
 /// A target whose bytes cannot be held, and why.

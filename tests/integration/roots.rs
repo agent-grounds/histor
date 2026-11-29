@@ -1557,3 +1557,77 @@ fn dispose_ignores_plans_outside_every_plan_root() {
     assert!(targets.contains(&ws.as_str()), "{targets:?}");
     assert!(targets.iter().any(|t| t.starts_with("rhei:local/")));
 }
+
+/// §FS-output.3 item 7 §FS-workspace.2 caller step 3 §DF-receipt-lists-omissions:
+/// the receipt itself lists every omitted path with its reason, exactly as the
+/// record's body does, and one read of its `tree` lists every held path with
+/// mode, size and hash; a repeat that matches the record lists the same.
+#[test]
+fn dispose_receipt_lists_omissions_and_names_the_held_inventory() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-receipt");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let tip = commit(&app, ".gitignore", "target/\n", "ignore");
+    git(&app, &["update-ref", "refs/remotes/origin/main", &tip]);
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::write(wt.join("n.txt"), "synthetic note\n").unwrap();
+    fs::write(wt.join(".env"), "TOKEN=synthetic\n").unwrap();
+    fs::create_dir_all(wt.join("target")).unwrap();
+    fs::write(wt.join("target/x"), "cache").unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+
+    let args = ["--dispose", wt.to_str().unwrap(), "--require-held"];
+    let r = keep(&env, &args);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let record = v["receipt"].as_str().unwrap();
+    assert_eq!(v["omitted"], body(&env, "demo", record)["omitted"]);
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let top = ws.replace('%', "%25").replace('/', "%2F");
+    let reasons: Vec<(String, String)> = v["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| {
+            (
+                o["path"].as_str().unwrap().to_string(),
+                o["reason"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        vec![
+            (format!("{top}/.env"), "secret".to_string()),
+            (format!("{top}/target"), "rebuildable-cache".to_string()),
+        ]
+    );
+
+    let tree = v["items"][0]["tree"].as_str().unwrap();
+    let shown = env.histor(&["--scope", "demo", "--json", "show", tree]);
+    assert_eq!(shown.code, 0, "{}", String::from_utf8_lossy(&shown.stderr));
+    let entries = shown.json()["entries"].as_array().unwrap().clone();
+    let note = entries
+        .iter()
+        .find(|e| e["path"] == format!("{top}/n.txt"))
+        .unwrap_or_else(|| panic!("{entries:?}"));
+    assert_eq!(note["mode"], "100644");
+    assert_eq!(note["bytes"], "15");
+    assert_eq!(
+        note["object"],
+        format!("object:{}", sha256(b"synthetic note\n"))
+    );
+
+    let again = keep(&env, &args);
+    assert_eq!(again.code, 0, "{}", String::from_utf8_lossy(&again.stderr));
+    assert_eq!(again.json()["status"], "noop");
+    assert_eq!(again.json()["omitted"], v["omitted"]);
+}
