@@ -9,7 +9,7 @@ pub mod publish;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
@@ -267,12 +267,11 @@ pub fn tree(
                     let k = key(&e.path);
                     let p = PathBuf::from(format!("bundles/{k}/{hex}.bundle"));
                     let o = e.object.clone().expect("a bundle entry has an object");
-                    let bytes = w
-                        .store
-                        .map(|s| s.object(&o))
-                        .transpose()?
-                        .unwrap_or_default();
-                    let h = bundle_header::parse(&bytes).ok_or_else(|| {
+                    let h = match w.store {
+                        Some(s) => bundle_header::read(s.open_object(&o)?),
+                        None => None,
+                    };
+                    let h = h.ok_or_else(|| {
                         Error::new("io_failed", format!("{o} is not a git bundle"))
                     })?;
                     let list = bundles.entry(k).or_default();
@@ -775,7 +774,8 @@ fn write_one(w: &Walk<'_>, staged: &Path, p: &Path, planned: &Planned) -> Result
             let store = w
                 .store
                 .ok_or_else(|| Error::new("bytes_missing", "no store"))?;
-            let bytes = store.object(o)?;
+            // Checked, then decoded through one fixed buffer. §FS-append.1 step 4
+            let mut bytes = store.open_object(o)?;
             // As git checks a file out: 0666 or 0777 under the umask. §DF-git-modes
             let mut f = fs::OpenOptions::new()
                 .write(true)
@@ -784,7 +784,7 @@ fn write_one(w: &Walk<'_>, staged: &Path, p: &Path, planned: &Planned) -> Result
                 .mode(if planned.exec { 0o777 } else { 0o666 })
                 .open(&full)
                 .map_err(|e| Error::io("stage", e))?;
-            f.write_all(&bytes).map_err(|e| Error::io("stage", e))?;
+            io::copy(&mut bytes, &mut f).map_err(|e| Error::io("stage", e))?;
             f.sync_all().map_err(|e| Error::io("fsync", e))
         }
     }

@@ -94,13 +94,17 @@ fn show(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
                 _ => unreachable!("only records and objects reach here"),
             };
             let id = resolve_object(OP, h, &chain)?.ok_or_else(|| missing(what))?;
-            let bytes = store.object(&id).map_err(|e| match e.code {
+            let refused = |e: crate::store::Error| match e.code {
                 "object_missing" => ErrorEnv::new(OP, "bytes_missing", e.detail),
                 _ => ErrorEnv::from_store(OP, e),
-            })?;
+            };
+            // Checked before any byte is written, then streamed through one
+            // fixed buffer. §FS-append.1 step 4
             if a.raw {
-                return Ok(Outcome::answer(bytes));
+                let r = store.open_object(&id).map_err(refused)?;
+                return Ok(Outcome::streamed(r));
             }
+            let bytes = store.object(&id).map_err(refused)?;
             // §FS-show item 2: a structured object prints its canonical bytes.
             let structured = canonical::parse(&bytes).ok();
             if let (true, Some(_)) = (g.json(), &structured) {

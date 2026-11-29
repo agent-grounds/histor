@@ -670,6 +670,7 @@ fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     Ok(Outcome {
         exit,
         stdout,
+        stream: None,
         error: None,
     })
 }

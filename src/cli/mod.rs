@@ -474,7 +474,19 @@ impl ResultEnv {
 pub struct Outcome {
     pub exit: i32,
     pub stdout: Vec<u8>,
+    /// Bytes copied to stdout after `stdout`, through one fixed buffer, as
+    /// `show --raw` answers with an object's bytes. §FS-append.1 step 4
+    pub stream: Option<Stream>,
     pub error: Option<ErrorEnv>,
+}
+
+/// A reader an answer streams to stdout instead of holding.
+pub struct Stream(Box<dyn std::io::Read>);
+
+impl std::fmt::Debug for Stream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Stream")
+    }
 }
 
 impl Outcome {
@@ -483,7 +495,17 @@ impl Outcome {
         Outcome {
             exit: 0,
             stdout,
+            stream: None,
             error: None,
+        }
+    }
+
+    /// An answered read whose bytes are copied from `r` as they are written,
+    /// never held whole. §FS-append.1 step 4
+    pub fn streamed(r: impl std::io::Read + 'static) -> Outcome {
+        Outcome {
+            stream: Some(Stream(Box::new(r))),
+            ..Outcome::answer(Vec::new())
         }
     }
 
@@ -492,6 +514,7 @@ impl Outcome {
         Outcome {
             exit: e.exit_code,
             stdout: Vec::new(),
+            stream: None,
             error: Some(e),
         }
     }
@@ -503,6 +526,7 @@ impl Outcome {
         Outcome {
             exit: later.as_ref().map_or(0, |e| e.exit_code.max(1)),
             stdout: emit(g, &result.to_value()),
+            stream: None,
             error: later,
         }
     }
@@ -510,7 +534,13 @@ impl Outcome {
     /// Writes stdout, then the error envelope to stderr, and returns the exit.
     pub fn emit(self) -> i32 {
         let mut out = std::io::stdout().lock();
-        let wrote = out.write_all(&self.stdout).and_then(|_| out.flush());
+        let wrote = out
+            .write_all(&self.stdout)
+            .and_then(|_| match self.stream {
+                Some(Stream(mut r)) => std::io::copy(&mut r, &mut out).map(drop),
+                None => Ok(()),
+            })
+            .and_then(|_| out.flush());
         if let Some(e) = &self.error {
             let bytes = canonical::to_bytes(&e.to_value()).unwrap_or_default();
             let _ = std::io::stderr().write_all(&bytes);

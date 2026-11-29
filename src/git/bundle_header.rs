@@ -63,6 +63,29 @@ pub fn parse(bytes: &[u8]) -> Option<Header> {
     Some(h)
 }
 
+/// [`parse`] from a stream: reads the header line by line up to the blank
+/// line that ends it, never the pack after it, so a bundle of any size is
+/// read in bounded memory. §FS-append.1 step 4
+pub fn read(r: impl std::io::Read) -> Option<Header> {
+    use std::io::{BufRead, Read};
+    let mut r = std::io::BufReader::new(r);
+    let mut head = Vec::new();
+    // The signature line, at most 16 bytes, before trusting any newline.
+    (&mut r).take(16).read_until(b'\n', &mut head).ok()?;
+    if head != b"# v2 git bundle\n" && head != b"# v3 git bundle\n" {
+        return None;
+    }
+    loop {
+        let start = head.len();
+        if r.read_until(b'\n', &mut head).ok()? == 0 {
+            return None;
+        }
+        if head[start..] == *b"\n" {
+            return parse(&head);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,5 +104,16 @@ mod tests {
         );
         assert_eq!(parse(v3.as_bytes()).unwrap().format, "sha256");
         assert!(parse(b"not a bundle\n\n").is_none());
+    }
+
+    /// The streamed header is the parsed one; the pack is never read.
+    #[test]
+    fn read_stops_at_the_blank_line() {
+        let a = "a".repeat(40);
+        let bytes = format!("# v2 git bundle\n{a} HEAD\n\nPACK\n\x00\n");
+        assert_eq!(read(bytes.as_bytes()), parse(bytes.as_bytes()));
+        assert!(read(bytes.as_bytes()).is_some());
+        assert!(read(&b"not a bundle\n\n"[..]).is_none());
+        assert!(read(&b"# v2 git bundle\nno end"[..]).is_none());
     }
 }

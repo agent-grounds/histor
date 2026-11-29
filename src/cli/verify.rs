@@ -425,6 +425,7 @@ fn finish(
     Outcome {
         exit: if failed { 1 } else { 0 },
         stdout: emit(g, &doc),
+        stream: None,
         error,
     }
 }

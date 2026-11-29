@@ -12,7 +12,7 @@ pub mod vault;
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -194,11 +194,28 @@ pub fn publish_file(vault: &Vault, target: &Path, bytes: &[u8]) -> Result<(), Er
 /// its directory failed, so the change is made and not yet durable.
 /// §FS-append.2 item 4
 pub fn replace_file(vault: &Vault, target: &Path, bytes: &[u8]) -> Result<Option<Error>, Error> {
+    replace_from(vault, target, &mut &bytes[..])
+}
+
+/// [`publish_file`] for bytes copied from `src` through one fixed buffer,
+/// as a scope image copies an object's frame. §FS-append.1 step 4
+pub fn publish_from(vault: &Vault, target: &Path, src: &mut impl io::Read) -> Result<(), Error> {
+    match replace_from(vault, target, src)? {
+        None => Ok(()),
+        Some(e) => Err(e),
+    }
+}
+
+fn replace_from(
+    vault: &Vault,
+    target: &Path,
+    src: &mut impl io::Read,
+) -> Result<Option<Error>, Error> {
     let staged = staging_name(vault);
     let dir = target.parent().unwrap_or(vault.root());
     let renamed = (|| {
         let mut f = File::create(&staged).map_err(|e| Error::io("stage", e))?;
-        f.write_all(bytes).map_err(|e| Error::io("stage", e))?;
+        io::copy(src, &mut f).map_err(|e| Error::io("stage", e))?;
         f.sync_all().map_err(|e| Error::io("fsync", e))?;
         ensure_dir(dir)?;
         fs::rename(&staged, target).map_err(|e| Error::io("publish", e))
@@ -262,6 +279,16 @@ impl Store {
             return Err(Error::new("erased", format!("{id} is erased")));
         }
         objects::read(&self.vault, id).map_err(|(code, detail)| Error::new(code, detail))
+    }
+
+    /// [`Store::object`] as a stream: the object is checked through one
+    /// fixed buffer, then its bytes are decoded as the caller copies them.
+    /// §FS-append.1 step 4 §FS-show item 5 §FS-erase.3
+    pub fn open_object(&self, id: &ObjectId) -> Result<objects::Reader, Error> {
+        if self.erasures()?.targets.contains(id) {
+            return Err(Error::new("erased", format!("{id} is erased")));
+        }
+        objects::open(&self.vault, id).map_err(|(code, detail)| Error::new(code, detail))
     }
 
     /// Every record id in the chain from `from` to genesis, newest first.
