@@ -23,7 +23,7 @@ use crate::model::trees::{base64_decode, omission, path_field, Entry, Mode};
 use crate::sources::capture::top;
 use crate::sources::revisions::repo_key;
 use crate::store::{canonical, Error};
-use crate::trace::{evidence, gap, node_kind, top_level, Answer, Body, Loaded, Walk};
+use crate::trace::{corrupt_gap, evidence, gap, node_kind, top_level, Answer, Body, Loaded, Walk};
 
 /// One step of materializing a repository: a code base and the commits to
 /// fetch from it, or a staged bundle with no commits.
@@ -238,6 +238,7 @@ pub fn tree(
                 match w.state(o) {
                     "present" => None,
                     "erased" => Some(gap(&o.to_string(), "erased", "erased", ev)),
+                    "corrupt" => Some(corrupt_gap(o, ev)),
                     _ => Some(gap(
                         &o.to_string(),
                         "missing_required",
@@ -483,9 +484,14 @@ pub fn tree(
         }
     }
 
+    // A corrupt object refuses as the corruption it is. §FS-restore.5
     if let (false, Some(first)) = (opts.allow_partial, gaps.first()) {
+        let code = match first["code"].as_str() {
+            Some("object_mismatch") => "object_mismatch",
+            _ => "bytes_missing",
+        };
         return Err(Error::new(
-            "bytes_missing",
+            code,
             format!(
                 "{}: {} (--allow-partial exports the rest)",
                 first["subject"].as_str().unwrap_or_default(),

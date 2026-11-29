@@ -520,6 +520,11 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
                 if let Some(stable) = &req.stable {
                     stable()?;
                 }
+                // Its bytes repair a held copy that is missing or corrupt.
+                // §FS-append.3 item 4
+                for s in staged.into_iter().flatten().flatten() {
+                    txn.repair(s)?;
+                }
                 return Ok(Plan::Reuse(id));
             }
         }

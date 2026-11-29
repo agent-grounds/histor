@@ -1273,6 +1273,63 @@ fn held_bytes_without_a_work_restore() {
     assert!(!env.dir.join("o-none").exists());
 }
 
+/// §FS-restore.5 §FS-trace.9 items 5 and 7 §FS-append.3 item 4
+/// §DF-corrupt-is-not-missing: held bytes that do not hash to their id are
+/// corrupt, not missing. Trace grades the object `corrupt` with an
+/// `object_mismatch` gap, restore refuses with `object_mismatch` and
+/// publishes nothing, and a repeat keep of the same bytes repairs the object.
+#[test]
+fn a_corrupt_object_is_named_and_a_repeat_keep_repairs_it() {
+    let (env, _plans, root) = setup("corrupt-object");
+    fs::write(root.join("d.txt"), "data\n").unwrap();
+    let k = keep(&env, &[root.to_str().unwrap()]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let record = k.json()["record"].as_str().unwrap().to_string();
+    let obj = format!("object:{}", sha256(b"data\n"));
+    let file = crate::common::object_path(&env.vault("demo"), &obj);
+    fs::write(&file, zstd::stream::encode_all(&b"evil"[..], 3).unwrap()).unwrap();
+
+    let restore = |to: &str| env.histor(&["restore", "--scope", "demo", &record, "--to", to]);
+    let out = restore("o-corrupt");
+    assert_eq!(out.code, 1, "{}", String::from_utf8_lossy(&out.stdout));
+    let e = out.error();
+    assert_eq!(e["code"], "object_mismatch", "{e}");
+    assert_eq!(
+        e["detail"],
+        format!("{obj}: the bytes do not hash to the id (--allow-partial exports the rest)")
+    );
+    assert!(!env.dir.join("o-corrupt").exists());
+
+    let t = env
+        .histor(&["--json", "trace", "--scope", "demo", &record])
+        .json();
+    let gaps: Vec<&Value> = t["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["subject"] == obj.as_str())
+        .collect();
+    assert_eq!(gaps.len(), 1, "{t}");
+    assert_eq!(gaps[0]["code"], "object_mismatch");
+    assert_eq!(gaps[0]["detail"], "the bytes do not hash to the id");
+    let art = t["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["object"] == obj.as_str())
+        .unwrap();
+    assert_eq!(art["state"], "corrupt");
+
+    // The same bytes kept again repair the object under the same receipt.
+    let again = keep(&env, &[root.to_str().unwrap()]);
+    assert_eq!(again.code, 0, "{}", String::from_utf8_lossy(&again.stderr));
+    assert_eq!(again.json()["record"], record.as_str());
+    let raw = env.histor(&["show", "--scope", "demo", &obj, "--raw"]);
+    assert_eq!((raw.code, raw.stdout.as_slice()), (0, &b"data\n"[..]));
+    let out = restore("o-repaired");
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 /// §FS-restore.3 §FS-restore.2 item 5 §DF-restore-unsafe-symlinks: restore
 /// never refuses over an absolute or escaping symlink. It writes no link,
 /// records the tree path and link text in `omitted` with reason
