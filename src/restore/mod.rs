@@ -231,22 +231,27 @@ pub fn tree(
                 .1
                 .insert(oid);
         }
+        let hold = |o: &ObjectId| -> Option<Value> {
+            let ev = evidence(Some(l.id), Some(o), Value::Null);
+            match w.state(o) {
+                "present" => None,
+                "erased" => Some(gap(&o.to_string(), "erased", "erased", ev)),
+                "corrupt" => Some(corrupt_gap(o, ev)),
+                _ => Some(gap(
+                    &o.to_string(),
+                    "missing_required",
+                    "the bytes are missing",
+                    ev,
+                )),
+            }
+        };
+        // The record's own objects are required too: an erased tree leaves
+        // its files unlisted, a gap and never an empty export.
+        // §FS-restore.5 §FS-erase.3 item 1 §DF-queried-record-is-reached
+        let own = [&l.rec.policy, &l.rec.tree, &l.rec.body];
+        gaps.extend(own.into_iter().flatten().filter_map(hold));
         let mut workspace = Vec::new();
         for e in w.entries(l) {
-            let hold = |o: &ObjectId| -> Option<Value> {
-                let ev = evidence(Some(l.id), Some(o), Value::Null);
-                match w.state(o) {
-                    "present" => None,
-                    "erased" => Some(gap(&o.to_string(), "erased", "erased", ev)),
-                    "corrupt" => Some(corrupt_gap(o, ev)),
-                    _ => Some(gap(
-                        &o.to_string(),
-                        "missing_required",
-                        "the bytes are missing",
-                        ev,
-                    )),
-                }
-            };
             if let Some(g) = e.object.as_ref().and_then(hold) {
                 gaps.push(g);
                 continue;

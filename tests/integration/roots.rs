@@ -3207,3 +3207,59 @@ fn a_root_that_recorded_no_prompt_is_a_gap() {
     assert_eq!(row(&v, "accounting"), json!(["gap", "missing_evidence"]));
     assert_eq!(v["status"], "partial", "{v}");
 }
+
+/// §FS-erase.3 item 1 §FS-trace.10 item 4 §FS-trace.9 item 8 §FS-restore.5:
+/// erasing a capture's tree object leaves the record in the chain, so a query
+/// by that record, or by the erased tree, still reaches it: trace is
+/// `partial` with the gap `erased` for the tree, never `no_record`, and
+/// restore names the tree as erased instead of saying nothing reaches it.
+#[test]
+fn a_record_whose_tree_is_erased_is_still_reached() {
+    let (env, _plans, root) = setup("erase-tree");
+    let r = keep(&env, &[root.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let rec = r.json()["record"].as_str().unwrap().to_string();
+    let show = env.histor(&["--json", "show", &rec]);
+    let tree = show.json()["tree"].as_str().unwrap().to_string();
+    let e = env.histor(&["--json", "erase", &tree, "--reason", "synthetic"]);
+    assert_eq!(e.code, 0, "{}", e.out());
+    assert_eq!(env.histor(&["--json", "show", &rec]).code, 0, "kept");
+
+    for sel in [&rec, &tree] {
+        let t = env.histor(&["--json", "trace", sel]);
+        let v = t.json();
+        assert_eq!((t.code, &v["status"]), (0, &json!("partial")), "{v}");
+        let erased = v["gaps"].as_array().unwrap().iter().any(|g| {
+            g["code"] == "erased"
+                && g["subject"] == tree.as_str()
+                && g["evidence"]["record"] == rec.as_str()
+        });
+        assert!(erased, "{v}");
+    }
+
+    let out = env.dir.join("out");
+    let r = env.histor(&["--json", "restore", &rec, "--to", out.to_str().unwrap()]);
+    let err = r.error();
+    assert_eq!(
+        (r.code, &err["code"]),
+        (1, &json!("bytes_missing")),
+        "{err}"
+    );
+    assert!(err["detail"].as_str().unwrap().contains(&tree), "{err}");
+    assert!(!out.exists(), "nothing is published");
+    let r = env.histor(&[
+        "--json",
+        "restore",
+        &rec,
+        "--to",
+        out.to_str().unwrap(),
+        "--allow-partial",
+    ]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let v = r.json();
+    assert_eq!(v["items"][0]["status"], "unheld", "{v}");
+    assert_eq!(v["findings"][0]["code"], "erased", "{v}");
+    assert_eq!(v["findings"][0]["object"], tree.as_str(), "{v}");
+    let m: Value = serde_json::from_slice(&fs::read(out.join("manifest.json")).unwrap()).unwrap();
+    assert!(m["gaps"].to_string().contains(&tree), "{m}");
+}

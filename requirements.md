@@ -963,6 +963,8 @@ Histor-Work: histor:v1:<32hex>
    revision: the bundle holds that commit's bytes. Carrying relates the
    commit to nothing, so it is matched against the seeds only and never
    spreads through the component. [§DF-bundle-carries](docs/decisions/functional/bundle-carries.md#df-bundle-carries-a-bundle-holds-every-commit-it-carries)
+   A record a record or object query starts from is reached the same way,
+   matched against the seeds only ([§FS-trace.10](requirements.md#10-resolving-the-query) item 4).
 3. **Bodies.** From each reached body the walk reads `relations`, the
    `coverage` rows, and in `details`: `attributes` (`{<selector>: {...}}`,
    merged oldest first; `observed_on` lists accumulate), `models`, `reviews`, `candidates`, `retired`
@@ -1065,8 +1067,12 @@ Histor-Work: histor:v1:<32hex>
    alias, else `null`: a checkout resolves the revision and the blame but never names a
    repository, so the answer is the same from the vault, from its scope image
    and after the scope file's paths change ([§FS-trace.8](requirements.md#8-projection-stability) item 2).
-4. A record query starts from the entities that record names; an object
-   query from the object and the entities of every record that names it.
+4. A record query starts from that record and the entities it names; an
+   object query from the object, every record that names it and their
+   entities. A record the query starts from is reached even when it names no
+   entity, as when its tree is erased: the answer is `partial` with the gap
+   `erased` ([§FS-erase.3](requirements.md#3-rules) item 1), never `no_record`.
+   [§DF-queried-record-is-reached](docs/decisions/functional/queried-record-is-reached.md#df-queried-record-is-reached-a-record-the-query-names-is-reached)
 5. A `mail:` query answers `no_record` with the coverage `not_enrolled` while
    akoe is not enrolled. [§FS-sources.7](requirements.md#7-mail)
 
@@ -1244,7 +1250,9 @@ live authority.
 
 A missing required object or bundle base refuses with `bytes_missing`, exit 1,
 and publishes nothing; a corrupt one refuses the same way with
-`object_mismatch`, so corruption is never reported as a deleted file.
+`object_mismatch`, so corruption is never reported as a deleted file. A
+reached record's own policy, tree and body are required objects: an erased
+tree is the gap `erased`, never an empty export. [§DF-queried-record-is-reached](docs/decisions/functional/queried-record-is-reached.md#df-queried-record-is-reached-a-record-the-query-names-is-reached)
 [§DF-corrupt-is-not-missing](docs/decisions/functional/corrupt-is-not-missing.md#df-corrupt-is-not-missing-a-corrupt-object-is-named-as-corruption) `--code-base REPO` supplies a custodian's repository for bundle
 prerequisites. `--allow-partial` exports what is available plus a gap list in
 `manifest.json`, never an empty substitute, and exits 0. A commit held at zero
