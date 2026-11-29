@@ -12,16 +12,16 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
 use crate::git::bundle_header::{self, Header};
 use crate::git::cli::run as git;
 use crate::model::ids::ObjectId;
-use crate::model::trees::{omission, path_field, Entry, Mode};
+use crate::model::trees::{base64_decode, omission, path_field, Entry, Mode};
 use crate::store::{canonical, Error};
-use crate::trace::{evidence, gap, node_kind, top_level, Answer, Loaded, Walk};
+use crate::trace::{evidence, gap, node_kind, top_level, Answer, Body, Loaded, Walk};
 
 /// One step of materializing a repository: a code base and the commits to
 /// fetch from it, or a staged bundle with no commits.
@@ -224,30 +224,57 @@ pub fn tree(
                 );
             }
         }
+        let prefix = format!("workspace/observations/{}", l.id.hex());
         for e in &workspace {
-            let p = rel(&format!("workspace/observations/{}", l.id.hex()), &e.path);
+            let p = rel(&prefix, &e.path);
             place(&mut add, &mut rows, &mut omitted, w, l, e, &p)?;
+        }
+        for (path, reason) in omissions(l) {
+            omitted.push(omission(
+                rel(&prefix, &path).as_os_str().as_bytes(),
+                &reason,
+            ));
         }
         if !workspace.is_empty() {
             observations.push((l, workspace));
         }
     }
 
-    // workspace/latest only when one coherent latest exists. §FS-restore.2 item 2
+    // workspace/latest only when one coherent latest exists: a disposal is
+    // one root, its boundary, with the roots it contains folded in at their
+    // paths. §FS-restore.2 item 2 §DF-disposal-latest
     let roots: BTreeSet<String> = observations
         .iter()
-        .flat_map(|(_, es)| es.iter().filter_map(|e| top_level(&e.path)))
+        .flat_map(|(l, es)| {
+            let fold = contained(l);
+            es.iter()
+                .filter_map(|e| top_level(&e.path))
+                .map(move |t| fold.get(&t).map_or(t, |(ws, _)| ws.clone()))
+                .collect::<Vec<_>>()
+        })
         .collect();
     match (roots.len(), observations.last()) {
         (0, _) | (_, None) => {
             omitted.push(json!({"path": "workspace/latest", "reason": "no workspace observation"}))
         }
         (1, Some((l, es))) => {
+            let fold = contained(l);
+            let at = |path: &[u8]| -> Option<PathBuf> {
+                let rest = path.splitn(2, |b| *b == b'/').nth(1)?;
+                let base = match top_level(path).and_then(|t| fold.get(&t)) {
+                    Some((_, under)) => rel("workspace/latest", under),
+                    None => PathBuf::from("workspace/latest"),
+                };
+                Some(base.join(OsStr::from_bytes(rest)))
+            };
             for e in es {
-                let rest: Vec<&[u8]> = e.path.splitn(2, |b| *b == b'/').collect();
-                if let Some(rest) = rest.get(1) {
-                    let p = rel("workspace/latest", rest);
+                if let Some(p) = at(&e.path) {
                     place(&mut add, &mut rows, &mut omitted, w, l, e, &p)?;
+                }
+            }
+            for (path, reason) in omissions(l) {
+                if let Some(p) = at(&path) {
+                    omitted.push(omission(p.as_os_str().as_bytes(), &reason));
                 }
             }
         }
@@ -346,6 +373,63 @@ pub fn tree(
     write_doc(staged, "manifest.json", &manifest)?;
     write_doc(staged, "BUILD.json", &build(w, answer))?;
     Ok(Exported { gaps, dependent })
+}
+
+/// The roots a disposal contains, by target: the disposal's workspace target
+/// and the root's path under its boundary. The `workspace` item names its
+/// boundary and roots, each root item its path. §FS-keep.9 item 4
+/// §FS-restore.2 item 2 §DF-disposal-latest
+fn contained(l: &Loaded<'_>) -> BTreeMap<String, (String, Vec<u8>)> {
+    let items = l.details("items");
+    let mut out = BTreeMap::new();
+    for ws in items.iter().filter(|i| i["kind"] == "workspace") {
+        let (Some(target), Some(boundary)) = (ws["target"].as_str(), ws["boundary"].as_str())
+        else {
+            continue;
+        };
+        for root in ws["roots"].as_array().into_iter().flatten() {
+            let Some(path) = items
+                .iter()
+                .find(|i| i["target"] == *root)
+                .and_then(|i| i["path"].as_str())
+            else {
+                continue;
+            };
+            let Ok(under) = Path::new(path).strip_prefix(boundary) else {
+                continue;
+            };
+            let normal = under
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)));
+            if let (true, false, Some(r)) = (normal, under.as_os_str().is_empty(), root.as_str()) {
+                out.insert(
+                    r.to_string(),
+                    (target.to_string(), under.as_os_str().as_bytes().to_vec()),
+                );
+            }
+        }
+    }
+    out
+}
+
+/// A capture's own omissions, `{path|path_b64, reason}` in its event body,
+/// as tree paths. §FS-objects.3
+fn omissions(l: &Loaded<'_>) -> Vec<(Vec<u8>, String)> {
+    let Body::Ok(b) = &l.body else {
+        return Vec::new();
+    };
+    let rows = b.get("omitted").and_then(Value::as_array);
+    rows.into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let path = match (r["path"].as_str(), r["path_b64"].as_str()) {
+                (Some(p), _) => p.as_bytes().to_vec(),
+                (None, Some(b)) => base64_decode(b)?,
+                _ => return None,
+            };
+            Some((path, r["reason"].as_str()?.to_string()))
+        })
+        .collect()
 }
 
 /// Places one workspace entry: a directory, a symlink or a file. An unsafe
