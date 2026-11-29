@@ -1095,7 +1095,8 @@ pub fn answer(
             let d = "no retained record is reached";
             push_gap(&mut gaps, gap(&subject, "cause_unknown", d, Value::Null));
         } else if !work {
-            let d = "the held records reach no work";
+            // Reached, not held: an unheld observation holds nothing. §FS-trace.9 item 7
+            let d = "the reached records lead to no work";
             push_gap(&mut gaps, gap(&subject, "work_unknown", d, Value::Null));
         }
     }

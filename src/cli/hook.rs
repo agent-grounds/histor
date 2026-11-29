@@ -284,6 +284,17 @@ fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
             Err(f) => b.failures.push(f),
         }
     }
-    let c = commit(OP, &w, b)?;
+    let refused = !b.failures.is_empty();
+    let c = commit(OP, &w, b).map_err(|mut e| {
+        if refused && e.code == "custody_refused" {
+            // The refusal names the way past it. §FS-hook.2 item 3 §FS-output.5
+            e.detail = format!(
+                "{}; fetch {remote} and push again to keep what it replaces, \
+                 or set on_failure = \"warn\" in the scope file",
+                e.detail
+            );
+        }
+        e
+    })?;
     Ok(Outcome::changed(g, &result(OP, &c), None))
 }
