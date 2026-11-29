@@ -311,3 +311,72 @@ fn an_unreadable_invocation_record_is_reported() {
         "{t}"
     );
 }
+
+/// §FS-sources.2 §FS-sources.3 §FS-privacy.2 item 1
+/// §DF-relative-store-path-names-none: a relative `cli_session.store_path` is
+/// never joined to the working directory, so which bytes a session holds
+/// never depends on where `keep` runs. Such a record names no transcript: no
+/// locator finds one, so from every directory `--all` keeps the session as
+/// the same unheld item, in the same record. A named transcript that cannot
+/// be read refuses with its selector named once.
+#[test]
+fn a_relative_store_path_names_no_transcript() {
+    let env = Env::new("sessions-relative");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(&plans.join("p1"), "s-1", &env.dir.join("s-1.jsonl"));
+    fs::write(env.dir.join("s-1.jsonl"), b"{}\n").unwrap();
+    let inv = root.join("runtime/accounting/invocations/i2.json");
+    fs::write(
+        &inv,
+        r#"{"agent":"codex","run_id":"r1","cli_session":{"id":"rx","store_path":"s/x.jsonl"}}"#,
+    )
+    .unwrap();
+    for (dir, bytes) in [("c1", b"one\n"), ("c2", b"two\n")] {
+        write(&env.dir.join(dir).join("s/x.jsonl"), bytes);
+    }
+    env.scope("demo", &[&plans], &[], &[]);
+    let mut seen: Vec<(Value, Value)> = Vec::new();
+    for dir in ["c1", "c2", "."] {
+        let out = env
+            .command(&["--json", "keep", "--all"])
+            .current_dir(env.dir.join(dir))
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "from {dir}: {text}");
+        let a: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let rx: Vec<&Value> = a["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["target"].as_str().unwrap().ends_with("/codex/rx"))
+            .collect();
+        assert_eq!(rx.len(), 1, "from {dir}: {a}");
+        assert_eq!(rx[0]["status"], "unheld", "from {dir}: {a}");
+        assert_eq!(a["receipt"], Value::Null, "from {dir}: {a}");
+        let rec = a["record"].as_str().unwrap();
+        let held: Vec<String> = tree(&env, "demo", rec)
+            .into_iter()
+            .map(|e| e.0)
+            .filter(|p| p.contains("/codex/"))
+            .collect();
+        assert!(held.is_empty(), "from {dir}: {held:?}");
+        seen.push((a["record"].clone(), a["items"].clone()));
+    }
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "{seen:?}");
+    let missing = env.dir.join("gone/x.jsonl");
+    fs::write(
+        &inv,
+        format!(
+            r#"{{"agent":"codex","cli_session":{{"id":"rx","store_path":"{}"}}}}"#,
+            missing.display()
+        ),
+    )
+    .unwrap();
+    let r = keep(&env, &["--all"]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    let e = r.error();
+    assert_eq!(e["code"], "bytes_missing", "{e}");
+    let detail = e["detail"].as_str().unwrap();
+    assert_eq!(detail.matches("/codex/rx").count(), 1, "{detail}");
+}

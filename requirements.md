@@ -708,7 +708,7 @@ authorized scopes that do.
    `{locator, roots, sessions}` row per plan-root pattern, in byte order.
    `--dry-run` with `--publish-witness` is exit 2.
 4. An accounting-named session whose transcript cannot be located (its
-   accounting names no transcript path and no locator of its harness finds
+   accounting names no absolute transcript path and no locator of its harness finds
    one, [§FS-sources.3](requirements.md#3-sessions-in-phase-1)) is never dropped: it is an `unheld`
    item of the record, `part-of` its root, with an `accounting-transcripts`
    gap, and the result carries a `bytes_missing` finding naming it, so the
@@ -2064,6 +2064,10 @@ A session's transcript is the file its invocation record's
 `cli_session.store_path` names; a record naming none locates it through the
 scope's locators for its harness by its native id ([§FS-scope-file.3](requirements.md#3-keys) item 4).
 [§DF-sessions-located-by-id](docs/decisions/functional/sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id)
+Only an absolute `store_path` names a transcript. A relative one is never
+joined to the working directory or to any other base (§FS-sources.2): the
+record names no transcript path, so the same scope holds the same bytes from
+every directory. [§DF-relative-store-path-names-none](docs/decisions/functional/relative-store-path-names-none.md#df-relative-store-path-names-none-a-relative-transcript-path-names-no-transcript)
 A located transcript whose file name, as named or as its symlinks resolve, is
 a secrets file ([§FS-privacy.3](requirements.md#3-what-histor-never-takes)) is never read: the session is `unheld`, with
 its transcript path `<harness>/<file name>` as a `secret` omission
@@ -2071,8 +2075,8 @@ its transcript path `<harness>/<file name>` as a `secret` omission
 [§DF-secret-transcript-is-not-taken](docs/decisions/functional/secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken)
 A session that several invocation records name, in one root or in several
 roots of an origin, is one session, held once and counted once by
-`keep --all --dry-run`. Its naming record is the first of them that carries a
-`cli_session.store_path`, else the first, with roots in `keep --all` order and
+`keep --all --dry-run`. Its naming record is the first of them that carries an
+absolute `cli_session.store_path`, else the first, with roots in `keep --all` order and
 records in byte order; the session is `part-of` that record's root and run, and
 the dry run counts it under that root's plan-root pattern.
 [§DF-session-named-once](docs/decisions/functional/session-named-once.md#df-session-named-once-a-session-several-records-name-is-held-from-the-one-that-locates-it)

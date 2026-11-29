@@ -266,11 +266,12 @@ fn harness(v: &Value) -> Option<&str> {
 
 /// The sessions a root's accounting names, from
 /// `runtime/accounting/invocations/*.json`: the harness, `cli_session.id` and
-/// `cli_session.store_path`. The harness is `agent_family`, or `agent` in a
+/// an absolute `cli_session.store_path`. The harness is `agent_family`, or `agent` in a
 /// record written before rhei recorded the family; the agent slot itself
 /// never names a session. §FS-sources.3 §DF-session-harness-is-the-family
 /// A session several records name is one, from the first record in byte
-/// order that names its transcript path, else the first. §DF-session-named-once
+/// order that names an absolute transcript path, else the first.
+/// §DF-session-named-once §DF-relative-store-path-names-none
 pub fn accounting_sessions(root: &Path) -> Vec<Session> {
     let dir = root.join("runtime/accounting/invocations");
     let mut out: Vec<Session> = Vec::new();
@@ -291,7 +292,13 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
         let s = Session {
             harness: harness.into(),
             native_id: id.into(),
-            store_path: v["cli_session"]["store_path"].as_str().map(PathBuf::from),
+            // Only an absolute path names a transcript: a relative one is
+            // never joined to the working directory. §FS-sources.2
+            // §DF-relative-store-path-names-none
+            store_path: v["cli_session"]["store_path"]
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute()),
             run: v["run_id"].as_str().map(String::from),
             invocation: format!(
                 "runtime/accounting/invocations/{}",

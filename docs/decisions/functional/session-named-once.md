@@ -2,7 +2,7 @@
 
 **Decision.** When more than one invocation record names the same session
 (same origin, harness and native id), in one root or across roots, the scope
-holds it once. Its naming record is the first that carries a
+holds it once. Its naming record is the first that carries an absolute
 `cli_session.store_path`, else the first that names it, with roots in
 `keep --all` order and records in byte order. The session is `part-of` that
 record's root and run; `keep --all --dry-run` counts it once, under that root's
