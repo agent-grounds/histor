@@ -94,6 +94,16 @@ fn unknown(detail: String) -> Error {
     Error::new("ownership_unknown", detail)
 }
 
+/// A nested repository is unknown ownership, untracked, ignored or outside
+/// git: its commits are not the worktree's. §FS-workspace.2 item 2
+/// §DF-dispose-refuses-nested-repositories
+fn nested(dir: &Path) -> Error {
+    unknown(format!(
+        "{} is a nested repository this disposal does not hold",
+        dir.display()
+    ))
+}
+
 /// Whether `rel` lies in (or, for a directory, is) a cache directory. A
 /// file's own name never makes it a cache.
 fn is_cache(rel: &[u8], is_dir: bool) -> bool {
@@ -146,7 +156,9 @@ fn in_root(b: &Boundary, path: &Path) -> bool {
 /// Walks files under `path` (relative `rel` to the boundary), skipping
 /// contained roots and leaving secrets out. Caches are left out only where
 /// `cacheable`: git ignores the path, or there is no git to ask; a tracked or
-/// untracked, not ignored path is authored. §DF-git-decides-authored
+/// untracked, not ignored path is authored. §DF-git-decides-authored A
+/// `.git` directory outside a cache refuses as a nested repository.
+/// §DF-dispose-refuses-nested-repositories
 fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<(), Error> {
     if in_root(b, path) {
         return Ok(());
@@ -166,7 +178,7 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<
             return Ok(());
         }
         if name == b".git" {
-            return Ok(());
+            return Err(nested(path.parent().unwrap_or(path)));
         }
         let mut entries: Vec<_> = fs::read_dir(path).into_iter().flatten().flatten().collect();
         entries.sort_by(|x, y| x.file_name().as_bytes().cmp(y.file_name().as_bytes()));
@@ -225,10 +237,7 @@ fn uncommitted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
             continue;
         }
         if xy == b"??" && dir_entry {
-            return Err(unknown(format!(
-                "{} is a nested repository no scope declares",
-                abs.display()
-            )));
+            return Err(nested(&abs));
         }
         walk(b, &abs, rel, xy == b"!!")?;
     }
