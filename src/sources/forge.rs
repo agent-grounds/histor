@@ -130,11 +130,11 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
     }
     let named = named.into_iter().map(Value::String).collect();
     p.details.insert("works".into(), Value::Array(named));
-    // The node's state in the trace's lowercase vocabulary, and the merge
-    // commit observed to land the pull request. §FS-revisions.7 §FS-trace.9
+    // The node's state in the trace's lowercase vocabulary, its refs, the
+    // head it merged from, and the merge commit and time. §FS-revisions.7 item 3
     let state = v["state"].as_str().map(str::to_ascii_lowercase);
     p.attributes.insert("state".into(), json!(state));
-    for key in ["base_ref", "head_ref", "merge_oid"] {
+    for key in ["base_ref", "head_ref", "head_oid", "merge_oid", "merged_at"] {
         p.attributes.insert(key.into(), p.details[key].clone());
     }
     let merge = v["mergeCommit"]["oid"]
