@@ -91,6 +91,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-line-needs-repository](line-needs-repository.md#df-line-needs-repository-a-line-query-with-no-checkout-names-its-repository) | R4: a line query with no checkout names its repository |
 | [§DF-trailer-joins](trailer-joins.md#df-trailer-joins-a-held-commits-trailer-joins-it-to-its-work) | E2E-2: a held commit's trailer joins it to its work |
 | [§DF-reconcile-keeps-trailered-commits](reconcile-keeps-trailered-commits.md#df-reconcile-keeps-trailered-commits-keep---all-holds-the-commits-that-carry-a-work-the-scope-holds) | R2-9: keep --all holds the commits that carry a work the scope holds |
+| [§DF-reconcile-reasks-unmerged-prs](reconcile-reasks-unmerged-prs.md#df-reconcile-reasks-unmerged-prs-keep---all-asks-the-forge-again-for-each-held-pull-request-not-yet-merged) | E2E r3: keep --all asks the forge again for each held pull request not yet merged |
 | [§DF-pr-joins](pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works) | E2E-3: a kept pull request's block joins it to its works |
 | [§DF-forge-query](forge-query.md#df-forge-query-an-online-pull-request-is-asked-of-the-forges-graphql-api) | E2E-22: an online pull request is asked of the forge's GraphQL API |
 | [§DF-merge-styles](merge-styles.md#df-merge-styles-every-commit-a-merged-pull-request-landed-lands-it) | E2E-23: every commit a merged pull request landed lands it |

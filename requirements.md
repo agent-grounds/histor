@@ -782,6 +782,18 @@ authorized scopes that do.
    landed copy among them is graded through the head its pull request merged
    from ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
    [§DF-reconcile-keeps-trailered-commits](docs/decisions/functional/reconcile-keeps-trailered-commits.md#df-reconcile-keeps-trailered-commits-keep---all-holds-the-commits-that-carry-a-work-the-scope-holds)
+   A forge source is `[sources] forge`. The pull requests that carry a work
+   are those the scope holds: each `pr:` target of a declared repository whose
+   newest observation's block names a work some record of the scope names
+   ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 5) and whose state is not `MERGED`.
+   Each is asked of the forge again ([§FS-sources.6](requirements.md#6-forge) item 1) and kept as
+   `keep pr:…` keeps it, so one merged after its last keep has its merge
+   commit and landing recorded. Histor never searches the forge for a pull
+   request it does not hold. One the forge cannot answer, or answers with
+   invalid JSON or an object describing another pull request, adds no item:
+   its earlier observation stays the held one, and the result carries a
+   `source_unavailable` finding naming it, which withholds nothing.
+   [§DF-reconcile-reasks-unmerged-prs](docs/decisions/functional/reconcile-reasks-unmerged-prs.md#df-reconcile-reasks-unmerged-prs-keep---all-asks-the-forge-again-for-each-held-pull-request-not-yet-merged)
    The custodian observation is the record's `details.custodian_refs`: one
    `{custodian, repository, ref, oid}` row per tip, read and expanded as
    [§FS-revisions.5](requirements.md#5-choosing-a-base) items 1-2 read and expand them, custodians in

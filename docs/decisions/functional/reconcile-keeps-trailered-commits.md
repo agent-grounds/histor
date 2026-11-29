@@ -10,7 +10,8 @@ names. The trailer join then relates each to its work in the same append.
 `trace`. The trailer joins only a held commit
 ([§DF-trailer-joins](trailer-joins.md#df-trailer-joins-a-held-commits-trailer-joins-it-to-its-work)), and nothing in that flow held one,
 so a commit made under a binding traced `no_record`. The reconcile already
-holds every pull request that carries a work the scope holds; the commits that
+asks again for every held pull request that carries a work the scope holds
+([§DF-reconcile-reasks-unmerged-prs](reconcile-reasks-unmerged-prs.md#df-reconcile-reasks-unmerged-prs-keep---all-asks-the-forge-again-for-each-held-pull-request-not-yet-merged)); the commits that
 carry one are the same rule for the other carrier. The set is git's own walk
 and the scope's own works, so a repeat over an unchanged repository is the
 same record, and a commit made since is held by the next reconcile.

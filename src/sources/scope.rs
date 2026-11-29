@@ -48,6 +48,8 @@ pub struct Declarations {
     pub repositories: Vec<Repo>,
     /// `[enrollment] sessions = "accounting"`. §FS-sources.3
     pub sessions_enrolled: bool,
+    /// `[sources] forge`: a forge source is enrolled. §FS-keep.7 item 1
+    pub forge_enrolled: bool,
     /// `[agents.<harness>] locators`, by harness. §FS-scope-file.3 item 4
     pub session_locators: Vec<(String, Vec<String>)>,
     /// `[revisions] on_failure = "warn"`. §FS-keep.5
@@ -155,6 +157,7 @@ pub fn parse(text: &str) -> Result<Declarations, String> {
         origins,
         repositories,
         sessions_enrolled: get(&enrollment, "sessions").as_deref() == Some("accounting"),
+        forge_enrolled: get(&sub("sources"), "forge").is_some(),
         session_locators,
         warn: get(&revisions, "on_failure").as_deref() == Some("warn"),
         thin: get(&revisions, "bundle").as_deref() == Some("thin"),
