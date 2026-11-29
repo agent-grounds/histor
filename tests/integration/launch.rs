@@ -155,6 +155,133 @@ fn exec_leaves_an_inherited_ignored_signal_ignored() {
     );
 }
 
+/// begin on a fresh pseudo-terminal as its session leader, running a shell
+/// that traps `sig` by appending a line to `seen` and loops until `done`
+/// exists. Returns begin, the terminal's master side and the three paths.
+#[cfg(target_os = "linux")]
+fn begin_on_a_terminal(
+    env: &Env,
+    app: &Path,
+    sig: &str,
+) -> (std::process::Child, std::fs::File, [std::path::PathBuf; 3]) {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    // SAFETY: plain libc calls on descriptors this test owns.
+    let (master, slave) = unsafe {
+        let m = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
+        assert!(m >= 0 && libc::grantpt(m) == 0 && libc::unlockpt(m) == 0);
+        let mut name = [0 as libc::c_char; 128];
+        assert_eq!(libc::ptsname_r(m, name.as_mut_ptr(), name.len()), 0);
+        let s = libc::open(
+            name.as_ptr(),
+            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+        );
+        assert!(s >= 0);
+        (fs::File::from_raw_fd(m), fs::File::from_raw_fd(s))
+    };
+    let paths = ["ready", "seen", "done"].map(|f| env.dir.join(f));
+    let [ready, seen, done] = paths.each_ref().map(|p| p.display().to_string());
+    let script = format!(
+        "trap 'echo {sig} >> {seen}' {sig}; : > {ready}; \
+         while [ ! -e {done} ]; do sleep 0.05; done"
+    );
+    let mut cmd = env.command(&["begin", "--", "sh", "-c", &script]);
+    cmd.current_dir(app)
+        .stdin(Stdio::from(slave.try_clone().unwrap()))
+        .stdout(Stdio::from(slave))
+        .stderr(Stdio::from(
+            fs::File::create(env.dir.join("stderr")).unwrap(),
+        ));
+    // SAFETY: setsid and ioctl are async-signal-safe; runs between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = cmd.spawn().unwrap();
+    assert!(wait_for(|| paths[0].exists()), "the child started");
+    (child, master, paths)
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for(cond: impl Fn() -> bool) -> bool {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !cond() {
+        if std::time::Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn lines(p: &Path) -> usize {
+    fs::read_to_string(p).map_or(0, |s| s.lines().count())
+}
+
+/// §FS-begin.4 §DF-terminal-signals: one Ctrl-C goes to the whole foreground
+/// process group, which the child shares with begin, so begin does not
+/// forward it and the child receives it once, as it would without begin.
+#[cfg(target_os = "linux")]
+#[test]
+fn exec_does_not_forward_a_terminal_signal_the_child_already_received() {
+    use std::io::Write;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-tty-int");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let (mut begin, mut master, [_, seen, done]) = begin_on_a_terminal(&env, &app, "INT");
+    let pid = begin.id() as libc::pid_t;
+    // Hold begin stopped so the child takes the terminal's copy first and a
+    // forwarded copy cannot merge with it.
+    let mut st = 0;
+    // SAFETY: plain libc calls on begin, this test's child.
+    unsafe {
+        libc::kill(pid, libc::SIGSTOP);
+        assert_eq!(libc::waitpid(pid, &mut st, libc::WUNTRACED), pid);
+    }
+    master.write_all(b"\x03").unwrap();
+    assert!(wait_for(|| lines(&seen) == 1), "the terminal's Ctrl-C");
+    // SAFETY: as above.
+    unsafe { libc::kill(pid, libc::SIGCONT) };
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    fs::write(&done, "").unwrap();
+    begin.wait().unwrap();
+    assert_eq!(
+        lines(&seen),
+        1,
+        "one Ctrl-C reaches the child once: {}",
+        fs::read_to_string(env.dir.join("stderr")).unwrap()
+    );
+}
+
+/// §FS-begin.4 §DF-terminal-signals: the hangup the kernel sends a session
+/// leader reaches the leader alone, so begin, leading its session, forwards
+/// it.
+#[cfg(target_os = "linux")]
+#[test]
+fn exec_forwards_the_hangup_a_session_leader_receives_alone() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-tty-hup");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let (mut begin, master, [_, seen, done]) = begin_on_a_terminal(&env, &app, "HUP");
+    drop(master);
+    let heard = wait_for(|| lines(&seen) >= 1);
+    fs::write(&done, "").unwrap();
+    begin.wait().unwrap();
+    assert!(heard, "the child heard the hangup");
+}
+
 /// §FS-begin.6 §FS-cli.5: a command that cannot be spawned leaves the bind
 /// appended, so begin reports it as bind only would, writes no report and
 /// exits 1 with one error.

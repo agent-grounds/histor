@@ -9,7 +9,7 @@ use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use serde_json::{json, Map, Value};
 
@@ -175,21 +175,53 @@ fn bind(
 }
 
 static CHILD: AtomicI32 = AtomicI32::new(0);
+/// begin's process group, which the child joins at spawn.
+static GROUP: AtomicI32 = AtomicI32::new(0);
+/// Whether begin leads its session, so a hangup reaches it alone.
+static LEADER: AtomicBool = AtomicBool::new(false);
 
-extern "C" fn forward(sig: libc::c_int) {
+/// Whether the kernel, not a process, sent the signal: on a terminal that is
+/// Ctrl-C, Ctrl-\\ or a hangup. §FS-begin.4 §DF-terminal-signals
+fn from_terminal(info: &libc::siginfo_t) -> bool {
+    #[cfg(target_os = "linux")]
+    return info.si_code == libc::SI_KERNEL;
+    #[cfg(not(target_os = "linux"))]
+    return {
+        let _ = info;
+        false
+    };
+}
+
+extern "C" fn forward(sig: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
     let pid = CHILD.load(Ordering::SeqCst);
-    if pid > 0 {
-        // SAFETY: kill is async-signal-safe.
-        unsafe {
-            libc::kill(pid, sig);
+    if pid <= 0 {
+        return;
+    }
+    // The terminal sent it to the whole foreground process group: the child,
+    // still in begin's group, already has it. A session leader's hangup is
+    // the one terminal signal sent to begin alone.
+    // SAFETY: the kernel passes a valid siginfo to an SA_SIGINFO handler.
+    let group_wide =
+        unsafe { from_terminal(&*info) } && !(sig == libc::SIGHUP && LEADER.load(Ordering::SeqCst));
+    // SAFETY: getpgid and kill are plain syscalls, safe in a handler.
+    unsafe {
+        if group_wide && libc::getpgid(pid) == GROUP.load(Ordering::SeqCst) {
+            return;
         }
+        libc::kill(pid, sig);
     }
 }
 
-/// Forwards the signals begin receives to the child. One inherited as
-/// ignored begin never receives, so it keeps SIG_IGN and the child inherits
-/// it ignored across exec. §FS-begin.4
+/// Forwards the signals begin receives to the child, except one the terminal
+/// already sent it. One inherited as ignored begin never receives, so it
+/// keeps SIG_IGN and the child inherits it ignored across exec.
+/// §FS-begin.4 §DF-terminal-signals
 fn install_forwarding() {
+    // SAFETY: getpgrp, getsid and getpid cannot fail.
+    unsafe {
+        GROUP.store(libc::getpgrp(), Ordering::SeqCst);
+        LEADER.store(libc::getsid(0) == libc::getpid(), Ordering::SeqCst);
+    }
     for sig in [
         libc::SIGHUP,
         libc::SIGINT,
@@ -198,7 +230,7 @@ fn install_forwarding() {
         libc::SIGUSR1,
         libc::SIGUSR2,
     ] {
-        // SAFETY: the handler only reads an atomic and calls kill.
+        // SAFETY: the handler only reads atomics and makes plain syscalls.
         unsafe {
             let mut old: libc::sigaction = std::mem::zeroed();
             if libc::sigaction(sig, std::ptr::null(), &mut old) == 0
@@ -208,7 +240,7 @@ fn install_forwarding() {
             }
             let mut sa: libc::sigaction = std::mem::zeroed();
             sa.sa_sigaction = forward as *const () as libc::sighandler_t;
-            sa.sa_flags = libc::SA_RESTART;
+            sa.sa_flags = libc::SA_RESTART | libc::SA_SIGINFO;
             libc::sigemptyset(&mut sa.sa_mask);
             libc::sigaction(sig, &sa, std::ptr::null_mut());
         }
