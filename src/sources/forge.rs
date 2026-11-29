@@ -2,11 +2,13 @@
 //! when online. The forge's JSON is held byte-for-byte; histor never writes
 //! the forge. §FS-sources.6 §FS-revisions.7 §AR-sources
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
 use super::capture::{evidence, relation, File, Hold, Part};
+use crate::git::revision;
 use crate::model::trees::Mode;
 use crate::store::Error;
 
@@ -93,8 +95,10 @@ fn works(body: &str) -> Vec<String> {
 }
 
 /// The part for one pull-request observation: the JSON byte-for-byte as
-/// `pull.json`, and its facts in the item row. §FS-revisions.7
-pub fn part(target: &str, bytes: Vec<u8>) -> Result<Part, Error> {
+/// `pull.json`, and its facts in the item row. With `repo`, a checkout of the
+/// repository the pull request belongs to, a merged one's landing is computed
+/// there. §FS-revisions.7
+pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, Error> {
     let v: Value = serde_json::from_slice(&bytes).map_err(|e| {
         Error::new(
             "custody_refused",
@@ -135,8 +139,25 @@ pub fn part(target: &str, bytes: Vec<u8>) -> Result<Part, Error> {
     }
     let merge = v["mergeCommit"]["oid"]
         .as_str()
-        .filter(|o| crate::git::revision::is_full_oid(o) && state.as_deref() == Some("merged"));
-    if let Some(oid) = merge {
+        .filter(|o| revision::is_full_oid(o) && state.as_deref() == Some("merged"));
+    // Every commit the merge landed lands the pull request, as the
+    // repository's history shows it; without the merge commit there, only
+    // the oid the forge names. §FS-revisions.7 item 1 §DF-merge-styles
+    let landing = match (merge, repo) {
+        (Some(oid), Some(dir)) => {
+            let head = v["headRefOid"].as_str();
+            let base = v["baseRefOid"].as_str();
+            revision::landing(dir, oid, head, base)
+                .map_err(|e| Error::new("source_unavailable", format!("{target}: {e}")))?
+        }
+        _ => None,
+    };
+    let (style, landed) = match landing {
+        Some(l) => (l.style, l.commits),
+        None => (None, merge.map(str::to_string).into_iter().collect()),
+    };
+    p.details.insert("merge_style".into(), json!(style));
+    for oid in landed {
         let format = if oid.len() == 64 { "sha256" } else { "sha1" };
         let ev = evidence(None, Some("pull.json"));
         p.relations.push(relation(
@@ -169,7 +190,7 @@ mod tests {
             "d".repeat(32),
             "c".repeat(40)
         );
-        let p = part("pr:forge.example/acme/app#7", json.into_bytes()).unwrap();
+        let p = part("pr:forge.example/acme/app#7", json.into_bytes(), None).unwrap();
         assert_eq!(p.details["state"], "MERGED");
         assert_eq!(p.details["merge_oid"], json!("c".repeat(40)));
         assert_eq!(p.details["works"], json!([w]));
@@ -199,6 +220,7 @@ mod tests {
             (lands["type"].as_str(), lands["to"].as_str()),
             (Some("lands"), Some("pr:forge.example/acme/app#7"))
         );
-        assert!(part("pr:x/y/z#1", b"{".to_vec()).is_err());
+        assert_eq!(p.details["merge_style"], Value::Null);
+        assert!(part("pr:x/y/z#1", b"{".to_vec(), None).is_err());
     }
 }

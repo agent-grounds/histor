@@ -1600,6 +1600,20 @@ delta without commits, so its bundle is cut at the base's parents instead.
 | Merge commit | Parent facts are kept, but membership never attributes edits to the merger. |
 | Abandoned work | The gap `no_landing_observed`: no landing observed in the retained inventory. |
 
+1. Keeping a merged pull request computes its landing in the first enrolled
+   checkout of the repository its alias names, when that checkout has the
+   merge commit, and records it as the item's `merge_style`:
+   - `merge` when the merge commit has two parents: it lands, and so does
+     every commit reachable from its second parent and not its first;
+   - `rebase` when the pull request's N commits, `git rev-list HEAD ^BASE` of
+     its head and base oids, match the N first-parent commits ending at the
+     merge commit by `git patch-id --stable`, in order: each of those lands;
+   - `squash` otherwise: the merge commit lands.
+
+   Without the pull request's commits in the checkout, or without the
+   checkout or its merge commit, `merge_style` is `null` and only the merge
+   commit lands. Each `lands` has basis `observed` and locator `pull.json`. [§DF-merge-styles](docs/decisions/functional/merge-styles.md#df-merge-styles-every-commit-a-merged-pull-request-landed-lands-it)
+
 ### 8. Links in commits and pull requests
 
 1. Commits carry the trailer `Histor-Work: <W>` from [§FS-hook.1](requirements.md#1-commit-msg).
@@ -1840,7 +1854,9 @@ is `{record, object, locator}`.
 
 Inferred matches — patch-id, time or directory overlap, ambiguous commit
 events — are candidates. They are listed separately and never satisfy an
-obligation.
+obligation. The patch-ids that tell a rebase merge from a squash
+among an observed merge commit's own commits pair nothing and are not
+candidates. [§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles)
 
 ### 4. Native commit associations
 
