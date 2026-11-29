@@ -315,7 +315,8 @@ stdout for every mutation and for `restore`.
    - otherwise the weakest status of the items, in the order `loss`, `unheld`,
      `held_dependent`, `held`;
    - `unheld` for a durable record that holds no target bytes: a genesis,
-     bind, declare or erasure record, or a warn-policy revision observation.
+     bind, declare or erasure record, a warn-policy revision observation, or
+     a `keep --all` record that observes custodian refs alone.
 3. `record` is the appended or matched `record:<64hex>`, or `null`.
 4. `receipt` is `record` when there is at least one item, every item is
    `held` or `held_dependent`, and the `HEAD` naming it is durable
@@ -622,6 +623,13 @@ authorized scopes that do.
    each origin's plan roots, the sessions those roots' accounting names, an
    observation of each declared custodian ref, and, with a forge source and
    not `--offline`, the pull requests that carry a work the scope holds.
+   The custodian observation is the record's `details.custodian_refs`: one
+   `{custodian, repository, ref, oid}` row per tip, read and expanded as
+   [§FS-revisions.5](requirements.md#5-choosing-a-base) items 1-2 read and expand them, custodians in
+   declaration order. It is part of the record's identity, so a
+   scope whose only target is a custodian appends a record without items,
+   status `unheld` and receipt `null`, and a repeat at the same tips reuses it; with
+   no tip read and nothing else to keep, the call is a `noop`.
 2. It works on one scope per call; the caller iterates scopes.
 3. `--dry-run` copies nothing and reports only authorized locator counts:
    `{schema: "histor.dry-run.v1", operation, locators}`, one
