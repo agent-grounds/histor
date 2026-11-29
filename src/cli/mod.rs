@@ -135,12 +135,22 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Cli, Outcome> 
             .filter_map(|a| a.to_str())
             .find(|a| VERBS.contains(a))
             .unwrap_or("histor");
+        // §FS-output.5: the detail says what is needed, so it is clap's whole
+        // first paragraph on one line: the missing argument names or the
+        // possible values follow the line that announces them.
         let rendered = e.render().to_string();
         let detail = rendered
             .lines()
-            .next()
-            .unwrap_or("usage error")
-            .trim_start_matches("error: ");
+            .take_while(|l| !l.trim().is_empty())
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let detail = detail.trim_start_matches("error: ");
+        let detail = if detail.is_empty() {
+            "usage error"
+        } else {
+            detail
+        };
         Outcome::refuse(ErrorEnv::new(op, "usage", detail))
     })
 }
