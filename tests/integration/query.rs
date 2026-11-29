@@ -1203,3 +1203,54 @@ fn a_retained_git_id_ignores_an_unrelated_checkout_as_the_cwd() {
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
     assert!(fx.env.dir.join("out/manifest.json").is_file());
 }
+
+/// A line query through an enrolled checkout answers the same bytes from the
+/// vault, from its scope image and after the scope file's paths change: the
+/// checkout never names `query.repository`.
+/// §FS-trace.10 item 3 §FS-trace.8 item 2 §FS-trace.1 §FS-restore.6
+#[test]
+fn a_line_query_answers_alike_whatever_the_scope_file_says() {
+    let env = Env::new("line-repo");
+    let repo = env.dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("f"), "a\nb\n").unwrap();
+    git(&repo, &["add", "f"]);
+    git(&repo, &["commit", "-qm", "synthetic"]);
+    let dir = repo.to_str().unwrap();
+    let r = env.histor(&["init", "demo", "--repo", dir]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let line = |store: &[&str]| {
+        let mut args = vec!["trace"];
+        args.extend_from_slice(store);
+        args.extend_from_slice(&["--repo", dir, "--line", "f:2", "--format", "json"]);
+        let r = env.histor(&args);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        r.stdout
+    };
+    let first = line(&["--scope", "demo"]);
+    let v: Value = serde_json::from_slice(&first).unwrap();
+    assert_eq!(v["query"]["repository"], Value::Null, "{v}");
+
+    let r = env.histor(&[
+        "restore",
+        "--scope",
+        "demo",
+        "--scope-image",
+        "--to",
+        "image",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let image = env.dir.join("image");
+    assert_eq!(
+        line(&["--store", image.to_str().unwrap()]),
+        first,
+        "scope image"
+    );
+
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains(dir), "{text}");
+    fs::write(&file, text.replace(dir, "/nonexistent")).unwrap();
+    assert_eq!(line(&["--scope", "demo"]), first, "scope file edit");
+}

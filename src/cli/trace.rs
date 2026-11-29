@@ -5,7 +5,7 @@
 //! entity as the positional selector would; two of them, or one with a
 //! positional selector, is exit 2. §FS-identifiers.6
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
@@ -127,6 +127,7 @@ fn line_query(
     q.path = Some(path.clone());
     let co = checkout(repo);
     if co.is_none() {
+        // Only a logical repository id names the repository. §FS-trace.10 item 3
         q.repository = repo.map(str::to_string);
     }
     let rev =
@@ -376,20 +377,6 @@ fn one<'a, I: Iterator<Item = &'a str>>(h: &HexRef, ids: I) -> Result<Option<Str
     }
 }
 
-/// The repository an enrolled checkout is, by the scope file's paths.
-fn repository_of(file: Option<&crate::model::policy::ScopeFile>, dir: &Path) -> Option<String> {
-    let dir = dir.canonicalize().ok()?;
-    file?
-        .repositories
-        .iter()
-        .find(|r| {
-            r.paths
-                .iter()
-                .any(|p| Path::new(p).canonicalize().ok().as_deref() == Some(dir.as_path()))
-        })
-        .map(|r| r.id.clone())
-}
-
 fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let pre = prepare(&selector_text(&a)?, a.repo.as_deref(), a.rev.as_deref())?;
     let qualified = g.scope.is_some() || g.store.is_some();
@@ -419,10 +406,9 @@ fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         None => (None, Vec::new(), Vec::new()),
     };
     let mut w = Walk::new(store.as_ref(), &chain);
-    let mut q = resolve(&pre, &w)?;
-    if let (Some(dir), None) = (&pre.checkout, &q.repository) {
-        q.repository = repository_of(target.as_ref().and_then(|t| t.file.as_ref()), dir);
-    }
+    // A checkout never names the repository: neither its path nor the
+    // scope file enters the answer. §FS-trace.10 item 3 §FS-trace.8 item 2
+    let q = resolve(&pre, &w)?;
     w.start(&q.seeds);
     let scope = chain.last().map(|(_, r)| r.scope.hex().to_string());
     let answer = trace::answer(

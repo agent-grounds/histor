@@ -885,6 +885,10 @@ Histor-Work: histor:v1:<32hex>
    revisions. A path missing at the revision is `path_missing` and a range
    beyond the file is `selector_invalid`, both exit 2. A logical repository id
    never invents a `HEAD`.
+   `query.repository` is the logical repository id `--repo` names, else
+   `null`: a checkout resolves the revision and the blame but never names a
+   repository, so the answer is the same from the vault, from its scope image
+   and after the scope file's paths change ([§FS-trace.8](requirements.md#8-projection-stability) item 2).
 4. A record query starts from the entities that record names; an object
    query from the object and the entities of every record that names it.
 5. A `mail:` query answers `no_record` with the coverage `not_enrolled` while
