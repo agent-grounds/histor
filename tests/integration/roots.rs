@@ -1772,6 +1772,69 @@ fn dispose_holds_head_and_commits_no_remote_keeps() {
     assert!(!items.iter().any(|i| i["oid"] == pushed.as_str()));
 }
 
+/// §FS-keep.1 §FS-keep.3 item 5 §FS-workspace.2 §DF-dispose-takes-work: a
+/// disposal takes `--work W` as a target keep does, so the record names the
+/// work begun in that worktree, every item is `part-of` it, and trace of the
+/// work reaches the held files; without it, nothing joins the bind's
+/// worktree path to the disposal.
+#[test]
+fn a_disposal_takes_the_work_begun_in_its_worktree() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-work");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir_all(wt.join("panta")).unwrap();
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+    let b = env.histor(&["begin", "--scope", "demo", "--repo", wt.to_str().unwrap()]);
+    assert_eq!(b.code, 0, "{}", String::from_utf8_lossy(&b.stderr));
+    let w = b.out().trim().to_string();
+    fs::write(wt.join("n.txt"), "edit\n").unwrap();
+    let held = format!("object:{}", sha256(b"edit\n"));
+    let artifacts = |sel: &str| -> Vec<String> {
+        let t = env
+            .histor(&["--json", "trace", "--scope", "demo", sel])
+            .json();
+        t["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|a| a["object"].as_str().map(String::from))
+            .collect()
+    };
+    assert!(!artifacts(&w).contains(&held));
+
+    let dir = wt.to_str().unwrap();
+    let r = keep(&env, &["--dispose", dir, "--require-held", "--work", &w]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    let record = v["record"].as_str().unwrap();
+    assert_eq!(read_record(&env.vault("demo"), record)["work"], json!([w]));
+    let b = body(&env, "demo", record);
+    for item in v["items"].as_array().unwrap() {
+        let target = item["target"].as_str().unwrap();
+        let joined = b["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["from"] == target && r["type"] == "part-of" && r["to"] == w.as_str());
+        assert!(joined, "{target} is not part-of {w}");
+    }
+    assert!(artifacts(&w).contains(&held));
+
+    let bad = keep(&env, &["--dispose", dir, "--work", "not-a-work"]);
+    assert_eq!(
+        (bad.code, bad.error()["code"].clone()),
+        (2, json!("selector_invalid"))
+    );
+}
+
 /// §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories: a nested
 /// repository refuses the disposal with `ownership_unknown` and appends
 /// nothing, whether git lists it ignored or untracked; its commits are not the
