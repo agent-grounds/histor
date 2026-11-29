@@ -792,9 +792,14 @@ fn malformed_selectors_refuse_with_a_typed_hint() {
             "not a selector: \"f\"; lines are line:f:<start>[-<end>]",
         ),
         (
+            vec!["trace", "worktree:abc"],
+            "unknown selector type \"worktree:\"; types are histor, record, \
+             object, git, pr, issue, rhei, session, matter, mail, line and \
+             workspace",
+        ),
+        (
             vec!["trace", "workspace:abc"],
-            "unknown selector type \"workspace:\"; types are histor, record, \
-             object, git, pr, issue, rhei, session, matter, mail and line",
+            "a workspace path is absolute",
         ),
         (
             vec!["link", short, REV, "--as", "lands"],

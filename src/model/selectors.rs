@@ -359,8 +359,19 @@ pub fn parse(s: &str) -> Result<Selector, Refusal> {
 const GIT_MIN_ABBREV: usize = 4;
 
 /// Every selector type, as §FS-identifiers.1 lists them.
-const TYPES: [&str; 11] = [
-    "histor", "record", "object", "git", "pr", "issue", "rhei", "session", "matter", "mail", "line",
+const TYPES: [&str; 12] = [
+    "histor",
+    "record",
+    "object",
+    "git",
+    "pr",
+    "issue",
+    "rhei",
+    "session",
+    "matter",
+    "mail",
+    "line",
+    "workspace",
 ];
 
 /// The refusal for a lowercase word before the first `:` that is no selector
