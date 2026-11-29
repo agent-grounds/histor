@@ -550,6 +550,14 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
                 let (root, s) = session_root(d, o, h, n).expect("owned");
                 origin.get_or_insert(root.origin.clone());
                 match sessions::part(d, &root, &s) {
+                    // A secrets file is never taken: kept alone, it refuses.
+                    // §FS-keep.5 §DF-secret-transcript-is-not-taken
+                    Ok(Some(p)) if p.hold == Hold::Unheld => b.failures.push(Failure {
+                        target: s.selector(&root.origin),
+                        code: "custody_refused",
+                        detail: sessions::SECRET.into(),
+                        path: None,
+                    }),
                     Ok(Some(p)) => b.parts.push(p),
                     Ok(None) => b.failures.push(Failure {
                         target: s.selector(&root.origin),
@@ -912,7 +920,9 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     let missed: Vec<String> = b
         .parts
         .iter()
-        .filter(|p| p.hold == Hold::Unheld)
+        // A secrets transcript is reported by its `secret` omission instead.
+        // §DF-secret-transcript-is-not-taken
+        .filter(|p| p.hold == Hold::Unheld && p.omitted.is_empty())
         .filter_map(|p| {
             Some(format!(
                 "{}: {}",
