@@ -322,19 +322,20 @@ pub fn tree(
         }
     }
 
-    // workspace/latest only when one coherent latest exists: a disposal is
-    // one root, its boundary, with the roots it contains folded in at their
-    // paths. §FS-restore.2 item 2 §DF-disposal-latest
+    // workspace/latest only when one latest exists: a disposal is one root with
+    // each root it contains, wherever kept. §FS-restore.2 item 2 §DF-disposal-latest
+    let folded: BTreeMap<String, String> = observations
+        .iter()
+        .flat_map(|(l, _, _)| contained(l).into_iter().map(|(r, (ws, _))| (r, ws)))
+        .collect();
     let roots: BTreeSet<String> = observations
         .iter()
-        .flat_map(|(l, es, gone)| {
-            let fold = contained(l);
+        .flat_map(|(_, es, gone)| {
             es.iter()
                 .filter_map(|e| top_level(&e.path))
-                .map(move |t| fold.get(&t).map_or(t, |(ws, _)| ws.clone()))
                 .chain(gone.iter().map(|(t, _)| t.clone()))
-                .collect::<Vec<_>>()
         })
+        .map(|t| folded.get(&t).cloned().unwrap_or(t))
         .collect();
     match (roots.len(), observations.last()) {
         (0, _) | (_, None) => {
