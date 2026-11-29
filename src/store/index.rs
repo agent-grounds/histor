@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+use super::chain::walk;
 use super::records::Record;
 use super::vault::Vault;
 use super::{ensure_dir, fsync_dir, publish_file, Error, Finding};
@@ -75,10 +76,12 @@ pub fn rebuild(vault: &Vault, head: &RecordId, chain: &[(RecordId, Record)]) -> 
     publish_file(vault, &head_file(vault), format!("{head}\n").as_bytes())
 }
 
-/// Follows an append: when the index was current at `old_head`, it moves to
-/// the new record. `index/head` is withdrawn first, so an interruption leaves
-/// the index missing, never inconsistent. Failures are ignored: the derived
-/// files cannot retract custody. §FS-append.1
+/// Follows an append under the lock, leaving the derived files built for the
+/// new `HEAD`: an index current at `old_head` moves to the new record; one a
+/// crash or a hand edit left stale, missing or unreadable is rebuilt from the
+/// chain, as reindex does. `index/head` is withdrawn first, so an
+/// interruption leaves the index missing, never inconsistent. Failures are
+/// ignored: the derived files cannot retract custody. §FS-append.1
 pub fn after_append(vault: &Vault, old_head: Option<&RecordId>, new: &RecordId, record: &Record) {
     let current = read_index_head(vault);
     let was_current = match old_head {
@@ -86,6 +89,9 @@ pub fn after_append(vault: &Vault, old_head: Option<&RecordId>, new: &RecordId, 
         Some(h) => current.as_deref() == Some(format!("{h}\n").as_bytes()),
     };
     if !was_current {
+        if let Ok(chain) = walk(vault, new).collect::<Result<Vec<_>, _>>() {
+            let _ = rebuild(vault, new, &chain);
+        }
         return;
     }
     let _ = fs::remove_file(head_file(vault));

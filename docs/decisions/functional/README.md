@@ -117,5 +117,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-verifier-path](verifier-path.md#df-verifier-path-the-witness-verifier-is-pinned-by-absolute-path) | E2E r2: the witness verifier is pinned by absolute path |
 | [§DF-verify-covers-the-walk](verify-covers-the-walk.md#df-verify-covers-the-walk-a-selector-verifies-what-its-walk-reaches) | E2E r2: a selector verifies what its walk reaches |
 | [§DF-unplaced-witness](unplaced-witness.md#df-unplaced-witness-a-given-checkpoint-is-always-read-even-without-a-chain) | E2E r2: a given checkpoint is always read, even without a chain |
+| [§DF-append-rebuilds-index](append-rebuilds-index.md#df-append-rebuilds-index-every-append-leaves-the-index-current) | E2E r2: every append leaves the index current |
 
 This index is navigational — citations should target the decision ID directly, never this file.
