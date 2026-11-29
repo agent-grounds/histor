@@ -195,9 +195,15 @@ fn describe(p: &mut Part, ask: &Ask, oid: Option<&str>) {
     p.details.insert("format".into(), json!(ask.format));
     p.details.insert("oid".into(), json!(oid));
     let none = || evidence(None, None);
+    // A review with no verdict: the role says a review happened, never how
+    // it ended. §FS-revisions.1 item 2 §DF-role-is-not-a-verdict
     if let Some(r) = ask.review.as_deref().and_then(review_selector) {
         p.relations
             .push(relation(&r, "reviews", &p.target, "declared", none()));
+        p.reviews.push(json!({
+            "review_id": r, "reviewed_oid": p.target, "verdict": null,
+            "landed_oid": null, "evidence": none(),
+        }));
     }
     if let Some(b) = &ask.supersedes {
         p.relations

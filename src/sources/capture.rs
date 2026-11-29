@@ -183,6 +183,9 @@ pub struct Part {
     /// records, such as a landing its checkout could not tell. §FS-output.3
     /// item 6 §FS-revisions.7 item 1
     pub findings: Vec<(&'static str, String)>,
+    /// Review rows the part establishes, written to `details.reviews`.
+    /// §FS-trace.5 §DF-role-is-not-a-verdict
+    pub reviews: Vec<Value>,
 }
 
 impl Part {
@@ -202,6 +205,7 @@ impl Part {
             nodes: Map::new(),
             models: Vec::new(),
             findings: Vec::new(),
+            reviews: Vec::new(),
         }
     }
 }
@@ -604,6 +608,10 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         let models: Vec<Value> = req.parts.iter().flat_map(|p| p.models.clone()).collect();
         if !models.is_empty() {
             details.insert("models".into(), Value::Array(models));
+        }
+        let reviews: Vec<Value> = req.parts.iter().flat_map(|p| p.reviews.clone()).collect();
+        if !reviews.is_empty() {
+            details.insert("reviews".into(), Value::Array(reviews));
         }
         let body = json!({
             "schema": "histor.event.v1",

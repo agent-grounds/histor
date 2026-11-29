@@ -918,7 +918,10 @@ Ties break on canonical row bytes, with `null` before any value. Source event
 sequences keep their order. A node's `kind` is `work`, `revision`, `pr`,
 `issue`, `root`, `run`, `review`, `session`, `matter` or `mail`, and its `id`
 is its canonical selector. A review row keeps the reviewed oid apart from the
-landed oid.
+landed oid; its `review_id` is the review's selector, and its `verdict` is
+the retained verdict or `null` when none is retained, which the text line
+prints as `null`. A reached record's review row is in the answer when its
+reviewed oid is in the component or it has none.
 
 An artifact row is one path a reached record names under the walk, by its
 tree path ([§FS-keep.4](requirements.md#4-one-call-one-record)): a tree entry, with its kind, object, bytes and
@@ -1847,6 +1850,13 @@ never makes a new observation.
    never transfers to B or C: where `reviewed-code` is required, a produced
    head is graded on its own review, and a copy a merged pull request lands on
    the review of the head it merged from ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
+   `keep --review` records a review row ([§FS-trace.5](requirements.md#5-json)) with `verdict`
+   `null`: the role and the review id say a review of the commit happened,
+   never how it ended, and no phase-1 source retains a verdict. The
+   `reviewed-code` row grades custody of the reviewed commit, so it is
+   `present` whatever the verdict; approval is read from a review row's
+   verdict, and a `null` verdict is never approval.
+   [§DF-role-is-not-a-verdict](docs/decisions/functional/role-is-not-a-verdict.md#df-role-is-not-a-verdict-a-review-recorded-by-role-has-no-verdict)
 3. A review is of a commit, never of whatever `HEAD` is.
 4. A review id names one commit. A keep that would bind a review id to a
    target other than the one an earlier record or the same call binds it to
