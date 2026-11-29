@@ -1005,10 +1005,12 @@ pub fn answer(
         .difference(&named_by("superseded-code"))
         .map(|h| h.to_string())
         .collect();
+    // Each entry of `through` is a group of revisions that covers its key once
+    // every one of them is covered.
+    let mut through: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
     // A revision that lands a pull request is the forge's copy of that pull
     // request's head, so its review is graded through the head it merged
     // from. §FS-trace.9 item 6 §DF-landed-copy-is-graded-through-its-head
-    let mut through: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for r in relations.iter().filter(|r| rel(r, "type") == "lands") {
         let (from, pr) = (rel(r, "from"), rel(r, "to"));
         let head = attributes.get(&pr).and_then(|a| a.get("head_oid"));
@@ -1016,7 +1018,30 @@ pub fn answer(
             (from.rsplit_once(':'), head.and_then(Value::as_str))
         {
             let head = format!("{format}:{oid}");
-            through.entry(from).or_default().push(head);
+            through.entry(from).or_default().push(vec![head]);
+        }
+    }
+    // A revision that lands a work copies that work's code, so it is graded
+    // through every head part-of the work other than the copies that land it.
+    // §FS-trace.9 item 6 §DF-work-landing-is-graded-through-its-heads
+    for r in relations.iter().filter(|r| rel(r, "type") == "lands") {
+        let (from, work) = (rel(r, "from"), rel(r, "to"));
+        if node_kind(&work) != Some("work") {
+            continue;
+        }
+        let lands_work = |c: &str| {
+            relations
+                .iter()
+                .any(|x| rel(x, "type") == "lands" && rel(x, "from") == c && rel(x, "to") == work)
+        };
+        let group: Vec<String> = relations
+            .iter()
+            .filter(|x| rel(x, "type") == "part-of" && rel(x, "to") == work)
+            .map(|x| rel(x, "from"))
+            .filter(|h| heads.contains(h) && !lands_work(h))
+            .collect();
+        if !group.is_empty() {
+            through.entry(from).or_default().push(group);
         }
     }
     // A commit a held bundle carries below its target is part of the code a
@@ -1025,7 +1050,10 @@ pub fn answer(
     for l in w.reached() {
         for (target, carried) in &l.carried {
             for c in carried {
-                through.entry(c.clone()).or_default().push(target.clone());
+                through
+                    .entry(c.clone())
+                    .or_default()
+                    .push(vec![target.clone()]);
             }
         }
     }
@@ -1082,11 +1110,10 @@ pub fn answer(
             };
             let via_head = |subject: &str| {
                 s == "reviewed-code"
-                    && through
-                        .get(subject)
-                        .into_iter()
-                        .flatten()
-                        .any(|h| subjects.get(h.as_str()).is_some_and(|st| covers(st)))
+                    && through.get(subject).into_iter().flatten().any(|g| {
+                        g.iter()
+                            .all(|h| subjects.get(h.as_str()).is_some_and(|st| covers(st)))
+                    })
             };
             let graded: Vec<(String, Option<String>)> = subjects
                 .iter()

@@ -1,6 +1,7 @@
 //! Regressions found by the phase-1 review: each test failed on the merged
 //! phase 1 before its fix. Synthetic data only.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::process::Command;
 
@@ -533,6 +534,98 @@ fn an_intermediate_commit_is_graded_through_the_head_that_carries_it() {
         .histor(&["--json", "trace", "--scope", "demo", &s1])
         .json();
     assert_eq!(t["status"], "complete", "{t}");
+}
+
+/// §FS-trace.9 item 6 §FS-restore.7 §DF-work-landing-is-graded-through-its-heads:
+/// with no forge, a squash SQ of a reviewed head H is declared by
+/// `link SQ W --as lands`. Holding SQ, which a keep of the base branch does,
+/// grades it through W's heads: `complete` while every head of W is reviewed,
+/// so holding the copy never makes the answer worse, and `review_absent` for
+/// SQ once W has a head no review covers.
+#[test]
+fn a_copy_that_lands_a_work_is_graded_through_its_heads() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("rv-work-landing");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let file = env.scope_file("demo");
+    let text: String = fs::read_to_string(&file)
+        .unwrap()
+        .lines()
+        .map(|l| match l.starts_with("require ") {
+            true => "require = [\"reviewed-code\", \"produced-code\"]\n".to_string(),
+            false => format!("{l}\n"),
+        })
+        .collect();
+    fs::write(&file, text).unwrap();
+    let dir = app.to_str().unwrap();
+    let run = |args: &[&str]| {
+        let mut all = vec!["--json"];
+        all.extend_from_slice(args);
+        let r = env.histor(&all);
+        assert_eq!(r.code, 0, "{}", r.out());
+        r
+    };
+    let r = env.histor(&["begin", "--scope", "demo", "--repo", dir]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let w = String::from_utf8(r.stdout).unwrap().trim().to_string();
+    git(&app, &["checkout", "-q", "-b", "f"]);
+    let h = commit(&app, "f.txt", "one\n", "P1");
+    let gh = format!("git:{h}");
+    run(&["keep", "--scope", "demo", "--repo", dir, &gh, "--work", &w]);
+    run(&[
+        "keep", "--scope", "demo", "--repo", dir, &gh, "--as", "reviewed", "--review", "o/r/t/1",
+        "--work", &w,
+    ]);
+    git(&app, &["checkout", "-q", "main"]);
+    git(&app, &["merge", "-q", "--squash", "f"]);
+    git(&app, &["commit", "-qm", "squash"]);
+    let sq = String::from_utf8(
+        Command::new("git")
+            .args(["-C", dir, "rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    let gsq = format!("git:{sq}");
+    run(&[
+        "link", "--scope", "demo", "--repo", dir, &gsq, &w, "--as", "lands",
+    ]);
+    let trace = |q: &str| run(&["trace", "--scope", "demo", "--repo", dir, q]).json();
+    assert_eq!(trace(&gsq)["status"], "complete");
+
+    // The FS-restore.7 recovery step holds SQ as a produced revision.
+    run(&["keep", "--scope", "demo", "--repo", dir, "main"]);
+    let t = trace(&gsq);
+    let held = t["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["source"] == "produced-code" && r["subject"] == format!("git:sha1:{sq}"));
+    assert!(held, "the keep of main holds SQ: {t}");
+    assert_eq!(t["status"], "complete", "{t}");
+    assert_eq!(trace(&w)["status"], "complete");
+
+    // A second head of W that no review covers leaves SQ uncovered too.
+    git(&app, &["checkout", "-q", "f"]);
+    let h2 = commit(&app, "g.txt", "two\n", "P2");
+    let gh2 = format!("git:{h2}");
+    run(&["keep", "--scope", "demo", "--repo", dir, &gh2, "--work", &w]);
+    let t = trace(&gsq);
+    let absent: BTreeSet<&str> = t["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["code"] == "review_absent")
+        .filter_map(|g| g["subject"].as_str())
+        .collect();
+    let want = format!("git:sha1:{sq}");
+    assert!(absent.contains(want.as_str()), "{t}");
 }
 
 /// §FS-revisions.1 item 2 §FS-trace.5 §DF-role-is-not-a-verdict: a review
