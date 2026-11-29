@@ -1,18 +1,24 @@
-//! `histor trace SELECTOR [--repo DIR|REPO-ID] [--rev GIT-ID] [--at RECORD]
-//! [--models] [--require-complete] [--format text|json|pr]`. §FS-trace
+//! `histor trace SELECTOR [--repo DIR|REPO-ID] [--rev GIT-ID]
+//! [--code-base REPO]... [--at RECORD] [--models] [--require-complete]
+//! [--format text|json|pr]`. §FS-trace
 //!
 //! The reader flags `--line`, `--work`, `--pr` and `--message` select one
 //! entity as the positional selector would; two of them, or one with a
 //! positional selector, is exit 2. §FS-identifiers.6
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
 use super::{ambiguous_in, cut, parse_selector, resolve_read, ErrorEnv, Format, Global, Outcome};
 use crate::git::blame::{self, Refused, RESOLVER};
+use crate::git::bundle_header;
+use crate::git::cli::run as git;
 use crate::model::ids::{match_prefix, Match, ObjectId, RecordId};
 use crate::model::selectors::{ForgeKind, HexRef, Selector};
+use crate::sources::revisions::repo_key;
 use crate::store::{canonical, Store};
 use crate::trace::{self, render, Query, Walk};
 
@@ -30,6 +36,9 @@ pub struct Args {
     /// The revision a line or path query resolves at.
     #[arg(long, value_name = "GIT-ID")]
     pub rev: Option<String>,
+    /// A repository holding the base of a thin held bundle.
+    #[arg(long, value_name = "REPO")]
+    pub code_base: Vec<PathBuf>,
     /// Answer from the chain prefix through this record.
     #[arg(long, value_name = "RECORD")]
     pub at: Option<String>,
@@ -109,18 +118,50 @@ pub(super) struct Pre {
     sel: Selector,
     query: Query,
     checkout: Option<PathBuf>,
+    /// A line query by logical repository id: the `--rev` to blame in the
+    /// held bytes once a vault is chosen. §FS-trace.10 item 3
+    held: Option<(Option<&'static str>, String)>,
+    code_bases: Vec<PathBuf>,
 }
 
-/// A line query blames in a readable checkout at `--rev` or its `HEAD`.
+/// The resolver could not answer: a coverage row and a gap. §FS-trace.5
+fn unsupported(q: &mut Query, revision: Option<String>, reason: &str) {
+    q.revision = revision;
+    q.coverage.push(json!({
+        "subject": q.id, "profile": null, "source": RESOLVER, "state": "unsupported",
+        "reason": reason, "evidence": null,
+    }));
+    q.gaps.push(trace::gap(
+        &q.id,
+        "unsupported",
+        "the git-blame-v1 resolver could not answer",
+        Value::Null,
+    ));
+}
+
+fn refused(r: Refused) -> ErrorEnv {
+    match r {
+        Refused::Path(d) => ErrorEnv::new(OP, "path_missing", d),
+        Refused::Range(d) | Refused::Revision(d) => ErrorEnv::new(OP, "selector_invalid", d),
+        Refused::Unsupported(d) => ErrorEnv::new(OP, "source_unavailable", d),
+    }
+}
+
+/// What a line query resolved before a vault is chosen: the checkout it
+/// blamed in, or the revision to blame in the held bytes.
+type Line = (Option<PathBuf>, Option<(Option<&'static str>, String)>);
+
+/// A line query blames in a readable checkout at `--rev` or its `HEAD`; a
+/// logical repository id defers the blame to the held bytes.
 /// §FS-trace.10 item 3 §FS-trace.8 item 3
 fn line_query(
     repo: Option<&str>,
     rev: Option<&str>,
     sel: &Selector,
     q: &mut Query,
-) -> Result<Option<PathBuf>, ErrorEnv> {
+) -> Result<Line, ErrorEnv> {
     let Selector::Line { path, start, end } = sel else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let path = path.join("/");
     q.lines = Some((*start, *end));
@@ -137,19 +178,7 @@ fn line_query(
             })?),
             None => None,
         };
-    let unsupported = |q: &mut Query, revision: Option<String>| {
-        q.revision = revision;
-        q.coverage.push(json!({
-            "subject": q.id, "profile": null, "source": RESOLVER, "state": "unsupported",
-            "reason": "no readable checkout resolves the line", "evidence": null,
-        }));
-        q.gaps.push(trace::gap(
-            &q.id,
-            "unsupported",
-            "the git-blame-v1 resolver could not answer",
-            Value::Null,
-        ));
-    };
+    let no_checkout = "no readable checkout resolves the line";
     let Some(dir) = co else {
         // A logical repository id never invents a HEAD. §FS-identifiers.5
         let Some((format, hex)) = rev else {
@@ -165,20 +194,15 @@ fn line_query(
             _ => None,
         });
         let full = format.filter(|f| hex.len() == if *f == "sha1" { 40 } else { 64 });
-        unsupported(q, full.map(|f| format!("git:{f}:{hex}")));
-        return Ok(None);
+        q.revision = full.map(|f| format!("git:{f}:{hex}"));
+        return Ok((None, Some((format, hex))));
     };
     let spec = rev.map_or_else(|| "HEAD".to_string(), |(_, h)| h);
-    let refused = |r: Refused| match r {
-        Refused::Path(d) => ErrorEnv::new(OP, "path_missing", d),
-        Refused::Range(d) | Refused::Revision(d) => ErrorEnv::new(OP, "selector_invalid", d),
-        Refused::Unsupported(d) => ErrorEnv::new(OP, "source_unavailable", d),
-    };
     let (oid, format) = match blame::resolve(&dir, &spec) {
         Ok(r) => r,
         Err(Refused::Unsupported(_)) => {
-            unsupported(q, None);
-            return Ok(Some(dir));
+            unsupported(q, None, no_checkout);
+            return Ok((Some(dir), None));
         }
         Err(e) => return Err(refused(e)),
     };
@@ -191,10 +215,170 @@ fn line_query(
                 .collect();
             q.seeds = q.blamed.clone();
         }
-        Err(Refused::Unsupported(_)) => unsupported(q, q.revision.clone()),
+        Err(Refused::Unsupported(_)) => unsupported(q, q.revision.clone(), no_checkout),
         Err(e) => return Err(refused(e)),
     }
-    Ok(Some(dir))
+    Ok((Some(dir), None))
+}
+
+/// The held bytes of one logical repository in the cut: its present bundles
+/// and the commits they need from a code base, the prerequisites no other
+/// bundle carries and the custodian bases of its held items.
+fn held_bytes(w: &Walk<'_>, repo: &str) -> (Vec<ObjectId>, BTreeSet<String>) {
+    let key = repo_key(repo);
+    let mut bundles: Vec<ObjectId> = Vec::new();
+    let mut needs = BTreeSet::new();
+    for l in &w.records {
+        for e in l.tree.iter().flat_map(|t| t.entries.iter()) {
+            let ours = e.path.split(|b| *b == b'/').nth(1) == Some(key.as_bytes());
+            if let (true, "bundle", Some(o)) = (ours, e.kind.as_str(), &e.object) {
+                if w.state(o) == "present" && !bundles.contains(o) {
+                    bundles.push(o.clone());
+                }
+            }
+        }
+        for item in l
+            .details("items")
+            .into_iter()
+            .filter(|i| i["repository"] == repo)
+        {
+            let deps = item["dependencies"].as_array().into_iter().flatten();
+            needs.extend(deps.filter_map(|d| d["base"].as_str()).filter_map(|b| {
+                b.strip_prefix("git:")
+                    .and_then(|r| r.split_once(':'))
+                    .map(|(_, h)| h.to_string())
+            }));
+        }
+    }
+    (bundles, needs)
+}
+
+/// A line query by logical repository id blames the held revision: every
+/// held bundle of the repository is unbundled into a scratch repository
+/// under the vault's `tmp/`, after the commits it needs are fetched from the
+/// code bases that have them; the scratch repository is then removed.
+/// §FS-trace.10 item 3 §DF-held-blame
+fn held_blame(pre: &Pre, w: &Walk<'_>, q: &mut Query) -> Result<(), ErrorEnv> {
+    let Some((format, hex)) = &pre.held else {
+        return Ok(());
+    };
+    let (Some(store), Some(repo), Some(path), Some((start, end))) =
+        (w.store, q.repository.clone(), q.path.clone(), q.lines)
+    else {
+        unsupported(q, q.revision.clone(), "no vault holds the repository");
+        return Ok(());
+    };
+    let (bundles, mut needs) = held_bytes(w, &repo);
+    let mut headers = Vec::new();
+    for o in &bundles {
+        let bytes = store.object(o).map_err(|e| ErrorEnv::from_store(OP, e))?;
+        if let Some(h) = bundle_header::parse(&bytes) {
+            headers.push((o, h, bytes));
+        }
+    }
+    let tips: BTreeSet<&str> = headers
+        .iter()
+        .flat_map(|(_, h, _)| h.refs.iter().map(|(t, _)| t.as_str()))
+        .collect();
+    needs.extend(
+        headers
+            .iter()
+            .flat_map(|(_, h, _)| h.prerequisites.iter())
+            .filter(|p| !tips.contains(p.as_str()))
+            .cloned(),
+    );
+    let format = headers
+        .first()
+        .map(|(_, h, _)| h.format)
+        .or(*format)
+        .unwrap_or(if hex.len() == 64 { "sha256" } else { "sha1" });
+    let scratch = store.vault.tmp().join(format!(
+        "blame-{}",
+        crate::store::random_hex(8).map_err(|e| ErrorEnv::from_store(OP, e))?
+    ));
+    let made = materialize(&scratch, format, &headers, &needs, &pre.code_bases);
+    let blamed = match &made {
+        Ok(dir) => match blame::resolve(dir, hex) {
+            Ok((oid, f)) => Some(blame::blame(dir, &oid, &path, start, end).map(|c| (oid, f, c))),
+            Err(_) => None,
+        },
+        Err(()) => None,
+    };
+    let _ = fs::remove_dir_all(&scratch);
+    match blamed {
+        Some(Ok((oid, f, commits))) => {
+            q.revision = Some(format!("git:{f}:{oid}"));
+            q.blamed = commits.iter().map(|c| format!("git:{f}:{c}")).collect();
+            q.seeds = q.blamed.clone();
+        }
+        Some(Err(Refused::Unsupported(_))) => unsupported(
+            q,
+            q.revision.clone(),
+            "git could not blame the held revision",
+        ),
+        Some(Err(e)) => return Err(refused(e)),
+        None if made.is_err() => unsupported(
+            q,
+            q.revision.clone(),
+            "no scratch repository could be made under the vault's tmp/",
+        ),
+        None => unsupported(
+            q,
+            q.revision.clone(),
+            "the held bytes do not materialize the revision",
+        ),
+    }
+    Ok(())
+}
+
+/// `scratch/repo`: a fresh repository holding the commits fetched from the
+/// code bases, then every bundle that verifies, until none can proceed.
+fn materialize(
+    scratch: &Path,
+    format: &str,
+    headers: &[(&ObjectId, bundle_header::Header, Vec<u8>)],
+    needs: &BTreeSet<String>,
+    code_bases: &[PathBuf],
+) -> Result<PathBuf, ()> {
+    let dir = scratch.join("repo");
+    fs::create_dir_all(&dir).map_err(drop)?;
+    git(&dir, &["init", "-q", &format!("--object-format={format}")]).map_err(drop)?;
+    for oid in needs {
+        let spec = format!("{oid}^{{commit}}");
+        let Some(cb) = code_bases
+            .iter()
+            .find(|cb| git(cb, &["cat-file", "-e", &spec]).is_ok())
+            .and_then(|cb| std::path::absolute(cb).ok())
+        else {
+            continue;
+        };
+        let cb = cb.to_string_lossy().into_owned();
+        let args = [
+            "fetch",
+            "-q",
+            "--no-tags",
+            "--no-write-fetch-head",
+            &cb,
+            oid,
+        ];
+        git(&dir, &args).map_err(drop)?;
+    }
+    let mut left = Vec::new();
+    for (o, _, bytes) in headers {
+        let p = scratch.join(format!("{}.bundle", o.hex()));
+        fs::write(&p, bytes).map_err(drop)?;
+        left.push(p.to_string_lossy().into_owned());
+    }
+    loop {
+        let before = left.len();
+        left.retain(|p| {
+            git(&dir, &["bundle", "verify", "-q", p]).is_err()
+                || git(&dir, &["bundle", "unbundle", p]).is_err()
+        });
+        if left.is_empty() || left.len() == before {
+            return Ok(dir);
+        }
+    }
 }
 
 /// Parses and resolves what needs no scope: the selector and, for a line
@@ -211,7 +395,7 @@ pub(super) fn prepare(text: &str, repo: Option<&str>, rev: Option<&str>) -> Resu
         kind: kind.to_string(),
         ..Query::default()
     };
-    let mut co = line_query(repo, rev, &sel, &mut query)?;
+    let (mut co, held) = line_query(repo, rev, &sel, &mut query)?;
     if git_parts(&sel).is_some() {
         // Only `--repo` resolves a git id, never the cwd. §FS-trace.10 item 1 §FS-trace.8 item 2
         co = repo.and_then(|r| checkout(Some(r)));
@@ -230,6 +414,8 @@ pub(super) fn prepare(text: &str, repo: Option<&str>, rev: Option<&str>) -> Resu
         sel,
         query,
         checkout: co,
+        held,
+        code_bases: Vec::new(),
     })
 }
 
@@ -252,7 +438,7 @@ pub(super) fn resolve(pre: &Pre, w: &Walk<'_>) -> Result<Query, ErrorEnv> {
         }
     };
     match &pre.sel {
-        Selector::Line { .. } => {}
+        Selector::Line { .. } => held_blame(pre, w, &mut q)?,
         Selector::Record(h) => {
             let ids = w.records.iter().map(|l| l.id.hex());
             if let Some(l) = one(h, ids)?.and_then(|hex| {
@@ -378,7 +564,8 @@ fn one<'a, I: Iterator<Item = &'a str>>(h: &HexRef, ids: I) -> Result<Option<Str
 }
 
 fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
-    let pre = prepare(&selector_text(&a)?, a.repo.as_deref(), a.rev.as_deref())?;
+    let mut pre = prepare(&selector_text(&a)?, a.repo.as_deref(), a.rev.as_deref())?;
+    pre.code_bases = a.code_base.clone();
     let qualified = g.scope.is_some() || g.store.is_some();
     let probe = |s: &Store| {
         let Ok((_, chain)) = cut(OP, s, a.at.as_deref()) else {

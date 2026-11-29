@@ -1254,3 +1254,141 @@ fn a_line_query_answers_alike_whatever_the_scope_file_says() {
     fs::write(&file, text.replace(dir, "/nonexistent")).unwrap();
     assert_eq!(line(&["--scope", "demo"]), first, "scope file edit");
 }
+
+/// Every path under `dir`, relative and sorted.
+fn listing(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            out.push(p.strip_prefix(dir).unwrap().to_path_buf());
+            if p.is_dir() {
+                todo.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A line query by logical repository id at a held revision blames the
+/// held bundle in a scratch repository under the vault's `tmp/`, reaches what
+/// the checkout reaches, and leaves nothing behind. §FS-trace.10 item 3
+/// §FS-identifiers.5 item 3 §DF-held-blame
+#[test]
+fn a_line_query_by_repository_id_blames_the_held_revision() {
+    use crate::fixture::{commit, has_git, repo};
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("line-held");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let c2 = commit(&app, "a.txt", "one\ntwo\n", "second");
+    env.scope("demo", &[], &[&app], &[]);
+    let id = env.repo_id("demo");
+    let dir = app.to_str().unwrap();
+    let r = env.histor(&["keep", "--scope", "demo", "--repo", dir, &c2]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let rev = format!("git:sha1:{c2}");
+    let line = |repo: &str| -> Value {
+        let args = ["--json", "trace", "--scope", "demo", "--repo", repo];
+        let r = env.histor(&[&args[..], &["--rev", &rev, "line:a.txt:2"]].concat());
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        r.json()
+    };
+    let vault = env.vault("demo");
+    let before = listing(&vault);
+    let mut held = line(&id);
+    assert_eq!(listing(&vault), before, "the scratch repository is removed");
+    assert_eq!(held["query"]["repository"], id.as_str());
+    assert_eq!(held["query"]["revision"], rev.as_str());
+    let codes: Vec<&Value> = held["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| &g["code"])
+        .collect();
+    assert!(!codes.contains(&&json!("unsupported")), "{held}");
+    assert!(
+        held["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["id"] == rev.as_str()),
+        "{held}"
+    );
+    held["query"]["repository"] = Value::Null;
+    assert_eq!(
+        held,
+        line(dir),
+        "the held bytes answer as the checkout does"
+    );
+}
+
+/// A thin bundle materializes only with its prerequisites from
+/// `--code-base`; without one the resolver is `unsupported`.
+/// §FS-trace.10 item 3 §FS-revisions.5 §DF-held-blame
+#[test]
+fn a_thin_held_revision_blames_with_a_code_base() {
+    use crate::fixture::{commit, git as fgit, has_git, repo};
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("line-thin");
+    let app = repo(&env.dir.join("app"), "sha1");
+    fgit(&app, &["checkout", "-q", "-b", "feature"]);
+    let f = commit(&app, "f.txt", "feature\n", "F");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[
+            ("bundle     = \"self-contained\"", "bundle     = \"thin\""),
+            ("custodians = []", "custodians = [\"origin\"]"),
+        ],
+    );
+    let id = env.repo_id("demo");
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    let text = format!(
+        "{text}\n[custodians.origin]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\n"
+    );
+    fs::write(&file, text).unwrap();
+    let dir = app.to_str().unwrap();
+    let r = env.histor(&["keep", "--scope", "demo", "--repo", dir, &f]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let rev = format!("git:sha1:{f}");
+    let line = |extra: &[&str]| -> Value {
+        let args = [
+            "--json", "trace", "--scope", "demo", "--repo", &id, "--rev", &rev,
+        ];
+        let r = env.histor(&[&args[..], extra, &["line:f.txt:1"]].concat());
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        r.json()
+    };
+    let bare = line(&[]);
+    let codes: Vec<&Value> = bare["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| &g["code"])
+        .collect();
+    assert!(codes.contains(&&json!("unsupported")), "{bare}");
+    let based = line(&["--code-base", dir]);
+    let codes: Vec<&Value> = based["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| &g["code"])
+        .collect();
+    assert!(!codes.contains(&&json!("unsupported")), "{based}");
+    assert!(
+        based["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["id"] == rev.as_str()),
+        "{based}"
+    );
+}
