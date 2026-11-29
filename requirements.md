@@ -339,7 +339,8 @@ stdout for every mutation and for `restore`.
      a `keep --all` record that observes custodian refs alone.
 3. `record` is the appended or matched `record:<64hex>`, or `null`.
 4. `receipt` is `record` when there is at least one item, every item is
-   `held` or `held_dependent`, and the `HEAD` naming it is durable
+   `held` or `held_dependent`, no `bytes_missing` finding reports a target the
+   call could not hold ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4), and the `HEAD` naming it is durable
    ([§FS-append.2](requirements.md#2-crashes) item 4), and `null` otherwise: a
    result without items, such as init's genesis, a repeated erasure or a
    reindex, confers no custody.
@@ -719,6 +720,12 @@ authorized scopes that do.
    transcript path is a `secret` omission of the record instead of a finding,
    and a single-target keep of it refuses `custody_refused`, exit 1.
    [§DF-secret-transcript-is-not-taken](docs/decisions/functional/secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken)
+   An invocation record of a kept root that is not a JSON object, as one a
+   crash truncated, may name a session histor cannot see: with sessions
+   enrolled, the result carries a `bytes_missing` finding naming the root and
+   the record, so the receipt is `null`. The record's bytes are held like any
+   other, the call still exits 0, and a repeat reports the same finding.
+   [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)
 
 ### 8. Old work
 
@@ -2022,6 +2029,9 @@ invocation record, else `runtime/run.json`) as evidence. A run's tasks are the
 run node's `tasks` attribute, the sorted `task_id`s its invocation records
 name; a task is no node of its own. Each accounting-named session is also
 `part-of` the run its invocation record names. [§DF-runs-from-accounting](docs/decisions/functional/runs-from-accounting.md#df-runs-from-accounting-a-root-establishes-its-runs-and-their-tasks-as-run-attributes)
+An invocation record that is not a JSON object establishes no run, task,
+session or model row; it is reported instead ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4, [§FS-sources.5](requirements.md#5-prompts)
+item 3). [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)
 
 The same invocation records establish the root's model rows (§FS-trace.5),
 one per distinct (`state`, `model`, harness), the harness named as for a
@@ -2088,6 +2098,9 @@ capability.
    invocation record. Absence is no positive reason
    ([§FS-coverage.1](requirements.md#1-coverage-states)), so neither is `not_applicable`.
    [§DF-absent-evidence-is-a-gap](docs/decisions/functional/absent-evidence-is-a-gap.md#df-absent-evidence-is-a-gap-a-root-that-recorded-nothing-is-a-gap-not-not_applicable)
+   A root's `accounting` row is also a `gap` when any of its invocation
+   records is not a JSON object, with reason `N of M invocation records
+   unreadable`. [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)
 
 ### 6. Forge
 

@@ -377,6 +377,22 @@ fn is_invocation(path: &[u8]) -> bool {
         .is_some_and(|n| n.ends_with(b".json") && !n.contains(&b'/'))
 }
 
+/// The paths of a root's held invocation records that are not a JSON object,
+/// as one a crash truncated, in path order. Such a record establishes no run,
+/// task, session or model row, so it is reported instead of skipped.
+/// §FS-sources.1 §FS-keep.7 item 4 §DF-unreadable-invocation-is-reported
+pub fn unreadable(files: &[File]) -> Vec<String> {
+    files
+        .iter()
+        .filter(|f| is_invocation(&f.path))
+        .filter(|f| {
+            let v = f.body.read().map(|b| serde_json::from_slice::<Value>(&b));
+            !matches!(v, Ok(Ok(Value::Object(_))))
+        })
+        .map(|f| String::from_utf8_lossy(&f.path).into_owned())
+        .collect()
+}
+
 /// A root's model rows, from its held invocation records in path order: one
 /// per distinct (`state`, `model`, harness), a missing field `null`, with the
 /// record count, the exact sum of the USD-priced records' `amount_micro`
@@ -592,8 +608,9 @@ const MISSING_EVIDENCE: &str = "missing_evidence";
 /// The explicit inventory of a root. A root is its directory, not its path:
 /// one removed or replaced since it was found holds nothing of it, so it is
 /// `bytes_missing`, never an empty inventory. `accounting` is graded like
-/// `rhei-prompts`: no invocation record is a `gap`. §FS-workspace.1
-/// §FS-begin.5 §FS-sources.5 item 3
+/// `rhei-prompts`: no invocation record is a `gap`, and so is one it cannot
+/// read. §FS-workspace.1 §FS-begin.5 §FS-sources.5 item 3
+/// §DF-unreadable-invocation-is-reported
 pub fn inventory(root: &Root) -> Result<Inventory, Error> {
     let target = root.selector();
     let shown = root.path.display().to_string();
@@ -619,10 +636,17 @@ pub fn inventory(root: &Root) -> Result<Inventory, Error> {
         .files
         .iter()
         .any(|f| f.path.starts_with(b"runtime/accounting/invocations/"));
-    inv.coverage.push(if accounting {
-        coverage(&target, "accounting", "present", "")
-    } else {
-        coverage(&target, "accounting", "gap", MISSING_EVIDENCE)
+    let unread = unreadable(&inv.files).len();
+    let records = inv.files.iter().filter(|f| is_invocation(&f.path)).count();
+    inv.coverage.push(match (accounting, unread) {
+        (false, _) => coverage(&target, "accounting", "gap", MISSING_EVIDENCE),
+        (true, 0) => coverage(&target, "accounting", "present", ""),
+        (true, n) => coverage(
+            &target,
+            "accounting",
+            "gap",
+            &format!("{n} of {records} invocation records unreadable"),
+        ),
     });
     Ok(inv)
 }
