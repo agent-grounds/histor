@@ -255,20 +255,23 @@ fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         )
     })?;
     if revisions::enrolled(&w.decl, &top).is_none() {
-        // A root's scope never binds a worktree another scope owns. §FS-begin.1 item 4
+        // A root's scope never binds a worktree another scope owns; the
+        // detail names the owners, candidates stay empty. §FS-begin.1 item 4
+        // §FS-output.5 §DF-error-candidates
         let enrolls = |d: &Declarations| revisions::enrolled(d, &top).is_some();
-        let others = other_owners(g, OP, &w.decl.name, &enrolls);
+        let mut others = other_owners(g, OP, &w.decl.name, &enrolls);
         if !others.is_empty() {
+            others.sort();
             return Err(ErrorEnv::new(
                 OP,
                 "scope_forbidden",
                 format!(
-                    "scope {} does not own the worktree {}; another scope does",
+                    "scope {} does not own the worktree {}; {} does",
                     w.decl.name,
-                    top.display()
+                    top.display(),
+                    others.join(", ")
                 ),
-            )
-            .with_candidates(others));
+            ));
         }
     }
     let root = rhei_path.as_deref().and_then(|p| rhei::at_path(&w.decl, p));

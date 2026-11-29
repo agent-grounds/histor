@@ -3,11 +3,12 @@
 **Decision.** An error's `candidates` lists typed selectors for an ambiguous
 or malformed selector, or scope names for an ambiguity between scopes
 ([§DF-scope-candidates](scope-candidates.md#df-scope-candidates-a-cross-scope-ambiguity-lists-the-scopes)), and nothing else. A `keep --scope S` whose target
-another scope owns (`scope_forbidden`) names those owning scopes in its
-`detail`; a keep that cannot hold a target names each failed target in its
+another scope owns (`scope_forbidden`), and a `begin` whose worktree another
+scope owns, name those owning scopes in their `detail`; a keep that cannot hold a target names each failed target in its
 `detail`. Both carry an empty list.
 [§FS-output.5](../../../requirements.md#5-historerrorv1)
 [§FS-keep.5](../../../requirements.md#5-strictness)
+[§FS-begin.1](../../../requirements.md#1-the-binding-environment)
 
 **Why.** A caller reads `candidates` as "the values to retry with". The
 failed target is the selector the caller just passed, and retrying it fails
