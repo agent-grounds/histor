@@ -566,3 +566,79 @@ fn a_pull_request_is_held_from_its_json() {
     let mail = env.histor(&["keep", "mail:acct/msg"]);
     assert_eq!(mail.code, 1);
 }
+
+/// §FS-revisions.7 (squash row), §FS-revisions.8 item 5, §FS-trace.7 item 1: a kept
+/// pull request's block joins it `part-of` each work, basis `observed`, so the
+/// squash commit it lands reaches the work and the PR block lists it; an id in
+/// prose outside the block joins nothing.
+#[test]
+fn a_kept_pull_requests_block_joins_its_squash_commit_to_the_work() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("pr-join");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let w = env
+        .histor_in(&app, &["begin"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    let s = commit(&app, "f.txt", "squashed\n", "Squash feature (#7)");
+    let prose = format!("histor:v1:{}", "d".repeat(32));
+    let body = format!(
+        "See {prose}.\r\n<!-- histor:v1:start -->\r\nHistor-Work: {w}\r\n<!-- histor:v1:end -->"
+    );
+    let pr = serde_json::json!({
+        "number": 7, "state": "MERGED", "body": body, "baseRefName": "main",
+        "headRefName": "feature", "headRefOid": s, "mergeCommit": {"oid": s},
+    });
+    let json = env.dir.join("pull.json");
+    fs::write(&json, pr.to_string()).unwrap();
+    let target = "pr:forge.example/acme/app#7";
+    let r = keep(&env, &[target, "--from-json", json.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+
+    let sel = format!("git:sha1:{s}");
+    let t = env.histor(&["trace", "--scope", "demo", &sel, "--json"]);
+    assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+    let a = t.json();
+    assert_ne!(a["status"], "no_record", "{a}");
+    let ids: Vec<&str> = a["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "work")
+        .filter_map(|n| n["id"].as_str())
+        .collect();
+    assert_eq!(ids, [w.as_str()], "only the block's work: {a}");
+    let join = a["relations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["from"] == target && r["type"] == "part-of")
+        .expect("the pull request joins its work");
+    assert_eq!(
+        (&join["to"], &join["basis"], &join["evidence"]["locator"]),
+        (
+            &serde_json::json!(w),
+            &serde_json::json!("observed"),
+            &serde_json::json!("pull.json")
+        )
+    );
+
+    let block = env.histor(&["trace", "--scope", "demo", target, "--format", "pr"]);
+    assert_eq!(block.code, 0, "{}", String::from_utf8_lossy(&block.stderr));
+    assert_eq!(
+        block.out(),
+        format!("<!-- histor:v1:start -->\nHistor-Work: {w}\n<!-- histor:v1:end -->\n")
+    );
+}

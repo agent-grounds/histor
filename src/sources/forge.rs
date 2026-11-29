@@ -48,14 +48,27 @@ fn text(v: &Value, path: &[&str]) -> Value {
     }
 }
 
-/// The works a description names, by their `histor:v1:` ids.
+/// The works a description's block names: its `Histor-Work:` lines between
+/// the `histor:v1` markers, well-formed ids only, sorted. An id elsewhere in
+/// the description names nothing. §FS-revisions.8 item 5 §FS-trace.7
 fn works(body: &str) -> Vec<String> {
-    let mut out: Vec<String> = body
-        .match_indices("histor:v1:")
-        .filter_map(|(i, _)| body.get(i..i + 42))
-        .filter(|w| crate::model::ids::WorkId::parse(w).is_some())
-        .map(String::from)
-        .collect();
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in body.lines().map(str::trim) {
+        match line {
+            "<!-- histor:v1:start -->" => inside = true,
+            "<!-- histor:v1:end -->" => inside = false,
+            _ if inside => {
+                if let Some(w) = line
+                    .strip_prefix("Histor-Work:")
+                    .and_then(|v| crate::model::ids::WorkId::parse(v.trim()))
+                {
+                    out.push(w.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
     out.sort();
     out.dedup();
     out
@@ -85,10 +98,15 @@ pub fn part(target: &str, bytes: Vec<u8>) -> Result<Part, Error> {
     ] {
         p.details.insert(key.into(), text(&v, path));
     }
-    let named: Vec<Value> = works(v["body"].as_str().unwrap_or_default())
-        .into_iter()
-        .map(Value::String)
-        .collect();
+    let named = works(v["body"].as_str().unwrap_or_default());
+    // The block joins the pull request to each work it names, whatever its
+    // state. §FS-revisions.8 item 5 §DF-pr-joins
+    for w in &named {
+        let ev = evidence(None, Some("pull.json"));
+        p.relations
+            .push(relation(target, "part-of", w, "observed", ev));
+    }
+    let named = named.into_iter().map(Value::String).collect();
     p.details.insert("works".into(), Value::Array(named));
     // The node's state in the trace's lowercase vocabulary, and the merge
     // commit observed to land the pull request. §FS-revisions.7 §FS-trace.9
@@ -128,8 +146,9 @@ mod tests {
     fn a_pull_request_names_its_facts_and_works() {
         let w = format!("histor:v1:{}", "a".repeat(32));
         let json = format!(
-            r#"{{"state":"MERGED","baseRefName":"main","headRefOid":"{}","body":"x {w} y {w}","mergeCommit":{{"oid":"{}"}}}}"#,
+            r#"{{"state":"MERGED","baseRefName":"main","headRefOid":"{}","body":"x histor:v1:{} y\r\n<!-- histor:v1:start -->\r\nHistor-Work: {w}\r\nHistor-Work: {w}\r\nHistor-Work: histor:v1:zz\r\n<!-- histor:v1:end -->","mergeCommit":{{"oid":"{}"}}}}"#,
             "b".repeat(40),
+            "d".repeat(32),
             "c".repeat(40)
         );
         let p = part("pr:forge.example/acme/app#7", json.into_bytes()).unwrap();
@@ -137,7 +156,26 @@ mod tests {
         assert_eq!(p.details["merge_oid"], json!("c".repeat(40)));
         assert_eq!(p.details["works"], json!([w]));
         assert_eq!(p.attributes["state"], "merged");
-        let lands = &p.relations[0];
+        // §FS-revisions.8 item 5: one join per block work, none from prose.
+        let joins: Vec<_> = p
+            .relations
+            .iter()
+            .filter(|r| r["type"] == "part-of")
+            .collect();
+        assert_eq!(joins.len(), 1);
+        assert_eq!(
+            (
+                joins[0]["from"].as_str(),
+                joins[0]["to"].as_str(),
+                joins[0]["basis"].as_str()
+            ),
+            (
+                Some("pr:forge.example/acme/app#7"),
+                Some(w.as_str()),
+                Some("observed")
+            )
+        );
+        let lands = p.relations.iter().find(|r| r["type"] == "lands").unwrap();
         assert_eq!(lands["from"], json!(format!("git:sha1:{}", "c".repeat(40))));
         assert_eq!(
             (lands["type"].as_str(), lands["to"].as_str()),

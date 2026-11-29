@@ -1612,6 +1612,13 @@ delta without commits, so its bundle is cut at the base's parents instead.
    `recorded` and locator `Histor-Work`; a malformed value joins nothing. Only
    a commit the keep holds is read, so trace never reads the source
    repository for a join. [§DF-trailer-joins](docs/decisions/functional/trailer-joins.md#df-trailer-joins-a-held-commits-trailer-joins-it-to-its-work)
+5. Keeping a pull request reads the `Histor-Work:` lines of its description's
+   block, between the markers of [§FS-trace.7](requirements.md#7-the-pr-block),
+   and records the pull request `part-of` each well-formed work with basis
+   `observed` and locator `pull.json`, whatever its state; a malformed value,
+   or a work id outside the block, joins nothing. A merge commit the
+   observation `lands` thereby reaches those works, as the squash row of
+   [§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) requires. [§DF-pr-joins](docs/decisions/functional/pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works)
 
 ## FS-workspace: a workspace is deleted only after its custody
 
