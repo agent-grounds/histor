@@ -468,24 +468,17 @@ fn check_options(a: &Args, tgts: &[Tgt]) -> Result<(), ErrorEnv> {
             .ok_or_else(|| usage("git targets need --repo"))?;
         git::revision::common_dir(repo)
             .map_err(|_| usage(format!("{} is not a readable checkout", repo.display())))?;
-        if let (Some(old), [Tgt::Git(spec)]) = (&a.supersedes, tgts) {
-            check_not_self(repo, spec, old)?;
-        }
     }
     Ok(())
 }
 
 /// A revision never supersedes itself: a predecessor that resolves to the
-/// target's own commit is a usage error, checked before anything is held.
-/// §FS-keep.3 item 3
-fn check_not_self(repo: &Path, spec: &str, old: &str) -> Result<(), ErrorEnv> {
+/// target's own commit declares a rewrite that changed nothing, such as a
+/// rebase of a branch already on its base, so the keep is the target's plain
+/// produced keep. §FS-keep.3 item 3 §DF-noop-rewrite-supersedes-nothing
+fn is_self(repo: &Path, spec: &str, old: &str) -> bool {
     let oid = |s: &str| git::revision::resolve(repo, strip_git(s)).ok().flatten();
-    match (oid(spec), oid(old)) {
-        (Some(c), Some(b)) if c == b => Err(usage(format!(
-            "--supersedes {old} is the target's own commit {c}: a revision cannot supersede itself"
-        ))),
-        _ => Ok(()),
-    }
+    matches!((oid(spec), oid(old)), (Some(c), Some(b)) if c == b)
 }
 
 fn pr_bytes(
@@ -628,7 +621,8 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
                 let mut k = ask(d, repo, a.role.unwrap_or(Role::Produced))?;
                 k.review = a.review.clone();
                 origin.get_or_insert(k.repository.clone());
-                if let Some(old) = &a.supersedes {
+                let old = a.supersedes.as_deref().filter(|o| !is_self(repo, spec, o));
+                if let Some(old) = old {
                     let mut prev = ask(d, repo, Role::Superseded)?;
                     prev.review = None;
                     let old = strip_git(old);

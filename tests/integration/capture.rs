@@ -320,11 +320,14 @@ fn review_start_drift_rewrite_and_old_equal_to_b() {
     assert_eq!(ov["items"][0]["target"], format!("git:sha1:{b}").as_str());
 }
 
-/// §FS-keep.3 item 3: a revision never supersedes itself. A predecessor that
-/// resolves to the target's own commit, by any spelling, is exit 2 and
-/// appends nothing.
+/// §FS-keep.3 item 3 §FS-revisions.2 §DF-noop-rewrite-supersedes-nothing: a
+/// revision never supersedes itself. When the rewrite was a no-op (a branch
+/// already on its base, so C is B), `--supersedes` resolving to the target's
+/// own commit, by any spelling, is the target's plain produced keep: exit 0,
+/// no `superseded` item and no `supersedes` relation, so the review sequence
+/// goes on to push.
 #[test]
-fn a_revision_cannot_supersede_itself() {
+fn a_noop_rewrite_supersedes_nothing() {
     if !has_git() {
         return;
     }
@@ -333,15 +336,30 @@ fn a_revision_cannot_supersede_itself() {
     env.scope("demo", &[], &[&app], &[]);
     let repo = app.to_str().unwrap();
     let c = git(&app, &["rev-parse", "HEAD"]);
-    let before = head(&env.vault("demo"));
     let full = format!("git:{c}");
-    for (target, old) in [(full.as_str(), full.as_str()), ("HEAD", c.as_str())] {
-        let r = keep(&env, &["--repo", repo, target, "--supersedes", old]);
-        assert_eq!(r.code, 2, "{}", String::from_utf8_lossy(&r.stderr));
-        assert!(r.stdout.is_empty());
-        assert_eq!(r.error()["code"], "usage");
-        assert_eq!(head(&env.vault("demo")), before, "nothing was appended");
-    }
+
+    // C was never held: the keep holds it as produced, and nothing else.
+    let first = keep(&env, &["--repo", repo, &full, "--supersedes", "HEAD"]);
+    assert_eq!(first.code, 0, "{}", String::from_utf8_lossy(&first.stderr));
+    let v = first.json();
+    assert_eq!(v["status"], "held");
+    assert_eq!(v["items"].as_array().unwrap().len(), 1);
+    assert_eq!(v["items"][0]["target"], format!("git:sha1:{c}").as_str());
+    let bv = body(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(bv["details"]["items"][0]["role"], "produced");
+    let rels = bv["relations"].as_array().cloned().unwrap_or_default();
+    assert!(
+        rels.iter().all(|r| r["type"] != "supersedes"),
+        "a revision does not supersede itself: {rels:?}"
+    );
+
+    // B was held as produced before the rebase: C = B is a noop.
+    let before = head(&env.vault("demo"));
+    let again = keep(&env, &["--repo", repo, &full, "--supersedes", &full]);
+    assert_eq!(again.code, 0, "{}", String::from_utf8_lossy(&again.stderr));
+    assert_eq!(again.json()["status"], "noop");
+    assert_eq!(again.json()["receipt"], v["record"]);
+    assert_eq!(head(&env.vault("demo")), before, "nothing was appended");
 }
 
 /// §DF-review-start-custody §FS-keep.5: a successor whose predecessor cannot
