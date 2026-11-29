@@ -314,6 +314,43 @@ fn a_foreign_or_malformed_witness_file_is_told_apart() {
     assert_eq!(good.1, "equal");
 }
 
+/// §FS-witness.1 §FS-witness.4: the payload is exactly `{schema, scope, seq,
+/// head, previous}`, so a canonical line with an extra or a missing key, a
+/// non-canonical `seq`, or a `previous` that is neither `null` nor a record id
+/// is `malformed`, never `equal` to the head it names.
+#[test]
+fn a_witness_checkpoint_off_the_payload_shape_is_malformed() {
+    let env = Env::new("witness-shape");
+    let vault = env.init("demo");
+    let g = head(&vault);
+    env.histor(&["reindex"]);
+    let scope = read_record(&vault, &g)["scope"].clone();
+    let point = serde_json::json!({"schema": "histor.witness.v1", "scope": scope, "seq": "0", "head": g, "previous": null});
+    let state = |name: &str, v: &serde_json::Value| {
+        let p = env.dir.join(name);
+        fs::write(&p, canonical(v)).unwrap();
+        let r = env.histor(&["verify", "--json", "--witness-file", p.to_str().unwrap()]);
+        (r.code, r.json()["witness"]["state"].clone())
+    };
+    assert_eq!(state("good.json", &point), (0, "equal".into()));
+    let mut extra = point.clone();
+    extra["extra"] = "x".into();
+    let mut missing = point.clone();
+    missing.as_object_mut().unwrap().remove("previous");
+    let mut padded = point.clone();
+    padded["seq"] = "00".into();
+    let mut bogus = point.clone();
+    bogus["previous"] = "bogus".into();
+    for (name, v) in [
+        ("extra.json", extra),
+        ("missing.json", missing),
+        ("padded.json", padded),
+        ("bogus.json", bogus),
+    ] {
+        assert_eq!(state(name, &v), (0, "malformed".into()), "{name}");
+    }
+}
+
 /// §FS-verify.2 item 2 §FS-verify.3: with `--store` alone the scope identity is
 /// the genesis's, so a forged `HEAD` with a foreign scope is the record that
 /// mismatches, never the genuine genesis, and the reported scope is the vault's.
