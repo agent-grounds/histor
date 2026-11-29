@@ -2260,9 +2260,13 @@ Retirement moves a plan and deletes nothing, so it is ungated in phase 1.
 | + akoe | Account-scoped send operations, after confinement. |
 
 A rhei root's held records establish its runs: each `run_id` its accounting
-invocation records name, and the `id` of `runtime/run.json`, is a `run` node
-`part-of` the root, basis `recorded`, with the naming record (its first
-invocation record, else `runtime/run.json`) as evidence. A run's tasks are the
+invocation records name, the `id` of `runtime/run.json`, and the run id each
+history report `runtime/run-reports/<timestamp>-<run-id>.md` names (its file
+name's stem after the last `-`), is a `run` node `part-of` the root, basis
+`recorded`, with the naming record (its first invocation record, else
+`runtime/run.json`, else its first run report by path) as evidence, so a run
+whose other records are gone is still shown. [§DF-runs-from-run-reports](docs/decisions/functional/runs-from-run-reports.md#df-runs-from-run-reports-a-run-named-only-by-its-run-report-is-still-a-run)
+A run's tasks are the
 run node's `tasks` attribute, the sorted `task_id`s its invocation records
 name; a task is no node of its own. Each accounting-named session is also
 `part-of` the run its invocation record names. [§DF-runs-from-accounting](docs/decisions/functional/runs-from-accounting.md#df-runs-from-accounting-a-root-establishes-its-runs-and-their-tasks-as-run-attributes)

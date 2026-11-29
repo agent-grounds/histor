@@ -68,6 +68,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-session-harness-is-the-family](session-harness-is-the-family.md#df-session-harness-is-the-family-a-session-is-named-by-its-harness-family-not-its-agent-slot) | A session is named by its harness family, not its agent slot |
 | [§DF-runs-from-accounting](runs-from-accounting.md#df-runs-from-accounting-a-root-establishes-its-runs-and-their-tasks-as-run-attributes) | A root establishes its runs; tasks are run attributes |
 | [§DF-session-names-its-tasks](session-names-its-tasks.md#df-session-names-its-tasks-a-session-names-the-tasks-it-ran-and-a-model-row-its-sessions-in-text) | E2E r2: a session names the tasks it ran; text model rows list their sessions |
+| [§DF-runs-from-run-reports](runs-from-run-reports.md#df-runs-from-run-reports-a-run-named-only-by-its-run-report-is-still-a-run) | A run named only by its run report is still a run |
 | [§DF-models-from-accounting](models-from-accounting.md#df-models-from-accounting-a-roots-invocation-records-are-its-model-rows) | A root's invocation records are its model rows |
 | [§DF-model-row-names-its-run](model-row-names-its-run.md#df-model-row-names-its-run-a-model-row-names-the-run-or-root-it-counts) | R3: a model row names the run or root it counts |
 | [§DF-bound-root-is-part-of-its-work](bound-root-is-part-of-its-work.md#df-bound-root-is-part-of-its-work-a-root-bound-by-begin-is-part-of-its-work) | D16: a root bound by `begin` is `part-of` its work |

@@ -2383,6 +2383,63 @@ fn a_session_names_its_tasks_and_a_model_row_its_transcripts() {
     assert!(lines.contains(&model.as_str()), "{text}");
 }
 
+/// §FS-sources.1 §DF-runs-from-run-reports: a run rhei's history report
+/// `runtime/run-reports/<timestamp>-<run-id>.md` names, with no invocation
+/// record or `runtime/run.json` naming it, is still a `run` node `part-of`
+/// the root with that report as evidence, so its selector answers against the
+/// held root instead of `no_record`; a run named by both keeps its record.
+#[test]
+fn a_run_named_only_by_its_run_report_is_established() {
+    let (env, _plans, root) = setup("root-run-report");
+    fs::write(root.join("runtime/run.json"), r#"{"id":"b2c4e6"}"#).unwrap();
+    let reports = root.join("runtime/run-reports");
+    fs::create_dir_all(&reports).unwrap();
+    fs::write(
+        reports.join("2026-01-02T03-04-05Z-a1b2c3.md"),
+        "# Run Report\n\nRun: 2026-01-02T03:04:05Z / a1b2c3\n",
+    )
+    .unwrap();
+    fs::write(
+        reports.join("2026-01-03T03-04-05Z-b2c4e6.md"),
+        "# Run Report\n\nRun: 2026-01-03T03:04:05Z / b2c4e6\n",
+    )
+    .unwrap();
+    let sel = root_selector(&env, &root);
+    let t = env
+        .histor(&["trace", "--scope", "demo", &sel, "--json"])
+        .json();
+    let runs: Vec<&str> = t["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "run")
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    let run_a = format!("{sel}/run/a1b2c3");
+    let run_b = format!("{sel}/run/b2c4e6");
+    assert_eq!(runs, [run_a.as_str(), run_b.as_str()], "{t}");
+    let r = env.histor(&["trace", "--scope", "demo", &run_a, "--json"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let t = r.json();
+    assert_ne!(t["status"], "no_record", "{t}");
+    let rel = |from: &str| {
+        t["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["from"] == from && r["to"] == sel.as_str() && r["type"] == "part-of")
+            .cloned()
+            .unwrap_or_else(|| panic!("{from} part-of its root: {t}"))
+    };
+    let a = rel(&run_a);
+    assert_eq!(a["basis"], "recorded");
+    assert_eq!(
+        a["evidence"]["locator"],
+        "runtime/run-reports/2026-01-02T03-04-05Z-a1b2c3.md"
+    );
+    assert_eq!(rel(&run_b)["evidence"]["locator"], "runtime/run.json");
+}
+
 /// §FS-identifiers.1 §FS-identifiers.2 §FS-sources.1 §FS-sources.3
 /// §DF-empty-id-names-none: an empty `run_id`, `id`, `task_id`,
 /// `cli_session.id` or `agent_family` names nothing, as an absent one does, so
