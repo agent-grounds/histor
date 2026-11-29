@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 
 use super::trace::{prepare, resolve};
 use super::{
-    ambiguous_in, cut, emit, parse_selector, render_text, resolve_object, resolve_read,
+    ambiguous_in, at_record, cut, emit, parse_selector, render_text, resolve_object, resolve_read,
     resolve_record, ErrorEnv, Global, Outcome, Target,
 };
 use crate::model::selectors::Selector;
@@ -149,6 +149,8 @@ fn entity(g: &Global, a: &Args, sel: &Selector) -> Result<Outcome, ErrorEnv> {
         e
     };
     let pre = prepare(&a.selector, None, None).map_err(ours)?;
+    // `--at` is refused before any scope is probed. §FS-identifiers.2 item 4
+    a.at.as_deref().map(|at| at_record(OP, at)).transpose()?;
     let probe = |t: &Target, s: &Store| {
         let Ok((_, chain)) = cut(OP, s, a.at.as_deref()) else {
             return false;

@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use super::trace::{prepare, resolve};
 use super::{
-    ambiguous_in, cut, resolve_read, ErrorEnv, Global, Item, Outcome, ResultEnv, Status, Target,
+    ambiguous_in, at_record, code_bases, cut, resolve_read, ErrorEnv, Global, Item, Outcome,
+    ResultEnv, Status, Target,
 };
 use crate::model::ids::{ObjectId, RecordId};
 use crate::restore::{self, image, publish, Options};
@@ -78,6 +79,10 @@ fn staged<T>(
 }
 
 fn restore(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
+    // Option values are refused before any scope is probed.
+    // §FS-identifiers.2 item 4 §FS-identifiers.5 item 5
+    code_bases(OP, &a.code_base)?;
+    a.at.as_deref().map(|at| at_record(OP, at)).transpose()?;
     if a.scope_image {
         return scope_image(g, &a);
     }
