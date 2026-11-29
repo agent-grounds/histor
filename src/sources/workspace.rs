@@ -1,7 +1,7 @@
 //! The disposal boundary: who owns it, its contained rhei roots, its
-//! authorized uncommitted files with path, mode and bytes, and the
-//! rebuildable caches left out as omissions. Nothing here deletes.
-//! §FS-workspace.2 §AR-sources
+//! authorized uncommitted files with path, mode and bytes, the rebuildable
+//! caches left out as omissions, and its HEAD with the commits only HEAD or a
+//! local branch keeps. Nothing here deletes. §FS-workspace.2 §AR-sources
 
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -44,6 +44,14 @@ pub struct Boundary {
     /// Listed files whose bytes could not be read, relative to `dir`, each
     /// lost alone. §FS-workspace.3
     pub missing: Vec<(Vec<u8>, Error)>,
+    /// The worktree's object format, empty outside git.
+    pub format: String,
+    /// HEAD's oid, the base the uncommitted files apply to; `None` outside
+    /// git or on an unborn branch. §FS-workspace.2 item 3
+    pub head: Option<String>,
+    /// HEAD and local-branch tips no remote-tracking ref and no custodian
+    /// reaches: held as produced revisions. §FS-workspace.2 item 3
+    pub tips: Vec<String>,
 }
 
 fn unknown(detail: String) -> Error {
@@ -210,6 +218,28 @@ fn uncommitted(b: &mut Boundary) -> Result<(), Error> {
     Ok(())
 }
 
+/// The worktree's HEAD and the tips only HEAD or a local branch keeps: on
+/// no remote-tracking ref and not reached by a custodian ref of `id`.
+/// §FS-workspace.2 item 3 §DF-dispose-holds-head
+fn head(decl: &Declarations, b: &mut Boundary, id: &str) -> Result<(), Error> {
+    let io = |d: String| Error::new("io_failed", d);
+    b.format = git::cli::object_format(&b.dir).map_err(io)?;
+    b.head = git::revision::resolve(&b.dir, "HEAD").map_err(io)?;
+    let custodians: Vec<git::bundle::Custodian> = decl
+        .custodians
+        .iter()
+        .filter(|c| c.repository == id)
+        .map(|c| (c.name.clone(), c.locator.clone(), c.refs.clone()))
+        .collect();
+    let kept: Vec<String> = git::bundle::tips(&b.dir, &custodians)
+        .map_err(io)?
+        .into_iter()
+        .map(|t| t.oid)
+        .collect();
+    b.tips = git::revision::unkept_tips(&b.dir, b.head.as_deref(), &kept).map_err(io)?;
+    Ok(())
+}
+
 /// Inventories a disposal boundary. Unknown ownership refuses before a byte
 /// is read. §FS-workspace.2
 pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
@@ -239,8 +269,9 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
         })?;
         b.roots.push(root);
     }
-    if b.repository.is_some() {
+    if let Some(id) = b.repository.clone() {
         uncommitted(&mut b)?;
+        head(decl, &mut b, &id)?;
     } else {
         walk(&mut b, &dir.clone(), Vec::new(), true)?;
     }

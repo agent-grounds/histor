@@ -865,8 +865,15 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
     p.files = bound.files;
     p.omitted = bound.omitted;
     let roots: Vec<String> = bound.roots.iter().map(Root::selector).collect();
-    p.inventory = json!({"boundary": boundary, "repository": bound.repository, "roots": roots});
+    let head = bound
+        .head
+        .as_ref()
+        .map(|h| revisions::selector(&bound.format, h));
+    p.inventory = json!({
+        "boundary": boundary, "repository": bound.repository, "roots": roots, "head": head,
+    });
     p.details.insert("kind".into(), json!("workspace"));
+    p.details.insert("head".into(), json!(head));
     p.details.insert("boundary".into(), json!(boundary));
     p.details
         .insert("repository".into(), json!(bound.repository));
@@ -878,8 +885,33 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
         });
     }
     b.parts.push(p);
+    // Commits only HEAD or a local branch keeps are produced revisions of the
+    // same record; disposal custody is strict. §FS-workspace.2 item 3
+    if let Some(repository) = &bound.repository {
+        let k = Ask {
+            repo: bound.dir.clone(),
+            repository: repository.clone(),
+            format: bound.format.clone(),
+            role: Role::Produced.as_str(),
+            review: None,
+            supersedes: None,
+        };
+        for tip in &bound.tips {
+            match revisions::revision(d, &k, tip)? {
+                Revision::Part(p) => b.parts.push(*p),
+                Revision::Missing { target, detail } => b.failures.push(Failure {
+                    target,
+                    code: "custody_refused",
+                    detail,
+                    path: None,
+                }),
+            }
+        }
+    }
     let mut print: Print = Vec::new();
+    print.push((target, Vec::new(), head.unwrap_or_default()));
     for p in &b.parts {
+        print.push((p.target.clone(), Vec::new(), String::new()));
         for f in &p.files {
             print.push((
                 p.target.clone(),

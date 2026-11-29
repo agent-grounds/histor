@@ -668,7 +668,9 @@ fn dispose_holds_the_whole_boundary_and_deletes_nothing() {
     let env = Env::new("dispose");
     let app = repo(&env.dir.join("app"), "sha1");
     fs::write(app.join(".gitignore"), "target/\n").unwrap();
-    commit(&app, ".gitignore", "target/\n", "ignore");
+    let tip = commit(&app, ".gitignore", "target/\n", "ignore");
+    // A remote keeps every commit, so no revision joins the record.
+    git(&app, &["update-ref", "refs/remotes/origin/main", &tip]);
     let wt = env.dir.join("wt");
     git(
         &app,
@@ -1442,4 +1444,66 @@ fn dispose_holds_authored_files_under_cache_and_secret_like_names() {
             ("target".to_string(), "rebuildable-cache".to_string()),
         ]
     );
+}
+
+/// §FS-workspace.2 item 3 §DF-dispose-holds-head: a disposal records the
+/// worktree's HEAD and holds, as produced revisions in the same record, the
+/// HEAD and local-branch tips no remote-tracking ref and no custodian reaches:
+/// a detached commit and an unpushed branch are held, a pushed tip is not.
+#[test]
+fn dispose_holds_head_and_commits_no_remote_keeps() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-head");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let pushed = commit(&app, "a.txt", "a\n", "init");
+    git(&app, &["update-ref", "refs/remotes/origin/main", &pushed]);
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let branch = commit(&wt, "x.txt", "x\n", "x");
+    git(&wt, &["checkout", "-q", "--detach"]);
+    let detached = commit(&wt, "d.txt", "d\n", "d");
+    fs::write(wt.join("n.txt"), "n\n").unwrap();
+    env.scope("demo", &[&env.dir.join("plans")], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let mut targets: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap())
+        .collect();
+    targets.sort_unstable();
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let mut want = vec![
+        format!("git:sha1:{branch}"),
+        format!("git:sha1:{detached}"),
+        ws.clone(),
+    ];
+    want.sort();
+    assert_eq!(targets, want);
+
+    let items = body(&env, "demo", v["record"].as_str().unwrap())["details"]["items"].clone();
+    let items = items.as_array().unwrap();
+    let w = items.iter().find(|i| i["target"] == ws.as_str()).unwrap();
+    assert_eq!(w["head"], format!("git:sha1:{detached}"));
+    for oid in [&branch, &detached] {
+        let g = items
+            .iter()
+            .find(|i| i["target"] == format!("git:sha1:{oid}").as_str())
+            .unwrap();
+        assert_eq!(
+            (g["role"].as_str(), g["status"].as_str()),
+            (Some("produced"), Some("held"))
+        );
+    }
+    assert!(!items.iter().any(|i| i["oid"] == pushed.as_str()));
 }

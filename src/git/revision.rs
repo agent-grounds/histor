@@ -54,6 +54,35 @@ pub fn is_fast_forward(dir: &Path, old: &str, new: &str) -> bool {
     is_commit(dir, old) && cli::run(dir, &["merge-base", "--is-ancestor", old, new]).is_ok()
 }
 
+/// The tips among `head` and the local branches that no remote-tracking ref
+/// and none of the `kept` oids reaches, in byte order: the commits only HEAD
+/// or a local branch keeps. §FS-workspace.2 item 3 §DF-dispose-holds-head
+pub fn unkept_tips(dir: &Path, head: Option<&str>, kept: &[String]) -> Result<Vec<String>, String> {
+    let heads = cli::text(
+        dir,
+        &["for-each-ref", "--format=%(objectname)", "refs/heads/"],
+    )?;
+    let mut tips: Vec<String> = heads.lines().map(str::to_string).collect();
+    tips.extend(head.map(str::to_string));
+    tips.sort();
+    tips.dedup();
+    let mut out = Vec::new();
+    for t in tips {
+        let mut args = vec![
+            "rev-list",
+            "--max-count=1",
+            t.as_str(),
+            "--not",
+            "--remotes",
+        ];
+        args.extend(kept.iter().map(String::as_str));
+        if !cli::text(dir, &args)?.is_empty() {
+            out.push(t);
+        }
+    }
+    Ok(out)
+}
+
 /// Whether every object reachable from `oid`, down to `base` when given, is
 /// present locally. Missing objects refuse before any rewrite.
 /// §FS-revisions.3 item 4
