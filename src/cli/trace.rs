@@ -128,8 +128,11 @@ pub(super) struct Pre {
     code_bases: Vec<PathBuf>,
 }
 
-/// The resolver could not answer: a coverage row and a gap. §FS-trace.5
+/// The resolver could not answer: a coverage row and a gap. The revision the
+/// line resolves at seeds the walk, so a held revision is still an answer.
+/// §FS-trace.5 §FS-trace.10 item 3 §FS-trace.2 item 2 §DF-held-blame
 fn unsupported(q: &mut Query, revision: Option<String>, reason: &str) {
+    q.seeds = revision.iter().cloned().collect();
     q.revision = revision;
     q.coverage.push(json!({
         "subject": q.id, "profile": null, "source": RESOLVER, "state": "unsupported",
@@ -305,7 +308,7 @@ fn held_blame(pre: &Pre, w: &Walk<'_>, q: &mut Query) -> Result<(), ErrorEnv> {
     ));
     let made = materialize(&scratch, format, &headers, &needs, &pre.code_bases);
     let blamed = match &made {
-        Ok(dir) => match blame::resolve(dir, hex) {
+        Ok((dir, _)) => match blame::resolve(dir, hex) {
             Ok((oid, f)) => Some(blame::blame(dir, &oid, &path, start, end).map(|c| (oid, f, c))),
             Err(_) => None,
         },
@@ -328,6 +331,11 @@ fn held_blame(pre: &Pre, w: &Walk<'_>, q: &mut Query) -> Result<(), ErrorEnv> {
             q.revision.clone(),
             "no scratch repository could be made under the vault's tmp/",
         ),
+        None if matches!(made, Ok((_, true))) => unsupported(
+            q,
+            q.revision.clone(),
+            "the held bytes need commits no --code-base has",
+        ),
         None => unsupported(
             q,
             q.revision.clone(),
@@ -338,17 +346,19 @@ fn held_blame(pre: &Pre, w: &Walk<'_>, q: &mut Query) -> Result<(), ErrorEnv> {
 }
 
 /// `scratch/repo`: a fresh repository holding the commits fetched from the
-/// code bases, then every bundle that verifies, until none can proceed.
+/// code bases, then every bundle that verifies, until none can proceed; and
+/// whether some needed commit is in no code base.
 fn materialize(
     scratch: &Path,
     format: &str,
     headers: &[(&ObjectId, bundle_header::Header, Vec<u8>)],
     needs: &BTreeSet<String>,
     code_bases: &[PathBuf],
-) -> Result<PathBuf, ()> {
+) -> Result<(PathBuf, bool), ()> {
     let dir = scratch.join("repo");
     fs::create_dir_all(&dir).map_err(drop)?;
     git(&dir, &["init", "-q", &format!("--object-format={format}")]).map_err(drop)?;
+    let mut unmet = false;
     for oid in needs {
         let spec = format!("{oid}^{{commit}}");
         let Some(cb) = code_bases
@@ -356,6 +366,7 @@ fn materialize(
             .find(|cb| git(cb, &["cat-file", "-e", &spec]).is_ok())
             .and_then(|cb| std::path::absolute(cb).ok())
         else {
+            unmet = true;
             continue;
         };
         let cb = cb.to_string_lossy().into_owned();
@@ -382,7 +393,7 @@ fn materialize(
                 || git(&dir, &["bundle", "unbundle", p]).is_err()
         });
         if left.is_empty() || left.len() == before {
-            return Ok(dir);
+            return Ok((dir, unmet));
         }
     }
 }

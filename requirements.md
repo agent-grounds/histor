@@ -1125,7 +1125,10 @@ Histor-Work: histor:v1:<32hex>
    `--code-base` repositories that have them; trace blames there and removes
    the scratch repository, and nothing else is written. A revision that does
    not materialize is the resolver row `unsupported`, never `selector_invalid`.
-   `--code-base` is read for nothing else.
+   `--code-base` is read for nothing else. When the resolver row is
+   `unsupported`, the query seeds the revision it resolves at instead of
+   blamed revisions, so a held revision is still an answer, `partial` and
+   never `no_record` ([§FS-trace.2](requirements.md#2-status-and-exit) item 2).
    [§DF-held-blame](docs/decisions/functional/held-blame.md#df-held-blame-a-line-query-by-logical-repository-blames-the-held-revision)
    `query.repository` is the logical repository id `--repo` names, by id or
    alias, else `null`: a checkout resolves the revision and the blame but never names a

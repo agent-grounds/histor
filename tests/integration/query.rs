@@ -1812,6 +1812,70 @@ fn a_thin_held_revision_blames_with_a_code_base() {
     );
 }
 
+/// A held revision is an answer even when its lines cannot be blamed: a line
+/// query by logical repository id at a thin held `--rev`, with no
+/// `--code-base`, seeds that revision, reaches its work and answers
+/// `partial` with the resolver row `unsupported`, never `no_record`.
+/// §FS-trace.2 item 2 §FS-trace.9 item 8 §FS-trace.10 item 3 §DF-held-blame
+#[test]
+fn an_unblamed_held_revision_still_answers() {
+    use crate::fixture::{commit, git as fgit, has_git, repo};
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("line-thin-unblamed");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[
+            ("bundle     = \"self-contained\"", "bundle     = \"thin\""),
+            ("custodians = []", "custodians = [\"origin\"]"),
+        ],
+    );
+    let id = env.repo_id("demo");
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    let text = format!(
+        "{text}\n[custodians.origin]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\n"
+    );
+    fs::write(&file, text).unwrap();
+    let w = env
+        .histor_in(&app, &["begin", "--scope", "demo"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    fgit(&app, &["checkout", "-q", "-b", "feature"]);
+    let x = commit(&app, "f.txt", "feature\n", "X");
+    let dir = app.to_str().unwrap();
+    let r = env.histor(&["keep", "--scope", "demo", "--repo", dir, &x, "--work", &w]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let rev = format!("git:sha1:{x}");
+    let ask = ["--json", "trace", "--scope", "demo", "--repo", &id];
+    let r = env.histor(&[&ask[..], &["--rev", &rev, "line:f.txt:1"]].concat());
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "partial", "{v}");
+    assert_eq!(v["query"]["revision"], rev.as_str(), "{v}");
+    let codes: Vec<&Value> = v["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| &g["code"])
+        .collect();
+    assert!(codes.contains(&&json!("unsupported")), "{v}");
+    assert!(!codes.contains(&&json!("cause_unknown")), "{v}");
+    let ids: Vec<&Value> = v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| &n["id"])
+        .collect();
+    assert!(ids.contains(&&json!(rev)), "{v}");
+    assert!(ids.contains(&&json!(w)), "{v}");
+}
+
 /// A thin bundle's prerequisite that a self-contained bundle of the same
 /// revision carries resolves from that bundle: restore needs no code base,
 /// applies both bundles and reports no gap. §FS-restore.5 §FS-restore.1
