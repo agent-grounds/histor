@@ -2458,14 +2458,16 @@ authenticates bytes.
 [§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
 
 **The verifier.** `[witness] verifier` is `<program>@sha256:<64hex>`: the
-program's own SHA-256 pins it. Verify runs it with the checkpoint file as its
-one argument, no shell and no input; exit 0 authenticates the checkpoint,
-anything else is `invalid_signature`, whose finding says the verifier
-rejected the checkpoint. A program whose bytes differ from the pin leaves the
-state `unavailable`. The verify witness carries `authenticated`, `true` only
+program's own SHA-256 pins it. `<program>` is an absolute path, and verify
+hashes and runs that one file, never searching the working directory or
+`PATH`. Verify runs it with the checkpoint file as its one argument, no shell
+and no input; exit 0 authenticates the checkpoint, anything else is
+`invalid_signature`, whose finding says the verifier rejected the checkpoint.
+A program that is not an absolute path, or whose bytes differ from the pin,
+leaves the state `unavailable`. The verify witness carries `authenticated`, `true` only
 when the verifier accepted the checkpoint, so an `equal` without it shows why
 `--require-witness` fails: only an authenticated `equal` satisfies it.
-[§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
+[§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports) [§DF-verifier-path](docs/decisions/functional/verifier-path.md#df-verifier-path-the-witness-verifier-is-pinned-by-absolute-path)
 
 ## FS-privacy: the record is private to whoever runs histor
 
