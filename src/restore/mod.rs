@@ -219,8 +219,11 @@ pub fn tree(
                 .as_ref()
                 .map(|o| o.hex().to_string())
                 .unwrap_or_default();
+            // Every kind of §FS-objects.2 item 4 has a place, so no held
+            // entry is dropped. §FS-restore.2 item 4 §DF-restore-forge
             let target = match e.kind.as_str() {
                 "archive" => Some(PathBuf::from(format!("archives/{hex}.tar"))),
+                "forge" => Some(PathBuf::from(format!("forge/{hex}.json"))),
                 "prompt" => Some(PathBuf::from(format!("prompts/{hex}.md"))),
                 "config" => Some(PathBuf::from(format!("configs/{hex}.json"))),
                 "transcript" => Some(PathBuf::from(format!("transcripts/{}/{hex}", key(&e.path)))),
@@ -246,7 +249,7 @@ pub fn tree(
                     workspace.push(e);
                     None
                 }
-                _ => None,
+                k => unreachable!("a validated tree has no entry kind {k}"),
             };
             if let (Some(p), Some(o)) = (target, &e.object) {
                 add(

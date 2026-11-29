@@ -1120,11 +1120,12 @@ recovered/
   configs/<sha256>.json                    recorded configs
   transcripts/<harness>/<sha256>           permitted session bytes
   bundles/<repo-key>/<sha256>.bundle       code bundles, with their metadata in the manifest
+  forge/<sha256>.json                      forge observations, such as a pull request's pull.json
   repo/<repo-key>/                         the materialized repository, after verified prerequisites
 ```
 
 1. Every exported file under `archives/`, `prompts/`, `configs/`,
-   `transcripts/` and `bundles/` is named by the SHA-256 of its bytes with the
+   `transcripts/`, `bundles/` and `forge/` is named by the SHA-256 of its bytes with the
    native format's extension, so `sha256sum` checks it against its own name.
    [§DF-hash-named-restore](docs/decisions/functional/hash-named-restore.md#df-hash-named-restore-restored-files-are-named-by-their-own-hashes)
 2. **Observations and the latest.** `workspace/observations/<record64>/`
@@ -1141,10 +1142,13 @@ recovered/
 
 4. **Placement.** A tree entry's kind places it: `archive` under `archives/`,
    `prompt` under `prompts/`, `config` under `configs/`, `transcript` under
-   `transcripts/<harness>/` and `bundle` under `bundles/<repo-key>/`, where
+   `transcripts/<harness>/`, `bundle` under `bundles/<repo-key>/` and
+   `forge` under `forge/` as `.json`, where
    the harness and the repo-key are the entry's second path component (the
    first is its target). `file`, `symlink` and `directory` entries are
-   workspace observations. An absolute or escaping symlink target is unsafe:
+   workspace observations. Every kind of [§FS-objects.2](requirements.md#2-trees) item 4 has
+   a place, so no held entry is dropped without a file or an omitted row.
+   [§DF-restore-forge](docs/decisions/functional/restore-forge.md#df-restore-forge-a-held-forge-observation-restores-under-forge) An absolute or escaping symlink target is unsafe:
    escaping means it resolves outside the root the entry was captured under.
    [§DF-restore-unsafe-symlinks](docs/decisions/functional/restore-unsafe-symlinks.md#df-restore-unsafe-symlinks-restore-omits-an-unsafe-symlink-and-continues)
 5. **Manifest.** `manifest.json` is canonical `histor.restore.v1`
