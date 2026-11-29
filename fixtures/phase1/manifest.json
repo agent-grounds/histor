@@ -1,7 +1,7 @@
 {
   "build": {
-    "driver": "3794394d475acccd21dde2db7f91b5ce27fbebf9eb9c77b0670d0b517c85bc5b",
-    "histor": "ddce5136444e8b583c59abfb9fd38fdf776b95a85507fdb9ba8a777c7173e1c2"
+    "driver": "dbf03a766287b567d1f2f30ec9f35868433f1ec58d14ceab85d25efa4acb4f7c",
+    "histor": "a72636a26da76298b4c826bbc0058bdb74b0c0fa1350f288ab80232e51a5d533"
   },
   "files": {
     "encoding/pr-del.json": "1d8c8f15bc51d5797e925d1f0f5792a9f07999e60fd1b3aef7909d4dc28f47d5",
@@ -10,9 +10,9 @@
     "expected/binding_launches_hooks.txt": "e325848de2db40c60b06b9d0d27172b14e2c1b2089360da65663ca312130d24b",
     "expected/crash_integrity_index.txt": "3e81387d77db1b8313413ae10d609592893f2eefc4f916fd099c87fc4dadb718",
     "expected/disposal.txt": "e835c02f99b3d6092b3d5a0f50932f8b8397e45e40f09b11d3b92d6e6773f906",
-    "expected/erasure_witness_scope.txt": "ae424534bf473550bb6d8b39bcc1e7d3cfd7e98062bb5247378eadff28769abd",
+    "expected/erasure_witness_scope.txt": "8c6b6ab455a606f664376cb7e916aff9c7fef0d62ceaae495b7fb1c3d11ba436",
     "expected/ingest_idempotency.txt": "9eae360b29f0e850722f0d92ce91ae483337b50459927aa192943b18743b4866",
-    "expected/legacy_answers.txt": "7885a11fe0937ba164054d74164df755d85991b4762f4cddf38ea652d4dae186",
+    "expected/legacy_answers.txt": "66dbae5285027c50565ce7f72b83974bc95bd8edc2417be588f87cfdb9c83802",
     "expected/native_custody_recovery.txt": "900740871ad84e974aa3463539bdfda5af58f1be8cf6609bab54b14ab201086f",
     "expected/rewrites.txt": "2fe9627e983ffcd4b768270517a99fb0cf78c71f841d49084beb2d6bb1d82351",
     "expected/topologies.txt": "a8ae5059ce72fc035538857b7b0144515750ea45651bf0a778817608e9d2da80",
@@ -20,9 +20,9 @@
     "legacy/history.sh": "52e288322f7c9dfbd11c3ad134fd55cfed6f3cf879bec7b6771aee06f3c9fbda",
     "legacy/plans/issue-4/.rhei/owner": "18c4f85a180cf29ddc1f8e3a3143ff54d643d1c306dbe610f4f70482632071d4",
     "legacy/plans/issue-4/legacy.rhei.md": "9e7bb2687ab22c6ae74a0b3bc3cb98061949c42564fa85239ebeb4f89bf6f7cb",
-    "legacy/plans/issue-4/runtime/accounting/invocations/inv-01.json": "99d08305a3ab0815b3cf851feb0c801b269d0f94607d9a1a2171716bba65bdec",
-    "legacy/plans/issue-4/runtime/accounting/invocations/inv-02.json": "1efa5d7a0bd9698b00221455c06865897df25e4c7c263ee675b613539c64537c",
-    "legacy/plans/issue-4/runtime/accounting/invocations/inv-03.json": "dc5ff9d9271eda3b15c9bb5a16ae3e1b294a321d772fbb898dbc766020c11e57",
+    "legacy/plans/issue-4/runtime/accounting/invocations/inv-01.json": "50bda8ad0a47e9ec44e6b58696eca418a0f74ada5cf33acec945f76d2429536f",
+    "legacy/plans/issue-4/runtime/accounting/invocations/inv-02.json": "1425a623e7a4b0afd97fdcbbd1bb59eadd85eb4ad927f4daffec9f37fe819f6b",
+    "legacy/plans/issue-4/runtime/accounting/invocations/inv-03.json": "c0a5b3554dacd18a9ae6439d06cbf79a778e9dbcff5d10a76bb9841fff0d81a7",
     "legacy/plans/issue-4/runtime/runs/run-a.json": "65bbe956df2c3e728c1f2066c8a7629e6fbf9a147bf7d6af4ab86a697d5df92c",
     "legacy/plans/issue-4/runtime/runs/run-b.json": "1e7979d5afbd78422ac0a6097cd1efe812257ac848080d2750fc4dc4af92facf",
     "legacy/plans/issue-4/states.yaml": "30838998d4138faf309728b77cbdd9378edd06926231af857edef8d1a9398d70",
