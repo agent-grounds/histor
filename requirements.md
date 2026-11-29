@@ -521,12 +521,16 @@ It writes nothing, MSGFILE included; the composing hook writes the output
 back.
 
 1. It appends `Histor-Work: <W>` with
-   `git interpret-trailers --if-exists addIfDifferent` only when `HISTOR_WORK`
-   is a well-formed work id, `HISTOR_WORKTREE` is set, the commit's canonical
-   git top-level equals it, and the scope's `[links] commit_trailer` is true.
+   `git interpret-trailers --no-divider --if-exists addIfDifferent` only when
+   `HISTOR_WORK` is a well-formed work id, `HISTOR_WORKTREE` is set, the
+   commit's canonical git top-level equals it, and the scope's
+   `[links] commit_trailer` is true.
    A message whose last line has no newline, as `git merge --no-edit` writes
    it, gets one first, so the trailer starts its own paragraph and git parses
-   it as a trailer rather than as part of the subject or body.
+   it as a trailer rather than as part of the subject or body. A `---` line
+   is body, as `git commit --trailer` and `%(trailers)` read a commit
+   message, so the trailer goes in the final trailer block below it, never
+   above it. [§DF-trailer-past-divider](docs/decisions/functional/trailer-past-divider.md#df-trailer-past-divider-the-trailer-goes-past-a-----line-in-the-message)
 2. Otherwise it prints the message unchanged. So does a message with nothing
    but blank lines and comments (`git stripspace --strip-comments`) above any
    scissors line: git still aborts the commit as empty, as it does unbound,
