@@ -759,7 +759,7 @@ pub fn answer(
                 _ => {}
             }
         }
-        artifacts.add(w, l);
+        artifacts.add(i, w, l);
         let Body::Ok(body) = &l.body else {
             continue;
         };

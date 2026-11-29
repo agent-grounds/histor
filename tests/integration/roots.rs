@@ -3325,3 +3325,59 @@ fn a_record_whose_tree_is_erased_is_still_reached() {
     let m: Value = serde_json::from_slice(&fs::read(out.join("manifest.json")).unwrap()).unwrap();
     assert!(m["gaps"].to_string().contains(&tree), "{m}");
 }
+
+/// §FS-trace.9 item 5 §FS-trace.5 §DF-newest-capture: a re-captured root's
+/// artifacts are its newest capture's tree, so a changed file lists once and
+/// a deleted one not at all; the older capture answers with `--at`.
+#[test]
+fn a_recaptured_root_lists_its_newest_capture() {
+    let (env, _plans, root) = setup("newest-capture");
+    fs::create_dir_all(root.join("runtime")).unwrap();
+    fs::write(root.join("runtime/run.log"), "one\n").unwrap();
+    fs::write(root.join("runtime/report.md"), "rep\n").unwrap();
+    let first = keep(&env, &[root.to_str().unwrap()]);
+    assert_eq!(first.code, 0, "{}", String::from_utf8_lossy(&first.stderr));
+    let first = first.json()["record"].as_str().unwrap().to_string();
+    fs::write(root.join("runtime/run.log"), "one\ntwo\n").unwrap();
+    fs::remove_file(root.join("runtime/report.md")).unwrap();
+    let target = root_selector(&env, &root);
+
+    let rows = |extra: &[&str]| -> Vec<(String, String)> {
+        let mut a = vec!["--json", "trace", "--scope", "demo", &target];
+        a.extend_from_slice(extra);
+        let t = env.histor(&a).json();
+        t["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| {
+                let p = r["path"].as_str()?;
+                let tail = p.split_once('/')?.1;
+                let object = r["object"].as_str()?;
+                ["runtime/run.log", "runtime/report.md"]
+                    .contains(&tail)
+                    .then(|| (tail.to_string(), object.to_string()))
+            })
+            .collect()
+    };
+    let obj = |b: &[u8]| format!("object:{}", sha256(b));
+    assert_eq!(
+        rows(&[]),
+        vec![("runtime/run.log".to_string(), obj(b"one\ntwo\n"))]
+    );
+    assert_eq!(
+        rows(&["--at", &first]),
+        vec![
+            ("runtime/report.md".to_string(), obj(b"rep\n")),
+            ("runtime/run.log".to_string(), obj(b"one\n")),
+        ]
+    );
+    let text = env.histor(&["trace", "--scope", "demo", &target]);
+    let text = String::from_utf8_lossy(&text.stdout);
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("/runtime/run.log ") || l.contains("/runtime/report.md "))
+        .collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    assert!(lines[0].contains("/runtime/run.log present file"), "{text}");
+}

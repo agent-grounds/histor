@@ -45,6 +45,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-no-producer-is-partial](no-producer-is-partial.md#df-no-producer-is-partial-a-scope-with-no-producer-source-never-answers-complete) | D25: a scope with no producer source never answers complete |
 | [§DF-held-is-an-answer](held-is-an-answer.md#df-held-is-an-answer-anything-held-is-an-answer) | D39: anything held is an answer, `partial` with `work_unknown` when it reaches no work |
 | [§DF-coverage-per-subject](coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject) | D40: coverage is graded per subject; one present row never covers another |
+| [§DF-newest-capture](newest-capture.md#df-newest-capture-the-newest-capture-is-the-artifacts) | E2E r2: the newest reached record naming a top-level directory gives its artifacts |
 | [§DF-newest-coverage](newest-coverage.md#df-newest-coverage-the-newest-observation-is-the-coverage) | the newest reached record's rows are a `(subject, source)`'s coverage |
 | [§DF-link-endpoints](link-endpoints.md#df-link-endpoints-a-link-joins-two-different-entities-histor-can-name) | E2E #56: link endpoints histor can name, never a self-relation |
 | [§DF-scope-candidates](scope-candidates.md#df-scope-candidates-a-cross-scope-ambiguity-lists-the-scopes) | E2E #58: a cross-scope ambiguity lists the scopes |
