@@ -2072,6 +2072,68 @@ fn a_root_establishes_its_runs_and_tasks() {
     }
 }
 
+/// §FS-sources.1 §FS-trace.4 §DF-session-names-its-tasks: a session node's
+/// `tasks` attribute names the `task_id`s of the invocation records that name
+/// it, left out when they name none, and the text model row lists its
+/// transcripts, so a trace answers which session ran a task.
+#[test]
+fn a_session_names_its_tasks_and_a_model_row_its_transcripts() {
+    let (env, _plans, root) = setup("root-session-tasks");
+    let inv = root.join("runtime/accounting/invocations");
+    let name = |file: &str, task: &str, id: &str| {
+        let t = env.dir.join(format!("sessions/{id}.jsonl"));
+        fs::write(&t, "{\"synthetic\":true}\n").unwrap();
+        fs::write(
+            inv.join(file),
+            format!(
+                r#"{{"agent_family":"claude-code","model":"m-1","state":"statement","run_id":"r1","task_id":"{task}","cli_session":{{"id":"{id}","store_path":"{}"}}}}"#,
+                t.display()
+            ),
+        )
+        .unwrap();
+    };
+    name("i1.json", "open", "s-1");
+    name("i2.json", "round-2", "s-2");
+    name("i3.json", "retry", "s-2");
+    name("i4.json", "", "s-3");
+    let sel = root_selector(&env, &root);
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let origin = sel.trim_start_matches("rhei:").split('/').next().unwrap();
+    let s1 = format!("session:{origin}/claude-code/s-1");
+    let s2 = format!("session:{origin}/claude-code/s-2");
+    let j = env.histor(&["trace", "--scope", "demo", &s2, "--json"]);
+    assert_eq!(j.code, 0, "{}", String::from_utf8_lossy(&j.stderr));
+    let t = j.json();
+    let tasks = |id: &str| {
+        t["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["id"] == id)
+            .unwrap()["attributes"]["tasks"]
+            .clone()
+    };
+    assert_eq!(tasks(&s2), json!(["retry", "round-2"]), "{t}");
+    assert_eq!(tasks(&s1), json!(["open"]), "{t}");
+    // A session its records name no task of carries no attribute.
+    assert_eq!(
+        tasks(&format!("session:{origin}/claude-code/s-3")),
+        Value::Null
+    );
+    let r = env.histor(&["trace", "--scope", "demo", &s2, "--models"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let text = String::from_utf8_lossy(&r.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    let node = format!("node session {s2} tasks retry,round-2");
+    assert!(lines.contains(&node.as_str()), "{text}");
+    let model = format!(
+        "model statement m-1 claude-code invocations 4 unknown_count 4 transcripts {s1},{s2},\
+         session:{origin}/claude-code/s-3"
+    );
+    assert!(lines.contains(&model.as_str()), "{text}");
+}
+
 /// §FS-identifiers.1 §FS-identifiers.2 §FS-sources.1 §FS-sources.3
 /// §DF-empty-id-names-none: an empty `run_id`, `id`, `task_id`,
 /// `cli_session.id` or `agent_family` names nothing, as an absent one does, so
@@ -2278,11 +2340,11 @@ fn a_root_establishes_its_model_rows() {
     );
     let text = env.histor(&["trace", "--scope", "demo", &sel, "--models"]);
     let text = String::from_utf8_lossy(&text.stdout).into_owned();
-    assert!(
-        text.lines().any(|l| l
-            == "model implement m-1 claude-code invocations 2 known_micro_usd 250000 unknown_count 1"),
-        "{text}"
+    let line = format!(
+        "model implement m-1 claude-code invocations 2 known_micro_usd 250000 unknown_count 1 \
+         transcripts session:{origin}/claude-code/s-1"
     );
+    assert!(text.lines().any(|l| l == line), "{text}");
     // A later invocation and a second keep: the newer capture's rows replace
     // the older ones instead of adding to them. §FS-coverage.6 item 4
     write(

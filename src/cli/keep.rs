@@ -318,6 +318,11 @@ fn root_part(root: &Root) -> Result<(Part, Vec<Failure>), Error> {
         ));
         p.nodes.insert(sel, json!({"tasks": run.tasks}));
     }
+    // Each session the records name lists the tasks it ran, if any.
+    // §FS-sources.1 §DF-session-names-its-tasks
+    for (sel, tasks) in rhei::session_tasks(&p.files, &root.origin) {
+        p.nodes.insert(sel, json!({"tasks": tasks}));
+    }
     p.models = rhei::models(&p.files, &root.origin, &p.target);
     Ok((p, lost))
 }
