@@ -13,7 +13,7 @@ pub struct Args {}
 
 pub fn run(g: &Global, _a: Args) -> Outcome {
     let rebuild = || -> Result<ResultEnv, ErrorEnv> {
-        let target = resolve_read(g, OP, None)?
+        let target = resolve_read(g, OP, None, None)?
             .ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
         let store = target.open(OP)?;
         let store_err = |e| ErrorEnv::from_store(OP, e);

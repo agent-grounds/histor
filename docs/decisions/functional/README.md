@@ -101,6 +101,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-unheld-is-reached](unheld-is-reached.md#df-unheld-is-reached-an-unheld-observation-is-reached-through-its-target) | E2E round 1: an unheld observation is reached through its target |
 | [§DF-line-blame-runs](line-blame-runs.md#df-line-blame-runs-a-line-answer-maps-each-run-of-lines-to-its-revision) | E2E round 1: a line answer maps each run of lines to its revision |
 | [§DF-blame-defaults](blame-defaults.md#df-blame-defaults-a-line-is-blamed-with-gits-defaults-whatever-the-checkout-configures) | E2E round 3: a line is blamed with git's defaults, whatever the checkout configures |
+| [§DF-unheld-cut](unheld-cut.md#df-unheld-cut-a-cut-no-authorized-chain-holds-is-refused) | E2E round 3: a cut no authorized chain holds is refused |
 | [§DF-staging-reclaimed](staging-reclaimed.md#df-staging-reclaimed-the-locks-next-holder-reclaims-staging) | D74: the lock's next holder reclaims `tmp/` staging |
 | [§DF-abandoned-work](abandoned-work.md#df-abandoned-work-a-closed-pull-request-reads-as-no-landing-observed) | E2E: a closed pull request reads as no landing observed |
 | [§DF-heads-need-review](heads-need-review.md#df-heads-need-review-every-produced-head-is-graded-on-its-own-review) | E2E: every produced head is graded on its own review |
