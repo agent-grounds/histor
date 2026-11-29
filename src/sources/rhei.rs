@@ -472,8 +472,10 @@ fn walk(dir: &Path, rel: &[u8], inv: &mut Inventory) -> Result<(), Error> {
 }
 
 /// Marks the recorded prompts and configs among the evidence objects, by the
-/// hashes rhei's start records name, and grades `rhei-prompts`.
-/// §FS-sources.5 §FS-workspace.1
+/// hashes rhei's start records name, and grades `rhei-prompts`. A root whose
+/// start records name no recorded prompt holds none: absence is no positive
+/// reason, so it is a `gap`, never `not_applicable`.
+/// §FS-sources.5 item 3 §FS-coverage.1 §FS-workspace.1
 fn prompts(target: &str, inv: &mut Inventory) {
     let mut expected: Vec<(String, &'static str)> = Vec::new();
     for f in &inv.files {
@@ -501,12 +503,7 @@ fn prompts(target: &str, inv: &mut Inventory) {
         }
     }
     let state = match (expected.is_empty(), missing) {
-        (true, _) => coverage(
-            target,
-            "rhei-prompts",
-            "not_applicable",
-            "no evidence start records",
-        ),
+        (true, _) => coverage(target, "rhei-prompts", "gap", MISSING_EVIDENCE),
         (false, 0) => coverage(target, "rhei-prompts", "present", ""),
         (false, n) => coverage(
             target,
@@ -518,9 +515,15 @@ fn prompts(target: &str, inv: &mut Inventory) {
     inv.coverage.push(state);
 }
 
+/// The reason of a rhei source's `gap` when the root holds none of its
+/// records. §FS-sources.5 item 3
+const MISSING_EVIDENCE: &str = "missing_evidence";
+
 /// The explicit inventory of a root. A root is its directory, not its path:
 /// one removed or replaced since it was found holds nothing of it, so it is
-/// `bytes_missing`, never an empty inventory. §FS-workspace.1 §FS-begin.5
+/// `bytes_missing`, never an empty inventory. `accounting` is graded like
+/// `rhei-prompts`: no invocation record is a `gap`. §FS-workspace.1
+/// §FS-begin.5 §FS-sources.5 item 3
 pub fn inventory(root: &Root) -> Result<Inventory, Error> {
     let target = root.selector();
     let shown = root.path.display().to_string();
@@ -549,12 +552,7 @@ pub fn inventory(root: &Root) -> Result<Inventory, Error> {
     inv.coverage.push(if accounting {
         coverage(&target, "accounting", "present", "")
     } else {
-        coverage(
-            &target,
-            "accounting",
-            "not_applicable",
-            "no invocation records",
-        )
+        coverage(&target, "accounting", "gap", MISSING_EVIDENCE)
     });
     Ok(inv)
 }

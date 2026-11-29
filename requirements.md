@@ -2069,6 +2069,14 @@ capability.
 2. Rhei-composed prompts do not include harness-added instructions. Histor
    records the observations of the configured `instruction_files`, never a
    whole home directory.
+3. A root's `rhei-prompts` row is `present` when every prompt and config its
+   evidence start records name as stored originals is held with those bytes,
+   and a `gap` naming the missing count otherwise. A root whose start records
+   name none, as a root made before rhei recorded evidence, is a `gap` with
+   reason `missing_evidence`; so is its `accounting` row when it holds no
+   invocation record. Absence is no positive reason
+   ([§FS-coverage.1](requirements.md#1-coverage-states)), so neither is `not_applicable`.
+   [§DF-absent-evidence-is-a-gap](docs/decisions/functional/absent-evidence-is-a-gap.md#df-absent-evidence-is-a-gap-a-root-that-recorded-nothing-is-a-gap-not-not_applicable)
 
 ### 6. Forge
 

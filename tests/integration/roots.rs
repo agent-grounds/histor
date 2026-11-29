@@ -2405,3 +2405,85 @@ fn dispose_names_the_way_out_of_a_nested_repository() {
     let r = keep(&env, &["--dispose", outer, "--require-held"]);
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
 }
+
+/// §FS-sources.5 item 3 §FS-coverage.1 §FS-acceptance.5 item 2: a root that
+/// ran an agent but holds no recorded prompt grades `rhei-prompts` as a
+/// `gap` with reason `missing_evidence`, and a root with no invocation record
+/// grades `accounting` the same way; absence is no positive reason, so
+/// neither is `not_applicable`, and a work whose other required sources are
+/// present answers `partial`, strict exit 3. §DF-absent-evidence-is-a-gap
+#[test]
+fn a_root_that_recorded_no_prompt_is_a_gap() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("prompts-gap");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    fs::remove_dir_all(root.join("runtime/evidence")).unwrap();
+    env.scope("demo", &[&plans], &[&app], &[]);
+    let rp = root.to_str().unwrap();
+    let r = env.histor_in(&app, &["begin", "--rhei", rp], &[], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let work = r.out().trim().to_string();
+    let ap = app.to_str().unwrap();
+    for args in [
+        &["--scope", "demo", "--all"][..],
+        &["--scope", "demo", "--repo", ap, "HEAD", "--work", &work],
+        &[
+            "--scope", "demo", "--repo", ap, "HEAD", "--as", "reviewed", "--review", "o/r/t/1",
+            "--work", &work,
+        ],
+    ] {
+        let r = keep(&env, args);
+        assert_eq!(
+            r.code,
+            0,
+            "{args:?}: {}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+    }
+    let trace = |strict: bool| {
+        let mut a = vec!["trace", "--scope", "demo", &work, "--format", "json"];
+        if strict {
+            a.push("--require-complete");
+        }
+        env.histor(&a)
+    };
+    let row = |v: &Value, source: &str| -> Value {
+        let rows: Vec<&Value> = v["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["source"] == source)
+            .collect();
+        assert_eq!(rows.len(), 1, "{source}: {v}");
+        json!([rows[0]["state"], rows[0]["reason"]])
+    };
+    let v = trace(false).json();
+    assert_eq!(row(&v, "rhei-prompts"), json!(["gap", "missing_evidence"]));
+    assert_eq!(row(&v, "accounting"), json!(["present", null]));
+    let others = [
+        "workspace",
+        "accounting-transcripts",
+        "reviewed-code",
+        "produced-code",
+    ];
+    for source in others {
+        assert_eq!(row(&v, source)[0], "present", "{source}: {v}");
+    }
+    assert_eq!(v["status"], "partial", "{v}");
+    assert_eq!(trace(true).code, 3);
+
+    fs::remove_dir_all(root.join("runtime/accounting")).unwrap();
+    let r = keep(&env, &["--scope", "demo", rp]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = trace(false).json();
+    assert_eq!(row(&v, "accounting"), json!(["gap", "missing_evidence"]));
+    assert_eq!(v["status"], "partial", "{v}");
+}
