@@ -494,7 +494,10 @@ existing receipt. [§FS-append.3](requirements.md#3-idempotency)
 ### 5. Strictness
 
 Only revision capture may follow a scope's `on_failure = "warn"`: success then
-requires a durable unheld observation and `receipt: null`. Workspace, session,
+requires a durable unheld observation and `receipt: null`. An explicit
+`--require-held` or `--allow-loss` replaces `warn` for that call, so a
+revision that cannot be held refuses or is lost exactly as under `refuse`
+([§FS-workspace.3](requirements.md#3-loss)). Workspace, session,
 archive and disposal custody are always strict: what cannot be held refuses,
 exit 1. [§FS-workspace.4](requirements.md#4-strict-custody)
 

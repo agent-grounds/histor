@@ -310,6 +310,42 @@ fn an_atomic_successor_failure_publishes_nothing() {
     assert_eq!(strict.code, 1);
 }
 
+/// §FS-keep.5 §FS-keep.3 §FS-workspace.3: an explicit `--allow-loss`
+/// replaces the scope's `warn` for that call, so a revision that cannot be
+/// held is a `loss` record carrying the reason, as under `refuse`.
+#[test]
+fn allow_loss_overrides_warn() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-warn-loss");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[("on_failure = \"refuse\"", "on_failure = \"warn\"")],
+    );
+    let missing = "1".repeat(40);
+    let r = keep(
+        &env,
+        &[
+            "--repo",
+            app.to_str().unwrap(),
+            &missing,
+            "--allow-loss",
+            "gone",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "loss");
+    assert_eq!(v["receipt"], serde_json::Value::Null);
+    let rec = v["record"].as_str().unwrap();
+    assert_eq!(read_record(&env.vault("demo"), rec)["kind"], "loss");
+    assert_eq!(body(&env, "demo", rec)["details"]["reason"], "gone");
+}
+
 /// §FS-revisions.5 §FS-revisions.6: under `bundle = "thin"` a branch depends
 /// on the custodian's base, a revision at the custodian's tip holds no
 /// bundle, and a revision with no merge base falls back to self-contained.
