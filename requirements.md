@@ -717,7 +717,8 @@ Histor-Work: histor:v1:<32hex>
    one keep record may hold many works ([§FS-keep.4](requirements.md#4-one-call-one-record)).
 2. **Reached records.** A record of the cut is reached when a relation of its
    body touches the component, its `work` array names a work in it, a
-   top-level directory of its tree names an entity in it, or it is a `loss`
+   top-level directory of its tree names an entity in it (a node, or an
+   object: a native archive is held under `object:<sha256>/`), or it is a `loss`
    record with a lost item (a `details.items` row in status `loss`) whose
    target is in it.
 3. **Bodies.** From each reached body the walk reads `relations`, the
@@ -787,8 +788,8 @@ Histor-Work: histor:v1:<32hex>
    revisions. A path missing at the revision is `path_missing` and a range
    beyond the file is `selector_invalid`, both exit 2. A logical repository id
    never invents a `HEAD`.
-4. A record query starts from the endpoints and works of that record; an
-   object query from those of every record that names the object.
+4. A record query starts from the entities that record names; an object
+   query from the object and the entities of every record that names it.
 5. A `mail:` query answers `no_record` with the coverage `not_enrolled` while
    akoe is not enrolled. [§FS-sources.7](requirements.md#7-mail)
 
