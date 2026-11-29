@@ -898,8 +898,9 @@ impl Unread {
 /// The bytes of each regular-file member of a tar, in order. A member of a
 /// type tar does not know is a regular file, as POSIX has tar extract it; a
 /// sparse member (type `S` or pax `GNU.sparse.*` records) or a multi-volume
-/// continuation (type `M`) stores bytes that are not the file's, so the tar
-/// cannot be listed. §FS-keep.6 item 5
+/// continuation (type `M`) stores bytes that are not the file's, and a
+/// non-zero byte after the end-of-archive block may be a further tar that
+/// `tar -i` extracts, so the tar cannot be listed. §FS-keep.6 item 5
 /// §DF-unlistable-archive-members
 fn tar_members(tar: &[u8]) -> Result<Vec<&[u8]>, Unread> {
     use Unread::{NotTar, Unlistable};
@@ -910,6 +911,9 @@ fn tar_members(tar: &[u8]) -> Result<Vec<&[u8]>, Unread> {
             .get(at..at + 512)
             .ok_or(NotTar("it ends before its end-of-archive block"))?;
         if h.iter().all(|&b| b == 0) {
+            if tar[at..].iter().any(|&b| b != 0) {
+                return Err(Unlistable("bytes after its end-of-archive block"));
+            }
             return Ok(out);
         }
         let stored = tar_number(&h[148..156]).ok_or(NotTar("bad header checksum"))?;
@@ -1028,6 +1032,10 @@ mod tests {
         assert_eq!(pax_record(b"99 size=1\n", "size"), None);
         assert!(tar_members(b"").is_err());
         assert_eq!(tar_members(&[0; 1024]), Ok(Vec::new()));
+        assert!(matches!(
+            tar_members(&[[0; 1024], [1; 1024]].concat()),
+            Err(Unread::Unlistable(_))
+        ));
         assert_eq!(
             pax_records(b"18 GNU.sparse.x=1\n10 size=7\n9 bad\n"),
             vec![(&b"GNU.sparse.x"[..], &b"1"[..]), (&b"size"[..], &b"7"[..])]
