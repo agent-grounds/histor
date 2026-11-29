@@ -6,7 +6,7 @@
 //! - `keep --archive TAR --run RUN-ID --digest MANIFEST-SHA`
 //! - `keep --all [--publish-witness] [--dry-run]`
 //! - `keep --publish-witness`
-//! - `keep --dispose DIR [--require-held|--allow-loss REASON]`
+//! - `keep --dispose DIR [--work W] [--require-held|--allow-loss REASON]`
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
@@ -137,8 +137,9 @@ fn keep(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         1 => {}
         _ => return Err(usage("the keep forms are exclusive")),
     }
+    // `--work` also names the work a disposal's worktree served. §DF-dispose-takes-work
     let target_only = a.repo.is_some()
-        || a.work.is_some()
+        || (a.work.is_some() && a.dispose.is_none())
         || a.role.is_some()
         || a.review.is_some()
         || a.supersedes.is_some()
@@ -1071,6 +1072,7 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
 /// ownership refuses before a byte is copied, and a boundary that changes
 /// before the append refuses with `inventory_changed`. §FS-workspace.2
 fn dispose(g: &Global, dir: &Path, a: &Args) -> Result<Outcome, ErrorEnv> {
+    let w_work = a.work.as_deref().map(|s| work(OP, s)).transpose()?;
     let dir = std::fs::canonicalize(dir)
         .map_err(|e| ErrorEnv::new(OP, "bytes_missing", format!("{}: {e}", dir.display())))?;
     let probe = |d: &Declarations| workspace::owns(d, &dir);
@@ -1091,6 +1093,8 @@ fn dispose(g: &Global, dir: &Path, a: &Args) -> Result<Outcome, ErrorEnv> {
     );
     b.parts = parts;
     b.failures = failures;
+    // Every item is `part-of` the work. §FS-keep.3 item 5 §DF-dispose-takes-work
+    b.work = w_work.into_iter().collect();
     b.allow_loss = a.allow_loss.clone();
     let (decl, again) = (w.decl.clone(), dir.clone());
     b.stable = Some(Box::new(move || match dispose_parts(&decl, &again) {

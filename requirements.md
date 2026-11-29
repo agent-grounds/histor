@@ -586,7 +586,7 @@ The five forms are mutually exclusive; mixing them is exit 2.
 | `keep --archive TAR --run RUN-ID --digest MANIFEST-SHA` | Holds one native rhei archive byte-for-byte ([§FS-keep.6](requirements.md#6-native-archives)). |
 | `keep --all [--publish-witness] [--dry-run]` | Reconciles one scope ([§FS-keep.7](requirements.md#7-reconciling-a-scope)). |
 | `keep --publish-witness` | Publishes a witness checkpoint only ([§FS-witness.3](requirements.md#3-publishing)). |
-| `keep --dispose DIR [--require-held\|--allow-loss REASON]` | Whole-boundary custody before a deletion; deletes nothing ([§FS-workspace.2](requirements.md#2-disposal)). |
+| `keep --dispose DIR [--work W] [--require-held\|--allow-loss REASON]` | Whole-boundary custody before a deletion; deletes nothing ([§FS-workspace.2](requirements.md#2-disposal)). |
 
 ### 2. Targets
 
@@ -614,8 +614,9 @@ The five forms are mutually exclusive; mixing them is exit 2.
    ([§FS-append.3](requirements.md#3-idempotency)).
 5. `--work W` associates the work: the record's `work` array names it and
    each item is `part-of` it with basis `declared`, the assertion trace and
-   restore reach the item by ([§FS-trace.9](requirements.md#9-what-the-walk-reads)). `HISTOR_WORK` is never read
-   implicitly by `keep`.
+   restore reach the item by ([§FS-trace.9](requirements.md#9-what-the-walk-reads)). It belongs to `--dispose` as
+   well, so a disposal names the work begun in its worktree. `HISTOR_WORK` is
+   never read implicitly by `keep`.
 6. `--require-held` exits 1 unless every item is `held` or `held_dependent`.
    `--allow-loss REASON` turns bytes that cannot be held into a durable `loss`
    record ([§FS-workspace.3](requirements.md#3-loss)). Giving both is exit 2,
@@ -1887,8 +1888,12 @@ enters it, and its files are ordinary files whose custody git decides.
 
 ### 2. Disposal
 
-`histor keep --dispose DIR [--require-held|--allow-loss REASON]` captures the
-whole boundary and deletes nothing.
+`histor keep --dispose DIR [--work W] [--require-held|--allow-loss REASON]`
+captures the whole boundary and deletes nothing. `--work W` associates the work
+exactly as for a target ([§FS-keep.3](requirements.md#3-roles-and-options) item 5): every item of the disposal is `part-of`
+W, so trace and restore of W reach the held files, HEAD's commits and the
+contained roots. Nothing else joins a work to a disposal: the worktree a bind
+records is a path, and a path names no work. [§DF-dispose-takes-work](docs/decisions/functional/dispose-takes-work.md#df-dispose-takes-work-a-disposal-names-its-work-by---work-never-by-its-path)
 
 1. It captures every contained root, every authorized uncommitted file (path,
    git's mode ([§FS-objects.2](requirements.md#2-trees) item 3) and bytes, with no invented git oid) and every required shared
@@ -1937,7 +1942,8 @@ The caller's sequence:
 
 1. Exclude every writer from the worktree.
 2. Run `histor keep --dispose "$WT" --require-held --json > "$RECEIPT_FILE"`,
-   with the receipt file outside the boundary.
+   with the receipt file outside the boundary, adding `--work "$W"` when a
+   work was begun in the worktree.
 3. Check the receipt against the unchanged inventory: every path is either
    held, in the tree of the receipt's items with its mode and hash, or in the
    receipt's `omitted` with its reason ([§FS-output.3](requirements.md#3-historresultv1) item 7).
