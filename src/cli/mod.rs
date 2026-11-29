@@ -211,11 +211,13 @@ pub const ERROR_CODES: [&str; 19] = [
     "not_implemented",
 ];
 
-/// The usage codes, exit 2; every other error is exit 1. §FS-cli.4
+/// The usage codes, exit 2; every other error is exit 1. `scope_unknown` is
+/// operational, a missing vault, except for an unknown name, which
+/// [`named_target`] refuses with exit 2. §FS-cli.4 §FS-cli.3 item 4
 pub fn exit_for(code: &str) -> i32 {
     match code {
         "usage" | "selector_invalid" | "selector_ambiguous" | "path_missing"
-        | "scope_forbidden" | "scope_unknown" | "identity_conflict" | "destination_exists" => 2,
+        | "scope_forbidden" | "identity_conflict" | "destination_exists" => 2,
         _ => 1,
     }
 }
@@ -251,6 +253,13 @@ impl ErrorEnv {
 
     pub fn from_store(operation: &str, e: Error) -> ErrorEnv {
         ErrorEnv::new(operation, e.code, e.detail)
+    }
+
+    /// The same refusal under another exit, for a code whose exit depends on
+    /// the case. §FS-cli.3 item 4
+    pub fn with_exit(mut self, exit_code: i32) -> ErrorEnv {
+        self.exit_code = exit_code;
+        self
     }
 
     /// Authorized typed selectors for an ambiguous or malformed selector.
@@ -565,6 +574,22 @@ pub fn named_target(g: &Global, op: &str, name: &str) -> Result<Target, ErrorEnv
             format!("invalid scope name {name:?}"),
         ));
     }
+    let root = match &g.store {
+        Some(s) => s.clone(),
+        None => default_root(name)
+            .ok_or_else(|| ErrorEnv::new(op, "usage", "no data home: set HOME"))?,
+    };
+    let path = scope_file_path(name);
+    // Neither a scope file nor a vault: the name is unknown, a usage error
+    // asked before authorization. §FS-cli.3 item 4
+    if !path.as_ref().is_some_and(|p| p.exists()) && !root.exists() {
+        return Err(ErrorEnv::new(
+            op,
+            "scope_unknown",
+            format!("unknown scope {name}: no scope file and no vault"),
+        )
+        .with_exit(2));
+    }
     if !authorized_scopes().iter().any(|s| s == name) {
         return Err(ErrorEnv::new(
             op,
@@ -572,17 +597,12 @@ pub fn named_target(g: &Global, op: &str, name: &str) -> Result<Target, ErrorEnv
             format!("scope {name} is not authorized"),
         ));
     }
-    let file = match scope_file_path(name).map(std::fs::read_to_string) {
+    let file = match path.map(std::fs::read_to_string) {
         Some(Ok(text)) => Some(
             policy::parse(&text)
                 .map_err(|d| ErrorEnv::new(op, "usage", format!("scope file {name}: {d}")))?,
         ),
         _ => None,
-    };
-    let root = match &g.store {
-        Some(s) => s.clone(),
-        None => default_root(name)
-            .ok_or_else(|| ErrorEnv::new(op, "usage", "no data home: set HOME"))?,
     };
     Ok(Target {
         name: Some(name.to_string()),
@@ -626,7 +646,11 @@ pub fn resolve_read(
         (_, Some(probe)) => {
             let mut hits = Vec::new();
             for name in &scopes {
-                let t = named_target(g, op, name)?;
+                // An unknown name among several matches nothing. §FS-cli.3 item 3
+                let t = match named_target(g, op, name) {
+                    Err(e) if e.code == "scope_unknown" => continue,
+                    t => t?,
+                };
                 if t.open(op).is_ok_and(|s| probe(&s)) {
                     hits.push(t);
                 }
@@ -799,6 +823,7 @@ mod tests {
             "bytes_missing",
             "record_hash_mismatch",
             "lock_failed",
+            "scope_unknown",
         ] {
             assert_eq!(exit_for(c), 1, "{c}");
         }

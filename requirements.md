@@ -219,14 +219,21 @@ are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-beg
 2. An explicit `--scope` outside the authorized scopes is exit 2.
 3. Without `--scope`, a write resolves the one scope whose declarations own
    its target ([§FS-scope-file.5](requirements.md#5-ownership)); a read resolves exactly one authorized match.
+4. A scope the call resolves to by name, through `--scope` or as the one
+   authorized scope, is unknown when it has neither a scope file nor a vault:
+   `scope_unknown`, exit 2, ahead of item 2, whose `scope_forbidden` is for a
+   scope that exists. A known scope whose vault is missing or moved, and a
+   call with no authorized scope at all, are `scope_unknown`, exit 1: the call
+   is well formed and the store is not where it should be.
+   [§DF-scope-unknown](docs/decisions/functional/scope-unknown.md#df-scope-unknown-an-unknown-name-is-a-usage-error-a-missing-vault-is-not)
 
 ### 4. Exit codes
 
 | Exit | Meaning |
 |---|---|
 | 0 | An answered read (complete, partial or no record), or a successful mutation. |
-| 1 | An operational or integrity error, a refused custody, or a failed loss write. |
-| 2 | A usage error: an ambiguous or invalid selector, a path missing at the revision, a forbidden explicit scope, a conflicting identity, or an existing destination. |
+| 1 | An operational or integrity error, a missing or moved vault, a refused custody, or a failed loss write. |
+| 2 | A usage error: an ambiguous or invalid selector, a path missing at the revision, an unknown or forbidden scope name, a conflicting identity, or an existing destination. |
 | 3 | `trace --require-complete`: the answer is partial. |
 | 4 | `trace --require-complete`: there is no record. |
 
