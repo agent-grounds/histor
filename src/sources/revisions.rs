@@ -3,6 +3,7 @@
 //! runs only for a new observation. The source repository is only read.
 //! §FS-revisions §FS-keep.3 §AR-sources
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -10,8 +11,11 @@ use serde_json::{json, Value};
 use super::capture::{coverage, evidence, relation, BundleJob, Dep, Hold, Part};
 use super::scope::Declarations;
 use crate::git::{bundle, revision};
-use crate::model::ids::{decode_component, encode_component};
+use crate::model::ids::{decode_component, encode_component, WorkId};
 use crate::store::Error;
+
+/// The commit trailer that carries a work. §FS-hook.1 §FS-revisions.8
+pub const TRAILER: &str = "Histor-Work";
 
 /// A repository's restore key: its id with `:` as `-`, one safe path
 /// component. §FS-keep.9 item 3
@@ -140,6 +144,7 @@ pub fn revision(decl: &Declarations, ask: &Ask, spec: &str) -> Result<Revision, 
         "custodian": base.as_ref().map(|b| b.tip.custodian.clone()),
     });
     describe(&mut p, ask, Some(&oid));
+    join_trailers(&mut p, ask, &oid)?;
     p.details.insert("base".into(), json!(base_sel));
     p.details.insert(
         "distance".into(),
@@ -173,6 +178,25 @@ fn describe(p: &mut Part, ask: &Ask, oid: Option<&str>) {
         p.relations
             .push(relation(&p.target, "supersedes", b, "declared", none()));
     }
+}
+
+/// The held commit's `Histor-Work:` trailers: the revision is `part-of` each
+/// well-formed work, basis `recorded`; a malformed value joins nothing.
+/// §FS-revisions.8 item 4 §FS-sources.1 §DF-trailer-joins
+fn join_trailers(p: &mut Part, ask: &Ask, oid: &str) -> Result<(), Error> {
+    let values =
+        revision::trailers(&ask.repo, oid, TRAILER).map_err(|d| Error::new("io_failed", d))?;
+    let works: BTreeSet<String> = values
+        .iter()
+        .filter_map(|v| WorkId::parse(v))
+        .map(|w| w.to_string())
+        .collect();
+    for w in works {
+        let ev = evidence(None, Some(TRAILER));
+        p.relations
+            .push(relation(&p.target, "part-of", &w, "recorded", ev));
+    }
+    Ok(())
 }
 
 /// The durable unheld observation of a revision whose bytes cannot be held,

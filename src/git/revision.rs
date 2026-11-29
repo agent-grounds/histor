@@ -95,6 +95,23 @@ pub fn has_closure(dir: &Path, oid: &str, base: Option<&str>) -> bool {
     cli::run(dir, &args).is_ok()
 }
 
+/// The values of the commit's `key` trailers, in message order, as
+/// `git log -1 --format=%(trailers:key=KEY,valueonly)` prints them.
+/// §FS-revisions.8 item 4
+pub fn trailers(dir: &Path, oid: &str, key: &str) -> Result<Vec<String>, String> {
+    let format = format!("--format=%(trailers:key={key},valueonly)");
+    let out = cli::text(
+        dir,
+        &["log", "-1", "--no-show-signature", &format, oid, "--"],
+    )?;
+    Ok(out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
 /// An all-zeros oid of either object format. §FS-hook.2 item 1
 pub fn is_zero(oid: &str) -> bool {
     matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b == b'0')
