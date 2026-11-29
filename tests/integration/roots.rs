@@ -475,6 +475,66 @@ fn erasing_a_member_takes_the_archive_that_contains_it() {
     assert_eq!(r.error()["code"], "native_verify_failed");
 }
 
+/// §FS-trace.9 items 2, 7 and 8 §FS-trace.10 item 4: a held archive that
+/// reaches no work is an answer, not `no_record`: an object or record query
+/// shows the archive and its native-verify coverage and is `partial` with the
+/// gap `work_unknown`; only an object nothing holds is `no_record`.
+#[test]
+fn a_held_archive_without_a_work_answers_partial() {
+    let (env, _plans, _root) = setup("archive-trace");
+    let tar = env.dir.join("run-1.tar");
+    let bytes = ustar(&[("manifest.json", Some(b"{}\n"))]);
+    fs::write(&tar, &bytes).unwrap();
+    let bin = fake_rhei(&env.dir, &sha256(&bytes));
+    let manifest = "c".repeat(64);
+    let args = [
+        "--json",
+        "keep",
+        "--archive",
+        tar.to_str().unwrap(),
+        "--run",
+        "run-1",
+        "--digest",
+        &manifest,
+    ];
+    let k = env.histor_with(&args, &[("PATH", bin.to_str().unwrap())]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let object = k.json()["items"][0]["target"].as_str().unwrap().to_string();
+    let record = k.json()["record"].as_str().unwrap().to_string();
+    for sel in [&object, &record] {
+        let r = env.histor(&["--json", "trace", sel]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        let v = r.json();
+        assert_eq!(v["status"], "partial", "{sel}: {v}");
+        let codes: Vec<&str> = v["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["code"].as_str().unwrap())
+            .collect();
+        assert_eq!(codes, ["work_unknown"], "{sel}");
+        assert_eq!(v["artifacts"][0]["object"], object.as_str());
+        assert_eq!(v["artifacts"][0]["kind"], "archive");
+        assert_eq!(v["artifacts"][0]["state"], "present");
+        assert!(
+            v["coverage"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["subject"] == object.as_str()
+                    && c["source"] == "native-verify"
+                    && c["state"] == "present"),
+            "{sel}: {v}"
+        );
+        let strict = env.histor(&["--json", "trace", sel, "--require-complete"]);
+        assert_eq!(strict.code, 3, "{sel}");
+    }
+    let absent = format!("object:{}", "d".repeat(64));
+    let v = env.histor(&["--json", "trace", &absent]).json();
+    assert_eq!(v["status"], "no_record");
+    assert_eq!(v["gaps"][0]["code"], "cause_unknown");
+}
+
 /// §FS-workspace.2 §FS-keep.9 item 4: a disposal holds the contained root
 /// and the uncommitted files with path, mode and bytes, omits caches, deletes
 /// nothing, and refuses an unowned boundary without copying.

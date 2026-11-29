@@ -83,6 +83,12 @@ pub fn node_kind(id: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether a tree's top-level directory names an entity: a node, or the
+/// object a native archive is held under. §FS-trace.9 item 2
+pub fn names_entity(id: &str) -> bool {
+    node_kind(id).is_some() || ObjectId::parse(id).is_some()
+}
+
 /// The resolved query: its canonical identity and the entities the walk
 /// starts from. §FS-trace.10
 #[derive(Clone, Debug, Default)]
@@ -305,7 +311,7 @@ impl<'a> Walk<'a> {
                 .iter()
                 .flat_map(|t| t.entries.iter())
                 .filter_map(|e| top_level(&e.path))
-                .filter(|t| node_kind(t).is_some())
+                .filter(|t| names_entity(t))
                 .collect();
             let lost = match &body {
                 Body::Ok(v) if rec.kind == Kind::Loss => lost_targets(v),
@@ -437,7 +443,7 @@ impl<'a> Walk<'a> {
             .iter()
             .flat_map(|t| t.entries.iter())
             .filter(|e| match top_level(&e.path) {
-                Some(t) if node_kind(&t).is_some() => self.component.contains(&t),
+                Some(t) if names_entity(&t) => self.component.contains(&t),
                 _ => true,
             })
             .collect()

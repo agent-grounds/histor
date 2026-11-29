@@ -270,6 +270,7 @@ pub(super) fn resolve(pre: &Pre, w: &Walk<'_>) -> Result<Query, ErrorEnv> {
             let hit = one(h, refs.iter().map(|o| o.hex()))?;
             if let Some(o) = hit.and_then(|x| ObjectId::from_hex(&x)) {
                 q.id = o.to_string();
+                q.seeds.push(q.id.clone());
                 for l in w.records.iter().filter(|l| l.rec.objects.contains(&o)) {
                     q.seeds.extend(w.named_by(l));
                 }
