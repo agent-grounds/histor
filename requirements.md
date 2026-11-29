@@ -1309,9 +1309,10 @@ and publishes nothing; a corrupt one refuses the same way with
 The required objects are those trace grades ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 7): each reached
 record's own policy, tree and body, and the bytes of every entry of its tree
 the answer admits, so an erased tree is the gap `erased`, never an empty
-export. One that is missing, corrupt or erased has the same gap row
-in `manifest.json` as in trace and an `object_missing` or `erased` finding in
-the result, whether or not its record's tree still lays files out.
+export. One that is missing, corrupt or erased has the same gap row in
+`manifest.json` as in trace and an `object_missing`, `object_mismatch` or
+`erased` finding in the result, whether or not its record's tree still lays
+files out; a corrupt one's finding is `object_mismatch`, like its gap.
 [§DF-queried-record-is-reached](docs/decisions/functional/queried-record-is-reached.md#df-queried-record-is-reached-a-record-the-query-names-is-reached) `--code-base REPO` supplies a custodian's repository for bundle
 prerequisites. `--allow-partial` exports what is available plus a gap list in
 `manifest.json`, never an empty substitute, and exits 0. A commit held at zero

@@ -1432,6 +1432,53 @@ fn a_corrupt_object_is_named_and_a_repeat_keep_repairs_it() {
     assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
 }
 
+/// §FS-restore.5 §FS-output.3 item 6 §DF-corrupt-is-not-missing: with
+/// `--allow-partial` a corrupt object is named as corruption in the result
+/// too: its finding is `object_mismatch`, like its manifest gap and the
+/// refusal without the flag, never `object_missing`.
+#[test]
+fn a_partial_restore_names_a_corrupt_object_as_a_mismatch() {
+    let (env, _plans, root) = setup("partial-corrupt-object");
+    fs::write(root.join("d.txt"), "data\n").unwrap();
+    let k = keep(&env, &[root.to_str().unwrap()]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let record = k.json()["record"].as_str().unwrap().to_string();
+    let obj = format!("object:{}", sha256(b"data\n"));
+    let file = crate::common::object_path(&env.vault("demo"), &obj);
+    fs::write(&file, zstd::stream::encode_all(&b"evil"[..], 3).unwrap()).unwrap();
+
+    let out = env.histor(&[
+        "--json",
+        "restore",
+        "--scope",
+        "demo",
+        &record,
+        "--to",
+        "o-partial",
+        "--allow-partial",
+    ]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let r = out.json();
+    let findings: Vec<(&str, &str)> = r["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["code"].as_str().unwrap(), f["object"].as_str().unwrap()))
+        .collect();
+    assert_eq!(findings, vec![("object_mismatch", obj.as_str())], "{r}");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("o-partial/manifest.json")).unwrap())
+            .unwrap();
+    let gaps: Vec<&str> = manifest["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["subject"] == obj.as_str())
+        .map(|g| g["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(gaps, vec!["object_mismatch"], "{manifest}");
+}
+
 /// §FS-restore.5 §FS-restore.2 item 5 §FS-erase.3 item 1 §FS-trace.9 item 7
 /// §DF-queried-record-is-reached: a reached record's own objects are required
 /// like its entries' bytes. With the record's body erased, trace has the

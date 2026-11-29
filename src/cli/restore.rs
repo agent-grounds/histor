@@ -133,13 +133,16 @@ fn restore(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         allow_partial: a.allow_partial,
     };
     let out = staged(&a.to, |stage| restore::tree(&w, &answer, &opts, stage))?;
-    // A gap of the export is a finding; the query is held when none is.
+    // A gap of the export is a finding; the query is held when none is. A
+    // corrupt object's finding names the corruption, like its gap.
+    // §FS-restore.5 §DF-corrupt-is-not-missing
     let findings: Vec<Finding> = out
         .gaps
         .iter()
         .map(|g| {
             let code = match g["code"].as_str() {
                 Some("erased") => "erased",
+                Some("object_mismatch") => "object_mismatch",
                 _ => "object_missing",
             };
             let record = g["evidence"]["record"].as_str().and_then(RecordId::parse);

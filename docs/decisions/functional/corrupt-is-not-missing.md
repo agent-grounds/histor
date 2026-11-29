@@ -5,7 +5,8 @@ bytes do not hash to the id, or it is not exactly one plain zstd frame) is
 `corrupt`, never `missing`. Trace grades its artifact `corrupt` and leaves an
 `object_mismatch` gap with detail `the bytes do not hash to the id`; restore
 refuses with `object_mismatch`, exit 1, and publishes nothing, or with
-`--allow-partial` lists that gap. A keep that repeats the observation and so
+`--allow-partial` lists that gap in `manifest.json` and names the object in an
+`object_mismatch` finding of its result (E2E r2). A keep that repeats the observation and so
 stages bytes hashing to that id publishes them in place of a missing or
 corrupt copy before it reuses the receipt; a sound copy is left alone and
 erased bytes are never re-imported.
