@@ -327,6 +327,66 @@ fn a_root_keeps_its_work_and_keep_on_exit_reports() {
     assert_ne!(reborn.out().trim(), w);
 }
 
+/// §FS-begin.1 item 3 §FS-trace.9: the bind record relates the root
+/// `part-of` the work, so a later keep of the root without `--work` reaches
+/// the work, and trace of the work lists the root.
+#[test]
+fn a_bound_root_kept_without_work_reaches_its_work() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-root-join");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    env.scope("demo", &[&plans], &[&app], &[]);
+    let rp = root.to_str().unwrap();
+    let w = env.histor_in(&app, &["begin", "--rhei", rp], &[], b"");
+    assert_eq!(w.code, 0, "{}", String::from_utf8_lossy(&w.stderr));
+    let w = w.out().trim().to_string();
+    let rels = body(&env, "demo", &head(&env.vault("demo")))["relations"].clone();
+    let rels = rels.as_array().unwrap();
+    assert_eq!(rels.len(), 1, "{rels:?}");
+    let r = rels[0]["from"].as_str().unwrap().to_string();
+    assert_eq!(rels[0]["type"], "part-of");
+    assert_eq!(rels[0]["to"], w.as_str());
+    assert_eq!(rels[0]["basis"], "declared");
+
+    let kept = env.histor(&["keep", "--scope", "demo", rp, "--json"]);
+    assert_eq!(kept.code, 0, "{}", String::from_utf8_lossy(&kept.stderr));
+    assert_eq!(kept.json()["items"][0]["target"], r.as_str());
+    for sel in [w.as_str(), r.as_str()] {
+        let t = env
+            .histor(&["trace", "--scope", "demo", sel, "--json"])
+            .json();
+        assert_ne!(t["status"], "no_record", "{sel}: {t}");
+        let ids: Vec<&str> = t["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|n| n["id"].as_str())
+            .collect();
+        assert!(
+            ids.contains(&w.as_str()) && ids.contains(&r.as_str()),
+            "{sel}: {ids:?}"
+        );
+        assert!(
+            t["relations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["from"] == r.as_str()
+                    && x["type"] == "part-of"
+                    && x["to"] == w.as_str()),
+            "{sel}: {t}"
+        );
+    }
+}
+
 /// §FS-hook.1: the trailer is added only when bound to this worktree, once,
 /// and a covered backport keeps both works once each.
 #[test]

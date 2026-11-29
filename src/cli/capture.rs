@@ -326,6 +326,7 @@ pub fn commit(op: &'static str, w: &Writer, mut b: Batch) -> Result<Committed, E
         policy: w.decl.policy.clone(),
         parts: b.parts,
         details: b.details,
+        relations: Vec::new(),
         reuse: true,
         stable: b.stable,
     };
