@@ -618,6 +618,51 @@ fn a_line_query_blames_the_checkout() {
     );
 }
 
+/// A line query blamed at `HEAD` whose checkout file differs, staged or not,
+/// answers `HEAD`'s lines byte for byte and says so on stderr; `--rev` names
+/// the revision, so it prints no note. §FS-trace.10 item 3 §FS-trace.8 item 2
+/// §FS-cli.5 item 3
+#[test]
+fn a_line_query_on_an_edited_file_notes_the_revision_it_blamed() {
+    let fx = fixture("line-dirty");
+    let repo = fx.env.dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    git(&repo, &["commit", "-qm", "synthetic"]);
+    let ask = |extra: &[&str]| {
+        let base = ["--json", "trace", "--scope", "demo", "--repo", "repo"];
+        fx.env
+            .histor(&[&base[..], extra, &["line:a.txt:1"]].concat())
+    };
+    let clean = ask(&[]);
+    assert_eq!(clean.code, 0, "{}", String::from_utf8_lossy(&clean.stderr));
+    assert!(clean.stderr.is_empty(), "a clean file prints no note");
+    let rev = clean.json()["query"]["revision"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let note = format!(
+        "histor: note: a.txt differs in the checkout from {rev}; the lines are that revision's\n"
+    );
+    fs::write(repo.join("a.txt"), "edited, never committed\ntwo\n").unwrap();
+    let dirty = ask(&[]);
+    assert_eq!(dirty.code, 0, "{}", String::from_utf8_lossy(&dirty.stderr));
+    assert_eq!(
+        dirty.stdout, clean.stdout,
+        "dirty files never enter the answer"
+    );
+    assert_eq!(String::from_utf8_lossy(&dirty.stderr), note);
+    git(&repo, &["add", "a.txt"]);
+    let staged = ask(&[]);
+    assert_eq!(staged.stdout, clean.stdout);
+    assert_eq!(String::from_utf8_lossy(&staged.stderr), note, "staged");
+    let named = ask(&["--rev", &rev]);
+    assert_eq!(named.code, 0, "{}", String::from_utf8_lossy(&named.stderr));
+    assert!(named.stderr.is_empty(), "--rev names the revision blamed");
+}
+
 /// A range whose end is past the last line is beyond the file, however git
 /// clamps it; a range ending on the last line, terminated or not, answers.
 /// §FS-trace.10 item 3

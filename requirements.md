@@ -289,6 +289,9 @@ are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-beg
    [§DF-launch-report](docs/decisions/functional/launch-report.md#df-launch-report-a-launch-reports-its-custody-in-its-report-not-on-stdout)
 2. On error, stderr carries exactly one `histor.error.v1` envelope
    ([§FS-output.5](requirements.md#5-historerrorv1)). When nothing changed, stdout is empty on error.
+3. On success stderr is empty, but for the one note a line query prints
+   when the checkout's file differs from the revision it blamed
+   ([§FS-trace.10](requirements.md#10-resolving-the-query) item 3).
 
 ### 6. Error codes
 
@@ -1128,7 +1131,13 @@ Histor-Work: histor:v1:<32hex>
    directory, at `--rev` or the checkout's `HEAD`; its seeds are the blamed
    revisions, and `query.lines.blame` names the revision of each run of lines
    ([§FS-trace.5](requirements.md#5-json)). A path missing at the revision is `path_missing` and a range
-   beyond the file is `selector_invalid`, both exit 2. A logical repository id
+   beyond the file is `selector_invalid`, both exit 2. When no `--rev` is
+   given and the checkout's file at the path differs from it at `HEAD`,
+   staged or not, the answer is still `HEAD`'s lines, since dirty files never
+   enter it ([§FS-trace.8](requirements.md#8-projection-stability) item 2), and stderr carries one line,
+   `histor: note: <path> differs in the checkout from <revision>; the lines are that revision's`.
+   [§DF-dirty-line-note](docs/decisions/functional/dirty-line-note.md#df-dirty-line-note-a-line-blamed-at-head-says-when-the-checkouts-file-differs)
+   A logical repository id
    never invents a `HEAD`: with `--rev` it blames the held revision instead.
    Every bundle of that repository the cut holds is unbundled into a scratch
    repository under the vault's `tmp/`, after the prerequisites of a thin

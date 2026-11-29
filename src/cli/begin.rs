@@ -325,6 +325,7 @@ fn bind_answer(g: &Global, wk: &WorkId, c: &capture::Committed) -> Outcome {
             stdout: format!("{wk}\n").into_bytes(),
             stream: None,
             error,
+            note: None,
         };
     }
     let item = Item {
@@ -437,6 +438,7 @@ fn exec(
         stdout: Vec::new(),
         stream: None,
         error,
+        note: None,
     })
 }
 
