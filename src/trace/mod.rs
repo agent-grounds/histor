@@ -891,8 +891,9 @@ pub fn answer(
         }
     }
 
-    // A merged pull request without a landing revision, or a closed one whose
-    // work no pull request landed. §FS-trace.9 item 7 §DF-abandoned-work
+    // A merged pull request with no or an undetermined landing, or a closed
+    // one whose work no pull request landed. §FS-trace.9 item 7
+    // §DF-abandoned-work §DF-landing-without-base
     let lands = |pr: &str| {
         relations
             .iter()
@@ -906,13 +907,17 @@ pub fn answer(
             .collect()
     };
     for (id, a) in &attributes {
-        if node_kind(id) != Some("pr") || lands(id) {
+        if node_kind(id) != Some("pr") {
             continue;
         }
         let state = a.get("state").and_then(Value::as_str);
-        let d = if state == Some("merged") || a.get("merged") == Some(&Value::Bool(true)) {
+        let merged = state == Some("merged") || a.get("merged") == Some(&Value::Bool(true));
+        let landed = lands(id);
+        let d = if merged && !landed {
             "the pull request merged and no landing revision is retained"
-        } else if state == Some("closed") {
+        } else if merged && !a.get("merge_style").is_some_and(Value::is_string) {
+            "merge_style is null: the landing of commits other than the merge commit is undetermined"
+        } else if !merged && !landed && state == Some("closed") {
             let mine = works_of(id);
             let landed = attributes
                 .keys()

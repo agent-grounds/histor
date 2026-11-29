@@ -68,6 +68,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-pr-joins](pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works) | E2E-3: a kept pull request's block joins it to its works |
 | [§DF-forge-query](forge-query.md#df-forge-query-an-online-pull-request-is-asked-of-the-forges-graphql-api) | E2E-22: an online pull request is asked of the forge's GraphQL API |
 | [§DF-merge-styles](merge-styles.md#df-merge-styles-every-commit-a-merged-pull-request-landed-lands-it) | E2E-23: every commit a merged pull request landed lands it |
+| [§DF-landing-without-base](landing-without-base.md#df-landing-without-base-a-landing-the-checkout-cannot-tell-is-a-gap) | R2-28: a landing the checkout cannot tell is a gap |
 | [§DF-observed-refs](observed-refs.md#df-observed-refs-a-revision-records-the-refs-it-was-observed-under) | E2E-43: a revision records the refs it was observed under |
 | [§DF-pr-node](pr-node.md#df-pr-node-a-pull-requests-node-says-when-it-merged-and-from-which-head) | E2E-81: a pull request's node says when it merged and from which head |
 | [§DF-staging-reclaimed](staging-reclaimed.md#df-staging-reclaimed-the-locks-next-holder-reclaims-staging) | D74: the lock's next holder reclaims `tmp/` staging |
