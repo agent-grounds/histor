@@ -673,8 +673,15 @@ authorized scopes that do.
 
 1. `keep --all` keeps every target the scope file enrolls: each rhei root under
    each origin's plan roots, the sessions those roots' accounting names, an
-   observation of each declared custodian ref, and, with a forge source and
-   not `--offline`, the pull requests that carry a work the scope holds.
+   observation of each declared custodian ref, the commits that carry a work
+   the scope holds, and, with a forge source and not `--offline`, the pull
+   requests that carry a work the scope holds. A commit carries a work when it
+   is reachable from a ref or a worktree's `HEAD` of a declared checkout of an
+   enrolled repository, as `git log --all` walks them, and one of its
+   `Histor-Work:` trailers names a work some record of the scope names. Each
+   is kept `produced`, so its trailer joins it to that work
+   ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 4); a checkout that cannot be read adds none.
+   [§DF-reconcile-keeps-trailered-commits](docs/decisions/functional/reconcile-keeps-trailered-commits.md#df-reconcile-keeps-trailered-commits-keep---all-holds-the-commits-that-carry-a-work-the-scope-holds)
    The custodian observation is the record's `details.custodian_refs`: one
    `{custodian, repository, ref, oid}` row per tip, read and expanded as
    [§FS-revisions.5](requirements.md#5-choosing-a-base) items 1-2 read and expand them, custodians in
@@ -1885,7 +1892,7 @@ Retirement moves a plan and deletes nothing, so it is ungated in phase 1.
 
 | Sources | What the answer can establish |
 |---|---|
-| Agent logs only | With a `Histor-Work:` trailer ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 4) or a `begin` binding, the work association. Without one, the code reaches no work: `no_record` when nothing held matches it, `partial` with `work_unknown` when something does, and an overlapping session is only a candidate. Phase 1 keeps no arbitrary interactive transcript, so a profile that requires session bytes is `partial`. |
+| Agent logs only | With a `Histor-Work:` trailer ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 4) or a `begin` binding, the work association, once the commit is held: `keep --all` holds every commit that carries a work the scope holds ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 1). Without one, the code reaches no work: `no_record` when nothing held matches it, `partial` with `work_unknown` when something does, and an overlapping session is only a candidate. Phase 1 keeps no arbitrary interactive transcript, so a profile that requires session bytes is `partial`. |
 | rhei only | Runs, tasks, reviews and accounting; recorded prompts and configs; native evidence; and accounting-named session bytes. It never invents interactive events or per-hunk edits. |
 | Both | The union. |
 | + forge | Observed pull-request facts: base name and oid, head repository, name and oid, body, state, merge style and landing. |
