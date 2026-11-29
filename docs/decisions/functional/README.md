@@ -60,5 +60,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-sessions-located-by-id](sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id) | D41: a session without a transcript path is located by its native id |
 | [§DF-session-named-once](session-named-once.md#df-session-named-once-a-session-several-records-name-is-held-from-the-one-that-locates-it) | A session several records name is held from the one that locates it |
 | [§DF-held-blame](held-blame.md#df-held-blame-a-line-query-by-logical-repository-blames-the-held-revision) | D24: a line query by logical repository blames the held revision |
+| [§DF-trailer-joins](trailer-joins.md#df-trailer-joins-a-held-commits-trailer-joins-it-to-its-work) | E2E-2: a held commit's trailer joins it to its work |
 
 This index is navigational — citations should target the decision ID directly, never this file.

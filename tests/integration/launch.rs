@@ -511,6 +511,52 @@ fn commit_msg_leaves_an_empty_message_unchanged() {
     assert_eq!(r.out(), want, "a subject is not empty");
 }
 
+/// §FS-revisions.8 item 4, §FS-sources.1: a kept commit's `Histor-Work:` trailer
+/// joins it to the work, `part-of` with basis `recorded`, so the commit and
+/// its lines answer through the work; a malformed value joins nothing.
+#[test]
+fn a_kept_commits_trailer_joins_it_to_its_work() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("trailer-join");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let w = env
+        .histor_in(&app, &["begin"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    let msg = format!("one\n\nHistor-Work: histor:v1:nothex\nHistor-Work: {w}\n");
+    let c = commit(&app, "f.txt", "a\n", &msg);
+    let tree = app.to_str().unwrap();
+    let kept = env.histor_in(
+        &app,
+        &["keep", "--repo", tree, &format!("git:{c}")],
+        &[],
+        b"",
+    );
+    assert_eq!(kept.code, 0, "{}", String::from_utf8_lossy(&kept.stderr));
+
+    let sel = format!("git:sha1:{c}");
+    for q in [sel.as_str(), "line:f.txt:1"] {
+        let t = env.histor_in(&app, &["--json", "trace", q], &[], b"");
+        assert_eq!(t.code, 0, "{q}: {}", String::from_utf8_lossy(&t.stderr));
+        let v = t.json();
+        assert_ne!(v["status"], "no_record", "{q}: {v}");
+        let joins: Vec<_> = v["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["from"] == sel.as_str() && r["type"] == "part-of")
+            .collect();
+        assert_eq!(joins.len(), 1, "{q}: one join, the malformed value skipped");
+        assert_eq!(joins[0]["to"], w.as_str());
+        assert_eq!(joins[0]["basis"], "recorded");
+        assert_eq!(joins[0]["evidence"]["locator"], "Histor-Work");
+    }
+}
+
 fn pre_push_formats(format: &str) {
     let env = Env::new(&format!("hook-push-{format}"));
     let app = repo(&env.dir.join("app"), format);

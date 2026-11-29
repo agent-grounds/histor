@@ -1606,6 +1606,12 @@ delta without commits, so its bundle is cut at the base's parents instead.
 2. Pull-request descriptions carry the block of [§FS-trace.7](requirements.md#7-the-pr-block).
 3. Both carriers are opaque: no scope id, root id or matter name ever appears
    publicly. [§FS-privacy.4](requirements.md#4-public-output)
+4. Keeping a revision reads its commit's `Histor-Work:` trailers, as
+   `git log -1 --format=%(trailers:key=Histor-Work,valueonly)` prints them,
+   and records the revision `part-of` each well-formed work with basis
+   `recorded` and locator `Histor-Work`; a malformed value joins nothing. Only
+   a commit the keep holds is read, so trace never reads the source
+   repository for a join. [§DF-trailer-joins](docs/decisions/functional/trailer-joins.md#df-trailer-joins-a-held-commits-trailer-joins-it-to-its-work)
 
 ## FS-workspace: a workspace is deleted only after its custody
 
@@ -1729,7 +1735,7 @@ Retirement moves a plan and deletes nothing, so it is ungated in phase 1.
 
 | Sources | What the answer can establish |
 |---|---|
-| Agent logs only | With a `Histor-Work:` trailer or a `begin` binding, the work association. Without one, the code reaches no work: `no_record` when nothing held matches it, `partial` with `work_unknown` when something does, and an overlapping session is only a candidate. Phase 1 keeps no arbitrary interactive transcript, so a profile that requires session bytes is `partial`. |
+| Agent logs only | With a `Histor-Work:` trailer ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 4) or a `begin` binding, the work association. Without one, the code reaches no work: `no_record` when nothing held matches it, `partial` with `work_unknown` when something does, and an overlapping session is only a candidate. Phase 1 keeps no arbitrary interactive transcript, so a profile that requires session bytes is `partial`. |
 | rhei only | Runs, tasks, reviews and accounting; recorded prompts and configs; native evidence; and accounting-named session bytes. It never invents interactive events or per-hunk edits. |
 | Both | The union. |
 | + forge | Observed pull-request facts: base name and oid, head repository, name and oid, body, state, merge style and landing. |
