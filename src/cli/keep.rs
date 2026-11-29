@@ -504,6 +504,20 @@ fn pr_bytes(
     forge::fetch(host, owner, repo, n).map_err(|e| ErrorEnv::from_store(OP, e))
 }
 
+/// The part of one pull-request observation of `target`, the forge's
+/// `bytes` for `(host, owner, repo, number)`: refused when they describe
+/// another pull request, with its landing computed in an enrolled checkout.
+/// §FS-sources.6 item 3 §FS-revisions.7 item 1
+fn pr_part(
+    d: &Declarations,
+    target: &str,
+    (host, owner, repo, n): (&str, &str, &str, u64),
+    bytes: Vec<u8>,
+) -> Result<Part, Error> {
+    forge::check_identity(target, &bytes, n, &pr_aliases(d, host, owner, repo))?;
+    forge::part(target, bytes, pr_checkout(d, host, owner, repo).as_deref())
+}
+
 /// `keep TARGET...`. §FS-keep.2 §FS-keep.3 §FS-keep.4
 fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     let tgts: Vec<Tgt> = a
@@ -608,12 +622,8 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
                     encode_component(repo_name)
                 );
                 let bytes = pr_bytes(g, a, &target, &host, owner, repo_name, *n)?;
-                let aliases = pr_aliases(d, &host, owner, repo_name);
-                forge::check_identity(&target, &bytes, *n, &aliases)
-                    .map_err(|e| ErrorEnv::from_store(OP, e))?;
+                let part = pr_part(d, &target, (&host, owner, repo_name, *n), bytes);
                 origin.get_or_insert(host.clone());
-                let checkout = pr_checkout(d, &host, owner, repo_name);
-                let part = forge::part(&target, bytes, checkout.as_deref());
                 b.parts.push(part.map_err(|e| ErrorEnv::from_store(OP, e))?);
             }
             Tgt::Git(spec) => {
@@ -926,6 +936,73 @@ fn all_batch(d: &Declarations, works: &BTreeSet<String>) -> Batch {
     b
 }
 
+/// The pull requests the scope holds that `--all` asks the forge about
+/// again: each `pr:` target whose newest observation's block names one of
+/// `works` and whose state is not `MERGED`, in target order.
+/// §FS-keep.7 item 1 §DF-reconcile-reasks-unmerged-prs
+fn held_prs(store: &store::Store, works: &BTreeSet<String>) -> Result<Vec<String>, ErrorEnv> {
+    let err = |e| ErrorEnv::from_store(OP, e);
+    let head = store.head().map_err(err)?;
+    let mut newest: BTreeMap<String, Value> = BTreeMap::new();
+    // The chain runs newest first, so the first row of a target is its newest.
+    for (_, r) in store.chain(&head).map_err(err)? {
+        let Some(v) = r.body.and_then(|o| store.object(&o).ok()) else {
+            continue;
+        };
+        let Ok(v) = canonical::parse(&v) else {
+            continue;
+        };
+        for i in v["details"]["items"].as_array().into_iter().flatten() {
+            if let (Some(t), "forge") = (i["target"].as_str(), i["kind"].as_str().unwrap_or("")) {
+                newest.entry(t.to_string()).or_insert_with(|| i.clone());
+            }
+        }
+    }
+    Ok(newest
+        .into_iter()
+        .filter(|(t, i)| t.starts_with("pr:") && i["state"] != "MERGED")
+        .filter(|(_, i)| {
+            let named = i["works"].as_array().into_iter().flatten();
+            named.filter_map(Value::as_str).any(|w| works.contains(w))
+        })
+        .map(|(t, _)| t)
+        .collect())
+}
+
+/// Asks the forge again for each pull request of [`held_prs`] the scope
+/// still declares, and adds each answer's part to `b`. One the forge cannot
+/// answer adds no item; it is returned as a finding beside the part's own,
+/// withholding nothing. §FS-keep.7 item 1 §DF-reconcile-reasks-unmerged-prs
+fn push_prs(
+    d: &Declarations,
+    store: &store::Store,
+    works: &BTreeSet<String>,
+    b: &mut Batch,
+) -> Result<Vec<(&'static str, String)>, ErrorEnv> {
+    let mut noted = Vec::new();
+    for target in held_prs(store, works)? {
+        let Ok(Selector::Forge {
+            kind: ForgeKind::Pr,
+            host: Some(host),
+            repo: Some((owner, repo)),
+            number,
+        }) = parse_selector(OP, &target)
+        else {
+            continue;
+        };
+        if !pr_owned(d, &Some(host.clone()), &owner, &repo) {
+            continue;
+        }
+        let part = forge::fetch(&host, &owner, &repo, number)
+            .and_then(|bytes| pr_part(d, &target, (&host, &owner, &repo, number), bytes));
+        match part {
+            Ok(p) => b.parts.push(p),
+            Err(e) => noted.push(("source_unavailable", format!("{target}: {}", e.detail))),
+        }
+    }
+    Ok(noted)
+}
+
 /// A session the scope already holds blocks nothing when its transcript
 /// cannot be read or located, as one its harness cleaned up: its failure, or
 /// its unlocated `unheld` part, is dropped, so it adds no item and no finding
@@ -981,6 +1058,19 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     let works = recorded_works(&w.store)?;
     let mut b = all_batch(&w.decl, &works);
     drop_held_sessions(&w.store, &mut b)?;
+    // With a forge source and not offline, the held pull requests not yet
+    // merged are asked again. §FS-keep.7 item 1
+    let mut noted = Vec::new();
+    if w.decl.forge_enrolled && !g.offline {
+        noted = push_prs(&w.decl, &w.store, &works, &mut b)?;
+    }
+    noted.extend(b.parts.iter().flat_map(|p| p.findings.clone()));
+    let noting = |record: Option<&_>| {
+        let f = noted
+            .iter()
+            .map(|(code, d)| Finding::new(code, record, None, d.clone()));
+        f.collect::<Vec<_>>()
+    };
     // An observed custodian tip is something to keep even with no item: it
     // is appended as a record without items. §FS-keep.7 item 1
     let observed = b
@@ -989,7 +1079,7 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
         .and_then(Value::as_array)
         .is_some_and(|t| !t.is_empty());
     if b.parts.is_empty() && b.failures.is_empty() && !observed {
-        let r = ResultEnv::noop(OP, None, Vec::new(), Vec::new());
+        let r = ResultEnv::noop(OP, None, Vec::new(), noting(None));
         return Ok(finish_witness(g, &w, a.publish_witness, r));
     }
     let missed: Vec<String> = b
@@ -1030,7 +1120,9 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
         .chain(unread)
         .map(|d| Finding::new("bytes_missing", Some(&c.record), None, d))
         .collect();
-    let r = result(OP, &c).missing(found);
+    let r = result(OP, &c)
+        .missing(found)
+        .noting(noting(Some(&c.record)));
     Ok(finish_witness(g, &w, a.publish_witness, r))
 }
 

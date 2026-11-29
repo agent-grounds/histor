@@ -2635,3 +2635,142 @@ fn a_file_committed_into_a_held_revision_is_erasable_by_its_hash() {
     assert_eq!(again.code, 1, "{}", again.out());
     assert_eq!(again.error()["code"], "erased");
 }
+
+/// §FS-keep.7 item 1 §DF-reconcile-reasks-unmerged-prs: with a forge source and
+/// not `--offline`, `keep --all` asks the forge again for a held pull request
+/// that carries a held work and is not yet merged, so one merged after its
+/// last keep has its merge commit and landing recorded. A forge that cannot
+/// answer adds a `source_unavailable` finding and refuses nothing; a merged
+/// observation is never asked again.
+#[test]
+fn keep_all_asks_again_for_a_held_pull_request_not_yet_merged() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-all-pr");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[
+            (
+                "aliases       = []",
+                "aliases       = [\"forge.example/acme/app\"]",
+            ),
+            (
+                "ephor                    = false",
+                "ephor = false\nforge = \"github\"",
+            ),
+        ],
+    );
+    let w = env
+        .histor_in(&app, &["begin"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    let base = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    let h = commit(&app, "f.txt", "feature\n", "Add the feature");
+    let body = format!("<!-- histor:v1:start -->\nHistor-Work: {w}\n<!-- histor:v1:end -->");
+    let open = serde_json::json!({
+        "number": 7, "state": "OPEN", "title": "t", "body": body,
+        "baseRefName": "main", "baseRefOid": base, "headRefName": "feature", "headRefOid": h,
+    });
+    let json = env.dir.join("open.json");
+    fs::write(&json, open.to_string()).unwrap();
+    let target = "pr:forge.example/acme/app#7";
+    let r = keep(&env, &[target, "--from-json", json.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    // A person merges it later, fast-forward, after the caller's own keep.
+    git(&app, &["checkout", "-q", "main"]);
+    git(&app, &["merge", "-q", "--ff-only", "feature"]);
+    let mut merged = open.clone();
+    merged["state"] = "MERGED".into();
+    merged["mergeCommit"] = serde_json::json!({"oid": h});
+    merged["mergedAt"] = "2026-01-02T00:00:00Z".into();
+
+    let bin = env.dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    let stub = |answer: &str| {
+        fs::write(
+            &gh,
+            format!("#!/bin/sh\necho \"$*\" >> \"$0.log\"\n{answer}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let calls = || fs::read_to_string(bin.join("gh.log")).map_or(0, |l| l.lines().count());
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let all = |extra: &[&str]| {
+        let mut a = vec!["--json"];
+        a.extend_from_slice(extra);
+        a.extend(["keep", "--scope", "demo", "--all"]);
+        env.histor_with(&a, &[("PATH", &path)])
+    };
+
+    stub("exit 1");
+    let r = all(&["--offline"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(calls(), 0, "--offline asks no forge");
+    let r = all(&[]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(calls(), 1, "{v}");
+    let codes: Vec<_> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| &f["code"])
+        .collect();
+    assert_eq!(codes, ["source_unavailable"], "{v}");
+    assert!(
+        v["findings"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with(target),
+        "{v}"
+    );
+
+    stub(&format!("printf '%s\\n' '{merged}'"));
+    let r = all(&[]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(calls(), 2, "{v}");
+    let items: Vec<_> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| &i["target"])
+        .collect();
+    assert!(items.contains(&&serde_json::json!(target)), "{v}");
+    let tr = env.histor(&["trace", "--scope", "demo", target, "--json"]);
+    assert_eq!(tr.code, 0, "{}", String::from_utf8_lossy(&tr.stderr));
+    let a = tr.json();
+    let node = a["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == target)
+        .unwrap();
+    let at = &node["attributes"];
+    assert_eq!(
+        (&at["state"], &at["merge_oid"]),
+        (&"merged".into(), &h.clone().into()),
+        "{a}"
+    );
+    let lands = format!("git:sha1:{h}");
+    let rel = a["relations"].as_array().unwrap();
+    assert!(
+        rel.iter()
+            .any(|r| r["type"] == "lands" && r["from"] == lands.as_str()),
+        "{a}"
+    );
+
+    // Merged is final: the next reconcile does not ask again.
+    let r = all(&[]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(calls(), 2, "a merged pull request is not asked again");
+}
