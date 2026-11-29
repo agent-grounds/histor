@@ -1444,6 +1444,66 @@ fn pre_push_relates_a_replaced_head_by_rewrites() {
     );
 }
 
+/// §FS-trace.9 item 1 §FS-trace.9 item 7 §FS-trace.7 item 1
+/// §DF-rewriter-is-not-a-producer: a head no work produced, pushed over under
+/// a binding, still answers `work_unknown`; the pushing work is a node only
+/// as its rewriter, and the PR block does not list it.
+#[test]
+fn a_pushed_over_head_keeps_its_unknown_producer() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-push-rewriter");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let old = git(&app, &["rev-parse", "HEAD"]);
+    let new = amend(&app, "rewrite");
+    env.scope("demo", &[], &[&app], &[]);
+    let stdin = format!("refs/heads/main {new} refs/heads/main {old}\n");
+    let tree = app.to_str().unwrap();
+    let bound = [("HISTOR_WORK", WORK_B), ("HISTOR_WORKTREE", tree)];
+    let r = env.histor_in(
+        &app,
+        &["hook", "pre-push", "origin", "u"],
+        &bound,
+        stdin.as_bytes(),
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let target = format!("git:sha1:{old}");
+    let t = env.histor(&["trace", "--scope", "demo", &target, "--format", "json"]);
+    assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+    let j = t.json();
+    assert_eq!(j["status"], "partial");
+    let works: Vec<&str> = j["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "work")
+        .filter_map(|n| n["id"].as_str())
+        .collect();
+    assert_eq!(works, [WORK_B], "the rewriter stays a node of the answer");
+    let gaps: Vec<String> = j["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| format!("{} {}", g["code"], g["subject"]))
+        .collect();
+    assert!(
+        gaps.contains(&format!("\"work_unknown\" \"{target}\"")),
+        "{gaps:?}"
+    );
+    assert!(
+        gaps.iter().all(|g| !g.contains(WORK_B)),
+        "the rewriter's requirements are not graded: {gaps:?}"
+    );
+    let block = env.histor(&["trace", "--scope", "demo", &target, "--format", "pr"]);
+    assert_eq!(block.code, 0, "{}", String::from_utf8_lossy(&block.stderr));
+    assert!(!block.out().contains("Histor-Work:"), "{}", block.out());
+    // The pushing work's own answer still reaches the head it rewrote.
+    let w = env.histor(&["trace", "--scope", "demo", WORK_B, "--format", "json"]);
+    let nodes = w.json()["nodes"].to_string();
+    assert!(nodes.contains(&target), "{nodes}");
+}
+
 /// A commit that replaces HEAD instead of descending from it.
 fn amend(dir: &Path, msg: &str) -> String {
     git(

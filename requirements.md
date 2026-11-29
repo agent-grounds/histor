@@ -637,7 +637,8 @@ pushes.
    record's `work` array names W and each kept head H is related as
    `W rewrites H` with basis `declared`, never `part-of`: a push asserts
    nothing about which work produced H, which stays whatever earlier records
-   say. [§DF-push-rewrites](docs/decisions/functional/push-rewrites.md#df-push-rewrites-a-push-relates-a-replaced-head-to-the-pushing-work-by-rewrites)
+   say: trace of H names W as the work that rewrote it, never as H's work
+   ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1). [§DF-push-rewrites](docs/decisions/functional/push-rewrites.md#df-push-rewrites-a-push-relates-a-replaced-head-to-the-pushing-work-by-rewrites)
 2. It reads the complete stdin; a forwarding hook passes it unchanged. A
    pre-commit stage cannot substitute for it, because it skips deletion tuples
    and selects at most one ref.
@@ -1016,8 +1017,8 @@ Histor-Work: histor:v1:<32hex>
 
 1. By default it holds only the opaque `Histor-Work:` lines, one per work the
    answer reaches, sorted; a multi-work pull request lists each work, and a
-   work lists itself and no work it shares only an entity with
-   ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1).
+   work lists itself and no work it shares only an entity with, nor a work
+   that only rewrote one of its entities ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1).
 2. With `[links] pr_models` or `pr_cost`, it may add at most one line per model
    row and one cost line. These distinguish reviewed from landed revisions,
    and exact recorded cost from a rounded summary.
@@ -1060,6 +1061,12 @@ Histor-Work: histor:v1:<32hex>
    pull request #7 `part-of` W1 and W2 and #8 `part-of` W2 and W3 never put
    W1 into W3's answer. A record's `work` array joins nothing by itself:
    one keep record may hold many works ([§FS-keep.4](requirements.md#4-one-call-one-record)).
+   A `rewrites` relation enters its work only from the work's side: a work
+   that rewrote an entity the query reaches before any work is a node of the
+   answer with that relation, but not one of the query's works, so the walk
+   goes on from it to nothing, it reaches no record, and the work grading
+   (item 7) and the PR block ([§FS-trace.7](requirements.md#7-the-pr-block)) do not count it.
+   [§DF-rewriter-is-not-a-producer](docs/decisions/functional/rewriter-is-not-a-producer.md#df-rewriter-is-not-a-producer-a-work-that-rewrote-an-entity-is-not-its-work)
    [§DF-works-are-not-crossed](docs/decisions/functional/works-are-not-crossed.md#df-works-are-not-crossed-the-walk-never-passes-through-a-work-into-another-work)
 2. **Reached records.** A record of the cut is reached when a relation of its
    body touches the component, its `work` array names a work in it, a
@@ -1155,7 +1162,8 @@ Histor-Work: histor:v1:<32hex>
    that target as subject, the recorded reason as detail and the record as
    evidence ([§FS-workspace.3](requirements.md#3-loss)); `cause_unknown`: the answer reaches no retained record;
    `work_unknown`: the answer reaches a retained record, such as a held root,
-   archive, revision or session or an unheld observation, but no work, with
+   archive, revision or session or an unheld observation, but no work (a
+   work that only rewrote what it reaches is not one, item 1), with
    the query as subject; its detail calls those records reached, not held,
    since an unheld observation holds nothing. A line query that blamed grades each blamed revision
    instead, by the walk from that revision alone and with the revision as

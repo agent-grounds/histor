@@ -44,6 +44,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-archive-verification-identity](archive-verification-identity.md#df-archive-verification-identity-an-archives-verification-state-is-part-of-its-identity) | D68: an archive's verification state is part of its identity |
 | [§DF-erasure-audit](erasure-audit.md#df-erasure-audit-an-objects-log-shows-its-erasure) | D72: an object's log shows its erasure |
 | [§DF-push-rewrites](push-rewrites.md#df-push-rewrites-a-push-relates-a-replaced-head-to-the-pushing-work-by-rewrites) | D13: a push relates a replaced head to the pushing work by `rewrites` |
+| [§DF-rewriter-is-not-a-producer](rewriter-is-not-a-producer.md#df-rewriter-is-not-a-producer-a-work-that-rewrote-an-entity-is-not-its-work) | E2E r3: a work that rewrote an entity is not its work |
 | [§DF-push-fast-forward](push-fast-forward.md#df-push-fast-forward-a-fast-forward-push-keeps-nothing) | D50: a fast-forward push keeps nothing |
 | [§DF-push-any-object](push-any-object.md#df-push-any-object-a-pushed-head-is-kept-whatever-object-it-is) | E2E r3: a pushed head is kept whatever object it is |
 | [§DF-empty-message](empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding) | D21: an empty commit message stays empty under a binding |
