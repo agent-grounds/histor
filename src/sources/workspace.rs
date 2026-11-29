@@ -4,6 +4,7 @@
 //! the commits only HEAD or a local branch keeps. Nothing here deletes.
 //! §FS-workspace.2 §AR-sources
 
+use std::collections::HashSet;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -224,8 +225,9 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<
 /// paths under `dir`, from `git status`, never an invented oid. Only an
 /// ignored (`!!`) path can be a cache; a deleted path still on disk (a
 /// conflict, or one untracked again) is held, an absent one is recorded by
-/// [`deleted`].
-fn uncommitted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
+/// [`deleted`]. Returns the ignored paths, which [`empty_dirs`] leaves alone.
+fn uncommitted(b: &mut Boundary, at: &Place) -> Result<HashSet<PathBuf>, Error> {
+    let mut ignored = HashSet::new();
     let raw = git::cli::run(
         &at.top,
         &[
@@ -253,6 +255,67 @@ fn uncommitted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
             return Err(nested(&abs));
         }
         walk(b, &abs, rel, xy == b"!!")?;
+        if xy == b"!!" {
+            ignored.insert(abs);
+        }
+    }
+    Ok(ignored)
+}
+
+/// The empty directories of a git boundary, which `git status` hides: each
+/// untracked directory `git ls-files --others --directory` names is searched
+/// for directories holding nothing, held as `directory` entries. An ignored
+/// path is left to [`uncommitted`], a contained root to its own capture.
+/// §FS-workspace.2 item 1 §DF-git-modes
+fn empty_dirs(b: &mut Boundary, at: &Place, ignored: &HashSet<PathBuf>) -> Result<(), Error> {
+    let args = [
+        "ls-files",
+        "-z",
+        "--others",
+        "--directory",
+        "--exclude-standard",
+        "--",
+        &at.spec,
+    ];
+    let raw = git::cli::run(&at.top, &args).map_err(|d| Error::new("io_failed", d))?;
+    for path in raw.split(|c| *c == 0) {
+        let Some(path) = path.strip_suffix(b"/") else {
+            continue;
+        };
+        let abs = at.top.join(std::ffi::OsStr::from_bytes(path));
+        empties(b, &abs, at.rel(path), ignored)?;
+    }
+    Ok(())
+}
+
+fn empties(
+    b: &mut Boundary,
+    path: &Path,
+    rel: Vec<u8>,
+    ignored: &HashSet<PathBuf>,
+) -> Result<(), Error> {
+    if in_root(b, path)
+        || ignored.contains(path)
+        || !fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+    {
+        return Ok(());
+    }
+    if path.file_name().is_some_and(|n| n == ".git") {
+        return Err(nested(path.parent().unwrap_or(path)));
+    }
+    let mut entries: Vec<_> = fs::read_dir(path).into_iter().flatten().flatten().collect();
+    entries.sort_by(|x, y| x.file_name().as_bytes().cmp(y.file_name().as_bytes()));
+    if entries.is_empty() && !rel.is_empty() {
+        b.files.push(File::directory(rel)); // §DF-git-modes
+        return Ok(());
+    }
+    for e in entries {
+        let mut r = rel.clone();
+        if !r.is_empty() {
+            r.push(b'/');
+        }
+        r.extend_from_slice(e.file_name().as_bytes());
+        empties(b, &e.path(), r, ignored)?;
     }
     Ok(())
 }
@@ -376,7 +439,8 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
     if let Some(id) = b.repository.clone() {
         let at = place(&b.dir)?;
         submodules(&b, &at)?;
-        uncommitted(&mut b, &at)?;
+        let ignored = uncommitted(&mut b, &at)?;
+        empty_dirs(&mut b, &at, &ignored)?;
         head(decl, &mut b, &id)?;
         deleted(&mut b, &at)?;
     } else {

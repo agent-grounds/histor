@@ -2031,6 +2031,62 @@ fn dispose_records_tracked_files_the_worktree_deleted() {
     }
 }
 
+/// §FS-workspace.2 item 1 §DF-git-modes: a directory the worktree holds empty,
+/// which no `git status` lists, is held as a `directory` entry, as
+/// in a root, whether untracked or under a tracked directory; an empty one
+/// under an ignored cache directory stays inside that omission.
+#[test]
+fn dispose_holds_empty_directories_git_never_lists() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-empty");
+    let app = repo(&env.dir.join("app"), "sha1");
+    commit(&app, ".gitignore", "target/\n", "ignore");
+    fs::create_dir_all(app.join("src")).unwrap();
+    commit(&app, "src/a.rs", "fn a() {}\n", "src");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    for d in ["empty/inner", "src/e", "mixed/e", "target/e"] {
+        fs::create_dir_all(wt.join(d)).unwrap();
+    }
+    fs::write(wt.join("mixed/f.txt"), "f\n").unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let top = format!("{}/", ws.replace('%', "%25").replace('/', "%2F"));
+    let held: Vec<(String, String)> = tree(&env, "demo", v["record"].as_str().unwrap())
+        .into_iter()
+        .filter_map(|(p, m, _)| Some((p.strip_prefix(&top)?.to_string(), m)))
+        .collect();
+    let want = [
+        ("empty/inner", "directory"),
+        ("mixed/e", "directory"),
+        ("mixed/f.txt", "file"),
+        ("src/e", "directory"),
+    ];
+    let want: Vec<(String, String)> = want
+        .iter()
+        .map(|(p, m)| (p.to_string(), m.to_string()))
+        .collect();
+    assert_eq!(held, want);
+    let omitted: Vec<String> = v["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(omitted, vec![format!("{top}target")], "{}", r.out());
+}
+
 /// §FS-workspace.1 §FS-workspace.2: a root is found under an origin's plan
 /// roots. Committed plans outside every plan root are no roots: the disposal
 /// holds without refusing, and the search enters their directory, so an
