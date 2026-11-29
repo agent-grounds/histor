@@ -1424,6 +1424,11 @@ Informational: `erased`, `external_dependency_unchecked`, `orphan_staging`,
 `index/` and `refs/` are derived alike: a derived file that is absent,
 `index/head` or a `refs/work` entry the chain expects, is `index_missing`; one
 present but wrong, or naming no work in the chain, is `index_inconsistent`.
+`index/head` naming a record of the chain older than `HEAD` is
+`index_stale`: the derived files describe that record, as a writer
+interrupted after step 7 of [§FS-append.1](requirements.md#1-order) leaves
+them, and the `refs/work` entries are checked against the chain from it. The
+next append or reindex rebuilds them.
 [§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
 
 A supplied inadequate `--code-base` fails with `dependency_missing`; an
@@ -1808,6 +1813,11 @@ Every record is published in this order:
 8. Only then report custody.
 
 Updates to `refs/` and `index/` follow, and they cannot retract anything.
+They leave the derived files built for the new `HEAD`: an index current at
+the old `HEAD` moves to the new record, and one a crash or a hand edit left
+stale, missing or inconsistent is rebuilt from the chain as reindex rebuilds
+it ([§FS-reindex](requirements.md#fs-reindex-rebuild-what-is-derived)), so no interruption outlives the next append.
+[§DF-append-rebuilds-index](docs/decisions/functional/append-rebuilds-index.md#df-append-rebuilds-index-every-append-leaves-the-index-current)
 
 A call that publishes no record at step 6 (a refusal such as
 `inventory_changed`, a failure, a reused receipt) removes every object file

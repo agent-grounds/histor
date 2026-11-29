@@ -63,7 +63,7 @@ $ [.] histor --json keep --scope era --publish-witness
 ok   publishing with the witness off reports its state and fails nothing
 $ [.] histor --json --scope era verify --require-witness
 -> exit 1
-| {"findings":[{"code":"erase_pending","detail":"erase-intent without erase-complete","object":"object:<fx:native/sessions/claude-code/s-nat-1.jsonl>","record":"record:<H#7>"},{"code":"erased","detail":"erased","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","record":"record:<H#13>"},{"code":"index_stale","detail":"the index was built for an older HEAD","object":null,"record":"record:<H#6>"}],"head":"record:<H#13>","schema":"histor.verify.v1","scope":"<h#3>","status":"failed","witness":{"authenticated":false,"head":null,"seq":null,"state":"not_configured"}}
+| {"findings":[{"code":"erase_pending","detail":"erase-intent without erase-complete","object":"object:<fx:native/sessions/claude-code/s-nat-1.jsonl>","record":"record:<H#7>"},{"code":"erased","detail":"erased","object":"object:<fx:native/plans/native-7/runtime/evidence/objects/sha256/7447df9c75a7dce9e3316a704ca8b586aef0af3fd4cd7c56eebb97264b0c3268>","record":"record:<H#13>"}],"head":"record:<H#13>","schema":"histor.verify.v1","scope":"<h#3>","status":"failed","witness":{"authenticated":false,"head":null,"seq":null,"state":"not_configured"}}
 ! {"candidates":[],"code":"erase_pending","detail":"erase-intent without erase-complete","exit_code":1,"operation":"verify","schema":"histor.error.v1"}
 ok   --require-witness fails without an authenticated equal witness
 $ [.] histor init era --plan-root $W/elsewhere

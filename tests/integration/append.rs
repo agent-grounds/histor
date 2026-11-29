@@ -317,3 +317,54 @@ fn the_next_append_and_reindex_reclaim_a_crashed_writers_staging() {
     let v = env.histor(&["--json", "verify", "--scope", "demo"]);
     assert_eq!(v.json()["status"], "ok", "{}", v.out());
 }
+
+/// §FS-append.1 §FS-verify.3: a writer killed after it renamed `HEAD` but
+/// before it moved the index leaves `index/head` naming an older record, and
+/// one killed while moving it leaves `index/head` absent. Either way the next
+/// append leaves the derived files built for the new `HEAD`, so verify
+/// reports no index finding without a reindex.
+#[test]
+fn the_next_append_rebuilds_an_index_a_crash_left_behind() {
+    let env = Env::new("append-index");
+    let plans = env.dir.join("plans");
+    let root = plans.join("p1");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("p.rhei.md"), "# Plan\n").unwrap();
+    env.scope("demo", &[&plans], &[], &[]);
+    let vault = env.vault("demo");
+    let r = root.to_str().unwrap();
+    let index_codes = |env: &Env| -> Vec<String> {
+        let v = env.histor(&["--json", "verify", "--scope", "demo"]);
+        v.json()["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["code"].as_str())
+            .filter(|c| c.starts_with("index_"))
+            .map(str::to_string)
+            .collect()
+    };
+
+    // `HEAD` moved past the index, as an interrupted writer leaves it.
+    crate::common::append(&vault, &[crate::common::WORK_A], None);
+    assert_eq!(index_codes(&env), vec!["index_stale"]);
+    for (i, name) in ["a", "b"].iter().enumerate() {
+        fs::write(root.join(name), *name).unwrap();
+        let k = env.histor(&["--offline", "--json", "keep", "--scope", "demo", r]);
+        assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+        assert_eq!(
+            fs::read_to_string(vault.join("index/head")).unwrap(),
+            format!("{}\n", head(&vault)),
+            "keep {i} leaves index/head at HEAD"
+        );
+        assert!(index_codes(&env).is_empty(), "keep {i}");
+    }
+
+    // `index/head` withdrawn, as a writer killed mid-update leaves it.
+    fs::remove_file(vault.join("index/head")).unwrap();
+    assert_eq!(index_codes(&env), vec!["index_missing"]);
+    fs::write(root.join("c"), "c").unwrap();
+    let k = env.histor(&["--offline", "--json", "keep", "--scope", "demo", r]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    assert!(index_codes(&env).is_empty());
+}
