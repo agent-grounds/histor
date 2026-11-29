@@ -388,6 +388,33 @@ fn allow_loss_overrides_warn() {
     assert_eq!(body(&env, "demo", rec)["details"]["reason"], "gone");
 }
 
+/// §FS-keep.3 item 6 §FS-workspace.3 §DF-loss-is-a-gap: the `--allow-loss`
+/// reason is the loss gap's detail, so an empty or whitespace-only REASON is
+/// refused, exit 2, and nothing is appended.
+#[test]
+fn allow_loss_needs_a_reason() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-loss-reason");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let before = head(&env.vault("demo"));
+    let missing = "1".repeat(40);
+    let repo = app.to_str().unwrap();
+    for reason in ["", "  "] {
+        let r = keep(&env, &["--repo", repo, &missing, "--allow-loss", reason]);
+        assert_eq!(r.code, 2, "{reason:?}");
+        assert!(r.stdout.is_empty());
+        assert_eq!(r.error()["code"], "usage");
+        let dir = env.dir.to_str().unwrap();
+        let d = keep(&env, &["--dispose", dir, "--allow-loss", reason]);
+        assert_eq!(d.code, 2, "{reason:?}");
+        assert_eq!(d.error()["code"], "usage");
+    }
+    assert_eq!(head(&env.vault("demo")), before, "nothing was appended");
+}
+
 /// §FS-revisions.5 §FS-revisions.6: under `bundle = "thin"` a branch depends
 /// on the custodian's base, a revision at the custodian's tip holds no
 /// bundle unless it is an annotated tag, and a revision with no merge base

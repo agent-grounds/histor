@@ -150,6 +150,11 @@ fn keep(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             "--require-held and --allow-loss belong to targets and --dispose",
         ));
     }
+    // §FS-keep.3 item 6 §DF-loss-is-a-gap: the reason is the loss gap's
+    // detail, so it must say something.
+    if a.allow_loss.as_deref().is_some_and(|r| r.trim().is_empty()) {
+        return Err(usage("--allow-loss needs a non-empty REASON"));
+    }
     if a.archive.is_some() {
         archive(g, &a)
     } else if a.all {
