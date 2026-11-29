@@ -164,6 +164,33 @@ pub fn carrying(
     Ok(out)
 }
 
+/// The commits a bundle of `oid` cut at `not` carries, each with its `key`
+/// trailers' values as [`trailers`] reads them, in `git log` order.
+/// §FS-revisions.4 item 5 §FS-revisions.8 item 4
+pub fn carried(
+    dir: &Path,
+    oid: &str,
+    not: Option<&str>,
+    key: &str,
+) -> Result<Vec<(String, Vec<String>)>, String> {
+    let format = format!("--format=%H%n%(trailers:key={key},valueonly)");
+    let not = not.map(|b| format!("^{b}"));
+    let mut args = vec!["log", "-z", "--no-show-signature", &format, oid];
+    if let Some(n) = &not {
+        args.push(n);
+    }
+    args.push("--");
+    let out = cli::text(dir, &args)?;
+    Ok(out
+        .split('\0')
+        .filter_map(|c| {
+            let mut lines = c.lines().map(str::trim).filter(|l| !l.is_empty());
+            let oid = lines.next()?.to_string();
+            Some((oid, lines.map(str::to_string).collect()))
+        })
+        .collect())
+}
+
 /// How a merged pull request landed, and the commits that landed it, newest
 /// first. §FS-revisions.7 item 1 §DF-merge-styles
 #[derive(Debug, PartialEq, Eq)]
