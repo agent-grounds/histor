@@ -76,6 +76,29 @@ fn sorted_dir(dir: &Path) -> Vec<fs::DirEntry> {
 /// Expands a plan-root pattern into existing directories, in byte order.
 /// §FS-scope-file.4 item 1
 pub fn expand(pattern: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = candidates(pattern)
+        .into_iter()
+        .filter(|p| p.is_dir())
+        .filter_map(|p| fs::canonicalize(p).ok())
+        .collect();
+    out.sort_by(|a, b| a.as_os_str().as_bytes().cmp(b.as_os_str().as_bytes()));
+    out.dedup();
+    out
+}
+
+/// Expands a pattern into the existing regular files it matches, in byte
+/// order. §FS-scope-file.3 item 4
+pub fn expand_files(pattern: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = candidates(pattern)
+        .into_iter()
+        .filter(|p| p.is_file())
+        .collect();
+    out.sort_by(|a, b| a.as_os_str().as_bytes().cmp(b.as_os_str().as_bytes()));
+    out
+}
+
+/// The paths a pattern names, `*` and `?` matching within one component.
+fn candidates(pattern: &str) -> Vec<PathBuf> {
     let mut cur = vec![PathBuf::from(if pattern.starts_with('/') {
         "/"
     } else {
@@ -96,14 +119,7 @@ pub fn expand(pattern: &str) -> Vec<PathBuf> {
         }
         cur = next;
     }
-    let mut out: Vec<PathBuf> = cur
-        .into_iter()
-        .filter(|p| p.is_dir())
-        .filter_map(|p| fs::canonicalize(p).ok())
-        .collect();
-    out.sort_by(|a, b| a.as_os_str().as_bytes().cmp(b.as_os_str().as_bytes()));
-    out.dedup();
-    out
+    cur
 }
 
 /// A root directly holds a `*.rhei.md` plan. §FS-workspace.1

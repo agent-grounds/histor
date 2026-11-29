@@ -33,7 +33,7 @@ use crate::witness::publish;
 const OP: &str = "keep";
 
 /// Why an accounting-named session cannot be located. §FS-keep.7 item 4
-const UNLOCATED: &str = "its accounting names no transcript path";
+const UNLOCATED: &str = "its accounting names no transcript path and no locator finds one";
 
 /// The role of a git target. §FS-keep.3 item 1
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -501,7 +501,7 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
             Tgt::Session(o, h, n) => {
                 let (root, s) = session_root(d, o, h, n).expect("owned");
                 origin.get_or_insert(root.origin.clone());
-                match sessions::part(&root, &s) {
+                match sessions::part(d, &root, &s) {
                     Ok(Some(p)) => b.parts.push(p),
                     Ok(None) => b.failures.push(Failure {
                         target: s.selector(&root.origin),
@@ -752,7 +752,7 @@ fn all_batch(d: &Declarations) -> Batch {
                 continue;
             }
             seen.push(target.clone());
-            match sessions::part(&root, &s) {
+            match sessions::part(d, &root, &s) {
                 Ok(Some(p)) => b.parts.push(p),
                 Ok(None) => b.parts.push(sessions::unheld(&root, &s, UNLOCATED)),
                 Err(e) => b.failures.push(failure(target, e)),

@@ -606,7 +606,8 @@ authorized scopes that do.
    `{locator, roots, sessions}` row per plan-root pattern, in byte order.
    `--dry-run` with `--publish-witness` is exit 2.
 4. An accounting-named session whose transcript cannot be located (its
-   accounting names no transcript path) is never dropped: it is an `unheld`
+   accounting names no transcript path and no locator of its harness finds
+   one, [§FS-sources.3](requirements.md#3-sessions-in-phase-1)) is never dropped: it is an `unheld`
    item of the record, `part-of` its root, with an `accounting-transcripts`
    gap, and the result carries a `bytes_missing` finding naming it, so the
    receipt is `null`. The call still exits 0, and a repeat that matches the
@@ -1171,6 +1172,12 @@ both with profile `combined-v1`. The rhei profiles require `workspace`,
 `rhei-prompts`, `accounting`, `accounting-transcripts`, `reviewed-code` and
 `produced-code`.
 
+When rhei is enrolled, `init` also writes a session locator for each harness
+whose store it knows, under the `HOME` it runs with: `[agents.claude-code]`
+`locators = ["<HOME>/.claude*/projects/*/{id}.jsonl"]` and `[agents.codex]`
+`locators = ["<HOME>/.codex/sessions/*/*/*/rollout-*-{id}.jsonl"]`. Without
+`HOME` it writes none. [§DF-sessions-located-by-id](docs/decisions/functional/sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id)
+
 ### 3. Keys
 
 A synthetic example of a full scope file:
@@ -1193,6 +1200,9 @@ akoe                     = false   # after confinement
 origins           = ["plans"]
 sessions          = "accounting"   # phase 1: only sessions an ingested root's accounting names
 instruction_files = ["AGENTS.md", "CLAUDE.md"]
+
+[agents.claude-code]
+locators = ["/srv/agent/.claude/projects/*/{id}.jsonl"]
 
 [origins.plans]
 id         = "00000000000000000000000000000001"
@@ -1237,6 +1247,13 @@ mode = "off"   # off | append-only | git-backup
    `git-backup` (a git repository), and `verifier` for an authenticated,
    independent verifier ([§FS-witness.2](requirements.md#2-modes-and-independence)).
 3. An unknown key or value refuses, exit 2.
+4. `[agents.<harness>] locators` names, for a harness of
+   [§FS-scope-file.2](requirements.md#2-generic-defaults), where its session files are found. Each pattern
+   has `{id}` replaced by a session's native id, then expands like a plan-root
+   pattern (`*` and `?` within one component, byte order); the first regular
+   file in locator order, then byte order, is the session's transcript. A
+   native id holding `/`, `*`, `?`, `{` or `}`, or starting with `.`, matches
+   nothing. [§DF-sessions-located-by-id](docs/decisions/functional/sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id)
 
 ### 4. Rules
 
@@ -1674,6 +1691,10 @@ Phase 1 holds whole, accounting-named, authorized session blobs only
 A session's `<harness>` is its invocation record's `agent_family`, or its
 `agent` when the record names no family; the agent slot a family runs under
 never names a session. [§DF-session-harness-is-the-family](docs/decisions/functional/session-harness-is-the-family.md#df-session-harness-is-the-family-a-session-is-named-by-its-harness-family-not-its-agent-slot)
+A session's transcript is the file its invocation record's
+`cli_session.store_path` names; a record naming none locates it through the
+scope's locators for its harness by its native id ([§FS-scope-file.3](requirements.md#3-keys) item 4).
+[§DF-sessions-located-by-id](docs/decisions/functional/sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id)
 
 ### 4. Decoding is not histor's
 
