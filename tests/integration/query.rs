@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::common::*;
+use crate::fixture::{has_git, repo};
 
 const REV: &str = "git:sha1:1111111111111111111111111111111111111111";
 
@@ -166,6 +167,68 @@ fn require_complete_exits_by_status_and_unmatched_queries_disclose_nothing() {
     let v = r.json();
     assert_eq!(v["status"], "no_record", "{v}");
     assert!(v["coverage"].to_string().contains("not_enrolled"), "{v}");
+}
+
+/// The retained policy's `scope.coverage.require` grades the answer: a bound
+/// work with every required source unobserved is partial, one gap per
+/// source. §FS-trace.9 item 6 §FS-trace.9 item 7 §FS-trace.2 item 3
+#[test]
+fn trace_grades_the_retained_policys_required_sources() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("required");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let r = env.histor_in(&app, &["begin"], &[], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let w = r.out().trim().to_string();
+
+    let r = env.histor(&["trace", "--scope", "demo", &w, "--format", "json"]);
+    let v = r.json();
+    assert_eq!(v["status"], "partial", "{v}");
+    let required = [
+        "accounting",
+        "accounting-transcripts",
+        "produced-code",
+        "reviewed-code",
+        "rhei-prompts",
+        "workspace",
+    ];
+    let mut rows: Vec<(String, String)> = v["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["source"].as_str().unwrap().into(),
+                c["state"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    rows.sort();
+    let want: Vec<(String, String)> = required
+        .iter()
+        .map(|s| (s.to_string(), "gap".into()))
+        .collect();
+    assert_eq!(rows, want, "{v}");
+    let mut codes: Vec<&str> = v["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["code"].as_str().unwrap())
+        .collect();
+    codes.sort();
+    assert_eq!(
+        codes,
+        ["missing_required"; 5]
+            .into_iter()
+            .chain(["review_absent"])
+            .collect::<Vec<_>>(),
+        "{v}"
+    );
+    let r = env.histor(&["trace", "--scope", "demo", &w, "--require-complete"]);
+    assert_eq!(r.code, 3, "{}", r.out());
 }
 
 /// §FS-trace.6 item 4

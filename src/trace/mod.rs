@@ -697,20 +697,17 @@ pub fn answer(
         }
     }
 
-    // Requirements come from each work's retained policy. §FS-trace.9 item 6
+    // Requirements come from each work's retained policy, whose scope tables
+    // nest under `scope`. §FS-trace.9 item 6
     let works = w.works();
     for work in &works {
         let Some((pl, policy)) = w.policy(std::slice::from_ref(work)) else {
             continue;
         };
-        let profile = policy
-            .get("coverage")
-            .and_then(|c| c.get("profile"))
-            .cloned()
-            .unwrap_or(Value::Null);
-        let require: Vec<String> = policy
-            .get("coverage")
-            .and_then(|c| c.get("require"))
+        let required = &policy["scope"]["coverage"];
+        let profile = required["profile"].clone();
+        let require: Vec<String> = required
+            .get("require")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()

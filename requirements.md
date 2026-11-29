@@ -726,9 +726,10 @@ Histor-Work: histor:v1:<32hex>
 5. **Artifacts.** Every tree entry with an object is an artifact whose state is
    `present`, `erased` or `missing`; a bundle's dependencies are its
    prerequisite oids.
-6. **Requirements.** Each work's requirements are the `coverage.require` list
-   of the policy object retained by the newest reached record that names the
-   work and has a policy. A required source is covered by a row of that source
+6. **Requirements.** Each work's requirements are the `scope.coverage.require`
+   list of the `histor.policy.v1` object retained by the newest reached record
+   that names the work and has a policy; the object nests the scope file's
+   tables under `scope` ([§FS-scope-file.1](requirements.md#1-location-and-effect)). A required source is covered by a row of that source
    in state `present` or `not_applicable`. An uncovered one adds a coverage
    row in state `gap` unless a row records why.
 7. **Gaps.** `missing_required`: a reached record's object is missing or a
