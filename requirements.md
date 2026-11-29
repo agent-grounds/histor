@@ -1354,11 +1354,12 @@ recovered/
    reached span more than one root, a disposal and the roots it contains
    counting as one, also where such a root was observed in a record of its
    own. [§DF-disposal-latest](docs/decisions/functional/disposal-latest.md#df-disposal-latest-a-disposal-restores-as-the-worktree-it-was)
-   A disposal's uncommitted files and deleted paths apply to its `head`
-   ([§FS-workspace.2](requirements.md#2-disposal) item 3): the manifest's `workspaces` rows name that commit for
-   the disposal's observation directory and, when it lays out the latest, for
-   `workspace/latest`, so the worktree is that commit minus the `deleted` rows
-   plus the exported files.
+   A disposal's uncommitted files and deleted paths apply to its `head`'s
+   tree at its `prefix` ([§FS-workspace.2](requirements.md#2-disposal) item 3): the manifest's `workspaces` rows
+   name that commit and prefix for the disposal's observation directory and,
+   when it lays out the latest, for `workspace/latest`, so the boundary is that
+   commit's tree at the prefix minus the `deleted` rows plus the exported
+   files.
    [§DF-restore-workspace-base](docs/decisions/functional/restore-workspace-base.md#df-restore-workspace-base-a-restored-disposal-names-the-commit-its-files-apply-to)
 3. `BUILD.json` records the known instruction-file observations, never a whole
    home directory. [§FS-sources.5](requirements.md#5-prompts)
@@ -1401,12 +1402,12 @@ recovered/
    exported, [§FS-workspace.2](requirements.md#2-disposal) item 1),
    the gap rows of [§FS-trace.5](requirements.md#5-json), per repo-key its bundles, prerequisites
    and whether `repo/` was materialized, and per reached disposal one
-   `workspaces` row `{path, record, repo_key, head}`: its observation
+   `workspaces` row `{path, record, repo_key, head, prefix|prefix_b64}`: its observation
    directory `workspace/observations/<record64>/<top>`, a second row with path
    `workspace/latest` when the latest is laid out from it, the disposal's
-   record, its repository's repo-key and its workspace item's `head` (each
-   `null` outside git, `head` also on an unborn branch), whether or not
-   `repo/` holds that commit.
+   record, its repository's repo-key and its workspace item's `head` and
+   `prefix` (each `null` outside git, `head` also on an unborn branch),
+   whether or not `repo/` holds that commit.
 6. **BUILD.json** is canonical `histor.build.v1` `{schema, histor, scope,
    head, sources, adapters, models, code, instruction_files}`.
 
@@ -2326,7 +2327,8 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
    an omission covers it. [§DF-git-modes](docs/decisions/functional/git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry)
    A tracked file the worktree deleted, staged or not, is recorded on the
    workspace item as a `deleted` path row (`{path}`, or `{path_b64}`), so the
-   disposed state is `head` minus the deleted paths plus the held files; a
+   disposed state is `head`'s tree at the boundary's `prefix` (item 3) minus
+   the deleted paths plus the held files, both relative to the boundary; a
    path HEAD lacks is no deletion. The deletions belong to the item's
    identity and to the inventory item 2 checks. [§DF-dispose-records-deletions](docs/decisions/functional/dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted)
 2. Unknown ownership refuses without copying a byte. A nested repository,
@@ -2374,7 +2376,13 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
    [§DF-dispose-lists-after-reading](docs/decisions/functional/dispose-lists-after-reading.md#df-dispose-lists-after-reading-a-disposal-lists-its-boundary-after-its-last-read)
 3. In a git worktree it records HEAD's full oid, the base the uncommitted
    files apply to, as the workspace item's `head` (`null` on an unborn branch
-   or outside git). Each HEAD or local-branch tip that no remote-tracking ref
+   or outside git), and where the boundary sits in that commit's tree as its
+   `prefix`, as `git rev-parse --show-prefix` prints it: empty at the
+   worktree's top level, else the directory ending in `/`, `prefix_b64` when
+   it is not UTF-8, `null` outside git. The held files and deleted paths are
+   relative to the boundary, so a deletion below the top never names the
+   top's file of the same name; the prefix is part of the item's identity.
+   [§DF-dispose-records-prefix](docs/decisions/functional/dispose-records-prefix.md#df-dispose-records-prefix-a-disposal-records-where-its-boundary-sits-in-head) Each HEAD or local-branch tip that no remote-tracking ref
    and no custodian ref of the repository reaches is held, in the same record,
    as a `produced` revision ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)), so a commit only HEAD or a
    local branch keeps survives the removal. Each held tip records as its

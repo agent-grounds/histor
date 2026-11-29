@@ -61,6 +61,9 @@ pub struct Boundary {
     /// Paths of `head`, relative to `dir`, the worktree no longer has as a
     /// file, sorted. §FS-workspace.2 item 1 §DF-dispose-records-deletions
     pub deleted: Vec<Vec<u8>>,
+    /// Where `dir` sits in `head`'s tree, as `git rev-parse --show-prefix`
+    /// prints it; `None` outside git. §FS-workspace.2 item 3 §DF-dispose-records-prefix
+    pub prefix: Option<Vec<u8>>,
 }
 
 /// Where a boundary sits in its worktree: the top level, the pathspec that
@@ -675,6 +678,7 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
     }
     if let Some(id) = b.repository.clone() {
         let at = place(&b.dir)?;
+        b.prefix = Some(at.prefix.clone());
         submodules(&b, &at)?;
         let (ignored, listed) = uncommitted(&mut b, &at)?;
         flagged(&mut b, &at, &listed)?;
