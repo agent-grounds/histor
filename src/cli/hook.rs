@@ -136,8 +136,9 @@ fn empty(top: &Path, msg: &[u8]) -> bool {
 }
 
 /// Keeps every replaced or deleted remote head as `superseded` in one record
-/// that names the bound work, which `rewrites` each head; never pushes. A
-/// repository no scope enrolls is not histor's. §FS-hook.2 §DF-push-rewrites
+/// that names the bound work, which `rewrites` each head; a fast-forward
+/// keeps nothing; never pushes. A repository no scope enrolls is not
+/// histor's. §FS-hook.2 §DF-push-rewrites §DF-push-fast-forward
 fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
     let mut input = Vec::new();
     std::io::stdin()
@@ -151,10 +152,15 @@ fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
     let Some(w) = resolve(g, OP, Some(&owns))? else {
         return Ok(Outcome::answer(Vec::new()));
     };
+    let kept = |t: &&git::revision::Tuple| {
+        !git::revision::is_zero(&t.remote_oid)
+            && (git::revision::is_zero(&t.local_oid)
+                || !git::revision::is_fast_forward(&top, &t.remote_oid, &t.local_oid))
+    };
     let mut oids: Vec<&str> = tuples
         .iter()
+        .filter(kept)
         .map(|t| t.remote_oid.as_str())
-        .filter(|o| !git::revision::is_zero(o))
         .collect();
     oids.sort();
     oids.dedup();

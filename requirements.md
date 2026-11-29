@@ -432,10 +432,14 @@ both works' trailers once each.
 `<local-ref> <local-oid> <remote-ref> <remote-oid>` per line, and never
 pushes.
 
-1. It keeps every replaced or deleted remote head, that is every tuple whose
-   remote oid is not all zeros, as a `superseded` revision ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)):
-   the object the remote named, so a replaced annotated tag is kept as the
-   tag object ([§FS-revisions.4](requirements.md#4-bundles) item 4).
+1. It keeps every replaced or deleted remote head as a `superseded` revision
+   ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)): the object the remote named, so a replaced
+   annotated tag is kept as the tag object ([§FS-revisions.4](requirements.md#4-bundles) item 4). A
+   tuple whose remote oid is not all zeros names a deleted head when its
+   local oid is all zeros, and a replaced head unless the remote oid is a
+   commit that is an ancestor of the local oid: a fast-forward leaves that
+   head on the ref, so nothing is kept for it.
+   [§DF-push-fast-forward](docs/decisions/functional/push-fast-forward.md#df-push-fast-forward-a-fast-forward-push-keeps-nothing)
    Both object formats are handled: 40 or 64 zeros. With a bound work W, the
    record's `work` array names W and each kept head H is related as
    `W rewrites H` with basis `declared`, never `part-of`: a push asserts

@@ -137,7 +137,10 @@ pub fn binding_launches_hooks(c: &mut Ctx) {
         let old = c.git(dir, &["rev-parse", "HEAD"]);
         let gone = commit(c, dir, "g.txt", "gone\n", "deleted branch");
         c.git(dir, &["reset", "-q", "--hard", &old]);
-        let new = commit(c, dir, "n.txt", "new\n", "rewrite");
+        fs::write(c.p(dir).join("n.txt"), "new\n").unwrap();
+        c.git(dir, &["add", "--", "n.txt"]);
+        c.git(dir, &["commit", "-q", "--amend", "-m", "rewrite"]);
+        let new = c.git(dir, &["rev-parse", "HEAD"]);
         let zero = "0".repeat(old.len());
         let stdin = format!(
             "refs/heads/main {new} refs/heads/main {old}\n(delete) {zero} refs/heads/gone {gone}\nrefs/heads/x {new} refs/heads/x {zero}\n"
