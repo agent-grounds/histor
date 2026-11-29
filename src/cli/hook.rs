@@ -220,8 +220,11 @@ const QUOTE: &[u8] = b"    ";
 /// git reads no message below it.
 const SCISSORS: &[u8] = b" ------------------------ >8 ------------------------";
 
-/// True when git would abort on `msg` as empty: `git stripspace
-/// --strip-comments` leaves nothing above the first scissors line.
+/// True when git would abort on `msg` as empty: git's default cleanup leaves
+/// nothing above the first scissors line. That cleanup drops comment lines
+/// (`git stripspace --strip-comments`) when git runs an editor and keeps them
+/// (`git stripspace`) when it runs none, which git tells a hook by setting
+/// `GIT_EDITOR=:`; so `git commit -m '#42 fix'` is not empty.
 /// §FS-hook.1 item 2 §DF-empty-message
 fn empty(top: &Path, msg: &[u8]) -> bool {
     let mut end = 0;
@@ -231,8 +234,13 @@ fn empty(top: &Path, msg: &[u8]) -> bool {
         }
         end += line.len();
     }
-    let args = ["stripspace", "--strip-comments"];
-    git::cli::run_input(top, &args, &msg[..end]).is_ok_and(|out| out.is_empty())
+    let editor = std::env::var_os("GIT_EDITOR").is_none_or(|e| e != ":");
+    let args: &[&str] = if editor {
+        &["stripspace", "--strip-comments"]
+    } else {
+        &["stripspace"]
+    };
+    git::cli::run_input(top, args, &msg[..end]).is_ok_and(|out| out.is_empty())
 }
 
 /// Keeps every replaced or deleted remote head as `superseded` in one record
