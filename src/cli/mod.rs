@@ -634,11 +634,14 @@ pub fn resolve_read(
             match hits.len() {
                 0 => Ok(None),
                 1 => Ok(hits.pop()),
+                // The candidates are the matching scopes, the names --scope
+                // takes, as keep names them. §FS-identifiers.7 item 1
                 _ => Err(ErrorEnv::new(
                     op,
                     "selector_ambiguous",
-                    "the selector matches in several scopes",
-                )),
+                    "the selector matches in several scopes: name one with --scope",
+                )
+                .with_candidates(hits.into_iter().filter_map(|t| t.name).collect())),
             }
         }
     }

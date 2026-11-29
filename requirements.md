@@ -174,7 +174,9 @@ with a positional selector, or two reader flags, is exit 2.
 ### 7. Ambiguity and absence
 
 1. An ambiguous selector is exit 2, and the error lists only authorized
-   candidates ([§FS-privacy.2](requirements.md#2-ownership-and-isolation)).
+   candidates ([§FS-privacy.2](requirements.md#2-ownership-and-isolation)). An unqualified selector that matches in
+   several authorized scopes lists those scopes' names, the values `--scope`
+   takes, as `keep` does for a target several scopes declare. [§DF-scope-candidates](docs/decisions/functional/scope-candidates.md#df-scope-candidates-a-cross-scope-ambiguity-lists-the-scopes)
 2. An unqualified query that matches nothing in any authorized scope answers
    `no_record` with `scope: null`, and discloses nothing more.
 
@@ -298,7 +300,9 @@ for every mutation and for `restore`.
 
 `{schema, operation, exit_code, code, detail, candidates}`, on stderr, in
 canonical JSON whatever `--format` says. `candidates` lists authorized typed
-selectors for an ambiguous or malformed selector, and is empty otherwise.
+selectors for an ambiguous or malformed selector, the authorized scope names
+when the ambiguity is between scopes ([§FS-identifiers.7](requirements.md#7-ambiguity-and-absence)), and is empty
+otherwise.
 
 ### 6. Other schemas
 

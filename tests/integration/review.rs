@@ -74,6 +74,33 @@ fn an_ambiguous_selector_refuses_when_several_scopes_are_authorized() {
     assert!(r.stdout.is_empty());
 }
 
+/// §FS-identifiers.7 item 1 §FS-output.5: a selector that matches in several
+/// authorized scopes is exit 2 and lists those scopes as candidates, the names
+/// `--scope` takes, as keep's `identity_conflict` does; never an empty list.
+#[test]
+fn a_selector_matching_in_several_scopes_lists_the_scopes() {
+    let env = Env::new("rv-cross-scope");
+    let none = json!({"record": null, "object": null, "locator": null});
+    let body = event(
+        json!([{"from": "pr:github.com/o/a#7", "type": "part-of", "to": WORK_A,
+                "basis": "declared", "evidence": none}]),
+        json!({}),
+    );
+    for s in ["kb", "ka", "kc"] {
+        let vault = env.init(s);
+        if s != "kc" {
+            append(&vault, &[WORK_A], Some(&canonical(&body)));
+        }
+    }
+
+    let r = env.histor(&["trace", "pr:github.com/o/a#7", "--format", "json"]);
+    assert_eq!(r.code, 2, "{}", r.out());
+    let e = r.error();
+    assert_eq!(e["code"], "selector_ambiguous");
+    assert_eq!(e["candidates"], json!(["ka", "kb"]));
+    assert!(r.stdout.is_empty());
+}
+
 /// Whether a partial clone holds `oid` locally, asked without a lazy fetch.
 fn has_locally(dir: &std::path::Path, oid: &str) -> bool {
     Command::new("git")
