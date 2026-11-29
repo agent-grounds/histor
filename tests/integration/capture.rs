@@ -923,6 +923,84 @@ fn a_zero_distance_revision_restores_from_its_code_base() {
     assert_eq!(git(&restored, &["rev-parse", &named]), m);
 }
 
+/// §FS-trace.9 item 2 §FS-log.1 §FS-restore.7 §DF-zero-distance-is-reached:
+/// the documented `keep --repo CHECKOUT main` after the merge, with no
+/// work, holds the landed commit at zero distance, so its record has no tree
+/// entry. Its held item still reaches it: trace answers `partial` with
+/// `work_unknown`, log lists the record, and restore with a code base writes
+/// the commit into `repo/<repo-key>/` as `refs/bases/<oid>`.
+#[test]
+fn a_zero_distance_keep_without_a_work_is_reached_through_its_item() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-zero-nowork");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let m = git(&app, &["rev-parse", "HEAD"]);
+    let cust = env.dir.join("cust.git");
+    let app_dir = app.to_str().unwrap();
+    git(&env.dir, &["clone", "-q", "--bare", app_dir, "cust.git"]);
+    env.scope("demo", &[], &[&app], &[]);
+    let id = env.repo_id("demo");
+    let key = id.replace(':', "-");
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file)
+        .unwrap()
+        .replace("bundle     = \"self-contained\"", "bundle     = \"thin\"")
+        .replace("custodians = []", "custodians = [\"m\"]");
+    let text = format!(
+        "{text}\n[custodians.m]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\nlocator = \"{}\"\n",
+        cust.display()
+    );
+    fs::write(&file, text).unwrap();
+    let k = keep(&env, &["--scope", "demo", "--repo", app_dir, "main"]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let k = k.json();
+    assert_eq!(k["items"][0]["status"], "held_dependent", "{k}");
+    assert_eq!(k["items"][0]["tree"], serde_json::Value::Null, "{k}");
+    let rec = k["record"].as_str().unwrap().to_string();
+    assert_eq!(k["receipt"], rec.as_str());
+
+    let target = format!("git:sha1:{m}");
+    let t = env.histor(&["--json", "trace", "--scope", "demo", &target]);
+    assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+    let t = t.json();
+    assert_eq!(t["status"], "partial", "{t}");
+    let codes: Vec<&serde_json::Value> = t["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| &g["code"])
+        .collect();
+    assert!(codes.contains(&&serde_json::json!("work_unknown")), "{t}");
+    assert!(!codes.contains(&&serde_json::json!("cause_unknown")), "{t}");
+
+    let log = env.histor(&["--json", "log", "--scope", "demo", &target]);
+    assert_eq!(log.code, 0, "{}", String::from_utf8_lossy(&log.stderr));
+    let rows: Vec<serde_json::Value> = log.json()["records"].as_array().unwrap().clone();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["record"], rec.as_str());
+
+    let r = env.histor(&[
+        "--json",
+        "restore",
+        "--scope",
+        "demo",
+        &target,
+        "--to",
+        "out",
+        "--code-base",
+        cust.to_str().unwrap(),
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stdout));
+    assert_eq!(r.json()["items"][0]["status"], "held_dependent");
+    let restored = env.dir.join(format!("out/repo/{key}"));
+    assert_eq!(
+        git(&restored, &["rev-parse", &format!("refs/bases/{m}")]),
+        m
+    );
+}
+
 /// §FS-restore.5 §FS-restore.2 item 5 §DF-thin-bundles: `--allow-partial`
 /// exports what is available. A self-contained bundle materializes
 /// `repo/<repo-key>/` although another bundle of the same repository lacks

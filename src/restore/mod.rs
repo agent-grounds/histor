@@ -544,7 +544,7 @@ fn held(w: &Walk<'_>, target: &str) -> bool {
             || i["carries"]
                 .as_array()
                 .is_some_and(|cs| cs.iter().any(|c| c == target));
-        names && matches!(i["status"].as_str(), Some("held" | "held_dependent"))
+        names && crate::trace::is_held(i)
     };
     w.reached().any(|l| l.details("items").iter().any(holds))
 }

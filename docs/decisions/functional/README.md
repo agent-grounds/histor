@@ -124,5 +124,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-unplaced-witness](unplaced-witness.md#df-unplaced-witness-a-given-checkpoint-is-always-read-even-without-a-chain) | E2E r2: a given checkpoint is always read, even without a chain |
 | [§DF-append-rebuilds-index](append-rebuilds-index.md#df-append-rebuilds-index-every-append-leaves-the-index-current) | E2E r2: every append leaves the index current |
 | [§DF-no-vault](no-vault.md#df-no-vault-a-directory-without-vault_format-or-head-is-no-vault) | E2E r2: a directory without `VAULT_FORMAT` or `HEAD` is no vault |
+| [§DF-zero-distance-is-reached](zero-distance-is-reached.md#df-zero-distance-is-reached-a-commit-held-at-zero-distance-is-reached-through-its-item) | E2E r2: a commit held at zero distance is reached through its item |
 
 This index is navigational — citations should target the decision ID directly, never this file.

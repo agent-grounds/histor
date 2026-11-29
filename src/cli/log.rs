@@ -12,7 +12,7 @@ use crate::model::selectors::{HexRef, Selector};
 use crate::model::trees::Tree;
 use crate::store::records::Record;
 use crate::store::{canonical, Store};
-use crate::trace::top_level;
+use crate::trace::{is_held, top_level};
 
 const OP: &str = "log";
 
@@ -59,9 +59,10 @@ pub fn resolve(
 }
 
 /// Whether a record's `work` array, objects (its tree and everything it
-/// references), its erasure targets, the top-level directories of its tree or
-/// body relations mention the entity. A keep without `--work` names its
-/// targets only in its tree. §FS-log.1 §FS-keep.4 §DF-erasure-audit
+/// references), its erasure targets, the top-level directories of its tree,
+/// its held items or body relations mention the entity. A keep without
+/// `--work` names its targets in its tree and items. §FS-log.1 §FS-keep.4
+/// §DF-erasure-audit
 pub fn mentions(store: &Store, id: &RecordId, r: &Record, wanted: &Wanted) -> bool {
     let entity = match wanted {
         Wanted::Record(want) => return want == id,
@@ -83,7 +84,7 @@ pub fn mentions(store: &Store, id: &RecordId, r: &Record, wanted: &Wanted) -> bo
         _ => {}
     }
     let name = entity.to_string();
-    in_tree(store, r, &name) || in_relations(store, r, &name)
+    in_tree(store, r, &name) || in_body(store, r, &name)
 }
 
 /// Whether a top-level directory of the record's tree names the entity.
@@ -105,8 +106,10 @@ fn in_tree(store: &Store, r: &Record, name: &str) -> bool {
         .any(|e| top_level(&e.path).as_deref() == Some(name))
 }
 
-/// Whether a relation of the record's body has the entity at either end.
-fn in_relations(store: &Store, r: &Record, name: &str) -> bool {
+/// Whether a relation of the record's body has the entity at either end, or
+/// a held item names it: a commit held at zero distance has no tree entry.
+/// §FS-log.1 §DF-zero-distance-is-reached
+fn in_body(store: &Store, r: &Record, name: &str) -> bool {
     let Some(body) = &r.body else {
         return false;
     };
@@ -116,7 +119,11 @@ fn in_relations(store: &Store, r: &Record, name: &str) -> bool {
     let Ok(v) = canonical::parse(&bytes) else {
         return false;
     };
-    v.get("relations")
+    let held = v["details"]["items"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|i| i["target"] == name && is_held(i)));
+    held || v
+        .get("relations")
         .and_then(Value::as_array)
         .is_some_and(|rels| {
             rels.iter().any(|rel| {
