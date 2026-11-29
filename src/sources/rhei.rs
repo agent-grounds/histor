@@ -327,15 +327,16 @@ pub struct Run {
     /// The `task_id`s its invocation records name, sorted and distinct.
     pub tasks: Vec<String>,
     /// The record that names it, relative to the root: its first invocation
-    /// record, else `runtime/run.json`.
+    /// record, else `runtime/run.json`, else its first run report.
     pub evidence: String,
     pub evidence_sha: String,
 }
 
 /// The runs a root's held files name: each `run_id` of an invocation record
 /// in `runtime/accounting/invocations/`, with the `task_id`s those records
-/// name, and the `id` of `runtime/run.json`. §FS-sources.1
-/// §DF-runs-from-accounting
+/// name, the `id` of `runtime/run.json`, and the run id of each history
+/// report in `runtime/run-reports/`. §FS-sources.1
+/// §DF-runs-from-accounting §DF-runs-from-run-reports
 pub fn runs(files: &[File]) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::new();
     let named = files
@@ -371,6 +372,21 @@ pub fn runs(files: &[File]) -> Vec<Run> {
             }
         }
     }
+    // A run only its history report names is still a run. §DF-runs-from-run-reports
+    for (f, run) in files.iter().filter_map(|f| Some((f, report_run(&f.path)?))) {
+        if out.iter().any(|r| r.id == run) {
+            continue;
+        }
+        let Ok(bytes) = f.body.read() else {
+            continue;
+        };
+        out.push(Run {
+            id: run,
+            tasks: Vec::new(),
+            evidence: String::from_utf8_lossy(&f.path).into_owned(),
+            evidence_sha: hex(&Sha256::digest(&bytes)),
+        });
+    }
     for r in &mut out {
         r.tasks.sort();
     }
@@ -399,6 +415,19 @@ pub fn session_tasks(files: &[File], origin: &str) -> BTreeMap<String, BTreeSet<
     }
     out.retain(|_, tasks| !tasks.is_empty());
     out
+}
+
+/// The run id a history report `runtime/run-reports/<timestamp>-<run-id>.md`
+/// names: its file name's stem after the last `-`; an empty one names none.
+/// §FS-sources.1 §DF-runs-from-run-reports
+fn report_run(path: &[u8]) -> Option<String> {
+    let name = path.strip_prefix(b"runtime/run-reports/".as_slice())?;
+    let stem = name.strip_suffix(b".md".as_slice())?;
+    if stem.contains(&b'/') {
+        return None;
+    }
+    let (_, id) = std::str::from_utf8(stem).ok()?.rsplit_once('-')?;
+    Some(id.to_owned()).filter(|id| !id.is_empty())
 }
 
 fn is_invocation(path: &[u8]) -> bool {
