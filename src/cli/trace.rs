@@ -199,12 +199,13 @@ fn line_query(
         .transpose()?;
     let no_checkout = "no readable checkout resolves the line";
     let Some(dir) = co else {
-        // A logical repository id never invents a HEAD. §FS-identifiers.5
-        let Some((format, hex)) = rev else {
+        // A logical repository id never invents a HEAD, and a --rev alone
+        // names no repository. §FS-identifiers.5 item 3 §DF-line-needs-repository
+        let (Some((format, hex)), Some(_)) = (rev, repo) else {
             return Err(ErrorEnv::new(
                 OP,
                 "usage",
-                "a line query without a readable checkout needs --rev",
+                "a line query without a readable checkout needs --repo <REPO-ID|alias> --rev <git-id>",
             ));
         };
         let format = format.or(match hex.len() {

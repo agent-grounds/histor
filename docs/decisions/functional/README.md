@@ -88,6 +88,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-relative-store-path-names-none](relative-store-path-names-none.md#df-relative-store-path-names-none-a-relative-transcript-path-names-no-transcript) | a relative transcript path names no transcript |
 | [§DF-held-blame](held-blame.md#df-held-blame-a-line-query-by-logical-repository-blames-the-held-revision) | D24: a line query by logical repository blames the held revision |
 | [§DF-dirty-line-note](dirty-line-note.md#df-dirty-line-note-a-line-blamed-at-head-says-when-the-checkouts-file-differs) | R3: a line blamed at `HEAD` says when the checkout's file differs |
+| [§DF-line-needs-repository](line-needs-repository.md#df-line-needs-repository-a-line-query-with-no-checkout-names-its-repository) | R4: a line query with no checkout names its repository |
 | [§DF-trailer-joins](trailer-joins.md#df-trailer-joins-a-held-commits-trailer-joins-it-to-its-work) | E2E-2: a held commit's trailer joins it to its work |
 | [§DF-reconcile-keeps-trailered-commits](reconcile-keeps-trailered-commits.md#df-reconcile-keeps-trailered-commits-keep---all-holds-the-commits-that-carry-a-work-the-scope-holds) | R2-9: keep --all holds the commits that carry a work the scope holds |
 | [§DF-pr-joins](pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works) | E2E-3: a kept pull request's block joins it to its works |

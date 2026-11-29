@@ -211,7 +211,11 @@ candidates.
    once. The resolved full oid is printed and becomes part of the query.
 3. A logical repository id never invents a `HEAD`: a line query against one
    needs `--rev`, and blames the held revision
-   ([§FS-trace.10](requirements.md#10-resolving-the-query) item 3).
+   ([§FS-trace.10](requirements.md#10-resolving-the-query) item 3). Without a readable checkout, a line query
+   that names no logical repository, or names one without `--rev`, is
+   `usage`, exit 2, naming the form that works:
+   `a line query without a readable checkout needs --repo <REPO-ID|alias> --rev <git-id>`.
+   [§DF-line-needs-repository](docs/decisions/functional/line-needs-repository.md#df-line-needs-repository-a-line-query-with-no-checkout-names-its-repository)
 4. A path or line missing at the resolved revision is exit 2, never a search
    through history.
 5. Each `--code-base REPO` that trace, restore or verify takes names a
@@ -1175,6 +1179,8 @@ Histor-Work: histor:v1:<32hex>
    [§DF-dirty-line-note](docs/decisions/functional/dirty-line-note.md#df-dirty-line-note-a-line-blamed-at-head-says-when-the-checkouts-file-differs)
    A logical repository id
    never invents a `HEAD`: with `--rev` it blames the held revision instead.
+   Without a readable checkout, a line query missing either the logical
+   repository or `--rev` is refused ([§FS-identifiers.5](requirements.md#5-repository-context) item 3).
    Every bundle of that repository the cut holds is unbundled into a scratch
    repository under the vault's `tmp/`, after the prerequisites of a thin
    bundle and the custodian bases of the held items are fetched from the
