@@ -639,3 +639,82 @@ fn an_unreadable_root_file_is_lost_alone() {
     assert_eq!(rows.len(), 1, "{row}");
     assert_eq!(rows[0]["path"], "tasks/z.md");
 }
+
+/// §FS-erase.3 item 2 §FS-workspace.3 §FS-keep.3 item 6: a live source that
+/// still has erased bytes never re-imports them. A keep of its root refuses
+/// with `erased`; with `--allow-loss` it records a loss that holds every
+/// other file and names the erased one alone, and a repeat appends nothing.
+#[test]
+fn a_root_file_with_erased_bytes_is_lost_alone() {
+    let (env, _plans, root) = setup("erased-loss");
+    let secret = b"TOKEN=SYNTHETIC-0001\n";
+    fs::write(root.join("t.txt"), secret).unwrap();
+    let dir = root.to_str().unwrap();
+    let first = keep(&env, &[dir]);
+    assert_eq!(first.code, 0, "{}", String::from_utf8_lossy(&first.stderr));
+    let sha = sha256(secret);
+    let id = format!("object:{sha}");
+    let r = env.histor(&["erase", "--scope", "demo", &id, "--reason", "test"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+
+    let vault = env.vault("demo");
+    let before = head(&vault);
+    let strict = keep(&env, &[dir]);
+    assert_eq!(strict.code, 1, "{}", strict.out());
+    assert_eq!(strict.error()["code"], "erased");
+    assert_eq!(head(&vault), before, "nothing was published");
+
+    let r = keep(&env, &[dir, "--allow-loss", "still-in-source"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let v = r.json();
+    assert_eq!(v["status"], "loss", "{v}");
+    assert_eq!(v["receipt"], Value::Null);
+    let rec = v["record"].as_str().unwrap().to_string();
+    assert_eq!(read_record(&vault, &rec)["kind"], "loss");
+    assert!(
+        !crate::common::object_path(&vault, &id).exists(),
+        "the erased hash is not re-imported"
+    );
+    let target = v["items"][0]["target"].as_str().unwrap().to_string();
+    let top = target.replace('/', "%2F");
+    let entries = tree(&env, "demo", &rec);
+    assert!(
+        entries.iter().any(|e| e.0 == format!("{top}/demo.rhei.md")),
+        "{entries:?}"
+    );
+    assert!(
+        !entries
+            .iter()
+            .any(|e| e.0.ends_with("/t.txt") || e.2.as_deref() == Some(id.as_str())),
+        "{entries:?}"
+    );
+    let b = body(&env, "demo", &rec);
+    let lost = format!("{top}/t.txt");
+    assert!(
+        b["omitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["path"] == lost.as_str() && o["reason"] == "loss"),
+        "{b}"
+    );
+    let row = b["details"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["target"] == target.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(row["status"], "loss");
+    let rows = row["loss"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{row}");
+    assert_eq!(
+        (&rows[0]["path"], &rows[0]["code"]),
+        (&json!("t.txt"), &json!("erased"))
+    );
+
+    let again = keep(&env, &[dir, "--allow-loss", "still-in-source"]);
+    assert_eq!(again.code, 0, "{}", again.out());
+    assert_eq!(again.json()["record"], rec.as_str());
+    assert_eq!(head(&vault), rec, "a repeat appends nothing");
+}

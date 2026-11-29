@@ -945,7 +945,9 @@ Both records carry the erasure header ([§FS-records.6](requirements.md#6-erasur
    `partial` with the gap `erased`.
 2. Nothing resurrects an erased hash: not a retry, `reindex`, a live-source
    keep, nor `--at` an older cut. Required erased bytes cannot be re-imported
-   to issue held custody.
+   to issue held custody: a keep whose live source still has them refuses
+   with `erased`, exit 1, and with `--allow-loss` loses that file alone
+   ([§FS-workspace.3](requirements.md#3-loss)).
 3. Archives are removed whole, never repacked.
 4. Unknown copies, producer stores and other scopes are outside the claimed
    closure. An external copy counts as erased only with a registered deletion
@@ -1421,7 +1423,8 @@ replaces the checks.
 to persist the loss is exit 1 with `loss_write_failed`.
 
 Loss is per file. A file of a root or a boundary whose bytes cannot be read,
-gone or unreadable, is lost alone: the record still holds every other byte,
+gone or unreadable, or cannot be held because they are an erased object
+([§FS-erase.3](requirements.md#3-rules)), with code `erased`, is lost alone: the record still holds every other byte,
 the target's item is `loss` and lists `{path, code, detail}` under `loss`,
 and the path is in `omitted` with reason `loss`. Without `--allow-loss` the
 same file refuses the call, exit 1.

@@ -11,7 +11,7 @@ use crate::model::trees::path_field;
 use crate::sources::capture::{self, Committed, Hold, Part, Request};
 use crate::sources::scope::{self, Declarations};
 use crate::store::records::Kind;
-use crate::store::{random_hex, Error, Store};
+use crate::store::{objects, random_hex, Error, Store};
 
 /// The scope a write lands in, opened.
 pub struct Writer {
@@ -215,11 +215,39 @@ impl Batch {
     }
 }
 
+/// A file whose bytes are an erased object is never re-imported, even while
+/// its live source still has them: it leaves its part and becomes a failure
+/// naming it, code `erased`, so `--allow-loss` loses that file alone. The
+/// append re-checks under the lock. §FS-erase.3 item 2 §FS-workspace.3
+fn withhold_erased(store: &Store, b: &mut Batch) -> Result<(), Error> {
+    let erased = &store.erasures()?.targets;
+    if erased.is_empty() {
+        return Ok(());
+    }
+    for p in &mut b.parts {
+        for f in std::mem::take(&mut p.files) {
+            let id = objects::hash(&f.bytes);
+            if !erased.contains(&id) {
+                p.files.push(f);
+                continue;
+            }
+            b.failures.push(Failure {
+                target: p.target.clone(),
+                code: "erased",
+                detail: format!("{id} is erased and is not re-imported"),
+                path: Some(f.path),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Appends the batch as one record. A failure refuses the whole call and
 /// publishes nothing, unless `--allow-loss` turns it into one durable `loss`
 /// record holding what could be held: a failure that names a file loses that
 /// file alone. §FS-keep.4 §FS-keep.5 §FS-workspace.3
 pub fn commit(op: &'static str, w: &Writer, mut b: Batch) -> Result<Committed, ErrorEnv> {
+    withhold_erased(&w.store, &mut b).map_err(|e| ErrorEnv::from_store(op, e))?;
     let mut kind = Kind::Capture;
     if !b.failures.is_empty() {
         let Some(reason) = b.allow_loss.take() else {
