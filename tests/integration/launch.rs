@@ -413,6 +413,52 @@ fn pre_push_relates_a_replaced_head_by_rewrites() {
     );
 }
 
+/// §FS-hook.2 item 1 §FS-revisions.4 item 4: a replaced annotated tag is
+/// kept as the tag object the remote named, not peeled to its commit, and
+/// trace answers for it.
+#[test]
+fn pre_push_keeps_a_replaced_annotated_tag_as_itself() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-push-tag");
+    let app = repo(&env.dir.join("app"), "sha1");
+    git(&app, &["tag", "-a", "v1", "-m", "first"]);
+    let old = git(&app, &["rev-parse", "v1"]);
+    let peeled = git(&app, &["rev-parse", "v1^{commit}"]);
+    assert_ne!(old, peeled, "an annotated tag is its own object");
+    commit(&app, "n.txt", "new\n", "next");
+    git(&app, &["tag", "-f", "-a", "v1", "-m", "second"]);
+    let new = git(&app, &["rev-parse", "v1"]);
+    env.scope("demo", &[], &[&app], &[]);
+    let stdin = format!("refs/tags/v1 {new} refs/tags/v1 {old}\n");
+    let tree = app.to_str().unwrap();
+    let bound = [("HISTOR_WORK", WORK_A), ("HISTOR_WORKTREE", tree)];
+    let r = env.histor_in(
+        &app,
+        &["--json", "hook", "pre-push", "origin", "u"],
+        &bound,
+        stdin.as_bytes(),
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let target = format!("git:sha1:{old}");
+    assert_eq!(r.json()["items"][0]["target"], target.as_str());
+    let args = ["trace", "--scope", "demo", &target, "--json"];
+    for t in [env.histor(&args), env.histor_in(&app, &args, &[], b"")] {
+        let v = t.json();
+        assert_eq!(v["nodes"][0]["id"], target.as_str(), "{v}");
+        assert_ne!(v["status"], "no_record", "{v}");
+        assert!(
+            v["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a["kind"] == "bundle" && a["state"] == "present"),
+            "{v}"
+        );
+    }
+}
+
 /// §FS-hook.2 item 4: a repository no scope enrolls is not histor's.
 #[test]
 fn pre_push_in_an_unenrolled_repository_keeps_nothing() {

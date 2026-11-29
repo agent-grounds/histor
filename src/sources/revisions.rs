@@ -118,13 +118,18 @@ pub fn revision(decl: &Declarations, ask: &Ask, spec: &str) -> Result<Revision, 
             base: selector(&ask.format, &b.base),
         });
     }
-    // At zero distance the delta is omitted. §FS-revisions.5
-    if base.as_ref().is_none_or(|b| b.distance > 0) {
+    // At zero distance the delta is omitted, except for a tag, whose object
+    // is the delta; its bundle is cut at the base's parents. §FS-revisions.5
+    let tag = !revision::is_commit(&ask.repo, &oid);
+    if tag || base.as_ref().is_none_or(|b| b.distance > 0) {
         p.bundle = Some(BundleJob {
             repo: ask.repo.clone(),
             key: repo_key(&ask.repository),
             oid: oid.clone(),
-            base: base.as_ref().map(|b| b.base.clone()),
+            base: base.as_ref().map(|b| match b.distance {
+                0 => format!("{}^@", b.base),
+                _ => b.base.clone(),
+            }),
             format: ask.format.clone(),
         });
     }

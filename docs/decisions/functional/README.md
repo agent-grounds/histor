@@ -28,5 +28,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-erasure-audit](erasure-audit.md#df-erasure-audit-an-objects-log-shows-its-erasure) | D72: an object's log shows its erasure |
 | [§DF-push-rewrites](push-rewrites.md#df-push-rewrites-a-push-relates-a-replaced-head-to-the-pushing-work-by-rewrites) | D13: a push relates a replaced head to the pushing work by `rewrites` |
 | [§DF-empty-message](empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding) | D21: an empty commit message stays empty under a binding |
+| [§DF-tags-held-as-themselves](tags-held-as-themselves.md#df-tags-held-as-themselves-an-annotated-tag-is-held-as-the-object-it-is) | I49: an annotated tag is held as itself, never peeled |
 
 This index is navigational — citations should target the decision ID directly, never this file.

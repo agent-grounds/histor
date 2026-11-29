@@ -44,10 +44,10 @@ fn unbundle(env: &Env, bytes: &[u8], format: &str, prerequisites_from: Option<&P
             "fetch",
             "-q",
             b.to_str().unwrap(),
-            "refs/histor/revision:refs/heads/got",
+            "refs/histor/revision:refs/got",
         ],
     );
-    git(&dir, &["rev-parse", "refs/heads/got"])
+    git(&dir, &["rev-parse", "refs/got"])
 }
 
 /// §FS-keep.4 §FS-keep.9 §FS-revisions.6 §FS-append.3: a produced revision is
@@ -348,7 +348,8 @@ fn allow_loss_overrides_warn() {
 
 /// §FS-revisions.5 §FS-revisions.6: under `bundle = "thin"` a branch depends
 /// on the custodian's base, a revision at the custodian's tip holds no
-/// bundle, and a revision with no merge base falls back to self-contained.
+/// bundle unless it is an annotated tag, and a revision with no merge base
+/// falls back to self-contained.
 #[test]
 fn thin_bundles_depend_on_the_custodian_base() {
     if !has_git() {
@@ -401,6 +402,22 @@ fn thin_bundles_depend_on_the_custodian_base() {
         serde_json::Value::Null,
         "no bundle at zero distance"
     );
+
+    // §FS-revisions.4 item 4: a tag at zero distance is still its own delta.
+    git(&app, &["tag", "-a", "t0", "-m", "tagged", &m]);
+    let t0 = git(&app, &["rev-parse", "t0"]);
+    let tagged = keep(&env, &["--repo", repo, &t0]);
+    assert_eq!(
+        tagged.code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&tagged.stderr)
+    );
+    let tv = tagged.json();
+    assert_eq!(tv["items"][0]["target"], format!("git:sha1:{t0}").as_str());
+    let t = tree(&env, "demo", tv["record"].as_str().unwrap());
+    let bytes = object(&env, "demo", t[0].2.as_deref().unwrap());
+    assert_eq!(unbundle(&env, &bytes, "sha1", Some(&app)), t0);
 
     let orphan = keep(&env, &["--repo", repo, &o]);
     let ov = orphan.json();
