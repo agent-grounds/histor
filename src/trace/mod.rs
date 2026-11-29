@@ -474,13 +474,19 @@ impl<'a> Walk<'a> {
     /// The component and reached records of a walk from `seeds`, leaving
     /// this walk's own unchanged. A record whose bundle carries a seed is
     /// reached, but carriage never grows the component. §FS-trace.9 items 1-2
-    /// §DF-bundle-carries
+    /// §DF-bundle-carries A record whose id is a seed is reached even when it
+    /// names no entity, as when its tree is erased; no relation names a
+    /// record, so it never grows the component. §FS-trace.10 item 4
+    /// §DF-queried-record-is-reached
     pub fn reach(&self, seeds: &[String]) -> (BTreeSet<String>, Vec<bool>) {
         let mut component: BTreeSet<String> = seeds.iter().cloned().collect();
         let mut reached: Vec<bool> = self
             .records
             .iter()
-            .map(|l| l.carried.values().flatten().any(|c| seeds.contains(c)))
+            .map(|l| {
+                l.carried.values().flatten().any(|c| component.contains(c))
+                    || component.contains(&l.id.to_string())
+            })
             .collect();
         loop {
             let mut changed = false;

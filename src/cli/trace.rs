@@ -490,8 +490,11 @@ pub(super) fn resolve(
                 let id = RecordId::from_hex(&hex)?;
                 w.records.iter().find(|l| *l.id == id)
             }) {
+                // The record itself is a seed, so it is reached even when its
+                // tree is erased. §FS-trace.10 item 4 §DF-queried-record-is-reached
                 q.id = l.id.to_string();
                 q.seeds = w.named_by(l);
+                q.seeds.push(q.id.clone());
             }
         }
         Selector::Object(h) => {
@@ -506,6 +509,7 @@ pub(super) fn resolve(
                 q.seeds.push(q.id.clone());
                 for l in w.records.iter().filter(|l| l.rec.objects.contains(&o)) {
                     q.seeds.extend(w.named_by(l));
+                    q.seeds.push(l.id.to_string());
                 }
                 q.seeds.sort();
                 q.seeds.dedup();
