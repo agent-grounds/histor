@@ -24,7 +24,7 @@ use crate::model::trees::{base64_decode, omission, path_field, Entry, Mode};
 use crate::sources::capture::top;
 use crate::sources::revisions::repo_key;
 use crate::store::{canonical, Error};
-use crate::trace::{corrupt_gap, evidence, gap, node_kind, top_level, Answer, Body, Loaded, Walk};
+use crate::trace::{gap, node_kind, top_level, Answer, Body, Loaded, Walk};
 use links::Links;
 
 /// One step of materializing a repository: a code base and the commits to
@@ -235,28 +235,12 @@ pub fn tree(
                         .filter_map(|c| Some(c.as_str()?.rsplit(':').next()?.to_string())),
                 );
         }
-        let hold = |o: &ObjectId| -> Option<Value> {
-            let ev = evidence(Some(l.id), Some(o), Value::Null);
-            match w.state(o) {
-                "present" => None,
-                "erased" => Some(gap(&o.to_string(), "erased", "erased", ev)),
-                "corrupt" => Some(corrupt_gap(o, ev)),
-                _ => Some(gap(
-                    &o.to_string(),
-                    "missing_required",
-                    "the bytes are missing",
-                    ev,
-                )),
-            }
-        };
-        // The record's own objects are required too: an erased tree leaves
-        // its files unlisted, a gap and never an empty export.
+        // The record's own objects are required like its entries' bytes.
         // §FS-restore.5 §FS-erase.3 item 1 §DF-queried-record-is-reached
-        let own = [&l.rec.policy, &l.rec.tree, &l.rec.body];
-        gaps.extend(own.into_iter().flatten().filter_map(hold));
+        gaps.extend(Walk::own_objects(l).filter_map(|o| w.object_gap(l, o)));
         let mut workspace = Vec::new();
         for e in w.entries(l) {
-            if let Some(g) = e.object.as_ref().and_then(hold) {
+            if let Some(g) = e.object.as_ref().and_then(|o| w.object_gap(l, o)) {
                 gaps.push(g);
                 continue;
             }

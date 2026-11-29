@@ -1432,6 +1432,73 @@ fn a_corrupt_object_is_named_and_a_repeat_keep_repairs_it() {
     assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
 }
 
+/// §FS-restore.5 §FS-restore.2 item 5 §FS-erase.3 item 1 §FS-trace.9 item 7
+/// §DF-queried-record-is-reached: a reached record's own objects are required
+/// like its entries' bytes. With the record's body erased, trace has the
+/// `erased` gap; restore refuses with `bytes_missing` naming the body and
+/// publishes nothing, and with `--allow-partial` its manifest carries the
+/// same gap row and its result names the body in an `erased` finding.
+#[test]
+fn an_erased_record_body_is_a_restore_gap() {
+    let (env, _plans, root) = setup("restore-erased-body");
+    fs::write(root.join("a.txt"), "a\n").unwrap();
+    let k = keep(&env, &[root.to_str().unwrap()]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let record = k.json()["record"].as_str().unwrap().to_string();
+    let body = read_record(&env.vault("demo"), &record)["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let e = env.histor(&["erase", "--scope", "demo", &body, "--reason", "test"]);
+    assert_eq!(e.code, 0, "{}", String::from_utf8_lossy(&e.stderr));
+
+    let t = env
+        .histor(&["--json", "trace", "--scope", "demo", &record])
+        .json();
+    let traced: Vec<&Value> = t["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["subject"] == body.as_str())
+        .collect();
+    assert_eq!(traced.len(), 1, "{t}");
+    assert_eq!(traced[0]["code"], "erased");
+
+    let restore = |args: &[&str]| {
+        let mut a = vec!["--json", "restore", "--scope", "demo", &record];
+        a.extend_from_slice(args);
+        env.histor(&a)
+    };
+    let out = restore(&["--to", "o-refused"]);
+    assert_eq!(out.code, 1, "{}", String::from_utf8_lossy(&out.stdout));
+    let err = out.error();
+    assert_eq!(err["code"], "bytes_missing", "{err}");
+    assert!(err["detail"].as_str().unwrap().starts_with(&body), "{err}");
+    assert!(!env.dir.join("o-refused").exists());
+
+    let out = restore(&["--to", "o-partial", "--allow-partial"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let r = out.json();
+    assert_eq!(r["items"][0]["status"], "unheld", "{r}");
+    let findings = r["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "erased" && f["object"] == body.as_str()),
+        "{r}"
+    );
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("o-partial/manifest.json")).unwrap())
+            .unwrap();
+    let listed: Vec<&Value> = manifest["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["subject"] == body.as_str())
+        .collect();
+    assert_eq!(listed, traced, "{manifest}");
+}
+
 /// §FS-restore.3 §FS-restore.2 item 5 §DF-restore-unsafe-symlinks: restore
 /// never refuses over an absolute or escaping symlink. It writes no link,
 /// records the tree path and link text in `omitted` with reason
