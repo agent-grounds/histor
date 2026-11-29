@@ -503,7 +503,10 @@ exit 1. [§FS-workspace.4](requirements.md#4-strict-custody)
 2. `--digest` is the native evidence-manifest digest, the value
    `rhei verify --digest` takes, never the tar's hash. Histor runs the native
    verifier with it; a rejection is `native_verify_failed`, exit 1, and passing
-   the tar's own hash fails that way.
+   the tar's own hash fails that way. The verifier reads a private copy of the
+   bytes histor read and holds, staged in the vault's `tmp/` and removed
+   afterwards, never the live path: a tar swapped on disk meanwhile cannot be
+   the one verified while the original is recorded as verified.
 3. Evidence the installed native verifier does not support becomes
    `unsupported` coverage, never a failed keep.
 
