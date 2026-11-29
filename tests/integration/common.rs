@@ -66,7 +66,8 @@ impl Env {
         self.histor_with(args, &[])
     }
 
-    pub fn histor_with(&self, args: &[&str], env: &[(&str, &str)]) -> Run {
+    /// The `histor` command in this home, not yet run.
+    pub fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_histor"));
         cmd.args(args)
             .current_dir(&self.dir)
@@ -74,6 +75,11 @@ impl Env {
             .env("XDG_DATA_HOME", self.dir.join("data"))
             .env("XDG_CONFIG_HOME", self.dir.join("config"))
             .env_remove("HISTOR_SCOPES");
+        cmd
+    }
+
+    pub fn histor_with(&self, args: &[&str], env: &[(&str, &str)]) -> Run {
+        let mut cmd = self.command(args);
         for (k, v) in env {
             cmd.env(k, v);
         }

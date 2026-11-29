@@ -1623,9 +1623,10 @@ whole boundary and deletes nothing.
    ignored files are captured. Outside a git worktree a cache directory is
    known by its name alone. A secrets file ([§FS-privacy.3](requirements.md#3-what-histor-never-takes))
    goes in as a `secret` omission. [§DF-git-decides-authored](docs/decisions/functional/git-decides-authored.md#df-git-decides-authored-git-decides-what-a-disposal-holds)
-2. Unknown ownership refuses without copying a byte. A required file that
-   changed, missing bytes or a full disk also refuse, exit 1, and the files
-   stay.
+2. Unknown ownership refuses without copying a byte. A required file whose
+   path, mode or bytes changed between the inventory and the receipt, a
+   repeat's included, refuses with `inventory_changed`; missing bytes or a
+   full disk also refuse. Each is exit 1, and the files stay.
 3. In a git worktree it records HEAD's full oid, the base the uncommitted
    files apply to, as the workspace item's `head` (`null` on an unborn branch
    or outside git). Each HEAD or local-branch tip that no remote-tracking ref

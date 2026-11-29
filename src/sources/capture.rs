@@ -387,6 +387,11 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
     let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
         if req.reuse {
             if let Some(id) = repeat(txn, req.kind, &identity, alone)? {
+                // A repeat's receipt answers the same inventory, so it is
+                // checked the same. §FS-workspace.2 item 2
+                if let Some(stable) = &req.stable {
+                    stable()?;
+                }
                 return Ok(Plan::Reuse(id));
             }
         }
