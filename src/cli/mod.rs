@@ -432,6 +432,13 @@ impl ResultEnv {
         if !findings.is_empty() {
             self.receipt = None;
         }
+        self.noting(findings)
+    }
+
+    /// The same result with findings that withhold nothing, such as a pull
+    /// request's landing its checkout could not tell. §FS-output.3 item 6
+    /// §FS-revisions.7 item 1
+    pub fn noting(mut self, findings: Vec<Finding>) -> ResultEnv {
         self.findings.extend(findings);
         crate::store::sort_findings(&mut self.findings);
         self

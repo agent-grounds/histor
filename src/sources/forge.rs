@@ -152,9 +152,19 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
         }
         _ => None,
     };
-    let (style, landed) = match landing {
-        Some(l) => (l.style, l.commits),
-        None => (None, merge.map(str::to_string).into_iter().collect()),
+    // A merged pull request whose landing stays undetermined says what the
+    // forge or the checkout lacked, so the keep that would complete it is
+    // one step away. §FS-revisions.7 item 1 §DF-landing-names-the-lack
+    let style = landing.as_ref().and_then(|l| l.style);
+    if state.as_deref() == Some("merged") && style.is_none() {
+        let why = undetermined(target, &v, merge, repo, landing.is_some())
+            .map_err(|e| Error::new("source_unavailable", format!("{target}: {e}")))?;
+        p.findings
+            .push(("no_landing_observed", format!("{target}: {why}")));
+    }
+    let landed = match landing {
+        Some(l) => l.commits,
+        None => merge.map(str::to_string).into_iter().collect(),
     };
     // The node says how it merged; `null` is a landing trace reports as
     // undetermined. §FS-revisions.7 item 3 §DF-landing-without-base
@@ -181,6 +191,55 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
         body: Body::Bytes(bytes),
     });
     Ok(p)
+}
+
+/// Why a merged pull request's landing beyond its merge commit is
+/// undetermined: the merge commit the forge or the checkout lacks, the head
+/// the checkout lacks with the forge ref to fetch it from, or a head its
+/// merge commit already contains with no base oid to bound it, each with the
+/// step that completes the landing. §FS-revisions.7 item 1
+/// §DF-landing-names-the-lack
+fn undetermined(
+    target: &str,
+    v: &Value,
+    merge: Option<&str>,
+    repo: Option<&Path>,
+    has_merge: bool,
+) -> Result<String, String> {
+    let rest = "so the landing of commits other than the merge commit is undetermined";
+    let Some(merge) = merge else {
+        return Ok("the forge names no merge commit, so no landing is observed".into());
+    };
+    let Some(dir) = repo else {
+        return Ok(format!(
+            "no checkout of its repository is enrolled under its alias, {rest}; \
+             enroll one and keep it again"
+        ));
+    };
+    let dir_shown = dir.display();
+    if !has_merge {
+        return Ok(format!(
+            "the checkout {dir_shown} lacks its merge commit {merge}, {rest}; \
+             fetch its base branch there and keep it again"
+        ));
+    }
+    let Some(head) = v["headRefOid"]
+        .as_str()
+        .filter(|o| revision::is_full_oid(o))
+    else {
+        return Ok(format!("the forge names no head oid, {rest}"));
+    };
+    if revision::resolve(dir, head)?.as_deref() != Some(head) {
+        let n = target.rsplit_once('#').map_or("<N>", |(_, n)| n);
+        return Ok(format!(
+            "the checkout {dir_shown} lacks its head {head}, {rest}; \
+             fetch it there with `git fetch <remote> refs/pull/{n}/head` and keep it again"
+        ));
+    }
+    Ok(format!(
+        "its merge commit already contains its head {head} and the checkout \
+         {dir_shown} has no base oid of it, {rest}"
+    ))
 }
 
 #[cfg(test)]

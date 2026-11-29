@@ -179,6 +179,10 @@ pub struct Part {
     /// Model rows the part establishes, written to `details.models`.
     /// §FS-trace.5 §DF-models-from-accounting
     pub models: Vec<Value>,
+    /// `(code, detail)` rows keep reports beside the receipt and never
+    /// records, such as a landing its checkout could not tell. §FS-output.3
+    /// item 6 §FS-revisions.7 item 1
+    pub findings: Vec<(&'static str, String)>,
 }
 
 impl Part {
@@ -197,6 +201,7 @@ impl Part {
             attributes: Map::new(),
             nodes: Map::new(),
             models: Vec::new(),
+            findings: Vec::new(),
         }
     }
 }
