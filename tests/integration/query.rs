@@ -1785,6 +1785,43 @@ fn a_line_query_by_repository_id_blames_the_held_revision() {
     );
 }
 
+/// Outside a checkout a line query names its repository: with no `--repo`,
+/// or a logical one without `--rev`, it is refused with the form that works,
+/// never answered as an unblamed revision of no repository.
+/// §FS-identifiers.5 item 3 §FS-trace.10 item 3 §DF-line-needs-repository
+#[test]
+fn a_line_query_outside_a_checkout_names_its_repository() {
+    use crate::fixture::{commit, has_git, repo};
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("line-no-repo");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let c2 = commit(&app, "a.txt", "one\ntwo\n", "second");
+    env.scope("demo", &[], &[&app], &[]);
+    let id = env.repo_id("demo");
+    let dir = app.to_str().unwrap();
+    let r = env.histor(&["keep", "--scope", "demo", "--repo", dir, &c2]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let rev = format!("git:sha1:{c2}");
+    let ceiling = env.dir.to_str().unwrap();
+    let detail =
+        "a line query without a readable checkout needs --repo <REPO-ID|alias> --rev <git-id>";
+    for extra in [vec![], vec!["--rev", &rev], vec!["--repo", &id]] {
+        let args = ["--json", "trace", "--scope", "demo", "line:a.txt:2"];
+        let r = env.histor_with(
+            &[&args[..], &extra].concat(),
+            &[("GIT_CEILING_DIRECTORIES", ceiling)],
+        );
+        let e = r.error();
+        assert_eq!(
+            (r.code, e["code"].clone(), e["detail"].clone()),
+            (2, json!("usage"), json!(detail)),
+            "{extra:?}"
+        );
+    }
+}
+
 /// A commit a held bundle carries is held: its own trailer joins it to its
 /// work, a carried commit without one answers `partial` with `work_unknown`
 /// and the bundle, a line it last changed reaches what it reaches, restore
