@@ -379,8 +379,24 @@ fn check_options(a: &Args, tgts: &[Tgt]) -> Result<(), ErrorEnv> {
             .ok_or_else(|| usage("git targets need --repo"))?;
         git::revision::common_dir(repo)
             .map_err(|_| usage(format!("{} is not a readable checkout", repo.display())))?;
+        if let (Some(old), [Tgt::Git(spec)]) = (&a.supersedes, tgts) {
+            check_not_self(repo, spec, old)?;
+        }
     }
     Ok(())
+}
+
+/// A revision never supersedes itself: a predecessor that resolves to the
+/// target's own commit is a usage error, checked before anything is held.
+/// §FS-keep.3 item 3
+fn check_not_self(repo: &Path, spec: &str, old: &str) -> Result<(), ErrorEnv> {
+    let oid = |s: &str| git::revision::resolve(repo, strip_git(s)).ok().flatten();
+    match (oid(spec), oid(old)) {
+        (Some(c), Some(b)) if c == b => Err(usage(format!(
+            "--supersedes {old} is the target's own commit {c}: a revision cannot supersede itself"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 fn pr_bytes(
