@@ -1025,7 +1025,9 @@ whose `work` array names that work. The result is `noop` with `record` set to
 The scope file is `~/.config/histor/scopes/<name>.toml`. Today's file affects
 future captures only: every observation retains its effective policy as an
 immutable, erasable `histor.policy.v1` object, and answers read that object,
-never the current file. [§DF-one-scope-vocabulary](docs/decisions/functional/one-scope-vocabulary.md#df-one-scope-vocabulary-one-scope-file-with-no-one-value-settings)
+never the current file. The object is `{schema, scope}`, where `scope` holds
+the file's keys and tables as JSON under their own names: the retained
+`[links]` table is `scope.links`. [§DF-one-scope-vocabulary](docs/decisions/functional/one-scope-vocabulary.md#df-one-scope-vocabulary-one-scope-file-with-no-one-value-settings)
 
 ### 2. Generic defaults
 

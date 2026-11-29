@@ -428,6 +428,34 @@ fn the_pr_block_carries_markers_and_the_work() {
     assert!(out.ends_with("<!-- histor:v1:end -->\n"), "{out}");
 }
 
+/// §FS-trace.7 item 3 §FS-scope-file.1: the PR block follows the `[links]`
+/// policy the work's records retained, so `pr_description = false` leaves it
+/// empty between its markers.
+#[test]
+fn the_pr_block_follows_the_retained_links_policy() {
+    if !crate::fixture::has_git() {
+        return;
+    }
+    let env = Env::new("pr-links");
+    let app = crate::fixture::repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[("pr_description = true", "pr_description = false")],
+    );
+    let b = env.histor_in(&app, &["begin"], &[], b"");
+    assert_eq!(b.code, 0, "{}", String::from_utf8_lossy(&b.stderr));
+    let w = b.out().trim().to_string();
+    let r = env.histor(&["trace", "--scope", "demo", &w, "--format", "pr"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(
+        r.out(),
+        "<!-- histor:v1:start -->\n<!-- histor:v1:end -->\n",
+        "nothing between the markers"
+    );
+}
+
 fn git(dir: &std::path::Path, args: &[&str]) {
     let s = std::process::Command::new("git")
         .arg("-C")
