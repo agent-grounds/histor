@@ -1159,3 +1159,47 @@ fn trace_reports_a_recorded_loss_as_a_gap() {
     assert_eq!(rows[0]["subject"], gone2.as_str(), "{v}");
     assert_eq!(rows[0]["detail"], "pruned", "{v}");
 }
+
+/// A retained git id answers the same from any directory: an unrelated
+/// checkout as the current directory never enters its resolution.
+/// §FS-trace.10 item 1 §FS-trace.8 item 2 §FS-restore.1
+#[test]
+fn a_retained_git_id_ignores_an_unrelated_checkout_as_the_cwd() {
+    let fx = fixture("cwd");
+    let other = fx.env.dir.join("other");
+    fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q"]);
+    let short = &REV[..21];
+    let outside = fx
+        .env
+        .histor(&["trace", "--scope", "demo", REV, "--format", "json"]);
+    assert_eq!(
+        outside.code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&outside.stderr)
+    );
+    for sel in [REV, short] {
+        let inside = fx.env.histor_in(
+            &other,
+            &["trace", "--scope", "demo", sel, "--format", "json"],
+            &[],
+            b"",
+        );
+        assert_eq!(
+            inside.code,
+            0,
+            "{sel}: {}",
+            String::from_utf8_lossy(&inside.stderr)
+        );
+        assert_eq!(inside.stdout, outside.stdout, "{sel}");
+    }
+    let r = fx.env.histor_in(
+        &other,
+        &["restore", "--scope", "demo", REV, "--to", "../out"],
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(fx.env.dir.join("out/manifest.json").is_file());
+}

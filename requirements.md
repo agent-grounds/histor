@@ -876,6 +876,8 @@ Histor-Work: histor:v1:<32hex>
 1. A git id resolves within the retained revisions, or with a readable
    `--repo` checkout through `git rev-parse`; the query names the full oid
    of the object named, an annotated tag unpeeled ([§FS-revisions.4](requirements.md#4-bundles) item 4).
+   The current directory never resolves a git id, so the same selector
+   answers alike from any directory; only a line query reads it (item 3).
 2. A forge id without a host, and `pr:#N`, resolve among the retained forge
    ids; several matches are `selector_ambiguous` with the candidates.
 3. A line query blames in a readable checkout, `--repo DIR` or the current
