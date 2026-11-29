@@ -157,7 +157,7 @@ pub fn compare(
     };
     match verifier.map(|v| authenticate(v, file)) {
         None => {}
-        Some(Auth::Unpinned) => out.state = "unavailable",
+        Some(Auth::NotRun) => out.state = "unavailable",
         Some(Auth::Rejected) => out.state = "invalid_signature",
         Some(Auth::Accepted) => out.authenticated = true,
     }
@@ -165,34 +165,37 @@ pub fn compare(
 }
 
 enum Auth {
-    Unpinned,
+    /// Not pinned, or could not be started: the verifier never ran.
+    NotRun,
     Rejected,
     Accepted,
 }
 
 /// Runs the pinned verifier `<program>@sha256:<64hex>` with the checkpoint
-/// file as its one argument, no shell and no input: a pin mismatch leaves
-/// the state unavailable, exit 0 authenticates, anything else rejects.
+/// file as its one argument, no shell and no input: a pin mismatch, or a
+/// program that cannot be started, leaves the state unavailable; exit 0
+/// authenticates, and any other end of a program that ran rejects.
 /// `<program>` must be an absolute path, so the file hashed is the file run:
 /// a bare name is never searched in `PATH`. §FS-witness.4 §DF-verifier-path
+/// §DF-verifier-not-run
 fn authenticate(verifier: &str, file: &Path) -> Auth {
     use sha2::{Digest, Sha256};
     let Some((program, pin)) = verifier.rsplit_once("@sha256:") else {
-        return Auth::Unpinned;
+        return Auth::NotRun;
     };
     let program = Path::new(program);
     if !program.is_absolute() {
-        return Auth::Unpinned;
+        return Auth::NotRun;
     }
     let Ok(bytes) = std::fs::read(program) else {
-        return Auth::Unpinned;
+        return Auth::NotRun;
     };
     let digest: String = Sha256::digest(&bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
     if digest != pin {
-        return Auth::Unpinned;
+        return Auth::NotRun;
     }
     let status = std::process::Command::new(program)
         .arg(file)
@@ -202,6 +205,7 @@ fn authenticate(verifier: &str, file: &Path) -> Auth {
         .status();
     match status {
         Ok(s) if s.success() => Auth::Accepted,
-        _ => Auth::Rejected,
+        Ok(_) => Auth::Rejected,
+        Err(_) => Auth::NotRun,
     }
 }
