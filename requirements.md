@@ -751,7 +751,9 @@ Histor-Work: histor:v1:<32hex>
 
 Log lists records newest first, from `HEAD` or the `--at` cut. With a
 selector, it lists the records whose `work` array, tree or relations mention
-that entity. `--limit` defaults to 50, and 0 means all. An empty list is
+that entity: a tree mentions it when one of its top-level directories names
+it ([§FS-keep.4](requirements.md#4-one-call-one-record)), so a keep without
+`--work` is listed by its targets. `--limit` defaults to 50, and 0 means all. An empty list is
 exit 0.
 
 ### 2. Output

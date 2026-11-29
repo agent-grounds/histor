@@ -156,3 +156,29 @@ fn a_torn_append_confers_nothing() {
     set_head(&vault, &orphan);
     assert_eq!(env.histor(&["log", WORK_A]).out().lines().count(), 1);
 }
+
+/// §FS-log.1 §FS-keep.4: a keep without `--work` names its target only as the
+/// top-level directory of its tree, and log still selects it by that target.
+#[test]
+fn log_selects_a_record_that_names_the_entity_only_in_its_tree() {
+    if !crate::fixture::has_git() {
+        return;
+    }
+    let env = Env::new("log-tree");
+    let app = crate::fixture::repo(&env.dir.join("app"), "sha1");
+    let oid = crate::fixture::commit(&app, "b.txt", "two\n", "second");
+    env.scope("demo", &[], &[&app], &[]);
+    let r = env.histor(&["--json", "keep", "--repo", app.to_str().unwrap(), "HEAD"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let rec = r.json()["record"].as_str().unwrap().to_string();
+
+    let got = env.histor(&["log", &format!("git:sha1:{oid}"), "--json"]);
+    assert_eq!(got.code, 0, "{}", String::from_utf8_lossy(&got.stderr));
+    let ids: Vec<String> = got.json()["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["record"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, vec![rec]);
+}
