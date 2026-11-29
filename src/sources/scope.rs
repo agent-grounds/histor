@@ -193,6 +193,9 @@ schema = "histor.scope.v1"
 scope_id = "0123456789abcdef0123456789abcdef"
 name = "example"
 
+[sources]
+rhei = true
+
 [origins.plans]
 id = "00000000000000000000000000000001"
 plan_roots = ["/srv/work/*/panta"]

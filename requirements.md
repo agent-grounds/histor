@@ -432,6 +432,9 @@ is [§FS-witness.3](requirements.md#3-publishing).
    one origin named `local` with a fresh id. Each `--repo DIR` is enrolled as a
    repository with a fresh `local:<32hex>` id, its canonical path and no
    aliases: init reads no remote ([§FS-scope-file.5](requirements.md#5-ownership) item 4).
+   A plan root needs rhei enrolled ([§FS-scope-file.3](requirements.md#3-keys) item 5): a new scope
+   with `--plan-root` and a `--sources` that does not enroll rhei refuses,
+   exit 2 with `usage`, and writes nothing. §DF-origin-needs-rhei
 4. `--sources` selects the enrolled sources ([§FS-scope-file.3](requirements.md#3-keys)); without it no
    source is enrolled.
 
@@ -1777,6 +1780,11 @@ mode = "off"   # off | append-only | git-backup
    file in locator order, then byte order, is the session's transcript. A
    native id holding `/`, `*`, `?`, `{` or `}`, or starting with `.`, matches
    nothing. [§DF-sessions-located-by-id](docs/decisions/functional/sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id)
+5. An origin is a rhei source: a scope file that declares one (an
+   `[origins.<name>]` table or a name in `[enrollment] origins`) without
+   `[sources] rhei = true` refuses, exit 2, so a scope that does not enroll
+   rhei holds no rhei root, and every scope that holds one has the session
+   locators of [§FS-scope-file.2](requirements.md#2-generic-defaults). §DF-origin-needs-rhei
 
 ### 4. Rules
 
