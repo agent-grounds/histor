@@ -653,12 +653,20 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
                 let (root, s) = session_root(d, o, h, n).expect("owned");
                 origin.get_or_insert(root.origin.clone());
                 match sessions::part(d, &root, &s) {
-                    // A secrets file is never taken: kept alone, it refuses.
-                    // §FS-keep.5 §DF-secret-transcript-is-not-taken
+                    // A secrets or special transcript is never taken: kept
+                    // alone, it refuses, naming the path. §FS-keep.5
+                    // §DF-secret-transcript-is-not-taken §DF-special-transcript-is-not-opened
                     Ok(Some(p)) if p.hold == Hold::Unheld => b.failures.push(Failure {
                         target: s.selector(&root.origin),
                         code: "custody_refused",
-                        detail: sessions::SECRET.into(),
+                        detail: format!(
+                            "{}: {}",
+                            sessions::locate(d, &s).unwrap_or_default().display(),
+                            p.details
+                                .get("unheld")
+                                .and_then(Value::as_str)
+                                .unwrap_or(sessions::SECRET)
+                        ),
                         path: None,
                     }),
                     Ok(Some(p)) => b.parts.push(p),
@@ -1067,8 +1075,9 @@ fn push_prs(
 /// §FS-keep.7 item 4 §DF-held-session-source-may-vanish §DF-newest-coverage
 fn drop_held_sessions(store: &store::Store, b: &mut Batch) -> Result<(), ErrorEnv> {
     let session = |t: &str| t.starts_with("session:");
-    // A secrets transcript is reported by its `secret` omission, never
+    // A secrets or special transcript is reported by its omission, never
     // dropped. §DF-secret-transcript-is-not-taken
+    // §DF-special-transcript-is-not-opened
     let unlocated = |p: &Part| p.hold == Hold::Unheld && p.omitted.is_empty() && session(&p.target);
     if !b.failures.iter().any(|f| session(&f.target)) && !b.parts.iter().any(unlocated) {
         return Ok(());
@@ -1141,8 +1150,9 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     let missed: Vec<String> = b
         .parts
         .iter()
-        // A secrets transcript is reported by its `secret` omission instead.
-        // §DF-secret-transcript-is-not-taken
+        // A secrets or special transcript is reported by its omission
+        // instead. §DF-secret-transcript-is-not-taken
+        // §DF-special-transcript-is-not-opened
         .filter(|p| p.hold == Hold::Unheld && p.omitted.is_empty())
         .filter_map(|p| {
             Some(format!(

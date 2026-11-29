@@ -88,6 +88,18 @@ fn is_secret(path: &Path) -> bool {
         .any(|n| rhei::is_secret(n.as_bytes()))
 }
 
+/// Why a transcript that is not a regular file is not taken.
+pub const SPECIAL: &str = "its transcript is not a regular file";
+
+/// Whether the transcript at `path`, as its symlinks resolve, stands but is
+/// not a regular file (a directory, a FIFO, a socket, a device): histor never
+/// opens one, so a FIFO cannot block it and `/dev/null` is not held as an
+/// empty transcript. A path that does not stand is left to `readable`.
+/// §FS-sources.3 §DF-special-transcript-is-not-opened
+fn is_special(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| !m.is_file())
+}
+
 /// The transcript's name in the record: under the harness, the second path
 /// component restore places it by. §FS-keep.9 item 3 §FS-restore.2
 fn record_name(s: &Session, path: &Path) -> Vec<u8> {
@@ -153,16 +165,25 @@ fn readable(path: &Path) -> Result<(), Error> {
 /// The part holding one named session whole, its transcript and the
 /// directory beside it, or why it cannot be held: `None` when nothing locates
 /// it (an unheld item under `--all`, §FS-keep.7 item 4), an `unheld` part with
-/// a `secret` omission when the transcript is a secrets file, `Err` when the
+/// a `secret` omission when the transcript is a secrets file, with a
+/// `special-file` omission when it is not a regular file, `Err` when the
 /// located bytes are missing.
 /// §FS-sources.3 §DF-secret-transcript-is-not-taken §DF-whole-session
+/// §DF-special-transcript-is-not-opened
 pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, Error> {
     let Some(path) = &locate(d, s) else {
         return Ok(None);
     };
-    if is_secret(path) {
-        let mut p = unheld(root, s, SECRET);
-        p.omitted.push((record_name(s, path), "secret".into()));
+    let refused = if is_secret(path) {
+        Some((SECRET, "secret"))
+    } else if is_special(path) {
+        Some((SPECIAL, "special-file"))
+    } else {
+        None
+    };
+    if let Some((detail, reason)) = refused {
+        let mut p = unheld(root, s, detail);
+        p.omitted.push((record_name(s, path), reason.into()));
         return Ok(Some(p));
     }
     let target = s.selector(&root.origin);
