@@ -679,7 +679,8 @@ fn covered_squash_keeps_both_works_trailers() {
         let f = "--format=%(trailers:key=Histor-Work,valueonly,separator=%x2C)";
         run(&["log", "-1", f])
     };
-    let squash = "sequence.editor=sed -i 's/^pick \\([0-9a-f]* Q\\)$/squash \\1/'";
+    // Newer git writes the todo line as `pick <id> # Q`, so match the end.
+    let squash = "sequence.editor=sed -i '/ Q$/s/^pick /squash /'";
     let tip = run(&["rev-parse", "HEAD"]);
     run(&["-c", squash, "rebase", "-q", "-i", "HEAD~2"]);
     assert_eq!(works(), a, "a plain squash keeps only the block git parses");
