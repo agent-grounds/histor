@@ -114,3 +114,64 @@ fn a_declared_locator_finds_a_single_session() {
     assert_eq!(one.code, 0, "{}", String::from_utf8_lossy(&one.stderr));
     assert_eq!(one.json()["status"], "held");
 }
+
+/// §FS-sources.3 §FS-keep.7 items 1 and 3: a session several invocation
+/// records name, in one root and across roots, is one session. It is held
+/// from the record that names its transcript path, whichever record named
+/// it first, and the dry run counts it once.
+#[test]
+fn a_session_named_twice_is_held_from_the_record_that_locates_it() {
+    let env = Env::new("sessions-named-twice");
+    let plans = env.dir.join("plans");
+    let p1 = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    // p1 names s-9 by id only; p2 names it first by id only, then with a path.
+    name_session(&p1, "i2.json", "claude-code", "s-9");
+    let p2 = rhei_root(
+        &plans.join("p2"),
+        "s-9",
+        &env.dir.join("sessions/s-9.jsonl"),
+    );
+    name_session(&p2, "i0.json", "claude-code", "s-9");
+    env.scope("demo", &[&plans], &[], &[]);
+    let dry = keep(&env, &["--all", "--dry-run"]).json();
+    assert_eq!(dry["locators"][0]["sessions"], "2", "{dry}");
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let a = all.json();
+    assert_eq!(a["status"], "held", "{a}");
+    assert_eq!(a["findings"], Value::Array(vec![]), "{a}");
+    let rec = a["record"].as_str().unwrap();
+    let held: Vec<String> = tree(&env, "demo", rec)
+        .into_iter()
+        .map(|e| e.0)
+        .filter(|p| p.starts_with("session:"))
+        .collect();
+    assert!(
+        held.iter().any(|p| p.ends_with("/claude-code/s-9.jsonl")),
+        "{held:?}"
+    );
+    let sel = keep(&env, &[p2.to_str().unwrap()]).json()["items"][0]["target"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let origin = sel.trim_start_matches("rhei:").split('/').next().unwrap();
+    let s9 = format!("session:{origin}/claude-code/s-9");
+    let b = body(&env, "demo", rec);
+    let roots: Vec<&Value> = b["relations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["from"] == s9.as_str() && r["type"] == "part-of")
+        .collect();
+    assert!(
+        roots.iter().any(|r| r["to"] == sel.as_str()),
+        "{s9} part-of {sel}: {roots:?}"
+    );
+    let one = keep(&env, &[&s9]);
+    assert_eq!(one.code, 0, "{}", String::from_utf8_lossy(&one.stderr));
+    assert_eq!(one.json()["status"], "held");
+}
