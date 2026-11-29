@@ -1818,7 +1818,9 @@ UTF-8) or `path_b64` (unpadded standard base64 of the raw path bytes).
 
 Omissions live in the event body's `omitted` list as `{path|path_b64, reason}`,
 so an omitted sensitive path can be erased without losing the tree. No path
-appears both held and omitted.
+appears both held and omitted. A special file, a FIFO, socket or device, has
+no bytes a tree can hold: wherever a capture meets one it is omitted with
+reason `special-file`. [§DF-dispose-omits-special-files](docs/decisions/functional/dispose-omits-special-files.md#df-dispose-omits-special-files-a-disposal-omits-every-special-file-in-its-boundary)
 
 ## FS-records: the immutable chain
 
@@ -2171,8 +2173,8 @@ produced record of a root:
 8. task-declared outputs;
 9. native run archives.
 
-It omits build output, locks, rendered dashboards and repro scratch, each with
-a stated reason in `omitted`. Observed revisions are each kept, never one
+It omits build output, locks, rendered dashboards, repro scratch and special
+files ([§FS-objects.3](requirements.md#3-omissions)), each with a stated reason in `omitted`. Observed revisions are each kept, never one
 final overwrite. A directory the walk finds empty is kept as a `directory`
 entry. [§DF-git-modes](docs/decisions/functional/git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry)
 
@@ -2204,6 +2206,11 @@ records is a path, and a path names no work. [§DF-dispose-takes-work](docs/deci
    ignored files are captured. Outside a git worktree a cache directory is
    known by its name alone. A secrets file ([§FS-privacy.3](requirements.md#3-what-histor-never-takes))
    goes in as a `secret` omission. [§DF-git-decides-authored](docs/decisions/functional/git-decides-authored.md#df-git-decides-authored-git-decides-what-a-disposal-holds)
+   Git lists no special file, so the disposal searches the boundary's
+   directories, outside `.git`, contained roots and omitted paths, and each
+   one it meets, in a tracked, untracked or ignored directory, goes in as a
+   `special-file` omission ([§FS-objects.3](requirements.md#3-omissions)): the removal deletes it, and the
+   caller's check finds it in `omitted`. [§DF-dispose-omits-special-files](docs/decisions/functional/dispose-omits-special-files.md#df-dispose-omits-special-files-a-disposal-omits-every-special-file-in-its-boundary)
    A directory the boundary holds empty, which git lists as neither
    untracked nor ignored, is held as a `directory` entry as in a root, unless
    an omission covers it. [§DF-git-modes](docs/decisions/functional/git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry)

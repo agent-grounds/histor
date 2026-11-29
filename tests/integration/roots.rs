@@ -3282,6 +3282,70 @@ fn dispose_holds_empty_directories_git_never_lists() {
     assert_eq!(omitted, vec![format!("{top}target")], "{}", r.out());
 }
 
+/// §FS-objects.3 §FS-workspace.2 item 1 §DF-dispose-omits-special-files: a
+/// FIFO has no bytes a tree can hold and git lists none, so wherever it lies
+/// in the boundary, in an ignored, untracked or tracked directory, the
+/// receipt omits it as `special-file`, and the caller's check of step 3
+/// accounts for every path.
+#[test]
+fn dispose_omits_every_special_file_git_never_lists() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-special");
+    let app = repo(&env.dir.join("app"), "sha1");
+    commit(&app, ".gitignore", "tmp/\n", "ignore");
+    fs::create_dir_all(app.join("src")).unwrap();
+    commit(&app, "src/a.rs", "fn a() {}\n", "src");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir_all(wt.join("tmp")).unwrap();
+    fs::create_dir_all(wt.join("only")).unwrap();
+    let fifos = [
+        "only/x.fifo",
+        "src/deep.fifo",
+        "tmp/ignored.fifo",
+        "top.fifo",
+    ];
+    for f in fifos {
+        let c = std::ffi::CString::new(wt.join(f).to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0, "{f}");
+    }
+    fs::write(wt.join("n.txt"), "n\n").unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let top = format!("{}/", ws.replace('%', "%25").replace('/', "%2F"));
+    let omitted: Vec<(String, String)> = v["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| {
+            let p = o["path"].as_str().unwrap();
+            let p = p.strip_prefix(&top).unwrap_or(p).to_string();
+            (p, o["reason"].as_str().unwrap().to_string())
+        })
+        .collect();
+    let want: Vec<(String, String)> = fifos
+        .iter()
+        .map(|f| (f.to_string(), "special-file".to_string()))
+        .collect();
+    assert_eq!(omitted, want, "{}", r.out());
+    let held: Vec<String> = tree(&env, "demo", v["record"].as_str().unwrap())
+        .into_iter()
+        .filter_map(|(p, _, _)| Some(p.strip_prefix(&top)?.to_string()))
+        .collect();
+    assert_eq!(held, vec!["n.txt".to_string()]);
+}
+
 /// §FS-restore.2 items 2 and 5 §FS-workspace.2 item 3
 /// §DF-restore-workspace-base: a restored disposal names the commit its
 /// uncommitted files and deleted paths apply to, for its observation and for
