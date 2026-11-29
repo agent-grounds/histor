@@ -101,14 +101,16 @@ fn unknown(detail: String) -> Error {
 /// A nested repository is unknown ownership, untracked, ignored or outside
 /// git: its commits are not the worktree's. Neither its declaration nor
 /// `--allow-loss` changes that, so the detail names the way out: dispose it on
-/// its own, which its declaration allows, or push its commits, then remove it.
+/// its own, which only its declaration lets a scope own (§FS-scope-file.5
+/// item 1), or push its commits, then remove it.
 /// §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories
 fn nested(dir: &Path) -> Error {
     let dir = dir.display();
     unknown(format!(
         "{dir} is a nested repository, which a disposal around it never holds \
          or loses, declared or not, --allow-loss or not: dispose it on its own \
-         (histor keep --dispose {dir}) or push its commits, then remove it"
+         once a scope's [repositories.*] paths declare it \
+         (histor keep --dispose {dir}), or push its commits, then remove it"
     ))
 }
 
