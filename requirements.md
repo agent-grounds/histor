@@ -559,10 +559,14 @@ back.
    is body, as `git commit --trailer` and `%(trailers)` read a commit
    message, so the trailer goes in the final trailer block below it, never
    above it. [§DF-trailer-past-divider](docs/decisions/functional/trailer-past-divider.md#df-trailer-past-divider-the-trailer-goes-past-a-----line-in-the-message)
-2. Otherwise it prints the message unchanged. So does a message with nothing
-   but blank lines and comments (`git stripspace --strip-comments`) above any
-   scissors line: git still aborts the commit as empty, as it does unbound,
-   instead of committing the trailer alone. [§DF-empty-message](docs/decisions/functional/empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding)
+2. Otherwise it prints the message unchanged. So does a message git aborts
+   as empty under its default cleanup: nothing above any scissors line but
+   blank lines, and comment lines too when git runs an editor
+   (`git stripspace --strip-comments`); git tells a hook it runs none by
+   setting `GIT_EDITOR=:`, and then keeps comment lines. Git still aborts
+   such a commit, as it does unbound, instead of committing the trailer
+   alone, and a message it commits as written, as
+   `git commit -m '#42 fix the parser'`, gets the trailer. [§DF-empty-message](docs/decisions/functional/empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding)
 3. Existing trailers are preserved, and one joined harness exiting closes
    nothing. When it appends, a well-formed `Histor-Work:` line where git
    parses no trailer moves into the trailer block the same way, so the

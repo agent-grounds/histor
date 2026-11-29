@@ -774,9 +774,11 @@ fn commit_msg_leaves_an_empty_message_unchanged() {
     env.scope("demo", &[], &[&app], &[]);
     let msg = env.dir.join("MSG");
     let m = msg.to_str().unwrap();
+    // An editor runs, so git strips comment lines.
     let bound = [
         ("HISTOR_WORK", WORK_A),
         ("HISTOR_WORKTREE", app.to_str().unwrap()),
+        ("GIT_EDITOR", "true"),
     ];
     for raw in [
         "",
@@ -794,6 +796,56 @@ fn commit_msg_leaves_an_empty_message_unchanged() {
     let r = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
     let want = format!("Subject\n\nHistor-Work: {WORK_A}\n# comment\n");
     assert_eq!(r.out(), want, "a subject is not empty");
+}
+
+/// §FS-hook.1 item 2 §DF-empty-message: when git runs no editor, as under
+/// `-m` or `-F`, its default cleanup keeps comment lines, so a message of
+/// nothing but `#` lines is committed as written and gets the trailer; only
+/// what git still aborts, blank lines, stays unchanged.
+#[test]
+fn commit_msg_binds_a_comment_line_message_git_keeps() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-msg-hash");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let hook = app.join(".git/hooks/commit-msg");
+    let bin = env!("CARGO_BIN_EXE_histor");
+    let script =
+        format!("#!/bin/sh\n'{bin}' hook commit-msg \"$1\" > \"$1.h\" && mv \"$1.h\" \"$1\"\n");
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| bound_git(&env, &app, args);
+    run(&["commit", "-q", "--allow-empty", "-m", "#42 fix the parser"]);
+    let f = "--format=%s|%(trailers:key=Histor-Work,valueonly)";
+    let want = format!("#42 fix the parser|{WORK_A}");
+    assert_eq!(run(&["log", "-1", f]), want);
+
+    let msg = env.dir.join("MSG");
+    let m = msg.to_str().unwrap();
+    let wt = app.to_str().unwrap();
+    for (editor, raw, bound) in [
+        (":", "", false),
+        (":", "\n\n", false),
+        (":", "#42 fix the parser\n", true),
+        ("true", "#42 fix the parser\n", false),
+    ] {
+        fs::write(&msg, raw).unwrap();
+        let vars = [
+            ("HISTOR_WORK", WORK_A),
+            ("HISTOR_WORKTREE", wt),
+            ("GIT_EDITOR", editor),
+        ];
+        let r = env.histor_in(&app, &["hook", "commit-msg", m], &vars, b"");
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        let want = match bound {
+            true => format!("{raw}\nHistor-Work: {WORK_A}\n"),
+            false => raw.to_string(),
+        };
+        assert_eq!(r.out(), want, "GIT_EDITOR={editor} {raw:?}");
+    }
 }
 
 /// §FS-hook.1 item 4 §DF-hook-unreadable-scope: a bound commit that gets no
