@@ -108,9 +108,9 @@ fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     }
 }
 
-/// Keeps every replaced or deleted remote head as `superseded`, with the
-/// bound work, in one record; never pushes. A repository no scope enrolls is
-/// not histor's. §FS-hook.2
+/// Keeps every replaced or deleted remote head as `superseded` in one record
+/// that names the bound work, which `rewrites` each head; never pushes. A
+/// repository no scope enrolls is not histor's. §FS-hook.2 §DF-push-rewrites
 fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
     let mut input = Vec::new();
     std::io::stdin()
@@ -137,6 +137,7 @@ fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
     let k = ask(&w.decl, &top, Role::Superseded)?;
     let mut b = Batch::new(k.repository.clone());
     b.work = bound(&top).into_iter().collect();
+    b.rewrites = true;
     b.details.insert("remote".into(), json!(remote));
     for oid in oids {
         match git_part(&w.decl, &k, oid, false)? {
