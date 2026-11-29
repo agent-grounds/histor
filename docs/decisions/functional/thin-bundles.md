@@ -20,3 +20,11 @@ exactly as it needs a bundle's base: restore takes it from `--code-base` into
 `repo/<repo-key>/`, or refuses with `bytes_missing` and, under
 `--allow-partial`, reports the gap. A receipt that names a revision is never
 answered by an empty tree. [§FS-restore.5](../../../requirements.md#5-missing-bytes)
+
+**Partial.** One bundle that misses its base never keeps another out:
+`--allow-partial` materializes `repo/<repo-key>/` from every bundle and
+zero-distance commit whose prerequisites resolve, in a code base or as a tip of
+a bundle that itself resolves, and leaves a gap for the rest. A self-contained
+bundle therefore always restores; the alternative, an all-or-nothing
+repository, exported an available revision as no repository at all.
+[§FS-restore.5](../../../requirements.md#5-missing-bytes)

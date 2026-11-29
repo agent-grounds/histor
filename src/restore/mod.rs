@@ -335,7 +335,8 @@ pub fn tree(
     gaps.extend(unheld_query(w, answer));
 
     // Bundle prerequisites, and commits held at zero distance: in a supplied
-    // code base, or a tip of another bundle of the same repository. §FS-restore.5
+    // code base, or a tip of another bundle of the same repository that
+    // itself resolves. A missing base keeps out only what needs it. §FS-restore.5
     let mut repos: Vec<Value> = Vec::new();
     let mut materialize: Vec<(String, String, Vec<Step>)> = Vec::new();
     let mut dependent = false;
@@ -343,26 +344,64 @@ pub fn tree(
     for k in keys {
         let list = bundles.get(k).map_or(&[][..], Vec::as_slice);
         let held = at_base.get(k);
-        let tips: BTreeSet<&str> = list
-            .iter()
-            .flat_map(|(_, h, _)| h.refs.iter().map(|(o, _)| o.as_str()))
-            .collect();
         let prereqs: BTreeSet<String> = list
             .iter()
             .flat_map(|(_, h, _)| h.prerequisites.iter().cloned())
             .chain(held.into_iter().flat_map(|(_, o)| o.iter().cloned()))
             .collect();
-        let mut fetch: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
-        let mut missing = Vec::new();
-        for p in prereqs.iter().filter(|p| !tips.contains(p.as_str())) {
-            let spec = format!("{p}^{{commit}}");
-            match opts
-                .code_bases
-                .iter()
-                .find(|cb| git(cb, &["cat-file", "-e", &spec]).is_ok())
-            {
-                Some(cb) => fetch.entry(cb.clone()).or_default().push(p.clone()),
-                None => missing.push(p.clone()),
+        let mut found: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
+        let mut locate = |p: &str| -> Option<PathBuf> {
+            found
+                .entry(p.to_string())
+                .or_insert_with(|| {
+                    let spec = format!("{p}^{{commit}}");
+                    opts.code_bases
+                        .iter()
+                        .find(|cb| git(cb, &["cat-file", "-e", &spec]).is_ok())
+                        .cloned()
+                })
+                .clone()
+        };
+        // The bundles that resolve, to a fixed point: each prerequisite in a
+        // code base or a tip of a bundle already resolved.
+        let mut usable = vec![false; list.len()];
+        let mut tips: BTreeSet<&str> = BTreeSet::new();
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for (i, (_, h, _)) in list.iter().enumerate() {
+                if !usable[i]
+                    && h.prerequisites
+                        .iter()
+                        .all(|p| tips.contains(p.as_str()) || locate(p).is_some())
+                {
+                    usable[i] = true;
+                    tips.extend(h.refs.iter().map(|(o, _)| o.as_str()));
+                    grew = true;
+                }
+            }
+        }
+        // Fetched: the bases of resolved bundles and the zero-distance commits
+        // a code base holds. Missing: whatever else no resolved tip supplies.
+        let needed = list
+            .iter()
+            .zip(&usable)
+            .flat_map(|((_, h, _), u)| h.prerequisites.iter().map(move |p| (p, *u)))
+            .chain(
+                held.into_iter()
+                    .flat_map(|(_, o)| o.iter().map(|p| (p, true))),
+            );
+        let mut fetch: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+        let mut missing = BTreeSet::new();
+        for (p, fetched) in needed.filter(|(p, _)| !tips.contains(p.as_str())) {
+            match (locate(p), fetched) {
+                (Some(cb), true) => {
+                    fetch.entry(cb).or_default().insert(p.clone());
+                }
+                (Some(_), false) => {}
+                (None, _) => {
+                    missing.insert(p.clone());
+                }
             }
         }
         let format = list
@@ -374,8 +413,9 @@ pub fn tree(
             let detail = format!("prerequisite git:{format}:{p} is in no supplied --code-base");
             let needs = list
                 .iter()
-                .filter(|(_, h, _)| h.prerequisites.contains(p))
-                .map(|(o, _, _)| o.to_string())
+                .zip(&usable)
+                .filter(|((_, h, _), u)| !**u && h.prerequisites.contains(p))
+                .map(|((o, _, _), _)| o.to_string())
                 .chain(
                     held.filter(|(_, o)| o.contains(p))
                         .map(|_| format!("git:{format}:{p}")),
@@ -385,7 +425,17 @@ pub fn tree(
             }
         }
         dependent |= !fetch.is_empty();
-        let ok = missing.is_empty();
+        let mut bases: Vec<Step> = fetch
+            .into_iter()
+            .map(|(cb, o)| (cb, o.into_iter().collect()))
+            .collect();
+        bases.extend(
+            list.iter()
+                .zip(&usable)
+                .filter(|(_, u)| **u)
+                .map(|((_, _, p), _)| (p.clone(), Vec::new())),
+        );
+        let ok = !bases.is_empty();
         repos.push(json!({
             "repo_key": k,
             "bundles": list.iter().map(|(o, _, _)| o.to_string()).collect::<Vec<_>>(),
@@ -393,8 +443,6 @@ pub fn tree(
             "materialized": ok,
         }));
         if ok {
-            let mut bases: Vec<Step> = fetch.into_iter().collect();
-            bases.extend(list.iter().map(|(_, _, p)| (p.clone(), Vec::new())));
             materialize.push((k.clone(), format.to_string(), bases));
         }
     }

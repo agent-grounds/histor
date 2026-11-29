@@ -830,6 +830,70 @@ fn a_zero_distance_revision_restores_from_its_code_base() {
     assert_eq!(git(&restored, &["rev-parse", &named]), m);
 }
 
+/// §FS-restore.5 §FS-restore.2 item 5 §DF-thin-bundles: `--allow-partial`
+/// exports what is available. A self-contained bundle materializes
+/// `repo/<repo-key>/` although another bundle of the same repository lacks
+/// its base; only that bundle has a gap.
+#[test]
+fn a_restorable_bundle_materializes_beside_one_missing_its_base() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-partial-repo");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let cust = env.dir.join("cust.git");
+    let app_dir = app.to_str().unwrap();
+    git(&env.dir, &["clone", "-q", "--bare", app_dir, "cust.git"]);
+    git(&app, &["checkout", "-q", "-b", "f"]);
+    let x = commit(&app, "x.txt", "x\n", "X");
+    let y = commit(&app, "y.txt", "y\n", "Y");
+    env.scope("demo", &[], &[&app], &[]);
+    let id = env.repo_id("demo");
+    let key = id.replace(':', "-");
+    let file = env.scope_file("demo");
+    let thin = fs::read_to_string(&file)
+        .unwrap()
+        .replace("bundle     = \"self-contained\"", "bundle     = \"thin\"")
+        .replace("custodians = []", "custodians = [\"m\"]");
+    let declare = |locator: &Path| {
+        let text = format!(
+            "{thin}\n[custodians.m]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\nlocator = \"{}\"\n",
+            locator.display()
+        );
+        fs::write(&file, text).unwrap();
+    };
+    let w = format!("histor:v1:{}", "e".repeat(32));
+    declare(&cust);
+    let kx = keep(&env, &["--repo", app_dir, &x, "--work", &w]);
+    assert_eq!(kx.json()["items"][0]["status"], "held_dependent");
+    declare(&env.dir.join("gone.git"));
+    let ky = keep(&env, &["--repo", app_dir, &y, "--work", &w]);
+    assert_eq!(ky.json()["items"][0]["status"], "held");
+
+    let r = env.histor(&[
+        "--json",
+        "restore",
+        "--scope",
+        "demo",
+        &w,
+        "--to",
+        "out",
+        "--allow-partial",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let mf: serde_json::Value =
+        serde_json::from_slice(&fs::read(env.dir.join("out/manifest.json")).unwrap()).unwrap();
+    let gaps = mf["gaps"].as_array().unwrap();
+    assert_eq!(gaps.len(), 1, "{mf}");
+    assert_eq!(gaps[0]["code"], "missing_required");
+    assert_eq!(mf["repositories"][0]["materialized"], true, "{mf}");
+    let restored = env.dir.join(format!("out/repo/{key}"));
+    for c in [&x, &y] {
+        let spec = format!("{c}^{{commit}}");
+        assert_eq!(git(&restored, &["rev-parse", "--verify", &spec]), *c);
+    }
+}
+
 /// §FS-restore.5 §FS-restore.1 item 3 §FS-output.3 items 2 and 4
 /// §DF-unheld-revision-restore: a revision that was only linked is reached,
 /// but no record holds its bytes. Restore refuses `bytes_missing`;
