@@ -1,8 +1,9 @@
 # DF-link-endpoints: a link joins two different entities histor can name
 
 **Decision.** `link` refuses, exit 2, an endpoint whose id histor mints but
-no record of the scope names: a work, or a rhei root, run or review whose
-root is unrecorded too. It also refuses a relation whose two endpoints are
+no record of the scope names (as its work, a relation endpoint or a
+target, the namespace `show` and `trace` resolve in): a work, or a rhei
+root, run or review whose root is unrecorded too. It also refuses a relation whose two endpoints are
 the same entity. A full git oid and a forge, session, matter or mail id are
 taken as written. [§FS-link](../../../requirements.md#fs-link-declare-a-missing-association)
 

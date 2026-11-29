@@ -721,8 +721,9 @@ binding reaches answers `partial` with the gap `work_unknown`
    well-formed selector that resolves to exactly one entity, and the two must
    be different entities. A git id must be a full oid or resolve uniquely in
    `--repo`. An id histor mints resolves only once a record of the scope
-   names it: a work, or a rhei root, run or review (a run or review also
-   through its root). A forge, session, matter or mail id is its producer's
+   names it, as its work, a relation endpoint or a target, as `show` finds
+   it: a work, or a rhei root, run or review (a run or review also through
+   its root). A forge, session, matter or mail id is its producer's
    own name and resolves as written. An invalid endpoint is exit 2.
    [§DF-link-endpoints](docs/decisions/functional/link-endpoints.md#df-link-endpoints-a-link-joins-two-different-entities-histor-can-name)
 3. Link appends one `declare` record holding the assertion with basis

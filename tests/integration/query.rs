@@ -798,6 +798,36 @@ fn link_refuses_unrecorded_minted_ids_and_self_relations() {
     }
 }
 
+/// A work a record names only as a relation endpoint (a capture's part-of
+/// from a `Histor-Work` trailer) is recorded: link takes it as show and trace
+/// present it. §FS-link item 2 §DF-link-endpoints
+#[test]
+fn link_takes_a_work_a_record_names_only_through_a_relation() {
+    let fx = fixture("link-relation-work");
+    let none = json!({"record": null, "object": null, "locator": null});
+    let body = event(
+        json!([{"from": REV, "type": "part-of", "to": WORK_B,
+                "basis": "recorded", "evidence": none}]),
+        json!({}),
+    );
+    let body = put_object(&fx.vault, &canonical(&body));
+    append_record(
+        &fx.vault,
+        "capture",
+        &[],
+        None,
+        Some(&body),
+        &[],
+        Value::Null,
+    );
+    let r = fx.env.histor(&["show", "--scope", "demo", WORK_B]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let r = fx
+        .env
+        .histor(&["link", "--scope", "demo", REV, WORK_B, "--as", "authored"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+}
+
 /// A malformed selector's refusal names the form it came closest to: a short
 /// bare hex is a git id abbreviated too far, a bare word points at its lines,
 /// and an unknown type before a colon is named. §FS-identifiers.2 item 3
