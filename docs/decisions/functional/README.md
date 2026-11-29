@@ -42,6 +42,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-squash-trailers](squash-trailers.md#df-squash-trailers-a-trailer-left-in-the-body-moves-into-the-trailer-block) | E2E r1: a trailer a squash left in the body moves into the trailer block |
 | [§DF-trailer-past-divider](trailer-past-divider.md#df-trailer-past-divider-the-trailer-goes-past-a-----line-in-the-message) | E2E r2: the commit-msg trailer goes past a `---` line, where git parses it |
 | [§DF-unenrolled-trailer](unenrolled-trailer.md#df-unenrolled-trailer-a-commit-no-scope-enrolls-follows-the-scope-that-recorded-its-work) | E2E r2: a commit in a worktree no scope enrolls follows the scope that recorded its work |
+| [§DF-hook-unreadable-scope](hook-unreadable-scope.md#df-hook-unreadable-scope-a-binding-lost-to-an-unreadable-scope-is-reported-not-silent) | E2E r2: a binding the commit-msg hook loses to an unreadable scope is reported on stderr |
 | [§DF-tags-held-as-themselves](tags-held-as-themselves.md#df-tags-held-as-themselves-an-annotated-tag-is-held-as-the-object-it-is) | I49: an annotated tag is held as itself, never peeled |
 | [§DF-loss-is-a-gap](loss-is-a-gap.md#df-loss-is-a-gap-a-recorded-loss-stays-a-gap-in-every-answer-that-reaches-it) | D10: a recorded loss stays a `loss` gap in trace |
 | [§DF-no-producer-is-partial](no-producer-is-partial.md#df-no-producer-is-partial-a-scope-with-no-producer-source-never-answers-complete) | D25: a scope with no producer source never answers complete |

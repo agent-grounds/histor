@@ -175,6 +175,14 @@ pub fn recording(g: &Global, op: &str, wk: &WorkId) -> Option<Declarations> {
     found.next().is_none().then_some(one)
 }
 
+/// The refusal for the first scope, the one `--scope` names and then each
+/// authorized scope, that cannot be loaded, as a scope file that is not
+/// TOML. §FS-hook.1 item 4 §DF-hook-unreadable-scope
+pub fn unloadable(g: &Global, op: &str) -> Option<ErrorEnv> {
+    let names = g.scope.iter().cloned().chain(authorized_scopes());
+    names.into_iter().find_map(|n| load(g, op, &n).err())
+}
+
 /// A `histor:v1:` work id, or exit 2.
 pub fn work(op: &str, s: &str) -> Result<WorkId, ErrorEnv> {
     WorkId::parse(s)

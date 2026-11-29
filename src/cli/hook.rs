@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 use serde_json::json;
 
-use super::capture::{commit, recording, resolve, result, Batch};
+use super::capture::{commit, recording, resolve, result, unloadable, Batch};
 use super::keep::{ask, git_part, Role};
 use super::{ErrorEnv, Global, Outcome};
 use crate::git;
@@ -68,16 +68,23 @@ fn enrolled(top: &Path) -> impl Fn(&Declarations) -> bool + '_ {
 
 /// The trailer to add, if every condition of §FS-hook.1 item 1 holds. The
 /// bound scope is the one that enrolls the top-level or, when none does, the
-/// one whose vault records the work. §DF-unenrolled-trailer
-fn trailer(g: &Global) -> Option<(PathBuf, WorkId)> {
-    let top = here()?;
-    let wk = bound(&top)?;
-    let owner = resolve(g, OP, Some(&enrolled(&top))).ok()?;
-    let decl = match owner {
-        Some(w) => w.decl,
-        None => recording(g, OP, &wk)?,
+/// one whose vault records the work. §DF-unenrolled-trailer A bound commit
+/// left without one while a scope it consults cannot be loaded gets that
+/// scope's refusal instead. §FS-hook.1 item 4 §DF-hook-unreadable-scope
+fn trailer(g: &Global) -> Result<Option<(PathBuf, WorkId)>, ErrorEnv> {
+    let Some(top) = here() else { return Ok(None) };
+    let Some(wk) = bound(&top) else {
+        return Ok(None);
     };
-    decl.commit_trailer.then_some((top, wk))
+    let decl = match resolve(g, OP, Some(&enrolled(&top))) {
+        Ok(Some(w)) => Some(w.decl),
+        Ok(None) => recording(g, OP, &wk),
+        Err(_) => None,
+    };
+    if decl.is_some_and(|d| d.commit_trailer) {
+        return Ok(Some((top, wk)));
+    }
+    unloadable(g, OP).map_or(Ok(None), Err)
 }
 
 /// Prints the whole proposed message, with `Histor-Work: W` added by
@@ -100,8 +107,17 @@ fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
             ))
         }
     };
-    let Some((top, wk)) = trailer(g) else {
-        return Outcome::answer(msg);
+    let (top, wk) = match trailer(g) {
+        Ok(Some(t)) => t,
+        Ok(None) => return Outcome::answer(msg),
+        // Not blocked, but said: §FS-hook.1 item 4 §DF-hook-unreadable-scope
+        Err(e) => {
+            let error = Some(e.with_exit(0));
+            return Outcome {
+                error,
+                ..Outcome::answer(msg)
+            };
+        }
     };
     if empty(&top, &msg) {
         return Outcome::answer(msg);
