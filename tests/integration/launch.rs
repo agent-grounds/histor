@@ -30,10 +30,10 @@ fn bind_only_prints_the_work_and_appends_a_bind() {
     let b = body(&env, "demo", &head(&env.vault("demo")));
     assert_eq!(b["details"]["worktree"], app.to_str().unwrap());
 
-    let j = env.histor_in(&app, &["--json", "begin", "--work", WORK_B], &[], b"");
+    let j = env.histor_in(&app, &["--json", "begin", "--work", &w], &[], b"");
     let v = j.json();
     assert_eq!(v["status"], "unheld");
-    assert_eq!(v["items"][0]["target"], WORK_B);
+    assert_eq!(v["items"][0]["target"], w.as_str());
     assert_eq!(v["items"][0]["status"], "unheld");
     assert_eq!(v["receipt"], serde_json::Value::Null);
 
@@ -52,6 +52,39 @@ fn bind_only_prints_the_work_and_appends_a_bind() {
     );
 }
 
+/// §FS-begin.2 §DF-explicit-binding: a join names a work the scope has
+/// recorded; a well-formed id it never recorded is refused, exit 2, and
+/// nothing is bound, so a typo never reaches a trailer.
+#[test]
+fn a_join_of_an_unrecorded_work_is_refused() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-unknown-work");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let before = head(&env.vault("demo"));
+    for args in [
+        &["begin", "--work", WORK_A][..],
+        &["begin", "--work", WORK_A, "--", "true"],
+    ] {
+        let r = env.histor_in(&app, args, &[], b"");
+        assert_eq!(r.code, 2, "{args:?}");
+        assert!(r.stdout.is_empty(), "{args:?}");
+        assert_eq!(r.error()["code"], "selector_invalid", "{args:?}");
+        assert_eq!(head(&env.vault("demo")), before, "nothing is bound");
+    }
+    let w = mint(&env, &app);
+    let joined = env.histor_in(&app, &["begin", "--work", &w], &[], b"");
+    assert_eq!(
+        joined.code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&joined.stderr)
+    );
+    assert_eq!(joined.out(), format!("{w}\n"));
+}
+
 /// §FS-begin.4 §FS-begin.6: the child runs under the binding, its exit and
 /// its signal pass through.
 #[test]
@@ -67,9 +100,10 @@ fn exec_sets_the_binding_and_passes_the_child_exit_through() {
         "printf '%s %s' \"$HISTOR_WORK\" \"$HISTOR_WORKTREE\" > {}",
         out.display()
     );
+    let w = mint(&env, &app);
     let r = env.histor_in(
         &app,
-        &["begin", "--work", WORK_A, "--", "sh", "-c", &script],
+        &["begin", "--work", &w, "--", "sh", "-c", &script],
         &[],
         b"",
     );
@@ -77,7 +111,7 @@ fn exec_sets_the_binding_and_passes_the_child_exit_through() {
     assert!(r.stdout.is_empty(), "the child's stdout is its own");
     assert_eq!(
         fs::read_to_string(&out).unwrap(),
-        format!("{WORK_A} {}", app.display())
+        format!("{w} {}", app.display())
     );
     let seven = env.histor_in(&app, &["begin", "--", "sh", "-c", "exit 7"], &[], b"");
     assert_eq!(seven.code, 7);
@@ -104,11 +138,12 @@ fn a_command_that_cannot_spawn_still_reports_the_bind() {
     let missing = env.dir.join("missing-cmd");
     let missing = missing.to_str().unwrap();
     let report = env.dir.join("report.json");
+    let w = mint(&env, &app);
     let args = [
         "--json",
         "begin",
         "--work",
-        WORK_A,
+        &w,
         "--report",
         report.to_str().unwrap(),
         "--",
@@ -118,7 +153,7 @@ fn a_command_that_cannot_spawn_still_reports_the_bind() {
     assert_eq!(r.code, 1);
     let v = r.json();
     assert_eq!(v["schema"], "histor.result.v1");
-    assert_eq!(v["items"][0]["target"], WORK_A);
+    assert_eq!(v["items"][0]["target"], w.as_str());
     assert_eq!(v["items"][0]["status"], "unheld");
     let e: serde_json::Value = serde_json::from_slice(&r.stderr).unwrap();
     assert_eq!(e["code"], "io_failed");
@@ -127,9 +162,9 @@ fn a_command_that_cannot_spawn_still_reports_the_bind() {
     assert!(v["record"].as_str().unwrap().ends_with(&id));
     assert!(!report.exists(), "nothing ran, so no report");
 
-    let t = env.histor_in(&app, &["begin", "--work", WORK_B, "--", missing], &[], b"");
+    let t = env.histor_in(&app, &["begin", "--work", &w, "--", missing], &[], b"");
     assert_eq!(t.code, 1);
-    assert_eq!(t.out(), format!("{WORK_B}\n"));
+    assert_eq!(t.out(), format!("{w}\n"));
 }
 
 /// §FS-begin.2 §FS-begin.5: a root's work is reused across launches, a
@@ -618,4 +653,11 @@ fn trace_of_a_work_shows_each_launch() {
         node["attributes"]["launches"],
         serde_json::json!([launch(&first), launch(&second)])
     );
+}
+
+/// A work the scope has recorded: one bind-only begin mints it. §FS-begin.2
+fn mint(env: &Env, app: &Path) -> String {
+    let r = env.histor_in(app, &["begin"], &[], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    r.out().trim().to_string()
 }

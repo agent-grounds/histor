@@ -69,10 +69,12 @@ pub fn binding_launches_hooks(c: &mut Ctx) {
         minted.code == 0 && minted.text().starts_with("histor:v1:"),
         "bind only mints and prints a work",
     );
+    // A join names a work the scope recorded, here the one just minted. §FS-begin.2
+    let joined = minted.text();
     let seven = c.histor(
         "app",
         &[
-            "--scope", "bind", "begin", "--work", W1, "--", "sh", "-c", "exit 7",
+            "--scope", "bind", "begin", "--work", &joined, "--", "sh", "-c", "exit 7",
         ],
     );
     c.check(seven.code == 7, "the child's exit takes precedence");
@@ -83,14 +85,14 @@ pub fn binding_launches_hooks(c: &mut Ctx) {
             "bind",
             "begin",
             "--work",
-            W1,
+            &joined,
             "--",
             "sh",
             "-c",
             "echo \"$HISTOR_WORK\"",
         ],
     );
-    c.check(echo.text() == W1, "the child runs under HISTOR_WORK");
+    c.check(echo.text() == joined, "the child runs under HISTOR_WORK");
     let root = c.s("native/plans/native-7");
     let first = c.histor("app", &["--scope", "bind", "begin", "--rhei", &root]);
     let second = c.histor("app", &["--scope", "bind", "begin", "--rhei", &root]);

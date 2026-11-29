@@ -386,7 +386,7 @@ worktree. [§DF-explicit-binding](docs/decisions/functional/explicit-binding.md#
 | Situation | Behavior |
 |---|---|
 | `--rhei ROOT` | Reuses the work already bound to that enrolled root, across detached retries and runs; the first bind of a root mints it. |
-| `--work E` | Deliberately joins E, even from another worktree, and records a separate launch. |
+| `--work E` | Deliberately joins E, even from another worktree, and records a separate launch. E must be a work the scope has recorded, as a link endpoint must ([§FS-link](requirements.md#fs-link-declare-a-missing-association)); otherwise begin refuses with `selector_invalid`, exit 2, and binds nothing. |
 | Neither | Mints a fresh work F, even when `HISTOR_WORK=E` is inherited. |
 | `--rhei ROOT --work E`, with ROOT bound to another work | Refuses the conflicting join, exit 2. |
 | A new root at a reused path | Binds the new root's work: a root is its identity, not its path. |

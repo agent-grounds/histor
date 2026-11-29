@@ -84,6 +84,16 @@ fn bound_work(store: &Store, root: &str) -> Result<Option<WorkId>, ErrorEnv> {
     Ok(None)
 }
 
+/// Whether any record of the scope names the work, the rule a link endpoint
+/// follows. §FS-begin.2 §FS-link
+fn recorded(store: &Store, wk: &WorkId) -> Result<bool, ErrorEnv> {
+    let head = store.head().map_err(|e| ErrorEnv::from_store(OP, e))?;
+    let chain = store
+        .chain(&head)
+        .map_err(|e| ErrorEnv::from_store(OP, e))?;
+    Ok(chain.into_iter().any(|(_, r)| r.work.contains(wk)))
+}
+
 /// NEW-FILE must not exist and must lie outside every source workspace.
 /// §FS-begin.5 item 3
 fn check_report(
@@ -238,7 +248,14 @@ fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             ))
         }
         (Some(b), _) => b,
-        (None, Some(e)) => e,
+        (None, Some(e)) if recorded(&w.store, &e)? => e,
+        (None, Some(e)) => {
+            return Err(ErrorEnv::new(
+                OP,
+                "selector_invalid",
+                format!("{e}: the scope has recorded no such work"),
+            ))
+        }
         (None, None) => mint(OP)?,
     };
     let report = match &a.report {
