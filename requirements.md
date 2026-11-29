@@ -1194,7 +1194,13 @@ recovered/
 ### 3. Publication
 
 Restore stages into a sibling directory of NEW-DIR and publishes with a
-no-replace rename. It refuses, exit 2, a destination that exists or appears
+no-replace rename. It holds an exclusive lock on that staging directory from
+creating it until it publishes or discards it, and before it stages it removes
+every staging sibling of the same NEW-DIR whose lock it can take, since no
+restore still holds one; a killed restore's recovered bytes do not outlive the
+next restore to that destination.
+[§DF-restore-staging-reclaimed](docs/decisions/functional/restore-staging-reclaimed.md#df-restore-staging-reclaimed-a-dead-restores-staging-is-reclaimed-by-the-next-restore)
+It refuses, exit 2, a destination that exists or appears
 meanwhile; it refuses, exit 1, unrepresentable names and collisions. It
 never refuses over an unsafe symlink: it writes no link, records the omission
 in `manifest.json` ([§FS-restore.2](requirements.md#2-layout) item 5) and

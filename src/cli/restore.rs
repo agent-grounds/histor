@@ -69,10 +69,11 @@ fn staged<T>(
     fill: impl FnOnce(&std::path::Path) -> Result<T, Error>,
 ) -> Result<T, ErrorEnv> {
     let stage = publish::staging(to).map_err(err)?;
-    match fill(&stage).and_then(|t| publish::publish(&stage, to).map(|()| t)) {
+    let path = &stage.path;
+    match fill(path).and_then(|t| publish::publish(path, to).map(|()| t)) {
         Ok(t) => Ok(t),
         Err(e) => {
-            publish::discard(&stage);
+            publish::discard(path);
             Err(err(e))
         }
     }
