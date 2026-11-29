@@ -1477,6 +1477,65 @@ fn unsafe_symlinks_are_omitted_not_refused() {
     assert_eq!(fs::read_link(&ok).unwrap(), Path::new("demo.rhei.md"));
 }
 
+/// §FS-restore.2 item 4 §FS-restore.3 §DF-restore-unsafe-symlinks: escaping
+/// is judged by resolving through the root's own links, not lexically. `up`
+/// resolves to the root itself, so a link that climbs through it more times
+/// than it descends leaves the root and is omitted; links that stay inside,
+/// through `up` too, are written.
+#[test]
+fn a_link_escaping_through_the_roots_own_links_is_omitted() {
+    let (env, _plans, root) = setup("restore-link-through-links");
+    let link = |name: &str, to: &str| std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+    fs::create_dir_all(root.join("sub")).unwrap();
+    link("sub/up", "..");
+    link("up", "sub/up");
+    let climb = format!("{}{}etc/hostname", "up/".repeat(14), "../".repeat(14));
+    link("x", &climb);
+    link("y", "up/..");
+    link("ok", "up/up/sub/up/demo.rhei.md");
+    let target = root_selector(&env, &root);
+
+    let out = env.histor(&["restore", "--scope", "demo", &target, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let dir = env.dir.join("out");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    let mut unsafe_rows: Vec<(String, String)> = manifest["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["reason"] == "unsafe_symlink")
+        .map(|r| {
+            let p = r["path"].as_str().unwrap();
+            assert!(fs::symlink_metadata(dir.join(p)).is_err(), "{p} written");
+            let name = p.rsplit('/').next().unwrap().to_string();
+            (name, r["link"].as_str().unwrap().to_string())
+        })
+        .collect();
+    unsafe_rows.sort_unstable();
+    unsafe_rows.dedup();
+    assert_eq!(
+        unsafe_rows,
+        [
+            ("x".to_string(), climb),
+            ("y".to_string(), "up/..".to_string())
+        ]
+    );
+    let latest = dir.join("workspace/latest");
+    assert_eq!(
+        fs::read_link(latest.join("up")).unwrap(),
+        Path::new("sub/up")
+    );
+    assert_eq!(
+        fs::read_link(latest.join("sub/up")).unwrap(),
+        Path::new("..")
+    );
+    assert_eq!(
+        fs::read(latest.join("ok")).unwrap(),
+        fs::read(root.join("demo.rhei.md")).unwrap()
+    );
+}
+
 /// §FS-restore.3 §DF-restore-staging-reclaimed: a killed restore leaves its
 /// staging sibling, recovered bytes included; the next restore to the same
 /// destination removes it because no restore holds its lock. A staging whose

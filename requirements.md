@@ -1233,7 +1233,11 @@ recovered/
    workspace observations. Every kind of [§FS-objects.2](requirements.md#2-trees) item 4 has
    a place, so no held entry is dropped without a file or an omitted row.
    [§DF-restore-forge](docs/decisions/functional/restore-forge.md#df-restore-forge-a-held-forge-observation-restores-under-forge) An absolute or escaping symlink target is unsafe:
-   escaping means it resolves outside the root the entry was captured under.
+   escaping means it resolves outside the root the entry was captured under,
+   resolved as the kernel would through the links held in the same capture,
+   a contained root's at its place in `workspace/latest/`, the last
+   component's too. A resolution that leaves that root at any step, meets an
+   empty or absolute link, or follows more than 40 links is unsafe.
    [§DF-restore-unsafe-symlinks](docs/decisions/functional/restore-unsafe-symlinks.md#df-restore-unsafe-symlinks-restore-omits-an-unsafe-symlink-and-continues)
 5. **Manifest.** `manifest.json` is canonical `histor.restore.v1`
    `{schema, scope, head, query, files, omitted, gaps, repositories,
