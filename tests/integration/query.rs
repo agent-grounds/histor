@@ -595,6 +595,35 @@ fn a_line_query_blames_the_checkout() {
     );
 }
 
+/// A range whose end is past the last line is beyond the file, however git
+/// clamps it; a range ending on the last line, terminated or not, answers.
+/// §FS-trace.10 item 3
+#[test]
+fn a_line_range_ending_past_the_file_is_selector_invalid() {
+    let fx = fixture("line-end");
+    let repo = fx.env.dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+    fs::write(repo.join("b.txt"), "one\ntwo").unwrap();
+    git(&repo, &["add", "a.txt", "b.txt"]);
+    git(&repo, &["commit", "-qm", "synthetic"]);
+    let trace = |line: &str| {
+        fx.env.histor(&[
+            "trace", "--scope", "demo", "--repo", "repo", "--line", line, "--format", "json",
+        ])
+    };
+    for line in ["a.txt:2-99", "a.txt:1-3", "b.txt:2-3"] {
+        let r = trace(line);
+        assert_eq!(r.code, 2, "{line}: {}", String::from_utf8_lossy(&r.stdout));
+        assert_eq!(r.error()["code"], json!("selector_invalid"), "{line}");
+    }
+    for line in ["a.txt:2-2", "b.txt:1-2"] {
+        let r = trace(line);
+        assert_eq!(r.code, 0, "{line}: {}", String::from_utf8_lossy(&r.stderr));
+    }
+}
+
 /// §FS-link
 #[test]
 fn link_declares_once_and_validates_its_endpoints() {

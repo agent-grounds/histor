@@ -57,14 +57,26 @@ pub fn blame(
         "--",
         path,
     ];
+    let short = || Refused::Range(format!("{path} has fewer than {end} lines at {oid}"));
     let out = run(dir, &args).map_err(|d| {
         if d.contains("has only") {
-            Refused::Range(format!("{path} has fewer than {end} lines at {oid}"))
+            short()
         } else {
             Refused::Unsupported(d)
         }
     })?;
-    Ok(commits(&String::from_utf8_lossy(&out)))
+    let porcelain = String::from_utf8_lossy(&out);
+    // Git clamps an end past the last line; the range is still beyond the
+    // file, so every requested line must come back. §FS-trace.10 item 3
+    if lines(&porcelain) < u64::from(end) - u64::from(start) + 1 {
+        return Err(short());
+    }
+    Ok(commits(&porcelain))
+}
+
+/// The number of blamed lines: each carries one tab-prefixed content line.
+fn lines(porcelain: &str) -> u64 {
+    porcelain.lines().filter(|l| l.starts_with('\t')).count() as u64
 }
 
 /// The commit of every porcelain header line, first appearance first.
@@ -95,5 +107,6 @@ mod tests {
             "{a} 1 1 2\nauthor x\n\tline one\n{a} 2 2\nauthor x\n\tline two\n{b} 7 3 1\n\t{a} 9 9\n"
         );
         assert_eq!(commits(&text), vec![a, b]);
+        assert_eq!(lines(&text), 3);
     }
 }
