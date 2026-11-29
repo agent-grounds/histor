@@ -899,6 +899,9 @@ and `state` the reason: an omission's own reason ([§FS-objects.3](requirements.
 `deleted` for a path a workspace item deleted from its `head`
 ([§FS-workspace.2](requirements.md#2-disposal) item 1), at the tree path its item's top-level directory
 gives it. [§DF-artifact-paths](docs/decisions/functional/artifact-paths.md#df-artifact-paths-an-artifact-row-names-its-path-held-or-not)
+The rows of a top-level directory come from the newest reached record that
+names a path under it ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 5), so a re-captured item lists what
+its newest capture holds; an older capture's rows answer with `--at`.
 
 ### 6. Gap codes
 
@@ -985,7 +988,12 @@ Histor-Work: histor:v1:<32hex>
    assertion from several records is one row, with the oldest evidence.
 5. **Artifacts.** Every tree entry with an object is an artifact whose state is
    `present`, `erased`, `corrupt` (held bytes that do not hash to the id) or
-   `missing`; a bundle's dependencies are its prerequisite oids.
+   `missing`; a bundle's dependencies are its prerequisite oids. Artifacts
+   are read oldest first like coverage, per top-level directory of the tree
+   (the item a capture holds): the paths a newer reached record names under
+   that directory, held or not, replace an older record's, so a changed file
+   lists once and a file the newer capture no longer holds is not listed.
+   [§DF-newest-capture](docs/decisions/functional/newest-capture.md#df-newest-capture-the-newest-capture-is-the-artifacts)
 6. **Requirements.** Each work's requirements are the `scope.coverage.require`
    list of the `histor.policy.v1` object retained by the newest reached record
    that names the work and has a policy; the object nests the scope file's

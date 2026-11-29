@@ -1,5 +1,6 @@
-//! The artifact rows of a trace answer: every path a reached record names
-//! under the walk, held or not. §FS-trace.5 §DF-artifact-paths
+//! The artifact rows of a trace answer: every path the newest reached
+//! record naming its top-level directory names under the walk, held or not.
+//! §FS-trace.5 §FS-trace.9 item 5 §DF-artifact-paths §DF-newest-capture
 
 use std::collections::BTreeMap;
 
@@ -11,15 +12,22 @@ use crate::model::trees::{base64_decode, path_field};
 use crate::sources::capture::top;
 use crate::store::canonical;
 
-/// Artifact rows keyed by (path, kind, object, state), first seen kept.
+/// One record's rows under one top-level directory, keyed by
+/// (path, kind, object, state), first seen kept.
+type Rows = BTreeMap<(String, String, String, String), Value>;
+
+/// Artifact rows per top-level tree directory, with the chain index of the
+/// record they come from: a newer record's rows replace an older one's.
+/// §FS-trace.9 item 5 §DF-newest-capture
 #[derive(Default)]
-pub struct Artifacts(BTreeMap<(String, String, String, String), Value>);
+pub struct Artifacts(BTreeMap<Vec<u8>, (usize, Rows)>);
 
 impl Artifacts {
     /// Adds one reached record's rows: its tree entries under the walk with
     /// their objects' states, then the paths its capture names without
-    /// holding them, each with its reason as the state. §FS-trace.5
-    pub fn add(&mut self, w: &Walk<'_>, l: &Loaded<'_>) {
+    /// holding them, each with its reason as the state. `at` is the record's
+    /// chain index; records come oldest first. §FS-trace.5
+    pub fn add(&mut self, at: usize, w: &Walk<'_>, l: &Loaded<'_>) {
         for e in w.entries(l) {
             let Some(o) = &e.object else { continue };
             let state = w.state(o);
@@ -35,7 +43,7 @@ impl Artifacts {
             let row = json!({"object": o.to_string(), "kind": e.kind,
                              "bytes": canonical::decimal(e.bytes), "state": state,
                              "dependencies": deps});
-            self.put(&e.path, row);
+            self.put(at, &e.path, row);
         }
         for (path, reason) in unheld(l) {
             let named = match top_level(&path) {
@@ -45,12 +53,20 @@ impl Artifacts {
             if named {
                 let row = json!({"object": null, "kind": null, "bytes": null,
                                  "state": reason, "dependencies": []});
-                self.put(&path, row);
+                self.put(at, &path, row);
             }
         }
     }
 
-    fn put(&mut self, path: &[u8], mut row: Value) {
+    fn put(&mut self, at: usize, path: &[u8], mut row: Value) {
+        let dir = path.split(|b| *b == b'/').next().unwrap_or_default();
+        let slot = self
+            .0
+            .entry(dir.to_vec())
+            .or_insert_with(|| (at, Rows::new()));
+        if slot.0 != at {
+            *slot = (at, Rows::new());
+        }
         let (key, value) = path_field(path);
         let at = |k: &str| row[k].as_str().unwrap_or_default().to_string();
         let id = (
@@ -62,11 +78,14 @@ impl Artifacts {
         if let Some(m) = row.as_object_mut() {
             m.insert(key.into(), json!(value));
         }
-        self.0.entry(id).or_insert(row);
+        slot.1.entry(id).or_insert(row);
     }
 
     pub fn rows(self) -> Vec<Value> {
-        self.0.into_values().collect()
+        self.0
+            .into_values()
+            .flat_map(|(_, rows)| rows.into_values())
+            .collect()
     }
 }
 
