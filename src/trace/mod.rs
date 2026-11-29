@@ -1019,6 +1019,16 @@ pub fn answer(
             through.entry(from).or_default().push(head);
         }
     }
+    // A commit a held bundle carries below its target is part of the code a
+    // review of that target saw, so it is graded through that target.
+    // §FS-trace.9 item 6 §DF-carried-commit-is-graded-through-its-head
+    for l in w.reached() {
+        for (target, carried) in &l.carried {
+            for c in carried {
+                through.entry(c.clone()).or_default().push(target.clone());
+            }
+        }
+    }
     for work in &works {
         let Some((pl, policy)) = w.policy(std::slice::from_ref(work)) else {
             continue;

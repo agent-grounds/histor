@@ -453,6 +453,88 @@ fn a_landed_copy_is_graded_through_its_pull_requests_head() {
     assert!(absent(&t).is_empty(), "{t}");
 }
 
+/// §FS-trace.9 item 6 §FS-keep.7 item 1 §DF-carried-commit-is-graded-through-its-head:
+/// a branch carries a work in two trailered commits P1 and P2. `keep --all`
+/// holds both as `produced`, and P1 is graded through P2, whose bundle
+/// carries it: `review_absent` for both while P2 is unreviewed, `complete`
+/// once P2's review is recorded, so the reconcile never makes a reviewed
+/// change's answer worse.
+#[test]
+fn an_intermediate_commit_is_graded_through_the_head_that_carries_it() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("rv-carried");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let file = env.scope_file("demo");
+    let text: String = fs::read_to_string(&file)
+        .unwrap()
+        .lines()
+        .map(|l| match l.starts_with("require ") {
+            true => "require = [\"reviewed-code\", \"produced-code\"]\n".to_string(),
+            false => format!("{l}\n"),
+        })
+        .collect();
+    fs::write(&file, text).unwrap();
+    let dir = app.to_str().unwrap();
+    let r = env.histor(&["begin", "--scope", "demo", "--repo", dir]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let w = String::from_utf8(r.stdout).unwrap().trim().to_string();
+    git(&app, &["checkout", "-q", "-b", "f"]);
+    let p1 = commit(&app, "f.txt", "one\n", &format!("P1\n\nHistor-Work: {w}"));
+    let p2 = commit(&app, "f.txt", "two\n", &format!("P2\n\nHistor-Work: {w}"));
+    let g2 = format!("git:{p2}");
+    let keep = |args: &[&str]| {
+        let mut all = vec!["keep", "--scope", "demo"];
+        all.extend_from_slice(args);
+        let r = env.histor(&all);
+        assert_eq!(r.code, 0, "{}", r.out());
+    };
+    keep(&["--repo", dir, &g2, "--as", "produced", "--work", &w]);
+    keep(&["--all"]);
+
+    let trace = || {
+        env.histor(&["--json", "trace", "--scope", "demo", &w])
+            .json()
+    };
+    let absent = |t: &Value| -> Vec<String> {
+        let mut v: Vec<String> = t["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|g| g["code"] == "review_absent")
+            .map(|g| g["subject"].as_str().unwrap().to_string())
+            .collect();
+        v.sort();
+        v
+    };
+    let (s1, s2) = (format!("git:sha1:{p1}"), format!("git:sha1:{p2}"));
+    let t = trace();
+    let produced = t["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["source"] == "produced-code" && r["subject"] == s1.as_str());
+    assert!(produced, "keep --all holds the intermediate commit: {t}");
+    let mut want = vec![s1.clone(), s2.clone()];
+    want.sort();
+    assert_eq!(t["status"], "partial", "{t}");
+    assert_eq!(absent(&t), want, "{t}");
+
+    keep(&[
+        "--repo", dir, &g2, "--as", "reviewed", "--review", "o/r/t/1", "--work", &w,
+    ]);
+    let t = trace();
+    assert_eq!(t["status"], "complete", "{t}");
+    assert!(absent(&t).is_empty(), "{t}");
+    keep(&["--all"]);
+    let t = env
+        .histor(&["--json", "trace", "--scope", "demo", &s1])
+        .json();
+    assert_eq!(t["status"], "complete", "{t}");
+}
+
 /// §FS-revisions.1 item 2 §FS-trace.5 §DF-role-is-not-a-verdict: a review
 /// recorded by role alone is listed with a `null` verdict, so the answer shows
 /// the review happened without reading as approval; `reviewed-code` still

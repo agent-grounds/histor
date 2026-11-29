@@ -111,6 +111,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-abandoned-work](abandoned-work.md#df-abandoned-work-a-closed-pull-request-reads-as-no-landing-observed) | E2E: a closed pull request reads as no landing observed |
 | [§DF-heads-need-review](heads-need-review.md#df-heads-need-review-every-produced-head-is-graded-on-its-own-review) | E2E: every produced head is graded on its own review |
 | [§DF-landed-copy-is-graded-through-its-head](landed-copy-is-graded-through-its-head.md#df-landed-copy-is-graded-through-its-head-a-landed-copy-is-graded-on-the-review-of-the-head-it-merged-from) | E2E round 2: a landed copy is graded on the review of the head it merged from |
+| [§DF-carried-commit-is-graded-through-its-head](carried-commit-is-graded-through-its-head.md#df-carried-commit-is-graded-through-its-head-a-commit-a-held-bundle-carries-is-graded-on-the-review-of-that-bundles-target) | E2E round 3: a commit a held bundle carries is graded on the review of that bundle's target |
 | [§DF-role-is-not-a-verdict](role-is-not-a-verdict.md#df-role-is-not-a-verdict-a-review-recorded-by-role-has-no-verdict) | E2E round 2: a review recorded by role has no verdict |
 | [§DF-bound-root-must-exist](bound-root-must-exist.md#df-bound-root-must-exist-a-bound-root-the-child-removed-is-a-failed-capture) | A bound root the child removed is a failed capture |
 | [§DF-launch-report](launch-report.md#df-launch-report-a-launch-reports-its-custody-in-its-report-not-on-stdout) | A launch reports its custody in its report, not on stdout |
