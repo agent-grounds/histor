@@ -7,7 +7,9 @@ use std::fs;
 
 use super::records::{self, ErasureHeader, Kind, Record};
 use super::vault::Vault;
-use super::{canonical, index, lock, objects, publish_file, Error, Finding, Store};
+use super::{
+    canonical, fsync_dir, index, lock, objects, publish_file, replace_file, Error, Finding, Store,
+};
 use crate::model::ids::{ObjectId, RecordId, ScopeId, WorkId};
 use crate::model::trees::Tree;
 
@@ -184,6 +186,9 @@ pub struct Appended {
     pub record: RecordId,
     /// False when an existing record was reused.
     pub new: bool,
+    /// Set when `HEAD` names the new record but fsyncing it failed: the store
+    /// changed, and custody is not yet durable. §FS-append.2 item 4
+    pub unsynced: Option<Error>,
 }
 
 /// The state an append decides on, under the lock.
@@ -320,9 +325,13 @@ where
         Plan::Nothing => return Ok(None),
         Plan::Reuse(id) => {
             txn.verify_reuse(&id)?;
+            // A retry after a failed `HEAD` fsync makes `HEAD` durable before
+            // the receipt is reused. §FS-append.2 items 2 and 4
+            fsync_dir(vault.root())?;
             return Ok(Some(Appended {
                 record: id,
                 new: false,
+                unsynced: None,
             }));
         }
         Plan::Append(d) => d,
@@ -336,11 +345,14 @@ where
     if CRASH_BEFORE_HEAD.with(|c| c.get()) {
         return Err(Error::new("io_failed", "simulated crash before HEAD").into());
     }
-    publish_file(vault, &vault.head_file(), format!("{id}\n").as_bytes())?;
+    // Once `HEAD` is renamed the store has changed, even when fsyncing it
+    // fails. §FS-append.2 item 4
+    let unsynced = replace_file(vault, &vault.head_file(), format!("{id}\n").as_bytes())?;
     index::after_append(vault, Some(&txn.head), &id, &record);
     Ok(Some(Appended {
         record: id,
         new: true,
+        unsynced,
     }))
 }
 
@@ -506,7 +518,8 @@ mod tests {
             again,
             Appended {
                 record: a.record.clone(),
-                new: false
+                new: false,
+                unsynced: None,
             }
         );
         assert_eq!(s.head().unwrap(), a.record, "a repeat appends nothing");

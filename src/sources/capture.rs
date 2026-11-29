@@ -203,6 +203,8 @@ pub struct Committed {
     pub items: Vec<(String, Hold, Vec<Dep>)>,
     /// The body's `omitted` rows, which the receipt repeats. §FS-output.3 item 7
     pub omitted: Vec<Value>,
+    /// `HEAD` names the record but fsyncing it failed. §FS-append.2 item 4
+    pub unsynced: Option<Error>,
 }
 
 /// The tree's top-level directory of a target: its canonical selector with
@@ -500,6 +502,7 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         policy,
         items,
         omitted: omitted_rows,
+        unsynced: appended.unsynced,
     })
 }
 

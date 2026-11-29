@@ -90,7 +90,7 @@ pub struct Erased {
     pub closure: Closure,
     pub intent: RecordId,
     pub intent_new: bool,
-    pub complete: Result<(RecordId, bool), Error>,
+    pub complete: Result<chain::Appended, Error>,
 }
 
 /// Runs the sequence: under the lock the closure and a durable
@@ -139,7 +139,12 @@ pub fn erase(
         Ok(Plan::Append(d))
     })?
     .ok_or_else(|| Error::new("io_failed", "the erase-intent was not appended"))?;
-    let complete = complete(store, &intent.record, &found);
+    // Nothing is deleted under an intent that is not yet durable; the erasure
+    // stays pending. §FS-append.2 item 4 §FS-erase.3 item 1
+    let complete = match intent.unsynced {
+        Some(e) => Err(e),
+        None => complete(store, &intent.record, &found),
+    };
     Ok(Erased {
         closure: found,
         intent: intent.record,
@@ -170,12 +175,12 @@ fn intent_closure(store: &Store, intent: &RecordId) -> Result<Closure, Error> {
 
 /// Deletes the closure's bytes with fsync and appends `erase-complete`.
 /// §FS-erase.2 steps 4-5
-fn complete(store: &Store, intent: &RecordId, c: &Closure) -> Result<(RecordId, bool), Error> {
+fn complete(store: &Store, intent: &RecordId, c: &Closure) -> Result<chain::Appended, Error> {
     let header = store
         .record(intent)?
         .erasure
         .ok_or_else(|| Error::new("record_invalid", "an erase-intent without its header"))?;
-    let appended = chain::append(store, |txn| {
+    chain::append(store, |txn| {
         if let Some((done, _)) = txn.erasures().completions.iter().find(|(_, i)| i == intent) {
             return Ok::<_, Error>(Plan::Reuse(done.clone()));
         }
@@ -198,8 +203,7 @@ fn complete(store: &Store, intent: &RecordId, c: &Closure) -> Result<(RecordId, 
         });
         Ok(Plan::Append(d))
     })?
-    .ok_or_else(|| Error::new("io_failed", "the erase-complete was not appended"))?;
-    Ok((appended.record, appended.new))
+    .ok_or_else(|| Error::new("io_failed", "the erase-complete was not appended"))
 }
 
 #[cfg(test)]

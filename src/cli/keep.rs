@@ -829,7 +829,8 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
 /// Publishes after custody; a failed publication is reported beside the
 /// receipt, never instead of it. §FS-witness.3
 fn finish_witness(g: &Global, w: &Writer, publish_too: bool, r: ResultEnv) -> Outcome {
-    let later = publish_too
+    // A `HEAD` that is not yet durable is not published. §FS-append.2 item 4
+    let later = (publish_too && r.unsynced.is_none())
         .then(|| {
             publish::publish(
                 &w.store,

@@ -130,14 +130,14 @@ fn erase(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         .map_err(|e| ErrorEnv::from_store(OP, e))?;
     let rows = items(&done.closure, Status::Unheld, false);
     match done.complete {
-        Ok((complete, true)) => Ok(Outcome::changed(
+        Ok(c) if c.new => Ok(Outcome::changed(
             g,
-            &ResultEnv::appended(OP, complete, rows, vec![]),
+            &ResultEnv::appended(OP, c.record, rows, vec![]).unsynced(OP, c.unsynced),
             None,
         )),
-        Ok((complete, false)) => Ok(Outcome::changed(
+        Ok(c) => Ok(Outcome::changed(
             g,
-            &ResultEnv::noop(OP, Some(complete), rows, vec![]),
+            &ResultEnv::noop(OP, Some(c.record), rows, vec![]),
             None,
         )),
         // The intent is durable and withholds the bytes; the erasure is

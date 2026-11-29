@@ -258,6 +258,8 @@ are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-beg
 
 1. Whenever a call changed the store, stdout carries its `histor.result.v1`
    result, receipt included, even when a later step failed and the exit is 1.
+   A `HEAD` that moved but could not be fsynced is such a change, reported
+   with a null receipt ([§FS-append.2](requirements.md#2-crashes) item 4).
    [§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
 2. On error, stderr carries exactly one `histor.error.v1` envelope
    ([§FS-output.5](requirements.md#5-historerrorv1)). When nothing changed, stdout is empty on error.
@@ -314,9 +316,11 @@ stdout for every mutation and for `restore`.
    - `unheld` for a durable record that holds no target bytes: a genesis,
      bind, declare or erasure record, or a warn-policy revision observation.
 3. `record` is the appended or matched `record:<64hex>`, or `null`.
-4. `receipt` is `record` when there is at least one item and every item is
-   `held` or `held_dependent`, and `null` otherwise: a result without items,
-   such as init's genesis, a repeated erasure or a reindex, confers no custody.
+4. `receipt` is `record` when there is at least one item, every item is
+   `held` or `held_dependent`, and the `HEAD` naming it is durable
+   ([§FS-append.2](requirements.md#2-crashes) item 4), and `null` otherwise: a
+   result without items, such as init's genesis, a repeated erasure or a
+   reindex, confers no custody.
    [§DF-receipt-is-a-record](docs/decisions/functional/receipt-is-a-record.md#df-receipt-is-a-record-a-receipt-is-a-typed-record-id)
    [§DF-noop-receipt](docs/decisions/functional/noop-receipt.md#df-noop-receipt-a-repeat-reports-the-receipt-the-first-call-reported)
 5. `items` has one row `{target, status, tree, policy, dependencies}` per
@@ -1474,6 +1478,13 @@ stays. Only a crash leaves staged objects behind, as informational
    existing receipt.
 3. There is no timestamp lock-stealing and no unsafe durability claim; a
    writer waits for the lock.
+4. A failure after `HEAD` is renamed, while fsyncing it, leaves `HEAD` naming
+   the record without durable custody. The call still reports the record,
+   with a null receipt and the error, exit 1, and takes no step that relies
+   on that `HEAD`: no witness publication, no launch under a bind, no
+   deletion under an erase-intent. A retry reuses the record and fsyncs
+   `HEAD` before it returns the receipt.
+   [§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
 
 ### 3. Idempotency
 

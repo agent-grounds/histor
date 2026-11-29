@@ -169,20 +169,31 @@ fn staging_name(vault: &Vault) -> PathBuf {
 /// Stages `bytes` in the vault's `tmp/`, fsyncs it, renames it over `target`
 /// and fsyncs the touched directory links. §FS-append.1 step 5
 pub fn publish_file(vault: &Vault, target: &Path, bytes: &[u8]) -> Result<(), Error> {
+    match replace_file(vault, target, bytes)? {
+        None => Ok(()),
+        Some(e) => Err(e),
+    }
+}
+
+/// [`publish_file`] for a rename that is a commit point. `Err` leaves
+/// `target` as it was; `Ok(Some(e))` means `target` was replaced but fsyncing
+/// its directory failed, so the change is made and not yet durable.
+/// §FS-append.2 item 4
+pub fn replace_file(vault: &Vault, target: &Path, bytes: &[u8]) -> Result<Option<Error>, Error> {
     let staged = staging_name(vault);
-    let result = (|| {
+    let dir = target.parent().unwrap_or(vault.root());
+    let renamed = (|| {
         let mut f = File::create(&staged).map_err(|e| Error::io("stage", e))?;
         f.write_all(bytes).map_err(|e| Error::io("stage", e))?;
         f.sync_all().map_err(|e| Error::io("fsync", e))?;
-        let dir = target.parent().unwrap_or(vault.root());
         ensure_dir(dir)?;
-        fs::rename(&staged, target).map_err(|e| Error::io("publish", e))?;
-        fsync_dir(dir)
+        fs::rename(&staged, target).map_err(|e| Error::io("publish", e))
     })();
-    if result.is_err() {
+    if renamed.is_err() {
         let _ = fs::remove_file(&staged);
     }
-    result
+    renamed?;
+    Ok(fsync_dir(dir).err())
 }
 
 /// An open vault, for reading and for the one append path in [`chain`].
