@@ -737,6 +737,7 @@ pub fn answer(
     // Requirements come from each work's retained policy, whose scope tables
     // nest under `scope`. §FS-trace.9 item 6
     let works = w.works();
+    let held = coverage.len();
     for work in &works {
         let Some((pl, policy)) = w.policy(std::slice::from_ref(work)) else {
             continue;
@@ -766,38 +767,44 @@ pub fn answer(
             push_gap(&mut gaps, gap(work, "missing_required", d, ev));
         }
         for s in require {
-            let rows: Vec<&Value> = coverage
-                .iter()
-                .filter(|r| r["source"].as_str() == Some(&s))
-                .collect();
-            let covered = rows.iter().any(|r| {
-                matches!(
-                    r["state"].as_str(),
-                    Some("present") | Some("not_applicable")
-                )
-            });
-            if covered {
-                continue;
-            }
-            let recorded = rows
-                .iter()
-                .find_map(|r| r["state"].as_str().map(str::to_string));
             let ev = evidence(Some(pl.id), pl.rec.policy.as_ref(), Value::Null);
-            let state = recorded.clone().unwrap_or_else(|| "gap".to_string());
-            if recorded.is_none() {
+            // Each subject a retained row names is graded on its own rows;
+            // with none, the work is the subject. §FS-trace.9 item 6
+            let mut subjects: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+            for r in coverage[..held]
+                .iter()
+                .filter(|r| r["source"] == s.as_str())
+            {
+                let subject = r["subject"].as_str().unwrap_or(work);
+                let state = r["state"].as_str().unwrap_or_default();
+                subjects.entry(subject).or_default().push(state);
+            }
+            let named = !subjects.is_empty();
+            let mut uncovered: Vec<(String, String)> = subjects
+                .into_iter()
+                .filter(|(_, st)| {
+                    !st.iter()
+                        .any(|t| matches!(*t, "present" | "not_applicable"))
+                })
+                .map(|(subject, st)| (subject.to_string(), st[0].to_string()))
+                .collect();
+            if !named {
                 coverage.push(json!({
                     "subject": work, "profile": profile, "source": s, "state": "gap",
                     "reason": "no retained observation covers it", "evidence": ev,
                 }));
+                uncovered.push((work.to_string(), "gap".to_string()));
             }
-            let code = match state.as_str() {
-                "erased" => "erased",
-                "unsupported" => "unsupported",
-                _ if s == "reviewed-code" => "review_absent",
-                _ => "missing_required",
-            };
-            let detail = format!("required source {s} is {state}");
-            push_gap(&mut gaps, gap(work, code, &detail, ev));
+            for (subject, state) in uncovered {
+                let code = match state.as_str() {
+                    "erased" => "erased",
+                    "unsupported" => "unsupported",
+                    _ if s == "reviewed-code" => "review_absent",
+                    _ => "missing_required",
+                };
+                let detail = format!("required source {s} is {state}");
+                push_gap(&mut gaps, gap(&subject, code, &detail, ev.clone()));
+            }
         }
     }
 

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::common::*;
-use crate::fixture::{has_git, repo};
+use crate::fixture::{has_git, repo, rhei_root};
 
 const REV: &str = "git:sha1:1111111111111111111111111111111111111111";
 
@@ -259,6 +259,107 @@ fn a_scope_without_a_producer_source_never_answers_complete() {
     assert_eq!(gaps.len(), 1, "{v}");
     assert_eq!(gaps[0]["code"], "missing_required", "{v}");
     assert_eq!(gaps[0]["subject"], w.as_str(), "{v}");
+    let r = env.histor(&["trace", "--scope", "demo", &w, "--require-complete"]);
+    assert_eq!(r.code, 3, "{}", r.out());
+}
+
+/// Coverage is graded per subject: a required source that one session of the
+/// answer covers stays uncovered for another, whose own row and gap keep the
+/// answer partial. §FS-trace.9 item 6 §FS-trace.9 item 7 §FS-coverage.1
+#[test]
+fn one_present_subject_never_covers_another() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("per-subject");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(&plans.join("a"), "sA", &env.dir.join("t/sA.jsonl"));
+    fs::write(
+        root.join("runtime/accounting/invocations/i2.json"),
+        r#"{"agent":"claude-code","cli_session":{"id":"sB"}}"#,
+    )
+    .unwrap();
+    let (p, a) = (plans.to_str().unwrap(), app.to_str().unwrap());
+    let r = env.histor(&[
+        "init",
+        "demo",
+        "--plan-root",
+        p,
+        "--repo",
+        a,
+        "--sources",
+        "both",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let file = env.scope_file("demo");
+    let text: String = fs::read_to_string(&file)
+        .unwrap()
+        .lines()
+        .map(|l| match l.starts_with("require ") {
+            true => "require = [\"accounting-transcripts\"]\n".to_string(),
+            false => format!("{l}\n"),
+        })
+        .collect();
+    fs::write(&file, text).unwrap();
+    let args = ["begin", "--scope", "demo", "--rhei", root.to_str().unwrap()];
+    let r = env.histor_in(&app, &args, &[], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let w = r.out().trim().to_string();
+    let r = env.histor(&["keep", "--scope", "demo", "--all"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let r = env.histor(&[
+        "keep",
+        "--scope",
+        "demo",
+        root.to_str().unwrap(),
+        "--work",
+        &w,
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+
+    let trace = || {
+        env.histor(&["trace", "--scope", "demo", &w, "--format", "json"])
+            .json()
+    };
+    let rows = |v: &Value| -> Vec<(String, String)> {
+        let mut rows: Vec<(String, String)> = v["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["source"] == "accounting-transcripts")
+            .map(|c| {
+                let s = |k: &str| c[k].as_str().unwrap().to_string();
+                (s("subject"), s("state"))
+            })
+            .collect();
+        rows.sort();
+        rows.dedup();
+        rows
+    };
+    let v = trace();
+    let sa = rows(&v)
+        .into_iter()
+        .find(|(_, state)| state == "present")
+        .map(|(s, _)| s)
+        .unwrap_or_else(|| panic!("session sA is held: {v}"));
+    let sb = format!("{}sB", sa.strip_suffix("sA").unwrap());
+
+    // Once the unheld session sB is in the component, sA's row covers only sA.
+    let r = env.histor(&["link", "--scope", "demo", &sb, &w, "--as", "part-of"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = trace();
+    assert_eq!(v["status"], "partial", "{v}");
+    let want = vec![(sa.clone(), "present".into()), (sb.clone(), "gap".into())];
+    assert_eq!(rows(&v), want, "{v}");
+    let gaps: Vec<&Value> = v["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["code"] == "missing_required")
+        .collect();
+    assert_eq!(gaps.len(), 1, "{v}");
+    assert_eq!(gaps[0]["subject"], sb.as_str(), "{v}");
     let r = env.histor(&["trace", "--scope", "demo", &w, "--require-complete"]);
     assert_eq!(r.code, 3, "{}", r.out());
 }

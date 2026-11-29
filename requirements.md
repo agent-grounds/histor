@@ -735,9 +735,13 @@ Histor-Work: histor:v1:<32hex>
 6. **Requirements.** Each work's requirements are the `scope.coverage.require`
    list of the `histor.policy.v1` object retained by the newest reached record
    that names the work and has a policy; the object nests the scope file's
-   tables under `scope` ([§FS-scope-file.1](requirements.md#1-location-and-effect)). A required source is covered by a row of that source
-   in state `present` or `not_applicable`. An uncovered one adds a coverage
-   row in state `gap` unless a row records why. A policy whose
+   tables under `scope` ([§FS-scope-file.1](requirements.md#1-location-and-effect)). A required source is graded per subject: each
+   subject a row of that source names is covered only by a row of that
+   source for that subject in state `present` or `not_applicable`, so one
+   subject's row never covers another's, and an uncovered subject is a gap in
+   the state its rows record. A required source that no row names adds a
+   coverage row in state `gap` with the work as subject.
+   [§DF-coverage-per-subject](docs/decisions/functional/coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject) A policy whose
    `scope.sources` enrolls no producer source (`rhei` not true and `agents`
    empty) also requires `producer-sources`, which nothing covers: its row is
    in state `not_enrolled`.
