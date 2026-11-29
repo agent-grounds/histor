@@ -276,6 +276,11 @@ are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-beg
    A `HEAD` that moved but could not be fsynced is such a change, reported
    with a null receipt ([§FS-append.2](requirements.md#2-crashes) item 4).
    [§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
+   `begin` with a command is the one exception: once its child is launched,
+   stdout is the child's ([§FS-begin.4](requirements.md#4-exec)), and begin
+   reports what it appended in its report instead
+   ([§FS-begin.5](requirements.md#5-keep-on-exit-and-the-report) item 2).
+   [§DF-launch-report](docs/decisions/functional/launch-report.md#df-launch-report-a-launch-reports-its-custody-in-its-report-not-on-stdout)
 2. On error, stderr carries exactly one `histor.error.v1` envelope
    ([§FS-output.5](requirements.md#5-historerrorv1)). When nothing changed, stdout is empty on error.
 
@@ -454,7 +459,9 @@ Without a command, begin prints `W` and a newline, or with `--json` one
 
 With `-- CMD ARG...`, begin runs the command once under the binding. It leaves
 the child's stdin, stdout and stderr untouched and forwards the signals it
-receives to the child. A detached launch, such as `rhei run --headless`, is
+receives to the child, and once the child is launched begin writes nothing
+to stdout: its report carries what it appended
+([§FS-begin.5](requirements.md#5-keep-on-exit-and-the-report) item 2). A detached launch, such as `rhei run --headless`, is
 never terminal custody: the driver captures the terminal run later with
 `keep`.
 
@@ -467,10 +474,15 @@ never terminal custody: the driver captures the terminal run later with
    `bytes_missing`, appends nothing and begin exits 1 ([§FS-begin.6](requirements.md#6-exit-codes) item 4);
    a bound root is never held empty. [§DF-bound-root-must-exist](docs/decisions/functional/bound-root-must-exist.md#df-bound-root-must-exist-a-bound-root-the-child-removed-is-a-failed-capture)
 2. `--report NEW-FILE` writes the report as canonical JSON
-   `{schema: "histor.begin.v1", work, record, child_exit, capture_status, loss_record}`:
+   `{schema: "histor.begin.v1", work, record, child_exit, capture_status, capture_record, receipt, loss_record}`:
    the bind record, the child's exit (128 + N for a signal N), the keep status
-   or `failed` or `null` when no capture was requested, and the id of a `loss`
-   record or `null`.
+   or `failed` or `null` when no capture was requested, the capture's `record`
+   and `receipt` exactly as keep's result gives them
+   ([§FS-output.3](requirements.md#3-historresultv1) items 3 and 4), `null`
+   when no capture was requested or it appended and matched nothing, and the
+   id of a `loss` record or `null`. A driver cites the custody it obtained by
+   `receipt`.
+   [§DF-launch-report](docs/decisions/functional/launch-report.md#df-launch-report-a-launch-reports-its-custody-in-its-report-not-on-stdout)
 3. NEW-FILE must not exist and must lie outside every source workspace;
    otherwise begin is exit 2 before spawning.
 

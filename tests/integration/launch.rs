@@ -368,8 +368,63 @@ fn keep_on_exit_of_a_root_the_child_removed_fails() {
     let v: serde_json::Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
     assert_eq!(v["child_exit"], 0);
     assert_eq!(v["capture_status"], "failed");
+    assert_eq!(v["capture_record"], serde_json::Value::Null);
+    assert_eq!(v["receipt"], serde_json::Value::Null);
     let bind = v["record"].as_str().unwrap();
     assert_eq!(head(&env.vault("demo")), bind, "only the bind is appended");
+}
+
+/// §FS-cli.5 item 1 §FS-begin.4 §FS-begin.5 item 2 §DF-launch-report: once
+/// the child is launched stdout is the child's alone, and the report names
+/// the capture's record and receipt beside its status, as keep would.
+#[test]
+fn a_launch_reports_its_capture_record_and_receipt() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-receipt");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    env.scope("demo", &[&plans], &[&app], &[]);
+    let rp = root.to_str().unwrap();
+    let launch = |name: &str, keep: bool| {
+        let report = env.dir.join(name);
+        let mut args = vec!["begin", "--rhei", rp];
+        if keep {
+            args.push("--keep-on-exit");
+        }
+        args.extend(["--report", report.to_str().unwrap(), "--", "true"]);
+        let r = env.histor_in(&app, &args, &[], b"");
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        assert!(r.stdout.is_empty(), "stdout is the child's alone");
+        let v: serde_json::Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+        v
+    };
+    let v = launch("kept.json", true);
+    assert_eq!(v["capture_status"], "held");
+    let capture = head(&env.vault("demo"));
+    assert_ne!(v["record"], capture.as_str(), "the bind is not the capture");
+    assert_eq!(v["capture_record"], capture.as_str());
+    assert_eq!(v["receipt"], capture.as_str());
+    let shown = env.histor(&["show", &capture, "--json"]);
+    assert_eq!(shown.code, 0, "{}", String::from_utf8_lossy(&shown.stderr));
+    assert_eq!(shown.json()["kind"], "capture");
+
+    // An unchanged root matches the earlier capture, as a repeated keep does.
+    let again = launch("again.json", true);
+    assert_eq!(again["capture_status"], "noop");
+    assert_eq!(again["capture_record"], capture.as_str());
+    assert_eq!(again["receipt"], capture.as_str());
+
+    let plain = launch("plain.json", false);
+    assert_eq!(plain["capture_status"], serde_json::Value::Null);
+    assert_eq!(plain["capture_record"], serde_json::Value::Null);
+    assert_eq!(plain["receipt"], serde_json::Value::Null);
 }
 
 /// §FS-begin.1 item 3 §FS-trace.9: the bind record relates the root

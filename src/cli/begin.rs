@@ -371,10 +371,23 @@ fn exec(
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
     let mut error: Option<ErrorEnv> = None;
     let mut capture_status = Value::Null;
+    // The capture's record and receipt, as keep's result gives them, so a
+    // driver can cite the custody it obtained. §FS-begin.5 item 2 §DF-launch-report
+    let (mut capture_record, mut receipt) = (None, None);
     if a.keep_on_exit {
         let root = root.expect("--keep-on-exit has --rhei");
         match keep_root(w, wk, root) {
-            Ok(s) => capture_status = json!(s),
+            Ok(r) => {
+                capture_record = r.record.clone();
+                receipt = r.receipt.clone();
+                capture_status = match r.unsynced {
+                    Some(e) => {
+                        error = Some(e);
+                        json!("failed")
+                    }
+                    None => json!(r.status.as_str()),
+                };
+            }
             Err(e) => {
                 capture_status = json!("failed");
                 error = Some(e);
@@ -382,12 +395,15 @@ fn exec(
         }
     }
     if let Some(path) = report {
+        let id = |r: Option<RecordId>| r.map(|r| r.to_string());
         let v = json!({
             "schema": "histor.begin.v1",
             "work": wk.to_string(),
             "record": record.to_string(),
             "child_exit": child_exit,
             "capture_status": capture_status,
+            "capture_record": id(capture_record),
+            "receipt": id(receipt),
             "loss_record": Value::Null,
         });
         let written = canonical::to_bytes(&v)
@@ -412,6 +428,8 @@ fn exec(
         (0, Some(_)) => 1,
         (n, _) => n,
     };
+    // Stdout is the child's once it is launched; the report carries the
+    // change. §FS-cli.5 item 1 §FS-begin.4
     Ok(Outcome {
         exit,
         stdout: Vec::new(),
@@ -421,15 +439,13 @@ fn exec(
 
 /// `--keep-on-exit` keeps the bound root with the work, exactly as
 /// `histor keep` would: a root the child removed refuses, naming the root,
-/// as a missing file of it does. §FS-begin.5 item 1 §DF-bound-root-must-exist
-fn keep_root(w: &Writer, wk: &WorkId, root: &Root) -> Result<&'static str, ErrorEnv> {
+/// as a missing file of it does. Its result keeps a `HEAD` that moved but
+/// was not fsynced beside the record it names. §FS-begin.5 item 1
+/// §DF-bound-root-must-exist §FS-append.2 item 4
+fn keep_root(w: &Writer, wk: &WorkId, root: &Root) -> Result<ResultEnv, ErrorEnv> {
     let mut b = Batch::new(root.origin.clone());
     b.work = vec![wk.clone()];
     push_root(&mut b, root);
     let c = commit("keep", w, b)?;
-    let r = result("keep", &c);
-    match r.unsynced {
-        Some(e) => Err(e),
-        None => Ok(r.status.as_str()),
-    }
+    Ok(result("keep", &c))
 }
