@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use super::{Answer, PROJECTION};
+use crate::model::ids::MIN_PREFIX;
 use crate::store::canonical;
 
 fn line(v: &Value) -> String {
@@ -17,10 +18,104 @@ fn rows<'a>(v: &'a Value, k: &str) -> impl Iterator<Item = &'a Value> {
     v[k].as_array().into_iter().flatten()
 }
 
+/// A record, object or git id cut to its shortest accepted abbreviation;
+/// any other string unchanged. Work ids never abbreviate. §FS-identifiers.3
+fn short(s: &str) -> &str {
+    for prefix in ["record:", "object:", "git:sha1:", "git:sha256:", "git:", ""] {
+        if let Some(hex) = s.strip_prefix(prefix) {
+            let full = matches!(hex.len(), 40 | 64);
+            if full
+                && hex
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return &s[..prefix.len() + MIN_PREFIX];
+            }
+        }
+    }
+    s
+}
+
+/// One field of a row line: a string as its short form, quoted as canonical
+/// JSON unless it is one plain word; an array as its length; anything else
+/// as canonical JSON. §FS-trace.4
+fn word(v: &Value) -> String {
+    match v {
+        Value::String(s) => {
+            let s = short(s);
+            let plain = !s.is_empty()
+                && !s
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control() || c == '"');
+            if plain {
+                s.to_string()
+            } else {
+                canonical::to_line(&Value::String(s.to_string())).unwrap_or_default()
+            }
+        }
+        Value::Array(a) => a.len().to_string(),
+        other => canonical::to_line(other).unwrap_or_default(),
+    }
+}
+
+/// A trace row's readable fields, as its line prints them after the row's
+/// name: in the order §FS-trace.4 gives, optional fields only when set, and
+/// no evidence, which JSON carries. A node adds each attribute as
+/// `<key> <value>`.
+fn fields(name: &str, r: &Value) -> String {
+    let mut f: Vec<String> = Vec::new();
+    let mut put = |keys: &[&str]| f.extend(keys.iter().map(|k| word(&r[*k])));
+    match name {
+        "coverage" => put(&["source", "subject", "state"]),
+        "node" => put(&["kind", "id"]),
+        "relation" => put(&["from", "type", "to", "basis"]),
+        "review" => put(&["review_id", "verdict", "reviewed_oid"]),
+        "model" => put(&["role", "model", "harness"]),
+        "artifact" => put(&["kind", "object", "state"]),
+        "candidate" => put(&["kind", "id"]),
+        "gap" => put(&["code", "subject"]),
+        _ => {}
+    }
+    let tail: &[(&str, Option<&str>)] = match name {
+        "coverage" | "candidate" => &[("reason", None)],
+        "gap" => &[("detail", None)],
+        "review" => &[("landed_oid", Some("landed"))],
+        "model" => &[
+            ("invocations", Some("invocations")),
+            ("known_micro_usd", Some("known_micro_usd")),
+            ("unknown_count", Some("unknown_count")),
+        ],
+        "artifact" => &[("bytes", Some("bytes"))],
+        _ => &[],
+    };
+    for (k, label) in tail {
+        if !r[*k].is_null() {
+            f.extend(label.map(str::to_string));
+            f.push(word(&r[*k]));
+        }
+    }
+    if name == "artifact" && r["dependencies"].as_array().is_some_and(|d| !d.is_empty()) {
+        f.extend(["dependencies".to_string(), word(&r["dependencies"])]);
+    }
+    if let (true, Some(m)) = (name == "node", r["attributes"].as_object()) {
+        let mut keys: Vec<&String> = m.keys().collect();
+        keys.sort();
+        for k in keys
+            .into_iter()
+            .filter(|k| !m[*k].is_null() && !m[*k].is_object())
+        {
+            f.extend([k.clone(), word(&m[k])]);
+        }
+    }
+    f.join(" ")
+}
+
 /// Text in the section order selector, status, coverage, provenance,
 /// reviews, models, artifacts, candidates, gaps. The selector section prints
-/// the resolved full revision; `--models` expands the model rows. Full ids,
-/// no ANSI, no wrapping. §FS-trace.4 §FS-output.1
+/// the resolved full revision; `--models` expands the model rows. Each row
+/// is one readable line in JSON order; JSON stays the byte-stable
+/// projection. No ANSI, no wrapping. §FS-trace.4 §FS-output.1
+/// §DF-readable-trace-text
 pub fn text(a: &Answer, models: bool) -> Vec<u8> {
     let v = &a.value;
     let q = &v["query"];
@@ -47,33 +142,33 @@ pub fn text(a: &Answer, models: bool) -> Vec<u8> {
     put("erasure_head", line(&v["erasure_head"]));
     put("status", line(&v["status"]));
     for r in rows(v, "coverage") {
-        put("coverage", line(r));
+        put("coverage", fields("coverage", r));
     }
     for r in rows(v, "nodes") {
-        put("node", line(r));
+        put("node", fields("node", r));
     }
     for r in rows(v, "relations") {
-        put("relation", line(r));
+        put("relation", fields("relation", r));
     }
     for r in rows(v, "reviews") {
-        put("review", line(r));
+        put("review", fields("review", r));
     }
     let n = rows(v, "models").count();
     if models {
         for r in rows(v, "models") {
-            put("model", line(r));
+            put("model", fields("model", r));
         }
     } else if n > 0 {
         put("models", format!("{n} rows; --models lists them"));
     }
     for r in rows(v, "artifacts") {
-        put("artifact", line(r));
+        put("artifact", fields("artifact", r));
     }
     for r in rows(v, "candidates") {
-        put("candidate", line(r));
+        put("candidate", fields("candidate", r));
     }
     for r in rows(v, "gaps") {
-        put("gap", line(r));
+        put("gap", fields("gap", r));
     }
     out.into_bytes()
 }
@@ -81,9 +176,9 @@ pub fn text(a: &Answer, models: bool) -> Vec<u8> {
 /// An entity's `{node, relations}` as trace text prints those rows.
 /// §FS-show item 4
 pub fn entity(v: &Value) -> Vec<u8> {
-    let mut out = format!("node {}\n", line(&v["node"]));
+    let mut out = format!("node {}\n", fields("node", &v["node"]));
     for r in rows(v, "relations") {
-        out.push_str(&format!("relation {}\n", line(r)));
+        out.push_str(&format!("relation {}\n", fields("relation", r)));
     }
     out.into_bytes()
 }

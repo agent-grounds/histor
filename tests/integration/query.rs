@@ -73,6 +73,91 @@ fn trace(fx: &Fx, extra: &[&str]) -> Run {
     fx.env.histor(&args)
 }
 
+/// §FS-trace.4 §DF-readable-trace-text: text prints one readable line per
+/// row, in JSON order, with store and git ids abbreviated and no evidence;
+/// the header keeps full ids and JSON stays the byte-stable projection.
+#[test]
+fn trace_text_prints_one_readable_line_per_row() {
+    let fx = fixture("trace-text");
+    let mut body = event(
+        json!([]),
+        json!({"attributes": {WORK_A: {"state": "open", "title": "A synthetic title"}}}),
+    );
+    body["coverage"] = json!([
+        {"subject": WORK_A, "profile": "rhei-v1", "source": "workspace",
+         "state": "present", "reason": null},
+        {"subject": WORK_A, "profile": "rhei-v1", "source": "accounting",
+         "state": "not_applicable", "reason": "no invocation records"},
+    ]);
+    let body = put_object(&fx.vault, &canonical(&body));
+    let head = append_record(
+        &fx.vault,
+        "capture",
+        &[WORK_A],
+        None,
+        Some(&body),
+        &[],
+        Value::Null,
+    );
+    let v = trace(&fx, &[]).json();
+    let r = fx.env.histor(&["trace", "--scope", "demo", WORK_A]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let text = r.out();
+    let lines: Vec<&str> = text.lines().collect();
+
+    // The header keeps its full ids.
+    assert!(lines.contains(&format!("head {head}").as_str()), "{text}");
+    let rev = &REV[..9 + 12];
+    let short = |o: &str| o[..7 + 12].to_string();
+    let want = [
+        "coverage accounting histor:v1:0123456789abcdef0123456789abcdef not_applicable \"no invocation records\"".to_string(),
+        format!("coverage workspace {WORK_A} present"),
+        format!("node revision {rev}"),
+        format!("node work {WORK_A} state open title \"A synthetic title\""),
+        format!("relation {rev} lands {WORK_A} observed"),
+        format!("artifact archive {} present bytes 24", short(&fx.archive)),
+        format!("artifact prompt {} present bytes 19", short(&fx.prompt)),
+    ];
+    for w in &want {
+        assert!(lines.contains(&w.as_str()), "missing {w:?} in\n{text}");
+    }
+    // One line per row, in JSON order, with no JSON blob and no full hash.
+    let rows: Vec<&str> = lines
+        .iter()
+        .copied()
+        .skip_while(|l| !l.starts_with("status "))
+        .skip(1)
+        .collect();
+    let count = |k: &str| v[k].as_array().unwrap().len();
+    let n: usize = [
+        "coverage",
+        "nodes",
+        "relations",
+        "reviews",
+        "artifacts",
+        "candidates",
+        "gaps",
+    ]
+    .iter()
+    .map(|k| count(k))
+    .sum();
+    assert_eq!(rows.len(), n, "{text}");
+    for (i, row) in v["nodes"].as_array().unwrap().iter().enumerate() {
+        let id = row["id"].as_str().unwrap();
+        let line = rows[count("coverage") + i];
+        assert!(line.contains(&id[..id.len().min(21)]), "{line} vs {id}");
+    }
+    for row in &rows {
+        assert!(!row.contains('{'), "JSON blob in {row:?}");
+        let longest = row
+            .split(|c: char| !c.is_ascii_hexdigit())
+            .map(str::len)
+            .max()
+            .unwrap_or(0);
+        assert!(longest <= 32, "unabbreviated hash in {row:?}");
+    }
+}
+
 /// §FS-trace.6 §FS-trace.10 §FS-restore.6
 #[test]
 fn trace_bytes_are_equal_across_reindex_relocation_environment_and_policy() {
@@ -605,11 +690,13 @@ fn show_of_an_entity_prints_its_node_and_the_relations_that_touch_it() {
     let text = show(REV, &[]).out();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
-    assert!(
-        lines[0].starts_with("node {") && lines[0].contains(REV),
+    // Each row prints as trace text prints it. §FS-trace.4
+    assert_eq!(lines[0], format!("node revision {}", &REV[..21]), "{text}");
+    assert_eq!(
+        lines[1],
+        format!("relation {} lands {WORK_A} observed", &REV[..21]),
         "{text}"
     );
-    assert!(lines[1].starts_with("relation {"), "{text}");
 
     let v = show(WORK_A, &["--format", "json"]).json();
     assert_eq!(v["node"], node(WORK_A));

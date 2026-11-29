@@ -19,6 +19,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-local-verify](local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports) | D06: local verify; a changed store always reports |
 | [§DF-hash-named-restore](hash-named-restore.md#df-hash-named-restore-restored-files-are-named-by-their-own-hashes) | D07: hash-named restore files, no-replace publish |
 | [§DF-no-backfill](no-backfill.md#df-no-backfill-old-work-is-captured-like-new-work) | D08: no backfill mode; the manifest digest |
+| [§DF-readable-trace-text](readable-trace-text.md#df-readable-trace-text-trace-text-prints-one-readable-line-per-row) | D79: trace text prints one readable line per row |
 | [§DF-capture-identity](capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity) | T3: a capture is recognized by a time-free identity |
 | [§DF-root-identity](root-identity.md#df-root-identity-a-rhei-root-is-its-directory-not-its-path) | T3: a rhei root is its directory, not its path |
 | [§DF-isolated-proof](isolated-proof.md#df-isolated-proof-the-acceptance-proof-runs-isolated-or-not-at-all) | D09: the acceptance proof runs isolated |

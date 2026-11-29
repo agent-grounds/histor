@@ -253,7 +253,8 @@ legal value. [§DF-small-surface](docs/decisions/functional/small-surface.md#df-
 
 ### 1. Text
 
-Text output is UTF-8 with LF line endings. It shows full ids, absolute UTC
+Text output is UTF-8 with LF line endings. It shows full ids (trace rows
+abbreviate store and git ids, [§FS-trace.4](requirements.md#4-text)), absolute UTC
 times and exact micro-USD. It has no ANSI escapes, no terminal-width wrapping,
 no relative times and nothing read from a dirty working tree. An envelope in
 text form prints one `<field> <value>` line per scalar field in key order,
@@ -634,6 +635,23 @@ Sections come in this order: selector, status, coverage, provenance, reviews,
 models, artifacts, candidates, gaps. The resolved full oid of an implicit
 revision is printed in the selector section. `--models` expands the models
 section; JSON always carries the model rows.
+
+Each row prints on one readable line, in JSON order: the row's name, then
+its fields separated by single spaces. Record, object and git ids abbreviate
+to 12 hex digits ([§FS-identifiers.3](requirements.md#3-abbreviation)); every other id prints in full. A
+string that is not one plain word prints as a JSON string, an array as its
+length, and evidence only in JSON, which stays the byte-stable projection.
+
+| Row | Line |
+|---|---|
+| coverage | `coverage <source> <subject> <state>[ <reason>]` |
+| node | `node <kind> <id>[ <attribute> <value>]…`, attributes in key order, `null` and objects left out |
+| relation | `relation <from> <type> <to> <basis>` |
+| review | `review <review_id> <verdict> <reviewed_oid>[ landed <landed_oid>]` |
+| model | `model <role> <model> <harness>[ invocations <n>][ known_micro_usd <n>][ unknown_count <n>]` |
+| artifact | `artifact <kind> <object> <state>[ bytes <n>][ dependencies <n>]` |
+| candidate | `candidate <kind> <id>[ <reason>]` |
+| gap | `gap <code> <subject>[ <detail>]` |
 
 ### 5. JSON
 
