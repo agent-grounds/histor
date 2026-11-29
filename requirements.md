@@ -414,7 +414,10 @@ back.
    A message whose last line has no newline, as `git merge --no-edit` writes
    it, gets one first, so the trailer starts its own paragraph and git parses
    it as a trailer rather than as part of the subject or body.
-2. Otherwise it prints the message unchanged.
+2. Otherwise it prints the message unchanged. So does a message with nothing
+   but blank lines and comments (`git stripspace --strip-comments`) above any
+   scissors line: git still aborts the commit as empty, as it does unbound,
+   instead of committing the trailer alone. [§DF-empty-message](docs/decisions/functional/empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding)
 3. Existing trailers are preserved, and one joined harness exiting closes
    nothing.
 4. Exit 0, or 1 when MSGFILE cannot be read.

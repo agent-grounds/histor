@@ -27,5 +27,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-archive-verification-identity](archive-verification-identity.md#df-archive-verification-identity-an-archives-verification-state-is-part-of-its-identity) | D68: an archive's verification state is part of its identity |
 | [§DF-erasure-audit](erasure-audit.md#df-erasure-audit-an-objects-log-shows-its-erasure) | D72: an object's log shows its erasure |
 | [§DF-push-rewrites](push-rewrites.md#df-push-rewrites-a-push-relates-a-replaced-head-to-the-pushing-work-by-rewrites) | D13: a push relates a replaced head to the pushing work by `rewrites` |
+| [§DF-empty-message](empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding) | D21: an empty commit message stays empty under a binding |
 
 This index is navigational — citations should target the decision ID directly, never this file.

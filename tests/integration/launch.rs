@@ -263,6 +263,42 @@ fn commit_msg_puts_the_trailer_after_a_message_without_final_newline() {
     }
 }
 
+/// §FS-hook.1 item 2 §DF-empty-message: under a binding, a message that is
+/// empty or only blank lines and comments, before any scissors line, is
+/// printed unchanged, so git still aborts the commit as empty instead of
+/// committing the trailer alone.
+#[test]
+fn commit_msg_leaves_an_empty_message_unchanged() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-msg-empty");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let msg = env.dir.join("MSG");
+    let m = msg.to_str().unwrap();
+    let bound = [
+        ("HISTOR_WORK", WORK_A),
+        ("HISTOR_WORKTREE", app.to_str().unwrap()),
+    ];
+    for raw in [
+        "",
+        "\n\n",
+        "# Please enter the commit message.\n#\n",
+        "\n# comment\n# ------------------------ >8 ------------------------\n\
+         diff --git a/f b/f\n",
+    ] {
+        fs::write(&msg, raw).unwrap();
+        let r = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        assert_eq!(r.out(), raw, "{raw:?}");
+    }
+    fs::write(&msg, "Subject\n# comment\n").unwrap();
+    let r = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
+    let want = format!("Subject\n\nHistor-Work: {WORK_A}\n# comment\n");
+    assert_eq!(r.out(), want, "a subject is not empty");
+}
+
 fn pre_push_formats(format: &str) {
     let env = Env::new(&format!("hook-push-{format}"));
     let app = repo(&env.dir.join("app"), format);
