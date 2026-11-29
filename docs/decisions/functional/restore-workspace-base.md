@@ -1,11 +1,13 @@
 # DF-restore-workspace-base: a restored disposal names the commit its files apply to
 
 **Decision.** `manifest.json` carries a `workspaces` list with one row
-`{path, record, repo_key, head}` per reached disposal: the recovery-tree
-directory of its observation, the disposal's record, the repo-key of its
-repository and its workspace item's `head`, the commit its uncommitted files
-and deleted paths apply to. When `workspace/latest/` is laid out from a
-disposal, a second row names the same commit for `workspace/latest`. The row
+`{path, record, repo_key, head, prefix}` per reached disposal: the
+recovery-tree directory of its observation, the disposal's record, the
+repo-key of its repository, its workspace item's `head`, the commit its
+uncommitted files and deleted paths apply to, and its `prefix`, where the
+boundary sits in that commit's tree (`prefix_b64` when not UTF-8). When
+`workspace/latest/` is laid out from a disposal, a second row names the same
+commit and prefix for `workspace/latest`. The row
 is written whether or not `repo/` holds the commit; `repo/` is left as
 materialized, its `HEAD` untouched.
 [§FS-restore.2](../../../requirements.md#2-layout)

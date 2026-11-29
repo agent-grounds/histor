@@ -32,6 +32,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-dispose-lists-after-reading](dispose-lists-after-reading.md#df-dispose-lists-after-reading-a-disposal-lists-its-boundary-after-its-last-read) | E2E r2: a disposal lists its boundary after its last read |
 | [§DF-dispose-observes-refs](dispose-observes-refs.md#df-dispose-observes-refs-a-disposal-records-the-refs-each-held-tip-was-read-under) | E2E r2: a disposal records the refs each held tip was read under |
 | [§DF-dispose-records-deletions](dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted) | E2E-31/D31: a disposal records the tracked files the worktree deleted |
+| [§DF-dispose-records-prefix](dispose-records-prefix.md#df-dispose-records-prefix-a-disposal-records-where-its-boundary-sits-in-head) | E2E r3: a disposal records where its boundary sits in head |
 | [§DF-dispose-refuses-mixed-ownership](dispose-refuses-mixed-ownership.md#df-dispose-refuses-mixed-ownership-a-disposal-refuses-what-another-scope-enrolls) | E2E r2: a disposal refuses what another scope enrolls |
 | [§DF-dispose-omits-special-files](dispose-omits-special-files.md#df-dispose-omits-special-files-a-disposal-omits-every-special-file-in-its-boundary) | E2E r2: a disposal omits every special file in its boundary |
 | [§DF-dispose-reads-flagged-files](dispose-reads-flagged-files.md#df-dispose-reads-flagged-files-a-disposal-reads-the-files-git-is-told-not-to) | E2E r3: a disposal reads the files git is told not to |

@@ -1298,6 +1298,17 @@ fn changed(before: &Print, after: &Print, field: fn(&Line) -> &str, label: &str)
     Some(format!("{} changed during the inventory: {how}", x.name))
 }
 
+/// Where a disposal's boundary sits in `head`'s tree, as its field:
+/// `prefix`, `prefix_b64` when not UTF-8, `prefix: null` outside git.
+/// §FS-workspace.2 item 3 §DF-dispose-records-prefix
+fn prefix_field(prefix: Option<&[u8]>) -> (&'static str, Value) {
+    match prefix.map(path_field) {
+        Some(("path", v)) => ("prefix", json!(v)),
+        Some((_, v)) => ("prefix_b64", json!(v)),
+        None => ("prefix", Value::Null),
+    }
+}
+
 /// The parts of a disposal and their fingerprint, reading every source
 /// file's bytes when `read`. §FS-workspace.2 §FS-keep.9
 fn dispose_parts(
@@ -1329,9 +1340,10 @@ fn dispose_parts(
         .head
         .as_ref()
         .map(|h| revisions::selector(&bound.format, h));
+    let (prefix_key, prefix) = prefix_field(bound.prefix.as_deref());
     p.inventory = json!({
         "boundary": boundary, "repository": bound.repository, "roots": roots, "head": head,
-        "deleted": deleted,
+        "deleted": deleted, prefix_key: prefix,
     });
     p.details.insert("kind".into(), json!("workspace"));
     p.details.insert("head".into(), json!(head));
@@ -1340,6 +1352,7 @@ fn dispose_parts(
         .insert("repository".into(), json!(bound.repository));
     p.details.insert("roots".into(), json!(roots));
     p.details.insert("deleted".into(), json!(deleted));
+    p.details.insert(prefix_key.into(), prefix);
     // A held disposal observes its workspace, as a root's capture does its
     // own. §FS-workspace.2 §DF-dispose-covers-workspace
     p.coverage

@@ -104,8 +104,9 @@ fn deletions(items: &[&Value]) -> Vec<(String, Vec<u8>)> {
 }
 
 /// The `workspaces` rows of a record's disposals, keyed by path: the commit
-/// each workspace item's uncommitted files and deleted paths apply to, named
-/// for the recovery-tree directory `dir` gives its target.
+/// and the prefix in its tree each workspace item's uncommitted files and
+/// deleted paths apply to, named for the recovery-tree directory `dir` gives
+/// its target.
 /// §FS-restore.2 items 2 and 5 §FS-workspace.2 item 3 §DF-restore-workspace-base
 fn bases(l: &Loaded<'_>, dir: impl Fn(&str) -> String) -> Vec<(String, Value)> {
     let items = l.details("items");
@@ -113,12 +114,18 @@ fn bases(l: &Loaded<'_>, dir: impl Fn(&str) -> String) -> Vec<(String, Value)> {
     disposals
         .filter_map(|i| {
             let path = dir(i["target"].as_str()?);
-            let row = json!({
+            let mut row = json!({
                 "path": path,
                 "record": l.id.to_string(),
                 "repo_key": i["repository"].as_str().map(repo_key),
                 "head": i["head"],
             });
+            // Where the boundary sits in `head`. §DF-dispose-records-prefix
+            let (key, prefix) = match i.get("prefix_b64") {
+                Some(b) => ("prefix_b64", b.clone()),
+                None => ("prefix", i["prefix"].clone()),
+            };
+            row[key] = prefix;
             Some((path, row))
         })
         .collect()

@@ -3715,7 +3715,8 @@ fn a_restored_disposal_names_the_commit_its_files_apply_to() {
         record.trim_start_matches("record:"),
         ws.replace('%', "%25")
     );
-    let row = |path: &str| json!({"path": path, "record": record, "repo_key": key, "head": format!("git:sha1:{oid}")});
+    let head = format!("git:sha1:{oid}");
+    let row = |path: &str| json!({"path": path, "record": record, "repo_key": key, "head": head, "prefix": ""});
     assert_eq!(
         manifest["workspaces"],
         json!([row("workspace/latest"), row(&obs)])
@@ -3724,6 +3725,99 @@ fn a_restored_disposal_names_the_commit_its_files_apply_to() {
     assert!(omitted.contains(&json!({"path": "workspace/latest/x.txt", "reason": "deleted"})));
     let repo_dir = env.dir.join("out/repo").join(key.as_str().unwrap());
     git(&repo_dir, &["cat-file", "-e", &format!("{oid}^{{commit}}")]);
+}
+
+/// §FS-workspace.2 items 1 and 3 §FS-restore.2 items 2 and 5
+/// §DF-dispose-records-prefix: a boundary below its worktree's top records
+/// where it sits in `head` as `prefix`, and the manifest names it beside the
+/// commit, so `head`'s tree at the prefix minus the `deleted` rows plus the
+/// exported files is the boundary as it was: a deletion of `sub/t.txt` never
+/// removes the top's `t.txt`.
+#[test]
+fn a_subdirectory_disposal_records_where_it_sits_in_head() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-prefix");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir(wt.join("sub")).unwrap();
+    commit(&wt, "t.txt", "top\n", "top");
+    commit(&wt, "sub/t.txt", "sub\n", "sub");
+    let oid = commit(&wt, "sub/k.txt", "kept\n", "kept")
+        .trim()
+        .to_string();
+    fs::remove_file(wt.join("sub/t.txt")).unwrap();
+    fs::write(wt.join("sub/n.txt"), "n\n").unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+    let sub = wt.join("sub");
+    let k = keep(
+        &env,
+        &["--dispose", sub.to_str().unwrap(), "--require-held"],
+    );
+    assert_eq!(k.code, 0, "{}", k.out());
+    let record = k.json()["record"].as_str().unwrap().to_string();
+    let ws = format!(
+        "workspace:{}",
+        sub.display().to_string().replace('/', "%2F")
+    );
+    let b = body(&env, "demo", &record);
+    let item = b["details"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["target"] == ws.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(item["prefix"], "sub/", "{item}");
+    assert_eq!(item["deleted"], json!([{"path": "t.txt"}]));
+
+    let out = env.histor(&["restore", "--scope", "demo", &record, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", out.out());
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("out/manifest.json")).unwrap()).unwrap();
+    let rows = manifest["workspaces"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in rows {
+        assert_eq!(row["prefix"], "sub/", "{row}");
+        assert_eq!(row["head"], format!("git:sha1:{oid}"));
+    }
+    let key = rows[0]["repo_key"].as_str().unwrap();
+    let repo_dir = env.dir.join("out/repo").join(key);
+    let base = git(
+        &repo_dir,
+        &["ls-tree", "-r", "--name-only", &format!("{oid}:sub/")],
+    );
+    let gone: Vec<String> = manifest["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["reason"] == "deleted")
+        .filter_map(|o| {
+            Some(
+                o["path"]
+                    .as_str()?
+                    .strip_prefix("workspace/latest/")?
+                    .to_string(),
+            )
+        })
+        .collect();
+    let mut rebuilt: Vec<String> = base
+        .lines()
+        .filter(|p| !gone.iter().any(|g| g == p))
+        .map(str::to_string)
+        .collect();
+    for e in fs::read_dir(env.dir.join("out/workspace/latest")).unwrap() {
+        rebuilt.push(e.unwrap().file_name().to_string_lossy().to_string());
+    }
+    rebuilt.sort();
+    rebuilt.dedup();
+    assert_eq!(rebuilt, vec!["k.txt".to_string(), "n.txt".to_string()]);
 }
 
 /// §FS-workspace.2 item 2 §FS-privacy.2 §DF-dispose-refuses-mixed-ownership:
