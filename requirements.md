@@ -739,7 +739,9 @@ authorized scopes that do.
    members are unknown would let a member outlive its erasure. So is a tar
    holding, at any depth, a member whose stored bytes are not the file's: a
    sparse member (type `S` or pax `GNU.sparse.*` records) or a multi-volume
-   continuation (type `M`).
+   continuation (type `M`), and so is one with a non-zero byte after its
+   end-of-archive block, where a concatenated tar that `tar -i` extracts may
+   sit.
    [§DF-unlistable-archive-members](docs/decisions/functional/unlistable-archive-members.md#df-unlistable-archive-members-a-tar-with-a-sparse-member-is-refused)
    A tar with an
    erased member is refused `erased`, exit 1, checked again under the lock:

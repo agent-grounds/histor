@@ -885,6 +885,64 @@ fn a_tar_with_a_sparse_member_is_refused() {
     assert_eq!(b["details"]["contains"], row, "{b}");
 }
 
+/// §FS-keep.6 item 5 §FS-erase.4: bytes after a tar's end-of-archive block
+/// are not members histor can register, yet `tar -i` extracts a tar
+/// concatenated there, so a non-zero byte after it refuses the keep
+/// `native_verify_failed`, at the top or in a nested tar, and nothing is
+/// held; zero padding past the block is still a tar.
+/// §DF-unlistable-archive-members
+#[test]
+fn a_tar_with_bytes_after_its_end_of_archive_block_is_refused() {
+    let (env, _plans, root) = setup("archive-concatenated");
+    let secret: &[u8] = b"TOKEN=SYNTHETIC-0302\n";
+    fs::write(root.join("t.txt"), secret).unwrap();
+    root_selector(&env, &root);
+    let manifest = "c".repeat(64);
+    let archive = |name: &str, bytes: &[u8]| {
+        let tar = env.dir.join(name);
+        fs::write(&tar, bytes).unwrap();
+        let bin = fake_rhei(&env.dir, &sha256(bytes));
+        let args = [
+            "--json",
+            "keep",
+            "--archive",
+            tar.to_str().unwrap(),
+            "--run",
+            "r1",
+            "--digest",
+            &manifest,
+        ];
+        env.histor_with(&args, &[("PATH", bin.to_str().unwrap())])
+    };
+    let first = ustar(&[("ok.txt", Some(b"benign\n"))]);
+    let cat = [first.clone(), ustar(&[("s.txt", Some(secret))])].concat();
+    let nested = ustar(&[("inner.tar", Some(&cat))]);
+    let trailer = [first.clone(), b"TOKEN".to_vec()].concat();
+    for (name, bytes) in [
+        ("cat.tar", &cat),
+        ("nested.tar", &nested),
+        ("trailer.tar", &trailer),
+    ] {
+        let r = archive(name, bytes);
+        let e = r.error();
+        assert_eq!(
+            (r.code, &e["code"]),
+            (1, &json!("native_verify_failed")),
+            "{name}: {e}"
+        );
+        assert!(
+            e["detail"].as_str().unwrap().contains("end-of-archive"),
+            "{name}: {e}"
+        );
+        let raw = env.histor(&["show", "--raw", &format!("object:{}", sha256(bytes))]);
+        assert!(raw.code != 0 && raw.stdout.is_empty(), "{name} is not held");
+    }
+
+    let padded = [first, vec![0; 9216]].concat();
+    let r = archive("padded.tar", &padded);
+    assert_eq!(r.code, 0, "{}", r.out());
+}
+
 /// §FS-erase.1 item 1 §FS-erase.4 §FS-keep.6 item 5: a member held only
 /// inside an archive, which no record references directly, is still erasable
 /// by its own hash because the archive keep registered it: the dry-run lists
