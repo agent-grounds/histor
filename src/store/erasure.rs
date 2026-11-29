@@ -191,7 +191,9 @@ fn complete(store: &Store, intent: &RecordId, c: &Closure) -> Result<chain::Appe
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(Error::io("delete erased bytes", e)),
             }
-            if let Some(dir) = p.parent() {
+            // A member held only inside its archive never had a shard of its
+            // own: nothing to delete, nothing to sync. §FS-erase.4
+            if let Some(dir) = p.parent().filter(|d| d.is_dir()) {
                 fsync_dir(dir)?;
             }
         }

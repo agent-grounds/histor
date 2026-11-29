@@ -1250,7 +1250,10 @@ independent `equal`.
 ### 1. Arguments
 
 1. Erase takes one authorized, full 64-digit object id, never a record or an
-   abbreviation; anything else is exit 2.
+   abbreviation; anything else is exit 2. The scope must hold or register
+   the object: its closure ([§FS-erase.4](requirements.md#4-registered-containment)) reaches a record of the scope,
+   so a member held only inside an archive is erased by its own hash. An
+   object nothing references or registers is `selector_invalid`, exit 2.
 2. CODE is `owner_request` (the default), `secret_exposure`,
    `privacy_removal` or `retention_request`.
 3. `--dry-run` computes and prints the closure, the blast radius, and changes
@@ -1295,7 +1298,7 @@ both sides of every derived copy touching it, until nothing changes. Both
 erasure records name the works of every record that references a closure
 object. `--dry-run` answers `noop` with one item per closure object and per
 record that references one, its blast radius. An archive keep registers
-its members ([§FS-keep.6](requirements.md#6-native-archives) item 4).
+its members ([§FS-keep.6](requirements.md#6-native-archives) item 5).
 
 ## FS-reindex: rebuild what is derived
 
