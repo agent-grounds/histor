@@ -553,7 +553,14 @@ back.
    `git merge --squash` quotes each squashed commit's message. The subject
    and the last paragraph otherwise stay as written, and a paragraph the
    move leaves empty goes with it. [§DF-squash-trailers](docs/decisions/functional/squash-trailers.md#df-squash-trailers-a-trailer-left-in-the-body-moves-into-the-trailer-block)
-4. Exit 0, or 1 when MSGFILE cannot be read.
+4. Exit 0, or 1 when MSGFILE cannot be read. A bound commit, `HISTOR_WORK`
+   well formed and `HISTOR_WORKTREE` its top-level, that gets no trailer
+   while a scope it consults, the one `--scope` names or an authorized one,
+   cannot be loaded, as a scope file that is not valid TOML, is still not
+   blocked: it prints the message unchanged and exits 0, and stderr carries
+   one `histor.error.v1` envelope with `exit_code` 0, the refusal the first
+   such scope would get from any verb, naming its scope file and the error.
+   [§DF-hook-unreadable-scope](docs/decisions/functional/hook-unreadable-scope.md#df-hook-unreadable-scope-a-binding-lost-to-an-unreadable-scope-is-reported-not-silent)
 5. commit-msg runs only where git runs it: for `git commit`, `--amend`
    included, for the merge commit `git merge` or `git pull` writes, unless
    `--no-verify` is given, and for a `reword` in `git rebase -i`. Every other

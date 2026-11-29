@@ -796,6 +796,47 @@ fn commit_msg_leaves_an_empty_message_unchanged() {
     assert_eq!(r.out(), want, "a subject is not empty");
 }
 
+/// §FS-hook.1 item 4 §DF-hook-unreadable-scope: a bound commit that gets no
+/// trailer because a scope file cannot be parsed is not blocked, but says so
+/// on stderr, naming the scope file and the TOML error; unbound, it is silent.
+#[test]
+fn commit_msg_reports_an_unreadable_scope_file() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-msg-unreadable");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let msg = env.dir.join("MSG");
+    let m = msg.to_str().unwrap();
+    fs::write(&msg, "Subject\n").unwrap();
+    let bound = [
+        ("HISTOR_WORK", WORK_A),
+        ("HISTOR_WORKTREE", app.to_str().unwrap()),
+    ];
+    let ok = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
+    assert!(
+        ok.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("{text}garbage = [\n")).unwrap();
+    let r = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
+    assert_eq!(r.code, 0, "the commit is not blocked");
+    assert_eq!(r.out(), "Subject\n");
+    let e = r.error();
+    assert_eq!(e["exit_code"], 0, "{e}");
+    assert_eq!(e["operation"], "hook", "{e}");
+    let detail = e["detail"].as_str().unwrap();
+    assert!(detail.contains("scope file demo"), "{detail}");
+    assert!(detail.contains("TOML parse error"), "{detail}");
+    let unbound = env.histor_in(&app, &["hook", "commit-msg", m], &[], b"");
+    assert_eq!((unbound.code, unbound.out().as_str()), (0, "Subject\n"));
+    assert!(unbound.stderr.is_empty(), "an unbound commit loses nothing");
+}
+
 /// Git bound to `WORK_A` in `dir`, in `env`'s home, as a harness would run it.
 fn bound_git(env: &Env, dir: &Path, args: &[&str]) -> String {
     let mut cmd = std::process::Command::new("git");
