@@ -852,7 +852,7 @@ stays the byte-stable projection. [§DF-text-string-lists](docs/decisions/functi
 | node | `node <kind> <id>[ <attribute> <value>]…`, attributes in key order, `null` and objects left out |
 | relation | `relation <from> <type> <to> <basis>` |
 | review | `review <review_id> <verdict> <reviewed_oid>[ landed <landed_oid>]` |
-| model | `model <role> <model> <harness>[ invocations <n>][ known_micro_usd <n>][ unknown_count <n>]` |
+| model | `model <role> <model> <harness>[ invocations <n>][ known_micro_usd <n>][ unknown_count <n>][ prompts <list>][ transcripts <list>]`, an empty list left out §DF-session-names-its-tasks |
 | artifact | `artifact <path> <state>[ <kind>][ <object>][ bytes <n>][ dependencies <n>]`, a null kind or object left out, a `path_b64` as `path_b64 <b64>`, the dependencies as their count |
 | candidate | `candidate <kind> <id>[ <reason>]` |
 | gap | `gap <code> <subject>[ <detail>]` |
@@ -2158,6 +2158,10 @@ invocation record, else `runtime/run.json`) as evidence. A run's tasks are the
 run node's `tasks` attribute, the sorted `task_id`s its invocation records
 name; a task is no node of its own. Each accounting-named session is also
 `part-of` the run its invocation record names. [§DF-runs-from-accounting](docs/decisions/functional/runs-from-accounting.md#df-runs-from-accounting-a-root-establishes-its-runs-and-their-tasks-as-run-attributes)
+A session's tasks are the session node's `tasks` attribute, the sorted
+`task_id`s of the root's held invocation records that name it, left out
+when they name none, so an answer says which session ran a task.
+§DF-session-names-its-tasks
 An empty `run_id`, `task_id`, `id`, `cli_session.id`, `agent_family` or
 `agent` names nothing, as an absent one does, so no selector histor prints has
 an empty component ([§FS-identifiers.2](requirements.md#2-parsing)). [§DF-empty-id-names-none](docs/decisions/functional/empty-id-names-none.md#df-empty-id-names-none-an-empty-id-in-a-rhei-record-names-nothing)

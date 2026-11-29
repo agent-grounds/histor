@@ -115,6 +115,16 @@ fn fields(name: &str, r: &Value) -> String {
             f.push(word(&r[*k]));
         }
     }
+    // A model row's lists print as names, an empty one left out.
+    // §FS-trace.4 §DF-session-names-its-tasks
+    for k in ["prompts", "transcripts"]
+        .into_iter()
+        .filter(|_| name == "model")
+    {
+        if r[k].as_array().is_some_and(|a| !a.is_empty()) {
+            f.extend([k.to_string(), word(&r[k])]);
+        }
+    }
     // An artifact's dependencies print as their count. §FS-trace.4
     let deps = r["dependencies"]
         .as_array()

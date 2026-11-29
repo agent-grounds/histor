@@ -385,6 +385,29 @@ pub fn runs(files: &[File]) -> Vec<Run> {
     out
 }
 
+/// The tasks of each session a root's held invocation records name, by the
+/// session's selector: the distinct `task_id`s of the records that name it,
+/// sorted, and no entry for a session they name no task of. §FS-sources.1
+/// §DF-session-names-its-tasks
+pub fn session_tasks(files: &[File], origin: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for f in files.iter().filter(|f| is_invocation(&f.path)) {
+        let Ok(bytes) = f.body.read() else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let (Some(h), Some(id)) = (harness(&v), id_of(&v["cli_session"]["id"])) else {
+            continue;
+        };
+        let tasks = out.entry(session_selector(origin, h, id)).or_default();
+        tasks.extend(id_of(&v["task_id"]).map(String::from));
+    }
+    out.retain(|_, tasks| !tasks.is_empty());
+    out
+}
+
 fn is_invocation(path: &[u8]) -> bool {
     path.strip_prefix(INVOCATIONS)
         .is_some_and(|n| n.ends_with(b".json") && !n.contains(&b'/'))
