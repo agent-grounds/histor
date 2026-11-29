@@ -982,6 +982,63 @@ fn a_pull_request_is_held_from_its_json() {
     assert_eq!(mail.code, 1);
 }
 
+/// §FS-restore.1 item 3 §FS-restore.2 items 1, 4 and 5 §DF-restore-forge: a
+/// held pull request's `pull.json` is exported as `forge/<sha256>.json` with a
+/// manifest row, whether restore names the pull request or a commit only the
+/// pull request reaches; it is never dropped without a file or an omitted row.
+/// The commit itself is held by no record, so that restore needs
+/// `--allow-partial` (§FS-restore.5 §DF-unheld-revision-restore).
+#[test]
+fn a_held_pull_request_restores_its_observation() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-pr-restore");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let json = env.dir.join("pull.json");
+    let merge = "b".repeat(40);
+    let pr = format!(r#"{{"state":"MERGED","body":"b","mergeCommit":{{"oid":"{merge}"}}}}"#);
+    fs::write(&json, &pr).unwrap();
+    let target = "pr:forge.example/acme/app#7";
+    let r = keep(&env, &[target, "--from-json", json.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let record = r.json()["record"].as_str().unwrap().to_string();
+    let hex = crate::common::sha256(pr.as_bytes());
+    let path = format!("forge/{hex}.json");
+    let landed = format!("git:sha1:{merge}");
+    for (sel, to, extra) in [
+        (target, "r1", None),
+        (&landed, "r2", Some("--allow-partial")),
+    ] {
+        let mut a = vec!["restore", "--scope", "demo", sel, "--to", to];
+        a.extend(extra);
+        let out = env.histor(&a);
+        assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+        let dir = env.dir.join(to);
+        assert_eq!(fs::read(dir.join(&path)).unwrap(), pr.as_bytes(), "{sel}");
+        let mf: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        let row = mf["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == path.as_str())
+            .unwrap_or_else(|| panic!("{sel}: {mf}"));
+        assert_eq!(row["kind"], "forge");
+        assert_eq!(row["record"], record.as_str());
+        assert_eq!(row["bytes"], pr.len().to_string());
+    }
+}
+
 /// §FS-revisions.7 item 3 §DF-pr-node: a pull request's node shows when it
 /// merged and from which head, in JSON and in the text trace.
 #[test]
