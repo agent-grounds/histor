@@ -147,6 +147,28 @@ pub fn owns(decl: &Declarations, dir: &Path) -> bool {
     owning_repository(decl, dir).is_some() || under_plan_root(decl, dir)
 }
 
+/// The outermost rhei roots in the boundary that `decl` does not enroll and
+/// other scopes do, each with the scopes `others` names for it; a root
+/// inside one `decl` enrolls follows that root.
+/// §FS-workspace.2 item 2 §DF-dispose-refuses-mixed-ownership
+pub fn foreign_roots(
+    decl: &Declarations,
+    dir: &Path,
+    others: &dyn Fn(&Path) -> Vec<String>,
+) -> Vec<(PathBuf, Vec<String>)> {
+    let mut found = Vec::new();
+    let within = |p: &Path| under_plan_root(decl, p) || !others(p).is_empty();
+    rhei::find_roots(dir, &within, &mut found);
+    found
+        .into_iter()
+        .filter(|p| !under_plan_root(decl, p))
+        .map(|p| {
+            let by = others(&p);
+            (p, by)
+        })
+        .collect()
+}
+
 fn under_plan_root(decl: &Declarations, dir: &Path) -> bool {
     decl.origins
         .iter()

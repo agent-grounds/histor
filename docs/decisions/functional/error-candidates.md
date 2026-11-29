@@ -3,8 +3,9 @@
 **Decision.** An error's `candidates` lists typed selectors for an ambiguous
 or malformed selector, or scope names for an ambiguity between scopes
 ([§DF-scope-candidates](scope-candidates.md#df-scope-candidates-a-cross-scope-ambiguity-lists-the-scopes)), and nothing else. A `keep --scope S` whose target
-another scope owns (`scope_forbidden`), and a `begin` whose worktree another
-scope owns, name those owning scopes in their `detail`; a keep that cannot hold a target names each failed target in its
+another scope owns (`scope_forbidden`), a `begin` whose worktree another
+scope owns, and a disposal whose boundary holds what another scope enrolls
+([§DF-dispose-refuses-mixed-ownership](dispose-refuses-mixed-ownership.md#df-dispose-refuses-mixed-ownership-a-disposal-refuses-what-another-scope-enrolls)), name those owning scopes in their `detail`; a keep that cannot hold a target names each failed target in its
 `detail`. Both carry an empty list.
 [§FS-output.5](../../../requirements.md#5-historerrorv1)
 [§FS-keep.5](../../../requirements.md#5-strictness)

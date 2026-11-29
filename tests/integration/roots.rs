@@ -3285,6 +3285,72 @@ fn a_restored_disposal_names_the_commit_its_files_apply_to() {
     git(&repo_dir, &["cat-file", "-e", &format!("{oid}^{{commit}}")]);
 }
 
+/// §FS-workspace.2 item 2 §FS-privacy.2 §DF-dispose-refuses-mixed-ownership:
+/// a boundary holding a root another scope enrolls refuses `scope_forbidden`
+/// before a byte is copied, named or resolved, with no candidates; the owner
+/// disposes its root, which is removed, and the disposal then holds.
+#[test]
+fn dispose_refuses_what_another_scope_owns() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-mixed");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir_all(wt.join("panta")).unwrap();
+    let theirs = rhei_root(
+        &wt.join("other/q"),
+        "s-9",
+        &env.dir.join("sessions/s-9.jsonl"),
+    );
+    env.scope("d2", &[&wt.join("panta")], &[&app], &[]);
+    env.scope("t2", &[&wt.join("other")], &[], &[]);
+    let (vault, at) = (env.vault("d2"), wt.to_str().unwrap());
+    let before = head(&vault);
+
+    for scope in [&["--scope", "d2"][..], &[]] {
+        let mut a = scope.to_vec();
+        a.extend(["--dispose", at, "--require-held"]);
+        let r = keep(&env, &a);
+        assert_eq!(
+            r.code,
+            2,
+            "{scope:?}: {}",
+            String::from_utf8_lossy(&r.stdout)
+        );
+        let e = r.error();
+        assert_eq!(e["code"], "scope_forbidden", "{scope:?}");
+        assert_eq!(e["candidates"], json!([]), "{scope:?}");
+        let detail = e["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("t2") && detail.contains("other/q"),
+            "{detail}"
+        );
+        assert_eq!(head(&vault), before, "{scope:?}: nothing appended");
+    }
+
+    let other = wt.join("other");
+    let r = keep(
+        &env,
+        &[
+            "--scope",
+            "t2",
+            "--dispose",
+            other.to_str().unwrap(),
+            "--require-held",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    fs::remove_dir_all(&theirs).unwrap();
+    let r = keep(&env, &["--dispose", at, "--require-held"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+}
+
 /// §FS-workspace.1 §FS-workspace.2: a root is found under an origin's plan
 /// roots. Committed plans outside every plan root are no roots: the disposal
 /// holds without refusing, and the search enters their directory, so an

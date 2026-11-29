@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use clap::ValueEnum;
 use serde_json::{json, Value};
 
-use super::capture::{commit, resolve, result, work, Batch, Failure, Writer};
+use super::capture::{commit, other_owners, resolve, result, work, Batch, Failure, Writer};
 use super::{emit, parse_selector, ErrorEnv, Global, Outcome, ResultEnv};
 use crate::git;
 use crate::model::ids::{encode_component, ObjectId, WorkId};
@@ -1140,6 +1140,30 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
     Ok((b.parts, b.failures, print))
 }
 
+/// Refuses a boundary holding a rhei root another authorized scope enrolls
+/// and `decl` does not, before a byte is read; no `--scope` holds it all, so
+/// no candidates. §FS-workspace.2 item 2 §DF-dispose-refuses-mixed-ownership
+fn mixed_ownership(g: &Global, decl: &Declarations, dir: &Path) -> Result<(), ErrorEnv> {
+    let others = |p: &Path| other_owners(g, OP, &decl.name, &|d| rhei::at_path(d, p).is_some());
+    let foreign: Vec<String> = workspace::foreign_roots(decl, dir, &others)
+        .into_iter()
+        .map(|(root, by)| format!("{} ({})", root.display(), by.join(", ")))
+        .collect();
+    if foreign.is_empty() {
+        return Ok(());
+    }
+    Err(ErrorEnv::new(
+        OP,
+        "scope_forbidden",
+        format!(
+            "scope {} does not own the rhei roots {} in the boundary: dispose each under \
+             its owner and remove it first",
+            decl.name,
+            foreign.join(", ")
+        ),
+    ))
+}
+
 /// `keep --dispose DIR`: whole-boundary custody; deletes nothing. Unknown
 /// ownership refuses before a byte is copied, and a boundary that changes
 /// before the append refuses with `inventory_changed`. §FS-workspace.2
@@ -1155,6 +1179,7 @@ fn dispose(g: &Global, dir: &Path, a: &Args) -> Result<Outcome, ErrorEnv> {
             format!("no authorized scope owns {}", dir.display()),
         ));
     };
+    mixed_ownership(g, &w.decl, &dir)?;
     let (parts, failures, print) =
         dispose_parts(&w.decl, &dir).map_err(|e| ErrorEnv::from_store(OP, e))?;
     let mut b = Batch::new(

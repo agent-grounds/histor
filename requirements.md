@@ -2229,6 +2229,15 @@ records is a path, and a path names no work. [§DF-dispose-takes-work](docs/deci
    commits, then remove it; for a submodule, push its commits, then
    deinitialize it and remove its repository from `modules/`.
    [§DF-dispose-refuses-nested-repositories](docs/decisions/functional/dispose-refuses-nested-repositories.md#df-dispose-refuses-nested-repositories-a-disposal-refuses-a-nested-repository)
+   Mixed ownership refuses alike, since a disposal is one record in one
+   scope's vault ([§FS-privacy.2](requirements.md#2-ownership-and-isolation)): when another authorized scope enrolls a
+   contained root and the disposing scope does not, the disposal refuses with
+   `scope_forbidden`, exit 2, whether `--scope` named the scope or it was
+   resolved. Its detail names each such root and the scopes that enroll it,
+   and its candidates stay empty, since no `--scope` holds the whole
+   boundary. The way out is to dispose that root under its owner and remove
+   it. A root inside one the disposing scope enrolls follows that root.
+   [§DF-dispose-refuses-mixed-ownership](docs/decisions/functional/dispose-refuses-mixed-ownership.md#df-dispose-refuses-mixed-ownership-a-disposal-refuses-what-another-scope-enrolls)
    A required file whose
    path, mode or bytes changed between the inventory and the receipt, a
    repeat's included, refuses with `inventory_changed`; missing bytes or a
