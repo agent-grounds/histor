@@ -126,6 +126,9 @@ pub(super) struct Pre {
     /// held bytes once a vault is chosen. §FS-trace.10 item 3
     held: Option<(Option<&'static str>, String)>,
     code_bases: Vec<PathBuf>,
+    /// The stderr note of a line blamed at the checkout's `HEAD` whose file
+    /// differs from it; never part of the answer. §FS-trace.10 item 3
+    note: Option<String>,
 }
 
 /// The resolver could not answer: a coverage row and a gap. The revision the
@@ -413,6 +416,18 @@ pub(super) fn prepare(text: &str, repo: Option<&str>, rev: Option<&str>) -> Resu
         ..Query::default()
     };
     let (mut co, held) = line_query(repo, rev, &sel, &mut query)?;
+    let note = match (&co, rev, &query.revision, &query.path) {
+        (Some(dir), None, Some(revision), Some(path)) if !query.blame.is_empty() => {
+            let oid = revision.rsplit(':').next().unwrap_or_default();
+            blame::differs(dir, oid, path).then(|| {
+                format!(
+                    "histor: note: {path} differs in the checkout from {revision}; \
+                     the lines are that revision's"
+                )
+            })
+        }
+        _ => None,
+    };
     if git_parts(&sel).is_some() {
         // Only `--repo` resolves a git id, never the cwd. §FS-trace.10 item 1 §FS-trace.8 item 2
         co = repo.and_then(|r| checkout(Some(r)));
@@ -433,6 +448,7 @@ pub(super) fn prepare(text: &str, repo: Option<&str>, rev: Option<&str>) -> Resu
         checkout: co,
         held,
         code_bases: Vec::new(),
+        note,
     })
 }
 
@@ -703,5 +719,6 @@ fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         stdout,
         stream: None,
         error: None,
+        note: pre.note,
     })
 }

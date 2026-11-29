@@ -76,6 +76,24 @@ pub fn blame(dir: &Path, oid: &str, path: &str, start: u32, end: u32) -> Result<
     Ok(runs(&porcelain))
 }
 
+/// Whether the checkout's file at `path` differs from it at `oid`, staged or
+/// not, as `git diff` compares them; it writes nothing, and a failed diff
+/// says no. §FS-trace.10 item 3 §DF-dirty-line-note
+pub fn differs(dir: &Path, oid: &str, path: &str) -> bool {
+    let args = [
+        "--literal-pathspecs",
+        "--no-optional-locks",
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        oid,
+        "--",
+        path,
+    ];
+    run(dir, &args).is_ok_and(|out| !out.is_empty())
+}
+
 /// The number of blamed lines: each carries one tab-prefixed content line.
 fn lines(porcelain: &str) -> u64 {
     porcelain.lines().filter(|l| l.starts_with('\t')).count() as u64

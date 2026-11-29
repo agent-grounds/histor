@@ -518,5 +518,6 @@ fn finish(
         stdout: emit(g, &doc),
         stream: None,
         error,
+        note: None,
     }
 }

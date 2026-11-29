@@ -495,6 +495,8 @@ pub struct Outcome {
     /// `show --raw` answers with an object's bytes. §FS-append.1 step 4
     pub stream: Option<Stream>,
     pub error: Option<ErrorEnv>,
+    /// One line for stderr on success, outside the answer. §FS-cli.5 item 3
+    pub note: Option<String>,
 }
 
 /// A reader an answer streams to stdout instead of holding.
@@ -514,6 +516,7 @@ impl Outcome {
             stdout,
             stream: None,
             error: None,
+            note: None,
         }
     }
 
@@ -533,6 +536,7 @@ impl Outcome {
             stdout: Vec::new(),
             stream: None,
             error: Some(e),
+            note: None,
         }
     }
 
@@ -545,6 +549,7 @@ impl Outcome {
             stdout: emit(g, &result.to_value()),
             stream: None,
             error: later,
+            note: None,
         }
     }
 
@@ -561,6 +566,8 @@ impl Outcome {
         if let Some(e) = &self.error {
             let bytes = canonical::to_bytes(&e.to_value()).unwrap_or_default();
             let _ = std::io::stderr().write_all(&bytes);
+        } else if let Some(n) = &self.note {
+            let _ = writeln!(std::io::stderr(), "{n}");
         }
         if wrote.is_err() && self.exit == 0 {
             return 1;
