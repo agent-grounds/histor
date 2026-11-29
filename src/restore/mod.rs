@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::git::bundle_header::{self, Header};
-use crate::git::cli::run as git;
+use crate::git::cli::{run as git, run_input as git_input};
 use crate::model::ids::ObjectId;
 use crate::model::trees::{base64_decode, omission, path_field, Entry, Mode};
 use crate::sources::capture::top;
@@ -422,6 +422,13 @@ pub fn tree(
     let head = answer.value["head"].clone();
     gaps.sort_by_key(|g| canonical::to_bytes(g).unwrap_or_default());
     gaps.dedup();
+    let restored: Vec<PathBuf> = materialize
+        .iter()
+        .map(|(k, _, _)| staged.join("repo").join(k))
+        .collect();
+    let mut listed = gaps.clone();
+    listed.extend(code_unheld(w, answer, &gaps, &restored));
+    listed.sort_by_key(|g| canonical::to_bytes(g).unwrap_or_default());
     let manifest = json!({
         "schema": "histor.restore.v1",
         "scope": scope,
@@ -429,12 +436,21 @@ pub fn tree(
         "query": answer.value["query"],
         "files": rows.into_values().collect::<Vec<_>>(),
         "omitted": omitted,
-        "gaps": gaps,
+        "gaps": listed,
         "repositories": repos,
     });
     write_doc(staged, "manifest.json", &manifest)?;
     write_doc(staged, "BUILD.json", &build(w, answer))?;
     Ok(Exported { gaps, dependent })
+}
+
+/// Whether a reached record lists `target` as a `held` or `held_dependent`
+/// item. §FS-restore.5
+fn held(w: &Walk<'_>, target: &str) -> bool {
+    let holds = |i: &&Value| {
+        i["target"] == target && matches!(i["status"].as_str(), Some("held" | "held_dependent"))
+    };
+    w.reached().any(|l| l.details("items").iter().any(holds))
 }
 
 /// The gap for a revision the query names that no reached record holds as
@@ -445,11 +461,7 @@ fn unheld_query(w: &Walk<'_>, answer: &Answer) -> Option<Value> {
     if node_kind(target) != Some("revision") {
         return None;
     }
-    let holds = |i: &&Value| {
-        i["target"] == target && matches!(i["status"].as_str(), Some("held" | "held_dependent"))
-    };
-    let held = w.reached().any(|l| l.details("items").iter().any(holds));
-    (!held).then(|| {
+    (!held(w, target)).then(|| {
         gap(
             target,
             "missing_required",
@@ -457,6 +469,49 @@ fn unheld_query(w: &Walk<'_>, answer: &Answer) -> Option<Value> {
             Value::Null,
         )
     })
+}
+
+/// The `code_unheld` gaps: each code id `BUILD.json` lists that no reached
+/// record holds, no restored repository contains and no other gap names, such
+/// as a landed commit a pull request only names. They never refuse.
+/// §FS-restore.5 §DF-restore-code-gaps
+fn code_unheld(w: &Walk<'_>, answer: &Answer, gaps: &[Value], restored: &[PathBuf]) -> Vec<Value> {
+    let named: BTreeSet<&str> = gaps.iter().filter_map(|g| g["subject"].as_str()).collect();
+    let open: Vec<(&str, &str)> = code(answer)
+        .into_iter()
+        .filter_map(Value::as_str)
+        .filter(|id| !named.contains(id) && !held(w, id))
+        .filter_map(|id| Some((id, id.strip_prefix("git:")?.split_once(':')?.1)))
+        .collect();
+    if open.is_empty() {
+        return Vec::new();
+    }
+    let input: String = open.iter().map(|(_, o)| format!("{o}\n")).collect();
+    let found: BTreeSet<String> = restored
+        .iter()
+        .filter_map(|d| {
+            git_input(
+                d,
+                &["cat-file", "--batch-check=%(objectname)"],
+                input.as_bytes(),
+            )
+            .ok()
+        })
+        .flat_map(|out| {
+            let text = String::from_utf8_lossy(&out).into_owned();
+            text.lines()
+                .filter(|l| !l.ends_with(" missing"))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    open.into_iter()
+        .filter(|(_, o)| !found.contains(*o))
+        .map(|(id, _)| {
+            let detail = "no reached record holds it and no restored repository contains it";
+            gap(id, "code_unheld", detail, Value::Null)
+        })
+        .collect()
 }
 
 /// A git item of the answer held at zero distance, whose base is its own
@@ -707,6 +762,18 @@ fn materialize_repo(staged: &Path, k: &str, format: &str, steps: &[Step]) -> Res
     Ok(())
 }
 
+/// The code ids `BUILD.json` lists: the id of every revision node.
+/// §FS-restore.2 item 6
+fn code(answer: &Answer) -> Vec<&Value> {
+    answer.value["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| n["kind"] == "revision")
+        .map(|n| &n["id"])
+        .collect()
+}
+
 /// `BUILD.json`: build and source ids, adapters, models, code ids and the
 /// instruction-file observations. §FS-restore.2 items 3 and 6
 fn build(w: &Walk<'_>, answer: &Answer) -> Value {
@@ -725,13 +792,7 @@ fn build(w: &Walk<'_>, answer: &Answer) -> Value {
             instructions.insert(canonical::to_bytes(i).unwrap_or_default(), i.clone());
         }
     }
-    let code: Vec<&Value> = answer.value["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|n| n["kind"] == "revision")
-        .map(|n| &n["id"])
-        .collect();
+    let code = code(answer);
     json!({
         "schema": "histor.build.v1",
         "histor": env!("CARGO_PKG_VERSION"),

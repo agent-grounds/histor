@@ -1039,6 +1039,111 @@ fn a_held_pull_request_restores_its_observation() {
     }
 }
 
+/// §FS-restore.5 §FS-restore.2 items 5 and 6 §FS-trace.9 item 7
+/// §DF-restore-code-gaps: every code id `BUILD.json` lists is in `repo/` or is
+/// a manifest gap `code_unheld`. A landed commit the pull request only names
+/// is such a gap, which does not refuse; one inside a held bundle is not; and
+/// keeping the base branch after the merge brings it into `repo/`, so the
+/// recovery check's `git diff REVIEWED LANDED` runs (§FS-restore.7).
+#[test]
+fn a_landed_commit_no_record_holds_is_a_code_gap() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("restore-landed");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let dir = app.to_str().unwrap();
+    let w = env
+        .histor_in(&app, &["begin"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    let inner = commit(&app, "f.txt", "one\n", "inner");
+    let produced = commit(&app, "g.txt", "two\n", "produced");
+    let r = keep(
+        &env,
+        &["--repo", dir, &produced, "--as", "produced", "--work", &w],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    git(&app, &["checkout", "-q", "main"]);
+    commit(&app, "h.txt", "main\n", "main moves on");
+    git(
+        &app,
+        &["merge", "-q", "--no-ff", "-m", "Merge #7", "feature"],
+    );
+    let landed = git(&app, &["rev-parse", "HEAD"]);
+    let body = format!("<!-- histor:v1:start -->\r\nHistor-Work: {w}\r\n<!-- histor:v1:end -->");
+    let pr = serde_json::json!({
+        "number": 7, "state": "MERGED", "body": body, "baseRefName": "main",
+        "headRefName": "feature", "headRefOid": produced, "mergeCommit": {"oid": landed},
+    });
+    let json = env.dir.join("pull.json");
+    fs::write(&json, pr.to_string()).unwrap();
+    let target = "pr:forge.example/acme/app#7";
+    let r = keep(&env, &[target, "--from-json", json.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let restore = |to: &str| {
+        let out = env.histor(&["--json", "restore", "--scope", "demo", target, "--to", to]);
+        assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+        let doc = |n: &str| -> serde_json::Value {
+            serde_json::from_slice(&fs::read(env.dir.join(to).join(n)).unwrap()).unwrap()
+        };
+        (out.json(), doc("manifest.json"), doc("BUILD.json"))
+    };
+    let id = |o: &str| format!("git:sha1:{o}");
+    let (result, mf, build) = restore("r1");
+    for o in [&inner, &produced, &landed] {
+        assert!(
+            build["code"].as_array().unwrap().contains(&id(o).into()),
+            "{build}"
+        );
+    }
+    let unheld: Vec<&str> = mf["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["code"] == "code_unheld")
+        .filter_map(|g| g["subject"].as_str())
+        .collect();
+    assert_eq!(unheld, [id(&landed).as_str()], "{mf}");
+    assert_eq!(result["items"][0]["status"], "held", "{result}");
+    let key = mf["repositories"][0]["repo_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let restored = env.dir.join("r1/repo").join(&key);
+    git(
+        &restored,
+        &["cat-file", "-e", &format!("{inner}^{{commit}}")],
+    );
+
+    // Keeping the base branch after the merge holds LANDED. §FS-restore.7
+    let r = keep(&env, &["--repo", dir, "main"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let (_, mf, _) = restore("r2");
+    assert!(
+        !mf["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["code"] == "code_unheld"),
+        "{mf}"
+    );
+    let restored = env.dir.join("r2/repo").join(&key);
+    let diff = git(&restored, &["diff", "--name-only", &produced, &landed]);
+    assert_eq!(diff, "h.txt");
+}
+
 /// §FS-revisions.7 item 3 §DF-pr-node: a pull request's node shows when it
 /// merged and from which head, in JSON and in the text trace.
 #[test]

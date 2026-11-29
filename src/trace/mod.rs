@@ -51,7 +51,7 @@ pub const STATES: [&str; 6] = [
 ];
 
 /// The gap codes, each added to the spec before it is emitted. §FS-trace.6
-pub const GAP_CODES: [&str; 11] = [
+pub const GAP_CODES: [&str; 12] = [
     "missing_required",
     "erased",
     "unsupported",
@@ -63,6 +63,7 @@ pub const GAP_CODES: [&str; 11] = [
     "editor_unavailable",
     "retired_plan_unindexed_phase1",
     "loss",
+    "code_unheld",
 ];
 
 /// The node kind an entity id names, or `None` for anything that is not a
