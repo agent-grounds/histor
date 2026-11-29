@@ -9,8 +9,10 @@ use super::{
 };
 use crate::model::ids::RecordId;
 use crate::model::selectors::{HexRef, Selector};
+use crate::model::trees::Tree;
 use crate::store::records::Record;
 use crate::store::{canonical, Store};
+use crate::trace::top_level;
 
 const OP: &str = "log";
 
@@ -57,7 +59,9 @@ pub fn resolve(
 }
 
 /// Whether a record's `work` array, objects (its tree and everything it
-/// references) or body relations mention the entity. §FS-log.1
+/// references), the top-level directories of its tree or body relations
+/// mention the entity. A keep without `--work` names its targets only in its
+/// tree. §FS-log.1 §FS-keep.4
 pub fn mentions(store: &Store, id: &RecordId, r: &Record, wanted: &Wanted) -> bool {
     let entity = match wanted {
         Wanted::Record(want) => return want == id,
@@ -69,6 +73,30 @@ pub fn mentions(store: &Store, id: &RecordId, r: &Record, wanted: &Wanted) -> bo
         _ => {}
     }
     let name = entity.to_string();
+    in_tree(store, r, &name) || in_relations(store, r, &name)
+}
+
+/// Whether a top-level directory of the record's tree names the entity.
+/// §FS-keep.4
+fn in_tree(store: &Store, r: &Record, name: &str) -> bool {
+    let Some(tree) = &r.tree else {
+        return false;
+    };
+    let Some(tree) = store
+        .object(tree)
+        .ok()
+        .and_then(|b| canonical::parse(&b).ok())
+        .and_then(|v| Tree::from_value(&v).ok())
+    else {
+        return false;
+    };
+    tree.entries
+        .iter()
+        .any(|e| top_level(&e.path).as_deref() == Some(name))
+}
+
+/// Whether a relation of the record's body has the entity at either end.
+fn in_relations(store: &Store, r: &Record, name: &str) -> bool {
     let Some(body) = &r.body else {
         return false;
     };
@@ -82,8 +110,8 @@ pub fn mentions(store: &Store, id: &RecordId, r: &Record, wanted: &Wanted) -> bo
         .and_then(Value::as_array)
         .is_some_and(|rels| {
             rels.iter().any(|rel| {
-                rel.get("from").and_then(Value::as_str) == Some(&name)
-                    || rel.get("to").and_then(Value::as_str) == Some(&name)
+                rel.get("from").and_then(Value::as_str) == Some(name)
+                    || rel.get("to").and_then(Value::as_str) == Some(name)
             })
         })
 }
