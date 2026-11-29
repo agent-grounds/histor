@@ -307,3 +307,108 @@ fn a_produced_head_needs_its_own_review() {
     assert_eq!(t["status"], "complete", "{t}");
     assert!(absent(&t).is_empty());
 }
+
+/// §FS-trace.9 item 6 §FS-keep.7 item 1 §DF-landed-copy-is-graded-through-its-head:
+/// a rebase merge lands a copy L of the pull request's head A, and `keep --all`
+/// holds L as `produced` because the copy keeps A's trailer. L is graded
+/// through A, the head its pull request merged from: `review_absent` while A
+/// is unreviewed, `complete` once A's review is recorded, so the reconcile adds
+/// custody without making the answer worse.
+#[test]
+fn a_landed_copy_is_graded_through_its_pull_requests_head() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("rv-landed");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let file = env.scope_file("demo");
+    let text: String = fs::read_to_string(&file)
+        .unwrap()
+        .lines()
+        .map(|l| match l.starts_with("require ") {
+            true => "require = [\"reviewed-code\", \"produced-code\"]\n".to_string(),
+            false => format!("{l}\n"),
+        })
+        .collect();
+    fs::write(&file, text).unwrap();
+    let dir = app.to_str().unwrap();
+    let r = env.histor(&["begin", "--scope", "demo", "--repo", dir]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let w = String::from_utf8(r.stdout).unwrap().trim().to_string();
+    let base = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["checkout", "-q", "-b", "f"]);
+    let a = commit(&app, "f.txt", "f\n", &format!("A\n\nHistor-Work: {w}"));
+    let ga = format!("git:{a}");
+    let keep = |args: &[&str]| {
+        let mut all = vec!["keep", "--scope", "demo"];
+        all.extend_from_slice(args);
+        let r = env.histor(&all);
+        assert_eq!(r.code, 0, "{}", r.out());
+    };
+    keep(&["--repo", dir, &ga, "--as", "produced", "--work", &w]);
+
+    // The forge replays A onto a moved main: L is a copy carrying A's trailer.
+    git(&app, &["checkout", "-q", "main"]);
+    commit(&app, "b.txt", "b\n", "main moves");
+    git(&app, &["cherry-pick", &a]);
+    let l = git(&app, &["rev-parse", "HEAD"]);
+    let block = env.histor(&["trace", "--scope", "demo", &w, "--format", "pr"]);
+    assert_eq!(block.code, 0, "{}", block.out());
+    let pr = json!({
+        "state": "MERGED", "body": String::from_utf8(block.stdout).unwrap(),
+        "baseRefName": "main", "baseRefOid": base, "headRefName": "f",
+        "headRefOid": a, "mergeCommit": {"oid": l},
+    });
+    let pull = env.dir.join("pull.json");
+    fs::write(&pull, pr.to_string()).unwrap();
+    keep(&[
+        "pr:forge.example/acme/app#3",
+        "--from-json",
+        pull.to_str().unwrap(),
+    ]);
+    keep(&["--all"]);
+
+    let gl = format!("git:sha1:{l}");
+    let trace = || {
+        env.histor(&["--json", "trace", "--scope", "demo", &gl])
+            .json()
+    };
+    let absent = |t: &Value| -> Vec<String> {
+        let mut v: Vec<String> = t["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|g| g["code"] == "review_absent")
+            .map(|g| g["subject"].as_str().unwrap().to_string())
+            .collect();
+        v.sort();
+        v
+    };
+    let t = trace();
+    let produced = t["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["source"] == "produced-code" && r["subject"] == gl.as_str());
+    assert!(produced, "keep --all holds the landed copy: {t}");
+    let mut want = vec![format!("git:sha1:{a}"), gl.clone()];
+    want.sort();
+    assert_eq!(t["status"], "partial", "{t}");
+    assert_eq!(absent(&t), want, "{t}");
+
+    keep(&[
+        "--repo", dir, &ga, "--as", "reviewed", "--review", "o/r/t/1", "--work", &w,
+    ]);
+    let t = trace();
+    assert_eq!(t["status"], "complete", "{t}");
+    assert!(absent(&t).is_empty(), "{t}");
+}

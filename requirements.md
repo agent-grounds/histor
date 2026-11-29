@@ -737,7 +737,9 @@ authorized scopes that do.
    enrolled repository, as `git log --all` walks them, and one of its
    `Histor-Work:` trailers names a work some record of the scope names. Each
    is kept `produced`, so its trailer joins it to that work
-   ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 4); a checkout that cannot be read adds none.
+   ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 4); a checkout that cannot be read adds none. A
+   landed copy among them is graded through the head its pull request merged
+   from ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
    [§DF-reconcile-keeps-trailered-commits](docs/decisions/functional/reconcile-keeps-trailered-commits.md#df-reconcile-keeps-trailered-commits-keep---all-holds-the-commits-that-carry-a-work-the-scope-holds)
    The custodian observation is the record's `details.custodian_refs`: one
    `{custodian, repository, ref, oid}` row per tip, read and expanded as
@@ -1035,7 +1037,11 @@ Histor-Work: histor:v1:<32hex>
    `superseded-code` row names. A head no `reviewed-code` row names adds a
    coverage row in state `gap` with the head as subject, so approval of a
    predecessor never covers it ([§FS-revisions.1](requirements.md#1-roles) item 2).
-   [§DF-heads-need-review](docs/decisions/functional/heads-need-review.md#df-heads-need-review-every-produced-head-is-graded-on-its-own-review) A policy whose
+   [§DF-heads-need-review](docs/decisions/functional/heads-need-review.md#df-heads-need-review-every-produced-head-is-graded-on-its-own-review) A revision that `lands` a pull request
+   is also covered by a `reviewed-code` row for that pull request's
+   `head_oid`: a rebase or squash copy is graded through the head it merged
+   from, so a reconcile that holds the copy never makes the answer worse.
+   [§DF-landed-copy-is-graded-through-its-head](docs/decisions/functional/landed-copy-is-graded-through-its-head.md#df-landed-copy-is-graded-through-its-head-a-landed-copy-is-graded-on-the-review-of-the-head-it-merged-from) A policy whose
    `scope.sources` enrolls no producer source (`rhei` not true and `agents`
    empty) also requires `producer-sources`, which nothing covers: its row is
    in state `not_enrolled`.
@@ -1839,7 +1845,8 @@ never makes a new observation.
 1. Roles are `reviewed`, `produced` and `superseded`.
 2. A role alone is never approval; the verdict evidence is. Approval of A
    never transfers to B or C: where `reviewed-code` is required, a produced
-   head is graded on its own review ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
+   head is graded on its own review, and a copy a merged pull request lands on
+   the review of the head it merged from ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
 3. A review is of a commit, never of whatever `HEAD` is.
 4. A review id names one commit. A keep that would bind a review id to a
    target other than the one an earlier record or the same call binds it to
