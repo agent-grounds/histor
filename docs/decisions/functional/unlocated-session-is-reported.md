@@ -6,7 +6,9 @@ item, `part-of` its root, with an `accounting-transcripts` gap; the result
 carries a `bytes_missing` finding naming it, the receipt is `null`, and the
 call exits 0. A repeat that matches the record reports the same finding. A
 single-target keep of the same session still refuses, exit 1, and a named
-transcript that cannot be read still refuses the reconciliation. [§FS-keep.7](../../../requirements.md#7-reconciling-a-scope)
+transcript that cannot be read still refuses the reconciliation, unless the
+scope already holds that session
+([§DF-held-session-source-may-vanish](held-session-source-may-vanish.md#df-held-session-source-may-vanish-a-held-sessions-vanished-transcript-blocks-nothing)). [§FS-keep.7](../../../requirements.md#7-reconciling-a-scope)
 
 **Why.** Before, the session showed up only as a coverage row in the body:
 the call answered `held` with a receipt and no findings, so a caller that

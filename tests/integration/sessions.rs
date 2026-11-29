@@ -380,3 +380,46 @@ fn a_relative_store_path_names_no_transcript() {
     let detail = e["detail"].as_str().unwrap();
     assert_eq!(detail.matches("/codex/rx").count(), 1, "{detail}");
 }
+
+/// §FS-keep.7 item 4 §DF-held-session-source-may-vanish: once the scope holds
+/// a session, its transcript vanishing at the source blocks nothing. `--all`
+/// adds no item and no finding for it, still captures a new root, and exits 0
+/// with a receipt; a session never held still refuses.
+#[test]
+fn a_held_session_whose_transcript_vanished_blocks_nothing() {
+    let env = Env::new("sessions-vanished");
+    let plans = env.dir.join("plans");
+    let transcript = env.dir.join("s/s-1.jsonl");
+    rhei_root(&plans.join("p1"), "s-1", &transcript);
+    env.scope("demo", &[&plans], &[], &[]);
+    let first = keep(&env, &["--all"]);
+    assert_eq!(first.code, 0, "{}", first.out());
+    assert_eq!(first.json()["status"], "held", "{}", first.out());
+    fs::remove_file(&transcript).unwrap();
+    rhei_root(&plans.join("p2"), "s-2", &env.dir.join("s/s-2.jsonl"));
+    let r = keep(&env, &["--all"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let a = r.json();
+    assert_eq!(a["status"], "held", "{a}");
+    assert_ne!(a["receipt"], Value::Null, "{a}");
+    assert_eq!(a["findings"], serde_json::json!([]), "{a}");
+    let targets: Vec<&str> = a["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap())
+        .collect();
+    assert!(targets.iter().any(|t| t.ends_with("/s-2")), "{a}");
+    assert!(!targets.iter().any(|t| t.ends_with("/s-1")), "{a}");
+    let roots = targets.iter().filter(|t| t.starts_with("rhei:")).count();
+    assert_eq!(roots, 2, "{a}");
+    let again = keep(&env, &["--all"]);
+    assert_eq!(again.code, 0, "{}", again.out());
+    assert_eq!(again.json()["record"], a["record"], "{}", again.out());
+    // A session the scope never held still refuses.
+    rhei_root(&plans.join("p3"), "s-3", &env.dir.join("s/s-3.jsonl"));
+    fs::remove_file(env.dir.join("s/s-3.jsonl")).unwrap();
+    let r = keep(&env, &["--all"]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "bytes_missing", "{}", r.out());
+}
