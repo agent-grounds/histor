@@ -1,7 +1,7 @@
 {
   "build": {
     "driver": "3794394d475acccd21dde2db7f91b5ce27fbebf9eb9c77b0670d0b517c85bc5b",
-    "histor": "bbe02134344aaa69144ed743ca7054be12736a12f2fdd84df8cc74966eb0e4d9"
+    "histor": "31e54110da2bdda15a74d2c3d45b42879c4edff613c3fdd3442e3ae42bd8e42a"
   },
   "files": {
     "encoding/pr-del.json": "1d8c8f15bc51d5797e925d1f0f5792a9f07999e60fd1b3aef7909d4dc28f47d5",
@@ -12,7 +12,7 @@
     "expected/disposal.txt": "e835c02f99b3d6092b3d5a0f50932f8b8397e45e40f09b11d3b92d6e6773f906",
     "expected/erasure_witness_scope.txt": "ae424534bf473550bb6d8b39bcc1e7d3cfd7e98062bb5247378eadff28769abd",
     "expected/ingest_idempotency.txt": "9eae360b29f0e850722f0d92ce91ae483337b50459927aa192943b18743b4866",
-    "expected/legacy_answers.txt": "02e27b096a1f4807a8aaf1f033980c5b0993f31a7fc642c77a90f4afc0852c07",
+    "expected/legacy_answers.txt": "7885a11fe0937ba164054d74164df755d85991b4762f4cddf38ea652d4dae186",
     "expected/native_custody_recovery.txt": "900740871ad84e974aa3463539bdfda5af58f1be8cf6609bab54b14ab201086f",
     "expected/rewrites.txt": "2fe9627e983ffcd4b768270517a99fb0cf78c71f841d49084beb2d6bb1d82351",
     "expected/topologies.txt": "a8ae5059ce72fc035538857b7b0144515750ea45651bf0a778817608e9d2da80",
