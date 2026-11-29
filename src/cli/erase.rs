@@ -9,7 +9,7 @@ use serde_json::json;
 use super::{cut, resolve_read, ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
 use crate::model::ids::ObjectId;
 use crate::store::erasure::{self, Closure};
-use crate::store::{canonical, Finding, Store};
+use crate::store::{canonical, Finding};
 
 const OP: &str = "erase";
 
@@ -84,11 +84,15 @@ fn erase(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         resolve_read(g, OP, None)?.ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
     let store = t.open(OP)?;
     let (_, chain) = cut(OP, &store, None)?;
-    if !Store::referenced(&chain).contains(&target) {
+    // Held or registered: a member held only inside an archive is reached
+    // through its container's record. §FS-erase.1 item 1 §FS-erase.4
+    let read = |o: &ObjectId| store.object(o).ok();
+    let reach = erasure::closure(&chain, read, &target);
+    if reach.radius.is_empty() {
         return Err(ErrorEnv::new(
             OP,
             "selector_invalid",
-            format!("no record of this scope references {target}"),
+            format!("no record of this scope references or registers {target}"),
         ));
     }
     let erasures = store.erasures().map_err(|e| ErrorEnv::from_store(OP, e))?;
@@ -107,9 +111,7 @@ fn erase(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     }
     if a.dry_run {
         // The closure and its blast radius, changing nothing. §FS-erase.1 item 3
-        let read = |o: &ObjectId| store.object(o).ok();
-        let c = erasure::closure(&chain, read, &target);
-        let r = ResultEnv::noop(OP, None, items(&c, Status::Noop, true), vec![]);
+        let r = ResultEnv::noop(OP, None, items(&reach, Status::Noop, true), vec![]);
         return Ok(Outcome::changed(g, &r, None));
     }
     let code = a.reason_code.as_str();

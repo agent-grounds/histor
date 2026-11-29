@@ -599,6 +599,54 @@ fn erasing_a_member_takes_the_archive_that_contains_it() {
     assert_eq!(r.error()["code"], "native_verify_failed");
 }
 
+/// §FS-erase.1 item 1 §FS-erase.4 §FS-keep.6 item 5: a member held only
+/// inside an archive, which no record references directly, is still erasable
+/// by its own hash because the archive keep registered it: the dry-run lists
+/// the member and the whole tar, and the erasure withholds the tar. A hash
+/// nothing references or registers stays `selector_invalid`, exit 2.
+#[test]
+fn a_member_held_only_inside_an_archive_is_erasable_by_its_hash() {
+    let (env, _plans, _root) = setup("archive-member-only");
+    let secret: &[u8] = b"TOKEN=SYNTHETIC-0201\n";
+    let bytes = ustar(&[("t.txt", Some(secret))]);
+    let tar = env.dir.join("sec.tar");
+    fs::write(&tar, &bytes).unwrap();
+    let (a, s) = (sha256(&bytes), sha256(secret));
+    let bin = fake_rhei(&env.dir, &a);
+    let manifest = "c".repeat(64);
+    let args = [
+        "--json",
+        "keep",
+        "--archive",
+        tar.to_str().unwrap(),
+        "--run",
+        "r1",
+        "--digest",
+        &manifest,
+    ];
+    let r = env.histor_with(&args, &[("PATH", bin.to_str().unwrap())]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+
+    let target = format!("object:{s}");
+    let dry = env.histor(&["--json", "erase", &target, "--reason", "t", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{}", dry.out());
+    let items = dry.json()["items"].to_string();
+    assert!(items.contains(&format!("\"{target}\"")), "{items}");
+    assert!(items.contains(&format!("\"object:{a}\"")), "{items}");
+    let r = env.histor(&["--json", "erase", &target, "--reason", "t"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let raw = env.histor(&["show", "--raw", &format!("object:{a}")]);
+    assert_eq!(raw.code, 1, "{}", String::from_utf8_lossy(&raw.stderr));
+    assert!(raw.stdout.is_empty(), "no byte of the tar is served");
+    let verify = env.histor(&["--json", "verify"]);
+    assert_eq!(verify.code, 0, "{}", verify.out());
+
+    let stray = format!("object:{}", sha256(b"never held\n"));
+    let r = env.histor(&["--json", "erase", &stray, "--reason", "t", "--dry-run"]);
+    let e = r.error();
+    assert_eq!((r.code, &e["code"]), (2, &json!("selector_invalid")), "{e}");
+}
+
 /// §FS-erase.3 item 2 §FS-keep.6 item 5: nothing resurrects an erased hash,
 /// not even inside a tar kept after the erasure. An archive with an erased
 /// member is refused `erased`, exit 1, whole, and appends nothing, so its
