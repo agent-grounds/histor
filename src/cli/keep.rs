@@ -1043,10 +1043,18 @@ fn publish_only(g: &Global) -> Result<Outcome, ErrorEnv> {
     Ok(Outcome::answer(emit(g, &v)))
 }
 
-type Print = Vec<(String, Vec<u8>, String)>;
+/// A disposal's fingerprint, one sorted line per entry: target, path, what
+/// it is (a file's mode, a deletion, the head, a failure), a source file's
+/// lstat and, when its bytes were read, their SHA-256.
+type Print = Vec<(String, Vec<u8>, String, String, String)>;
 
-/// The parts of a disposal and their fingerprint. §FS-workspace.2 §FS-keep.9
-fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure>, Print), Error> {
+/// The parts of a disposal and their fingerprint, reading every source
+/// file's bytes when `read`. §FS-workspace.2 §FS-keep.9
+fn dispose_parts(
+    d: &Declarations,
+    dir: &Path,
+    read: bool,
+) -> Result<(Vec<Part>, Vec<Failure>, Print), Error> {
     let bound = workspace::inventory(d, dir)?;
     let mut b = Batch::new("");
     for r in &bound.roots {
@@ -1120,32 +1128,54 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
             }
         }
     }
+    let line =
+        |t: &str, path: Vec<u8>, what: String| (t.to_string(), path, what, "".into(), "".into());
     let mut print: Print = Vec::new();
     for d in bound.deleted {
-        print.push((target.clone(), d, "deleted".into()));
+        print.push(line(&target, d, "deleted".into()));
     }
-    print.push((target, Vec::new(), head.unwrap_or_default()));
+    print.push(line(&target, Vec::new(), head.unwrap_or_default()));
     for p in &b.parts {
-        print.push((p.target.clone(), Vec::new(), String::new()));
-        // A file is its path, mode and bytes: a chmod alone is a change.
-        // §FS-workspace.2 items 1 and 2
+        print.push(line(&p.target, Vec::new(), String::new()));
+        // A file is its path, mode and bytes: a chmod alone is a change. Its
+        // lstat is taken before its bytes are read. §FS-workspace.2 items 1 and 2
         for f in &p.files {
-            print.push((
-                p.target.clone(),
-                f.path.clone(),
-                format!(
-                    "{} {}",
-                    f.mode.as_str(),
-                    f.body.sha256().unwrap_or_else(|e| e.detail)
-                ),
-            ));
+            let mut l = line(&p.target, f.path.clone(), f.mode.as_str().into());
+            if let Body::Path(src) = &f.body {
+                l.3 = lstat(src);
+            }
+            if read {
+                l.4 = f.body.sha256().unwrap_or_else(|e| e.detail);
+            }
+            print.push(l);
         }
     }
     for f in &b.failures {
-        print.push((f.target.clone(), Vec::new(), f.detail.clone()));
+        print.push(line(&f.target, Vec::new(), f.detail.clone()));
     }
     print.sort();
     Ok((b.parts, b.failures, print))
+}
+
+/// A source file's size, modification and change times and inode: a write
+/// or a replacement after its bytes were read changes them, so the listing
+/// that follows the read sees it without reading it a third time.
+/// §FS-workspace.2 item 2
+fn lstat(p: &Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::symlink_metadata(p) {
+        Ok(m) => format!(
+            "{} {}.{} {}.{} {}:{}",
+            m.len(),
+            m.mtime(),
+            m.mtime_nsec(),
+            m.ctime(),
+            m.ctime_nsec(),
+            m.dev(),
+            m.ino()
+        ),
+        Err(e) => e.to_string(),
+    }
 }
 
 /// Refuses a boundary holding a rhei root another authorized scope enrolls
@@ -1189,7 +1219,7 @@ fn dispose(g: &Global, dir: &Path, a: &Args) -> Result<Outcome, ErrorEnv> {
     };
     mixed_ownership(g, &w.decl, &dir)?;
     let (parts, failures, print) =
-        dispose_parts(&w.decl, &dir).map_err(|e| ErrorEnv::from_store(OP, e))?;
+        dispose_parts(&w.decl, &dir, true).map_err(|e| ErrorEnv::from_store(OP, e))?;
     let mut b = Batch::new(
         w.decl
             .origins
@@ -1202,13 +1232,30 @@ fn dispose(g: &Global, dir: &Path, a: &Args) -> Result<Outcome, ErrorEnv> {
     b.work = w_work.into_iter().collect();
     b.allow_loss = a.allow_loss.clone();
     let (decl, again) = (w.decl.clone(), dir.clone());
-    b.stable = Some(Box::new(move || match dispose_parts(&decl, &again) {
-        Ok((_, _, now)) if now == print => Ok(()),
-        Ok(_) => Err(Error::new(
-            "inventory_changed",
-            "the boundary changed during the inventory",
-        )),
-        Err(e) => Err(e),
+    // The bytes are read again, then the boundary listed again: a path that
+    // appeared, or a file written, during the read is seen.
+    // §FS-workspace.2 item 2 §DF-dispose-lists-after-reading
+    b.stable = Some(Box::new(move || {
+        let read = dispose_parts(&decl, &again, true)?.2;
+        let listed = dispose_parts(&decl, &again, false)?.2;
+        let bytes = |p: &Print| -> Vec<(String, Vec<u8>, String, String)> {
+            p.iter()
+                .map(|l| (l.0.clone(), l.1.clone(), l.2.clone(), l.4.clone()))
+                .collect()
+        };
+        let stats = |p: &Print| -> Vec<(String, Vec<u8>, String, String)> {
+            p.iter()
+                .map(|l| (l.0.clone(), l.1.clone(), l.2.clone(), l.3.clone()))
+                .collect()
+        };
+        if bytes(&read) == bytes(&print) && stats(&listed) == stats(&read) {
+            Ok(())
+        } else {
+            Err(Error::new(
+                "inventory_changed",
+                "the boundary changed during the inventory",
+            ))
+        }
     }));
     let c = commit(OP, &w, b)?;
     Ok(Outcome::changed(g, &result(OP, &c), None))

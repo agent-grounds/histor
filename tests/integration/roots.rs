@@ -3756,6 +3756,124 @@ fn dispose_refuses_a_mode_changed_during_the_call() {
     assert_eq!(head(&vault), after);
 }
 
+/// Whether process `pid` holds `file` open.
+fn holds_open(pid: u32, file: &Path) -> bool {
+    fs::read_dir(format!("/proc/{pid}/fd"))
+        .map(|d| {
+            d.flatten()
+                .any(|e| fs::read_link(e.path()).is_ok_and(|l| l == file))
+        })
+        .unwrap_or(false)
+}
+
+/// Runs a disposal of `wt` and calls `between` once the call opens `big`
+/// for the last check of its bytes: after the inventory, held behind the
+/// vault's lock, and after staging, the first reading under it.
+fn dispose_during_last_read(
+    env: &Env,
+    vault: &Path,
+    wt: &Path,
+    big: &Path,
+    between: impl FnOnce(),
+) -> Run {
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(vault.join("lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let mut child = env
+        .command(&["--json", "keep", "--dispose", wt.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let waiting = format!(" {} ", child.id());
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !fs::read_to_string("/proc/locks")
+        .unwrap()
+        .lines()
+        .any(|l| l.contains("->") && l.contains(&waiting))
+    {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "exited before the append"
+        );
+        assert!(Instant::now() < deadline, "never reached the append");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(lock);
+    // Opened for staging, closed, opened again for the check.
+    let (mut opens, mut open) = (0, false);
+    while opens < 2 {
+        let now = holds_open(child.id(), big);
+        opens += usize::from(now && !open);
+        open = now;
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "exited before the check"
+        );
+        assert!(Instant::now() < deadline, "never reached the check");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    between();
+    let out = child.wait_with_output().unwrap();
+    Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: out.stdout,
+        stderr: out.stderr,
+    }
+}
+
+/// §FS-workspace.2 item 2 §DF-dispose-lists-after-reading: the boundary is
+/// listed again after its bytes are read for the last time, so a path that
+/// appears, or a file already read that is written, while the last check
+/// reads a large file refuses with `inventory_changed`, exit 1, nothing
+/// appended; neither is left out of a `held` receipt.
+#[test]
+fn dispose_refuses_a_change_made_while_its_bytes_are_checked() {
+    if !has_git() || !Path::new("/proc/locks").is_file() {
+        return;
+    }
+    let env = Env::new("dispose-late-path");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let big = wt.join("big.bin");
+    // 16 MiB of synthetic bytes, so reading them takes many polls, written
+    // in blocks: an allocation this size would raise every test child's RSS.
+    let block: Vec<u8> = (0..=255u8).cycle().take(1 << 16).collect();
+    let mut out = fs::File::create(&big).unwrap();
+    for _ in 0..256 {
+        std::io::Write::write_all(&mut out, &block).unwrap();
+    }
+    drop(out);
+    fs::write(wt.join("a.txt"), "synthetic a\n").unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+    let vault = env.vault("demo");
+    let before = head(&vault);
+
+    let r = dispose_during_last_read(&env, &vault, &wt, &big, || {
+        fs::write(wt.join("added-during.txt"), "synthetic late\n").unwrap();
+    });
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "inventory_changed");
+    assert_eq!(head(&vault), before);
+    fs::remove_file(wt.join("added-during.txt")).unwrap();
+
+    // `a.txt` sorts before `big.bin`, so its bytes were checked already.
+    let r = dispose_during_last_read(&env, &vault, &wt, &big, || {
+        fs::write(wt.join("a.txt"), "synthetic b\n").unwrap();
+    });
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "inventory_changed");
+    assert_eq!(head(&vault), before);
+}
+
 /// Every file under `dir`, relative to it, sorted.
 fn files_under(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();

@@ -2256,7 +2256,12 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
    A required file whose
    path, mode or bytes changed between the inventory and the receipt, a
    repeat's included, refuses with `inventory_changed`; missing bytes or a
-   full disk also refuse. Each is exit 1, and the files stay.
+   full disk also refuse. Each is exit 1, and the files stay. A path that
+   appears in the boundary counts as a changed path. The last check reads
+   the bytes again and then lists the boundary again, so a path that appears,
+   or a file written or replaced (its size, times or inode differ from
+   before its last read), while the bytes are read is still seen before the
+   receipt. [§DF-dispose-lists-after-reading](docs/decisions/functional/dispose-lists-after-reading.md#df-dispose-lists-after-reading-a-disposal-lists-its-boundary-after-its-last-read)
 3. In a git worktree it records HEAD's full oid, the base the uncommitted
    files apply to, as the workspace item's `head` (`null` on an unborn branch
    or outside git). Each HEAD or local-branch tip that no remote-tracking ref
