@@ -618,10 +618,23 @@ pub fn read_file(path: &Path, rel: Vec<u8>) -> Result<File, Error> {
     })
 }
 
-/// Walks a root; a directory found empty is kept as a `directory` entry.
-/// §FS-workspace.1 §DF-git-modes
+/// Walks a root; a directory found empty is kept as a `directory` entry, and
+/// one whose entries cannot be listed is lost as its own path, never held
+/// empty. §FS-workspace.1 §DF-git-modes §FS-workspace.3 §DF-unlisted-directory-is-lost
 fn walk(dir: &Path, rel: &[u8], inv: &mut Inventory) -> Result<(), Error> {
-    let entries = sorted_dir(dir);
+    let listed = fs::read_dir(dir).and_then(|d| d.collect::<std::io::Result<Vec<_>>>());
+    let mut entries = match listed {
+        Ok(v) => v,
+        Err(e) => {
+            let err = Error::io(&dir.display().to_string(), e);
+            if rel.is_empty() {
+                return Err(err);
+            }
+            inv.lost.push((rel.to_vec(), err));
+            return Ok(());
+        }
+    };
+    entries.sort_by(|a, b| a.file_name().as_bytes().cmp(b.file_name().as_bytes()));
     if entries.is_empty() && !rel.is_empty() {
         inv.files.push(File::directory(rel.to_vec()));
     }

@@ -2420,7 +2420,10 @@ gone or unreadable, or cannot be held because they are an erased object
 ([§FS-erase.3](requirements.md#3-rules)), with code `erased`, is lost alone: the record still holds every other byte,
 the target's item is `loss` and lists `{path, code, detail}` under `loss`,
 and the path is in `omitted` with reason `loss`. Without `--allow-loss` the
-same file refuses the call, exit 1.
+same file refuses the call, exit 1. A directory whose entries cannot be
+listed is lost the same way, as its own path, since its files cannot be
+named: it is never a `directory` entry, and a tracked path under it is no
+deletion ([§FS-workspace.2](requirements.md#2-disposal) item 1). [§DF-unlisted-directory-is-lost](docs/decisions/functional/unlisted-directory-is-lost.md#df-unlisted-directory-is-lost-a-directory-whose-entries-cannot-be-listed-is-lost-never-held-empty)
 
 ### 4. Strict custody
 

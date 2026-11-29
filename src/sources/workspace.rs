@@ -194,6 +194,33 @@ fn in_root(b: &Boundary, path: &Path) -> bool {
     b.roots.iter().any(|r| path.starts_with(&r.path))
 }
 
+/// A directory's entries in byte order, or why they cannot be listed.
+fn listing(path: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
+    let mut v = fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
+    v.sort_by(|x, y| x.file_name().as_bytes().cmp(y.file_name().as_bytes()));
+    Ok(v)
+}
+
+/// A directory whose entries cannot be listed is lost as its own path: its
+/// files cannot be named, and an empty `directory` entry would answer held
+/// for them. The boundary's own directory cannot be lost: the call fails.
+/// §FS-workspace.3 §DF-unlisted-directory-is-lost
+fn lose_dir(b: &mut Boundary, path: &Path, rel: Vec<u8>, e: std::io::Error) -> Result<(), Error> {
+    let err = Error::io(&path.display().to_string(), e);
+    if rel.is_empty() {
+        return Err(err);
+    }
+    b.missing.push((rel, err));
+    Ok(())
+}
+
+/// Whether `rel` lies under a directory already lost. §DF-unlisted-directory-is-lost
+fn under_lost(b: &Boundary, rel: &[u8]) -> bool {
+    b.missing
+        .iter()
+        .any(|(p, _)| rel.len() > p.len() && rel.starts_with(p) && rel[p.len()] == b'/')
+}
+
 /// Walks files under `path` (relative `rel` to the boundary), skipping
 /// contained roots and leaving secrets out. Caches are left out only where
 /// `cacheable`: git ignores the path, or there is no git to ask; a tracked or
@@ -207,9 +234,14 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<
     let name = rel.rsplit(|c| *c == b'/').next().unwrap_or(&rel).to_vec();
     let m = match fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(_) => {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let gone = format!("{} vanished", path.display());
             b.missing.push((rel, Error::new("bytes_missing", gone)));
+            return Ok(());
+        }
+        Err(e) => {
+            b.missing
+                .push((rel, Error::io(&path.display().to_string(), e)));
             return Ok(());
         }
     };
@@ -221,8 +253,10 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<
             b.omitted.push((rel, "rebuildable-cache".into()));
             return Ok(());
         }
-        let mut entries: Vec<_> = fs::read_dir(path).into_iter().flatten().flatten().collect();
-        entries.sort_by(|x, y| x.file_name().as_bytes().cmp(y.file_name().as_bytes()));
+        let entries = match listing(path) {
+            Ok(v) => v,
+            Err(e) => return lose_dir(b, path, rel, e),
+        };
         if entries.is_empty() && !rel.is_empty() {
             b.files.push(File::directory(rel.clone())); // §DF-git-modes
         }
@@ -333,8 +367,11 @@ fn empties(
     if path.file_name().is_some_and(|n| n == ".git") {
         return Err(nested(path.parent().unwrap_or(path)));
     }
-    let mut entries: Vec<_> = fs::read_dir(path).into_iter().flatten().flatten().collect();
-    entries.sort_by(|x, y| x.file_name().as_bytes().cmp(y.file_name().as_bytes()));
+    // An unlisted directory is lost by [`special_files`], which reads every
+    // directory. §DF-unlisted-directory-is-lost
+    let Ok(entries) = listing(path) else {
+        return Ok(());
+    };
     if entries.is_empty() && !rel.is_empty() {
         b.files.push(File::directory(rel)); // §DF-git-modes
         return Ok(());
@@ -353,10 +390,20 @@ fn empties(
 /// The special files of a git boundary, which git never lists: every
 /// directory under `path` is read, outside `.git`, contained roots and the
 /// ignored paths [`uncommitted`] walked, and each FIFO, socket or device met
-/// is a `special-file` omission. §FS-objects.3 §FS-workspace.2 item 1
-/// §DF-dispose-omits-special-files
-fn special_files(b: &mut Boundary, path: &Path, rel: &[u8], ignored: &HashSet<PathBuf>) {
-    for e in fs::read_dir(path).into_iter().flatten().flatten() {
+/// is a `special-file` omission. A directory it cannot list is lost, which
+/// git, warning only, never reports. §FS-objects.3 §FS-workspace.2 item 1
+/// §DF-dispose-omits-special-files §DF-unlisted-directory-is-lost
+fn special_files(
+    b: &mut Boundary,
+    path: &Path,
+    rel: &[u8],
+    ignored: &HashSet<PathBuf>,
+) -> Result<(), Error> {
+    let entries = match listing(path) {
+        Ok(v) => v,
+        Err(e) => return lose_dir(b, path, rel.to_vec(), e),
+    };
+    for e in entries {
         let (p, name) = (e.path(), e.file_name());
         if name == ".git" || in_root(b, &p) || ignored.contains(&p) {
             continue;
@@ -367,11 +414,12 @@ fn special_files(b: &mut Boundary, path: &Path, rel: &[u8], ignored: &HashSet<Pa
         }
         r.extend_from_slice(name.as_bytes());
         match e.file_type() {
-            Ok(t) if t.is_dir() => special_files(b, &p, &r, ignored),
+            Ok(t) if t.is_dir() => special_files(b, &p, &r, ignored)?,
             Ok(t) if t.is_file() || t.is_symlink() => {}
             _ => b.omitted.push((r, "special-file".into())),
         }
     }
+    Ok(())
 }
 
 /// Refuses a submodule checked out under the boundary, which `git status`
@@ -412,8 +460,10 @@ fn submodules(b: &Boundary, at: &Place) -> Result<(), Error> {
 
 /// The paths of HEAD under the boundary the worktree no longer has as a
 /// file, staged or not: what `git diff --diff-filter=D HEAD` lists, absent
-/// from disk or now a directory. A path HEAD lacks is no deletion.
-/// §FS-workspace.2 item 1 §DF-dispose-records-deletions
+/// from disk or now a directory. A path HEAD lacks is no deletion, nor is
+/// one that cannot be looked at: under a lost directory it is that loss,
+/// elsewhere it is lost itself. §FS-workspace.2 item 1
+/// §DF-dispose-records-deletions §DF-unlisted-directory-is-lost
 fn deleted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
     if b.head.is_none() {
         return Ok(());
@@ -431,8 +481,18 @@ fn deleted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
     let raw = git::cli::run(&at.top, &args).map_err(|d| Error::new("io_failed", d))?;
     for path in raw.split(|c| *c == 0).filter(|p| !p.is_empty()) {
         let abs = at.top.join(std::ffi::OsStr::from_bytes(path));
-        if fs::symlink_metadata(&abs).map_or(true, |m| m.is_dir()) {
-            b.deleted.push(at.rel(path));
+        let rel = at.rel(path);
+        match fs::symlink_metadata(&abs) {
+            Ok(m) if !m.is_dir() => {}
+            _ if under_lost(b, &rel) => {}
+            Err(e)
+                if !matches!(e.kind(), std::io::ErrorKind::NotFound)
+                    && e.raw_os_error() != Some(libc::ENOTDIR) =>
+            {
+                b.missing
+                    .push((rel, Error::io(&abs.display().to_string(), e)));
+            }
+            _ => b.deleted.push(rel),
         }
     }
     b.deleted.sort();
@@ -509,7 +569,7 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
         submodules(&b, &at)?;
         let ignored = uncommitted(&mut b, &at)?;
         empty_dirs(&mut b, &at, &ignored)?;
-        special_files(&mut b, &dir, &[], &ignored);
+        special_files(&mut b, &dir, &[], &ignored)?;
         head(decl, &mut b, &id)?;
         deleted(&mut b, &at)?;
     } else {
@@ -519,6 +579,8 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
     b.files.dedup_by(|x, y| x.path == y.path);
     b.omitted.sort();
     b.omitted.dedup();
+    b.missing.sort_by(|x, y| x.0.cmp(&y.0));
+    b.missing.dedup_by(|x, y| x.0 == y.0);
     Ok(b)
 }
 
