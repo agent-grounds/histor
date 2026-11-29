@@ -81,7 +81,8 @@ fn trailer(g: &Global) -> Option<(PathBuf, WorkId)> {
 /// `git interpret-trailers --if-exists addIfDifferent` when bound. A message
 /// without a final newline gets one first, or git would join the trailer to
 /// the last paragraph; an empty or comment-only message stays as it is, so
-/// git still aborts. Writes nothing. §FS-hook.1
+/// git still aborts; a `Histor-Work:` line in the body moves into the
+/// trailer block. Writes nothing. §FS-hook.1 §DF-squash-trailers
 fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     let mut msg = match std::fs::read(msgfile) {
         Ok(m) => m,
@@ -102,18 +103,71 @@ fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     if msg.last().is_some_and(|&b| b != b'\n') {
         msg.push(b'\n');
     }
-    let line = format!("Histor-Work: {wk}");
-    let args = [
-        "interpret-trailers",
-        "--if-exists",
-        "addIfDifferent",
-        "--trailer",
-        &line,
-    ];
+    let (msg, mut works) = body_trailers(&msg);
+    works.push(wk);
+    let lines: Vec<String> = works.iter().map(|w| format!("Histor-Work: {w}")).collect();
+    let mut args = vec!["interpret-trailers", "--if-exists", "addIfDifferent"];
+    for line in &lines {
+        args.extend(["--trailer", line]);
+    }
     match git::cli::run_input(&top, &args, &msg) {
         Ok(out) => Outcome::answer(out),
         Err(d) => Outcome::refuse(ErrorEnv::new(OP, "io_failed", d)),
     }
+}
+
+/// `msg` without the well-formed `Histor-Work:` lines of its body, the
+/// paragraphs between the subject and the last one above any scissors line,
+/// where git parses no trailer, and the works they name in order. A paragraph
+/// they leave empty takes its following blank line with it. A squash leaves
+/// the earlier commit's trailer there. §FS-hook.1 item 3 §DF-squash-trailers
+fn body_trailers(msg: &[u8]) -> (Vec<u8>, Vec<WorkId>) {
+    let lines: Vec<&[u8]> = msg.split_inclusive(|&b| b == b'\n').collect();
+    let blank = |l: &[u8]| l.trim_ascii().is_empty();
+    let cut = lines
+        .iter()
+        .position(|l| l.trim_ascii_end().ends_with(SCISSORS))
+        .unwrap_or(lines.len());
+    // The subject is the first paragraph past leading blank and comment
+    // lines; the last paragraph ends before the trailing ones.
+    let text = |l: &[u8]| !blank(l) && !l.starts_with(b"#");
+    let end = (0..cut)
+        .rev()
+        .find(|&i| text(lines[i]))
+        .map_or(0, |i| i + 1);
+    let lead = (0..end).find(|&i| text(lines[i])).unwrap_or(end);
+    let first = (lead..end).find(|&i| blank(lines[i])).unwrap_or(end);
+    let last = (first..end)
+        .rev()
+        .find(|&i| blank(lines[i]))
+        .unwrap_or(first);
+    let work = |l: &[u8]| {
+        let l = std::str::from_utf8(l).ok()?.trim_end();
+        let (key, value) = l.split_once(':')?;
+        key.eq_ignore_ascii_case("Histor-Work")
+            .then(|| WorkId::parse(value.trim()))?
+    };
+    let mut keep = vec![true; lines.len()];
+    let mut works = Vec::new();
+    for i in first..last {
+        if let Some(w) = work(lines[i]) {
+            keep[i] = false;
+            works.push(w);
+        }
+    }
+    let mut i = first;
+    while i < last {
+        let start = i;
+        while i < last && !blank(lines[i]) {
+            i += 1;
+        }
+        if i > start && !keep[start..i].contains(&true) {
+            keep[i] = false;
+        }
+        i += 1;
+    }
+    let out = lines.iter().zip(&keep).filter(|(_, k)| **k);
+    (out.flat_map(|(l, _)| l.iter().copied()).collect(), works)
 }
 
 /// The line `git commit -v` puts above its diff, after the comment string;

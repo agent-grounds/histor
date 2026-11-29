@@ -485,7 +485,12 @@ back.
    scissors line: git still aborts the commit as empty, as it does unbound,
    instead of committing the trailer alone. [§DF-empty-message](docs/decisions/functional/empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding)
 3. Existing trailers are preserved, and one joined harness exiting closes
-   nothing.
+   nothing. When it appends, a well-formed `Histor-Work:` line in the body,
+   a paragraph between the subject and the last one, where git parses no
+   trailer, moves into the trailer block the same way, so the commit joins
+   that work too. A squash leaves the earlier
+   commit's trailer there. The subject and the last paragraph stay as
+   written, and a paragraph the move leaves empty goes with it. [§DF-squash-trailers](docs/decisions/functional/squash-trailers.md#df-squash-trailers-a-trailer-left-in-the-body-moves-into-the-trailer-block)
 4. Exit 0, or 1 when MSGFILE cannot be read.
 5. commit-msg runs only where git runs it: for `git commit`, `--amend`
    included, for the merge commit `git merge` or `git pull` writes, unless
@@ -493,8 +498,9 @@ back.
    command under a binding writes its commits without the binding's trailer:
    `git cherry-pick` and `git revert`, edited or not, `git rebase` replays,
    `squash` and `fixup` included, and `git am`. A replay keeps the trailers
-   its message already carries. The covered form makes each commit with
-   `git commit` under the binding:
+   its message already carries; a `squash` keeps the earlier message's in
+   its body, which the covered form moves (item 3). The covered form makes
+   each commit with `git commit` under the binding:
    - a backport: `git cherry-pick --no-commit X && git commit -C X`, which
      keeps both works' trailers once each;
    - a revert: `git revert --no-commit X && git commit --no-edit`, which

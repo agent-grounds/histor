@@ -623,6 +623,75 @@ fn only_commits_git_commit_makes_carry_the_trailer() {
     assert_eq!(works("HEAD"), a, "git merge runs commit-msg");
 }
 
+/// §FS-hook.1 item 3, §DF-squash-trailers: a squash leaves the earlier
+/// commit's `Histor-Work:` line in the body, where git parses no trailer;
+/// under a binding the hook moves every such line into the trailer block, so
+/// the covered squash joins both works. The subject and the last paragraph
+/// stay as written, and a malformed value is text.
+#[test]
+fn covered_squash_keeps_both_works_trailers() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-squash");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let (a, b) = (WORK_A, WORK_B);
+    let msg = env.dir.join("MSG");
+    let m = msg.to_str().unwrap();
+    let bound = [
+        ("HISTOR_WORK", a),
+        ("HISTOR_WORKTREE", app.to_str().unwrap()),
+    ];
+    let raw = format!(
+        "P\nHistor-Work: {b}\n\nHistor-Work: {b}\n\nbody\nHistor-Work: nope\n\n\
+         Q\n\nHistor-Work: {a}\n# comment\n"
+    );
+    fs::write(&msg, &raw).unwrap();
+    let r = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let want = format!(
+        "P\nHistor-Work: {b}\n\nbody\nHistor-Work: nope\n\n\
+         Q\n\nHistor-Work: {a}\nHistor-Work: {b}\n# comment\n"
+    );
+    assert_eq!(r.out(), want);
+    let r = env.histor_in(&app, &["hook", "commit-msg", m], &[], b"");
+    assert_eq!(r.out(), raw, "unbound, the message is unchanged");
+
+    for (name, work) in [("p.txt", b), ("q.txt", a)] {
+        fs::write(app.join(name), "x\n").unwrap();
+        git(&app, &["add", name]);
+        let line = format!("Histor-Work: {work}");
+        git(
+            &app,
+            &["commit", "-q", "-m", &name[..1].to_uppercase(), "-m", &line],
+        );
+    }
+    let hook = app.join(".git/hooks/commit-msg");
+    let bin = env!("CARGO_BIN_EXE_histor");
+    let script =
+        format!("#!/bin/sh\n'{bin}' hook commit-msg \"$1\" > \"$1.h\" && mv \"$1.h\" \"$1\"\n");
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| bound_git(&env, &app, args);
+    let works = || {
+        let f = "--format=%(trailers:key=Histor-Work,valueonly,separator=%x2C)";
+        run(&["log", "-1", f])
+    };
+    let squash = "sequence.editor=sed -i 's/^pick \\([0-9a-f]* Q\\)$/squash \\1/'";
+    let tip = run(&["rev-parse", "HEAD"]);
+    run(&["-c", squash, "rebase", "-q", "-i", "HEAD~2"]);
+    assert_eq!(works(), a, "a plain squash keeps only the block git parses");
+    run(&["commit", "-q", "--amend", "--no-edit"]);
+    assert_eq!(works(), format!("{a},{b}"), "the amend joins both works");
+    run(&["reset", "-q", "--hard", &tip]);
+    let exec = "git commit -q --amend --no-edit";
+    run(&["-c", squash, "rebase", "-q", "-i", "--exec", exec, "HEAD~2"]);
+    assert_eq!(run(&["rev-list", "--count", "HEAD"]), "2", "squashed");
+    assert_eq!(works(), format!("{a},{b}"), "covered squash");
+}
+
 /// §FS-revisions.8 item 4, §FS-sources.1: a kept commit's `Histor-Work:` trailer
 /// joins it to the work, `part-of` with basis `recorded`, so the commit and
 /// its lines answer through the work; a malformed value joins nothing.
