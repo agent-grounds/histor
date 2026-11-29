@@ -111,7 +111,9 @@ fn restore(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         scope.as_deref(),
         true,
     );
-    if answer.status == "no_record" {
+    // Anything held is an answer: a reached record exports its bytes whether
+    // or not it reaches a work. §FS-restore.1 item 3 §DF-restore-held-bytes
+    if !w.reached_any() {
         return Err(ErrorEnv::new(
             OP,
             "bytes_missing",

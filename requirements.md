@@ -901,6 +901,11 @@ JSON is `{schema: "histor.log.v1", scope, head, records}`, with one row
    exports the recovery tree of the selected entity.
 2. `histor restore --scope-image --to NEW-DIR [--at RECORD]` writes a
    same-owner replica of the vault ([§FS-restore.6](requirements.md#6-scope-images)).
+3. **Anything held is an answer.** The recovery tree holds the bytes of every
+   record the walk reaches ([§FS-trace.9](requirements.md#9-what-the-walk-reads)), whether or not it reaches a
+   work: a held revision, root or receipt record without a work exports its
+   bytes. Restore refuses with `bytes_missing`, exit 1, only when the walk
+   reaches no record. [§DF-restore-held-bytes](docs/decisions/functional/restore-held-bytes.md)
 
 ### 2. Layout
 

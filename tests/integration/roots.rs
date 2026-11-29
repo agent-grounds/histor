@@ -862,3 +862,61 @@ fn refusals_that_are_not_about_a_selector_carry_no_candidates() {
     assert_eq!(e["candidates"], json!([]));
     assert!(e["detail"].as_str().unwrap().contains(&target), "{e}");
 }
+
+/// §FS-restore.1 item 3 §DF-restore-held-bytes: held bytes restore without a
+/// work. A revision, a root and the root's receipt record, each kept without
+/// `--work`, export their bundle or workspace observation; a selector that
+/// reaches nothing still refuses with `bytes_missing` and publishes nothing.
+#[test]
+fn held_bytes_without_a_work_restore() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("restore-workless");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    let app = repo(&env.dir.join("app"), "sha1");
+    let a = commit(&app, "b.txt", "two\n", "second");
+    env.scope("demo", &[&plans], &[&app], &[]);
+    let rev = keep(&env, &["--repo", app.to_str().unwrap(), &a]);
+    assert_eq!(rev.code, 0, "{}", String::from_utf8_lossy(&rev.stderr));
+    let k = keep(&env, &[root.to_str().unwrap()]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let k = k.json();
+    let target = k["items"][0]["target"].as_str().unwrap().to_string();
+    let record = k["record"].as_str().unwrap().to_string();
+
+    let restore =
+        |sel: &str, to: &str| env.histor(&["restore", "--scope", "demo", sel, "--to", to]);
+    let key = env.repo_id("demo").replace(':', "-");
+    let out = restore(&format!("git:sha1:{a}"), "o-rev");
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(env.dir.join(format!("o-rev/bundles/{key}")).is_dir());
+    let restored = env.dir.join(format!("o-rev/repo/{key}"));
+    assert_eq!(git(&restored, &["cat-file", "-t", &a]), "commit");
+
+    for (sel, to) in [(target.as_str(), "o-root"), (record.as_str(), "o-record")] {
+        let out = restore(sel, to);
+        assert_eq!(
+            out.code,
+            0,
+            "{sel}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let obs = env.dir.join(to).join("workspace/observations");
+        assert!(
+            obs.join(record.trim_start_matches("record:")).is_dir(),
+            "{sel}"
+        );
+    }
+
+    let none = format!("git:sha1:{}", "1".repeat(40));
+    let out = restore(&none, "o-none");
+    assert_eq!(out.code, 1);
+    assert_eq!(out.error()["code"], "bytes_missing");
+    assert!(!env.dir.join("o-none").exists());
+}
