@@ -291,15 +291,19 @@ for every mutation and for `restore`.
 
 1. `operation` is the verb's name.
 2. `status` is `held`, `held_dependent`, `unheld`, `loss` or `noop`:
-   - `noop` when the call appended no record; `record` and `receipt` then name
-     the existing record the call matched, if any;
+   - `noop` when the call appended no record; `record` then names the
+     existing record the call matched, if any, and `receipt` is what item 4
+     gives for it, so a repeat reports the receipt the first call reported;
    - otherwise the weakest status of the items, in the order `loss`, `unheld`,
      `held_dependent`, `held`;
    - `unheld` for a durable record that holds no target bytes: a genesis,
      bind, declare or erasure record, or a warn-policy revision observation.
 3. `record` is the appended or matched `record:<64hex>`, or `null`.
-4. `receipt` is `record` when every item is `held` or `held_dependent`, and
-   `null` otherwise. [§DF-receipt-is-a-record](docs/decisions/functional/receipt-is-a-record.md#df-receipt-is-a-record-a-receipt-is-a-typed-record-id)
+4. `receipt` is `record` when there is at least one item and every item is
+   `held` or `held_dependent`, and `null` otherwise: a result without items,
+   such as init's genesis, a repeated erasure or a reindex, confers no custody.
+   [§DF-receipt-is-a-record](docs/decisions/functional/receipt-is-a-record.md#df-receipt-is-a-record-a-receipt-is-a-typed-record-id)
+   [§DF-noop-receipt](docs/decisions/functional/noop-receipt.md#df-noop-receipt-a-repeat-reports-the-receipt-the-first-call-reported)
 5. `items` has one row `{target, status, tree, policy, dependencies}` per
    target, sorted by `target`: its own status, the object id of its tree, the
    object id of its effective policy, and its dependencies as
@@ -350,7 +354,8 @@ anything else is exit 2.
 
 Repeating an identical init is exit 0 with status `noop`: the existing scope
 file and vault match every requested setting, and `scope_id` is not minted
-again. A scope file or vault that exists with a different identity or setting
+again. `record` is the genesis and `receipt` is `null`, as on creation
+([§FS-output.3](requirements.md#3-historresultv1)). A scope file or vault that exists with a different identity or setting
 is exit 2 with `identity_conflict`, and nothing is changed.
 
 ### 3. What it never does

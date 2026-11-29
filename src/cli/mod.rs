@@ -359,17 +359,18 @@ impl ResultEnv {
         ResultEnv::build(op, status, Some(record), receipt, items, findings)
     }
 
-    /// A call that appended nothing: `record` and `receipt` name the existing
-    /// record it matched, if any. §FS-output.3 item 2
+    /// A call that appended nothing: `record` names the existing record it
+    /// matched, if any, and `receipt` is that record by the rule `appended`
+    /// uses, so a result without items names none. §FS-output.3 items 2 and 4
+    /// §DF-noop-receipt
     pub fn noop(
         op: &str,
         matched: Option<RecordId>,
         items: Vec<Item>,
         findings: Vec<Finding>,
     ) -> ResultEnv {
-        let receipt = matched
-            .clone()
-            .filter(|_| items.iter().all(|i| i.status.holds()));
+        let holds = !items.is_empty() && items.iter().all(|i| i.status.holds());
+        let receipt = matched.clone().filter(|_| holds);
         ResultEnv::build(op, Status::Noop, matched, receipt, items, findings)
     }
 
@@ -798,10 +799,18 @@ mod tests {
         let r = ResultEnv::appended("init", rid('a'), vec![], vec![]);
         assert_eq!((r.status, r.receipt), (Status::Unheld, None));
         let r = ResultEnv::noop("reindex", Some(rid('b')), vec![], vec![]);
+        assert_eq!((r.status, r.receipt.clone()), (Status::Noop, None));
+        let r = ResultEnv::noop(
+            "keep",
+            Some(rid('c')),
+            vec![item("a", Status::Held)],
+            vec![],
+        );
         assert_eq!(
             (r.status, r.receipt.clone()),
-            (Status::Noop, Some(rid('b')))
+            (Status::Noop, Some(rid('c')))
         );
+        let r = ResultEnv::noop("reindex", Some(rid('b')), vec![], vec![]);
         let v = r.to_value();
         assert_eq!(v["schema"], "histor.result.v1");
         assert_eq!(v["record"], json!(rid('b').to_string()));
