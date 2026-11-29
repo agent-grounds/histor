@@ -195,14 +195,19 @@ candidates.
 
 ### 5. Repository context
 
-1. `--repo DIR` names a readable enrolled checkout; `--repo REPO-ID` names a
-   logical repository by its `local:<32hex>` id or one of its aliases.
-   `--rev GIT-ID` names the revision by its id, never by a ref name
-   ([§FS-identifiers.2](requirements.md#2-parsing) item 4). An alias resolves through the scope
+1. `--repo DIR` names a readable checkout, enrolled or not; git reads it for
+   the revision and the blame alone, and it is never matched against the
+   scope's repositories, so a clone or worktree answers as the enrolled
+   checkout does ([§FS-trace.10](requirements.md#10-resolving-the-query) items 1, 3). Blamed revisions nothing held
+   matches answer `no_record` ([§FS-trace.2](requirements.md#2-status-and-exit) item 2).
+   [§DF-any-checkout](docs/decisions/functional/any-checkout.md#df-any-checkout-a-line-query-blames-in-any-readable-checkout)
+   `--repo REPO-ID` names a logical repository by its `local:<32hex>` id or
+   one of its aliases. `--rev GIT-ID` names the revision by its id, never by
+   a ref name ([§FS-identifiers.2](requirements.md#2-parsing) item 4). An alias resolves through the scope
    file's `aliases` to that id, and only the id enters an answer; an alias the
    scope file does not declare, or one given with `--store` alone, is
    `selector_invalid`, exit 2.
-2. A readable enrolled checkout may resolve an omitted revision to its `HEAD`,
+2. A readable checkout may resolve an omitted revision to its `HEAD`,
    once. The resolved full oid is printed and becomes part of the query.
 3. A logical repository id never invents a `HEAD`: a line query against one
    needs `--rev`, and blames the held revision
