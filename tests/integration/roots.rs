@@ -966,6 +966,69 @@ fn unsafe_symlinks_are_omitted_not_refused() {
     assert_eq!(fs::read_link(&ok).unwrap(), Path::new("demo.rhei.md"));
 }
 
+/// §FS-objects.2 item 3 §FS-workspace.1 §FS-restore.2 item 5 §FS-restore.3
+/// §DF-git-modes: modes follow git, so an owner-only file is held as
+/// `100644`, the manifest row says so, and restore writes it as git checks a
+/// file out, under the caller's umask; an empty directory is held as a
+/// `directory` entry and restored.
+#[test]
+fn modes_follow_git_and_empty_directories_are_kept() {
+    let (env, _plans, root) = setup("restore-modes");
+    let mode = |p: &Path, m: u32| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+    mode(&root.join("demo.rhei.md"), 0o600);
+    fs::write(root.join("run.sh"), "#!/bin/sh\n").unwrap();
+    mode(&root.join("run.sh"), 0o700);
+    fs::create_dir_all(root.join("notes/empty")).unwrap();
+    let target = root_selector(&env, &root);
+
+    let out = std::process::Command::new("sh")
+        .args(["-c", "umask 077 && exec \"$0\" \"$@\""])
+        .arg(env!("CARGO_BIN_EXE_histor"))
+        .args(["restore", "--scope", "demo", &target, "--to", "out"])
+        .current_dir(&env.dir)
+        .env("HOME", env.dir.join("home"))
+        .env("XDG_DATA_HOME", env.dir.join("data"))
+        .env("XDG_CONFIG_HOME", env.dir.join("config"))
+        .env_remove("HISTOR_SCOPES")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let dir = env.dir.join("out");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    let row = |name: &str| {
+        let path = format!("workspace/latest/{name}");
+        manifest["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == path.as_str())
+            .unwrap_or_else(|| panic!("no row for {path}"))
+            .clone()
+    };
+    assert_eq!(row("demo.rhei.md")["mode"], "100644");
+    assert_eq!(row("run.sh")["mode"], "100755");
+    let perm = |name: &str| {
+        let p = dir.join("workspace/latest").join(name);
+        fs::metadata(p).unwrap().permissions().mode() & 0o777
+    };
+    assert_eq!(perm("demo.rhei.md"), 0o600);
+    assert_eq!(perm("run.sh"), 0o700);
+    assert!(dir.join("workspace/latest/notes/empty").is_dir());
+    let obs = fs::read_dir(dir.join("workspace/observations"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let held = fs::read_dir(&obs).unwrap().next().unwrap().unwrap().path();
+    assert!(held.join("notes/empty").is_dir(), "{}", held.display());
+}
+
 /// §FS-identifiers.1 §FS-keep.9 item 4 §DF-workspace-selector: the
 /// `workspace:` target a disposal prints is a selector. It resolves to the
 /// workspace's captures: trace answers from them and restore exports the
