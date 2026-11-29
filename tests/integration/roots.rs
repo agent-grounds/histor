@@ -1270,6 +1270,43 @@ fn unsafe_symlinks_are_omitted_not_refused() {
     assert_eq!(fs::read_link(&ok).unwrap(), Path::new("demo.rhei.md"));
 }
 
+/// §FS-restore.2 item 5 §FS-objects.2 §DF-restore-path-b64: one file row per
+/// exported file, its recovery-tree path in `path_b64` when it is not valid
+/// UTF-8, so two names that differ only in invalid bytes keep two rows.
+#[test]
+fn non_utf8_names_keep_one_row_each() {
+    use std::os::unix::ffi::OsStrExt;
+    let (env, _plans, root) = setup("restore-non-utf8");
+    let name = |b: &[u8]| root.join(std::ffi::OsStr::from_bytes(b));
+    fs::write(name(b"n\xff"), "A").unwrap();
+    fs::write(name(b"n\xfe"), "B").unwrap();
+    let target = root_selector(&env, &root);
+
+    let out = env.histor(&["restore", "--scope", "demo", &target, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("out/manifest.json")).unwrap()).unwrap();
+    let files = manifest["files"].as_array().unwrap();
+    for f in files {
+        assert!(f["path"].is_string() != f["path_b64"].is_string(), "{f}");
+    }
+    let b64: Vec<&str> = files
+        .iter()
+        .filter_map(|f| f["path_b64"].as_str())
+        .collect();
+    for want in ["d29ya3NwYWNlL2xhdGVzdC9u/g", "d29ya3NwYWNlL2xhdGVzdC9u/w"] {
+        assert_eq!(
+            b64.iter().filter(|p| **p == want).count(),
+            1,
+            "{want}: {b64:?}"
+        );
+    }
+    assert!(files
+        .iter()
+        .filter_map(|f| f["path"].as_str())
+        .all(|p| !p.contains('\u{fffd}')));
+}
+
 /// §FS-objects.2 item 3 §FS-workspace.1 §FS-restore.2 item 5 §FS-restore.3
 /// §DF-git-modes: modes follow git, so an owner-only file is held as
 /// `100644`, the manifest row says so, and restore writes it as git checks a
