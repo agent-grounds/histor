@@ -74,6 +74,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-secret-transcript-is-not-taken](secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken) | a transcript that is a secrets file is never taken |
 | [§DF-session-named-once](session-named-once.md#df-session-named-once-a-session-several-records-name-is-held-from-the-one-that-locates-it) | A session several records name is held from the one that locates it |
 | [§DF-held-session-source-may-vanish](held-session-source-may-vanish.md#df-held-session-source-may-vanish-a-held-sessions-vanished-transcript-blocks-nothing) | R2-confirm: a held session's vanished transcript blocks nothing |
+| [§DF-whole-session](whole-session.md#df-whole-session-a-session-is-held-whole-its-transcript-and-the-directory-beside-it) | R3: a session is held whole, its transcript and the directory beside it |
 | [§DF-relative-store-path-names-none](relative-store-path-names-none.md#df-relative-store-path-names-none-a-relative-transcript-path-names-no-transcript) | a relative transcript path names no transcript |
 | [§DF-held-blame](held-blame.md#df-held-blame-a-line-query-by-logical-repository-blames-the-held-revision) | D24: a line query by logical repository blames the held revision |
 | [§DF-trailer-joins](trailer-joins.md#df-trailer-joins-a-held-commits-trailer-joins-it-to-its-work) | E2E-2: a held commit's trailer joins it to its work |
