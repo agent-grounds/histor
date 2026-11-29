@@ -2430,6 +2430,59 @@ fn dispose_holds_empty_directories_git_never_lists() {
     assert_eq!(omitted, vec![format!("{top}target")], "{}", r.out());
 }
 
+/// §FS-restore.2 items 2 and 5 §FS-workspace.2 item 3
+/// §DF-restore-workspace-base: a restored disposal names the commit its
+/// uncommitted files and deleted paths apply to, for its observation and for
+/// `workspace/latest`, so the worktree is rebuilt from the recovery tree
+/// alone even when `repo/` holds several commits.
+#[test]
+fn a_restored_disposal_names_the_commit_its_files_apply_to() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-base");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    commit(&wt, "x.txt", "x\n", "on-branch");
+    git(&wt, &["checkout", "-q", "--detach"]);
+    commit(&wt, "y.txt", "y\n", "detached");
+    let oid = git(&wt, &["rev-parse", "HEAD"]).trim().to_string();
+    fs::remove_file(wt.join("x.txt")).unwrap();
+    fs::write(wt.join("n.txt"), "n\n").unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+    let k = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(k.code, 0, "{}", k.out());
+    let record = k.json()["record"].as_str().unwrap().to_string();
+
+    let out = env.histor(&["restore", "--scope", "demo", &record, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", out.out());
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("out/manifest.json")).unwrap()).unwrap();
+    let repos = manifest["repositories"].as_array().unwrap();
+    assert_eq!(repos.len(), 1, "{repos:?}");
+    let key = repos[0]["repo_key"].clone();
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let obs = format!(
+        "workspace/observations/{}/{}",
+        record.trim_start_matches("record:"),
+        ws.replace('%', "%25")
+    );
+    let row = |path: &str| json!({"path": path, "record": record, "repo_key": key, "head": format!("git:sha1:{oid}")});
+    assert_eq!(
+        manifest["workspaces"],
+        json!([row("workspace/latest"), row(&obs)])
+    );
+    let omitted = manifest["omitted"].as_array().unwrap();
+    assert!(omitted.contains(&json!({"path": "workspace/latest/x.txt", "reason": "deleted"})));
+    let repo_dir = env.dir.join("out/repo").join(key.as_str().unwrap());
+    git(&repo_dir, &["cat-file", "-e", &format!("{oid}^{{commit}}")]);
+}
+
 /// §FS-workspace.1 §FS-workspace.2: a root is found under an origin's plan
 /// roots. Committed plans outside every plan root are no roots: the disposal
 /// holds without refusing, and the search enters their directory, so an

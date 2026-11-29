@@ -125,6 +125,27 @@ fn deletions(items: &[&Value]) -> Vec<(String, Vec<u8>)> {
     out
 }
 
+/// The `workspaces` rows of a record's disposals, keyed by path: the commit
+/// each workspace item's uncommitted files and deleted paths apply to, named
+/// for the recovery-tree directory `dir` gives its target.
+/// §FS-restore.2 items 2 and 5 §FS-workspace.2 item 3 §DF-restore-workspace-base
+fn bases(l: &Loaded<'_>, dir: impl Fn(&str) -> String) -> Vec<(String, Value)> {
+    let items = l.details("items");
+    let disposals = items.into_iter().filter(|i| i["kind"] == "workspace");
+    disposals
+        .filter_map(|i| {
+            let path = dir(i["target"].as_str()?);
+            let row = json!({
+                "path": path,
+                "record": l.id.to_string(),
+                "repo_key": i["repository"].as_str().map(repo_key),
+                "head": i["head"],
+            });
+            Some((path, row))
+        })
+        .collect()
+}
+
 /// The omitted row of a deleted path where it would have been exported.
 /// §FS-restore.2 item 5
 fn deleted_row(p: &Path) -> Value {
@@ -170,6 +191,7 @@ pub fn tree(
     let mut rows: BTreeMap<String, Value> = BTreeMap::new();
     let mut gaps: Vec<Value> = Vec::new();
     let mut omitted: Vec<Value> = Vec::new();
+    let mut workspaces: BTreeMap<String, Value> = BTreeMap::new();
     let mut bundles: BTreeMap<String, Vec<(ObjectId, Header, PathBuf)>> = BTreeMap::new();
     let mut at_base: BTreeMap<String, (String, BTreeSet<String>)> = BTreeMap::new();
     type Observation<'l, 'r> = (&'l Loaded<'r>, Vec<&'l Entry>, Vec<(String, Vec<u8>)>);
@@ -279,6 +301,7 @@ pub fn tree(
             }
         }
         let prefix = format!("workspace/observations/{}", l.id.hex());
+        workspaces.extend(bases(l, |t| format!("{prefix}/{}", top(t))));
         for e in &workspace {
             let p = rel(&prefix, &e.path);
             place(&mut add, &mut rows, &mut omitted, w, l, e, &p)?;
@@ -341,6 +364,7 @@ pub fn tree(
             for (_, d) in gone {
                 omitted.push(deleted_row(&rel("workspace/latest", d)));
             }
+            workspaces.extend(bases(l, |_| "workspace/latest".to_string()));
         }
         _ => omitted.push(json!({"path": "workspace/latest",
                                  "reason": "the latest is ambiguous across roots"})),
@@ -499,6 +523,7 @@ pub fn tree(
         "omitted": omitted,
         "gaps": listed,
         "repositories": repos,
+        "workspaces": workspaces.into_values().collect::<Vec<_>>(),
     });
     write_doc(staged, "manifest.json", &manifest)?;
     write_doc(staged, "BUILD.json", &build(w, answer))?;
