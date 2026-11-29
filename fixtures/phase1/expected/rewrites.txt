@@ -24,9 +24,9 @@ $ [.] histor --json keep --scope rw --repo $W/app cc3240b7bf206434de284c9c8fa5e6
 ok   OLD equal to B is still captured
 $ [.] histor --json keep --scope rw --repo $W/app 83b2d7a3a756e047c203323b0ef305fb655366a4 --supersedes 1111111111111111111111111111111111111111
 -> exit 1
-! {"candidates":["git:sha1:1111111111111111111111111111111111111111"],"code":"custody_refused","detail":"the repository does not have 1111111111111111111111111111111111111111","exit_code":1,"operation":"keep","schema":"histor.error.v1"}
+! {"candidates":[],"code":"custody_refused","detail":"git:sha1:1111111111111111111111111111111111111111: the repository does not have 1111111111111111111111111111111111111111","exit_code":1,"operation":"keep","schema":"histor.error.v1"}
 ok   a missing predecessor stops the successor and publishes nothing
 $ [app] histor --json --scope rw hook pre-push origin https://forge.example/acme/app
 -> exit 1
-! {"candidates":["git:sha1:1111111111111111111111111111111111111111"],"code":"custody_refused","detail":"the repository does not have 1111111111111111111111111111111111111111","exit_code":1,"operation":"hook","schema":"histor.error.v1"}
+! {"candidates":[],"code":"custody_refused","detail":"git:sha1:1111111111111111111111111111111111111111: the repository does not have 1111111111111111111111111111111111111111","exit_code":1,"operation":"hook","schema":"histor.error.v1"}
 ok   a replaced head that cannot be held stops the push

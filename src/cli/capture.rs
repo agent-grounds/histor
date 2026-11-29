@@ -96,21 +96,27 @@ pub fn resolve(
             }
         }
     }
-    let names = |o: &[(Target, Declarations)]| o.iter().map(|(_, d)| d.name.clone()).collect();
+    let names = |o: &[(Target, Declarations)]| -> Vec<String> {
+        o.iter().map(|(_, d)| d.name.clone()).collect()
+    };
     if let Some(e) = explicit {
         if owns(&e.1) {
             return open(op, e).map(Some);
         }
+        // Not a selector ambiguity, so no candidates: the detail names the
+        // authorized owners. §FS-output.5 §DF-error-candidates
         if !owners.is_empty() {
+            let mut by = names(&owners);
+            by.sort();
             return Err(ErrorEnv::new(
                 op,
                 "scope_forbidden",
                 format!(
-                    "scope {} does not own the target; another scope does",
-                    e.1.name
+                    "scope {} does not own the target; {} does",
+                    e.1.name,
+                    by.join(", ")
                 ),
-            )
-            .with_candidates(names(&owners)));
+            ));
         }
         return Ok(None);
     }
@@ -255,12 +261,14 @@ pub fn commit(op: &'static str, w: &Writer, mut b: Batch) -> Result<Committed, E
     if !b.failures.is_empty() {
         let Some(reason) = b.allow_loss.take() else {
             let f = &b.failures[0];
-            let mut detail = f.detail.clone();
+            // The detail names every failed target; candidates are for
+            // selector ambiguity only. §FS-output.5 §DF-error-candidates
+            let mut detail = format!("{}: {}", f.target, f.detail);
             if b.failures.len() > 1 {
-                detail = format!("{detail}; and {} more", b.failures.len() - 1);
+                let rest: Vec<&str> = b.failures[1..].iter().map(|f| f.target.as_str()).collect();
+                detail = format!("{detail}; and {} more: {}", rest.len(), rest.join(", "));
             }
-            let targets = b.failures.iter().map(|f| f.target.clone()).collect();
-            return Err(ErrorEnv::new(op, f.code, detail).with_candidates(targets));
+            return Err(ErrorEnv::new(op, f.code, detail));
         };
         kind = Kind::Loss;
         b.details.insert("reason".into(), json!(reason));

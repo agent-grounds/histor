@@ -816,3 +816,49 @@ fn a_held_root_without_a_work_answers_partial() {
     assert_eq!(v["status"], "no_record", "{v}");
     assert_eq!(v["gaps"][0]["code"], "cause_unknown", "{v}");
 }
+
+/// §FS-output.5 §FS-keep.5: candidates lists selectors only for an ambiguous
+/// or malformed selector. A target another scope owns, and a target that
+/// cannot be held, refuse with no candidates; the detail names the owning
+/// scope or the failed target instead. §DF-error-candidates
+#[test]
+fn refusals_that_are_not_about_a_selector_carry_no_candidates() {
+    let env = Env::new("root-candidates");
+    let mut roots = Vec::new();
+    for s in ["x1", "x2"] {
+        let plans = env.dir.join(s).join("plans");
+        let session = env.dir.join(s).join("sessions/s-1.jsonl");
+        roots.push(rhei_root(&plans.join("p"), "s-1", &session));
+        env.scope(s, &[&plans], &[], &[]);
+    }
+
+    let r = keep(&env, &["--scope", "x1", roots[1].to_str().unwrap()]);
+    assert_eq!(r.code, 2, "{}", r.out());
+    let e = r.error();
+    assert_eq!(e["code"], "scope_forbidden");
+    assert_eq!(e["candidates"], json!([]));
+    assert!(e["detail"].as_str().unwrap().contains("x2"), "{e}");
+
+    let sel = {
+        let r = keep(&env, &["--scope", "x1", roots[0].to_str().unwrap()]);
+        assert_eq!(r.code, 0, "{}", r.out());
+        r.json()["items"][0]["target"].as_str().unwrap().to_string()
+    };
+    let origin = sel.trim_start_matches("rhei:").split('/').next().unwrap();
+    let gone = env.dir.join("x1/sessions/gone.jsonl");
+    fs::write(
+        roots[0].join("runtime/accounting/invocations/i2.json"),
+        format!(
+            r#"{{"agent":"codex","cli_session":{{"id":"s-2","store_path":"{}"}}}}"#,
+            gone.display()
+        ),
+    )
+    .unwrap();
+    let target = format!("session:{origin}/codex/s-2");
+    let r = keep(&env, &["--scope", "x1", &target]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    let e = r.error();
+    assert_eq!(e["code"], "bytes_missing");
+    assert_eq!(e["candidates"], json!([]));
+    assert!(e["detail"].as_str().unwrap().contains(&target), "{e}");
+}
