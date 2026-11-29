@@ -1085,7 +1085,10 @@ cache, the index included. Its answer is a pure function of local bytes.
 1. The chain from `HEAD` (or the `--at` cut) to genesis: every record's hash
    equals its name, its bytes are canonical, its shape is valid, its parent
    exists and its `seq` is the parent's plus one.
-2. The vault's format and the scope identity.
+2. The vault's format and the scope identity: every record carries the
+   scope's configured id or, with `--store` alone, its genesis's (the oldest
+   readable record's when the chain is broken), never `HEAD`'s; a record that
+   differs is `scope_mismatch`, and that id is the reported `scope`.
 3. Objects: presence, hash, native verification of archives, and bundle
    dependencies against each supplied `--code-base`. With a selector, the
    object checks cover that entity's closure only.

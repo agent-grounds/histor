@@ -399,7 +399,6 @@ pub fn check(
     let mut seen = HashSet::new();
     let mut next = Some(start.clone());
     let mut child: Option<(RecordId, u64)> = None;
-    let mut scope = expected_scope.cloned();
     while let Some(id) = next.take() {
         if !seen.insert(id.clone()) {
             findings.push(Finding::new(
@@ -446,15 +445,6 @@ pub fn check(
                 break;
             }
         };
-        let expected = scope.get_or_insert_with(|| r.scope.clone());
-        if &r.scope != expected {
-            findings.push(Finding::new(
-                "scope_mismatch",
-                Some(&id),
-                None,
-                format!("scope {}", r.scope),
-            ));
-        }
         if let Some((c, cseq)) = &child {
             if r.seq.checked_add(1) != Some(*cseq) {
                 findings.push(Finding::new(
@@ -468,6 +458,21 @@ pub fn check(
         child = Some((id.clone(), r.seq));
         next = r.parent.clone();
         out.push((id, r));
+    }
+    // Without a configured scope the identity is the genesis's (the oldest
+    // record read when the chain is broken), never `HEAD`'s. §FS-verify.2 item 2
+    let expected = expected_scope.or_else(|| out.last().map(|(_, r)| &r.scope));
+    if let Some(expected) = expected {
+        for (id, r) in &out {
+            if &r.scope != expected {
+                findings.push(Finding::new(
+                    "scope_mismatch",
+                    Some(id),
+                    None,
+                    format!("scope {}", r.scope),
+                ));
+            }
+        }
     }
     (out, findings)
 }

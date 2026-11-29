@@ -232,3 +232,41 @@ fn a_witness_file_is_compared_locally() {
     );
     assert_eq!(required.error()["code"], "witness_failed");
 }
+
+/// §FS-verify.2 item 2 §FS-verify.3: with `--store` alone the scope identity is
+/// the genesis's, so a forged `HEAD` with a foreign scope is the record that
+/// mismatches, never the genuine genesis, and the reported scope is the vault's.
+#[test]
+fn a_forged_head_scope_mismatches_against_the_genesis() {
+    let env = Env::new("forged-scope");
+    let vault = env.init("demo");
+    let a = append(&vault, &[WORK_A], Some(b"held"));
+    let genesis = read_record(&vault, &a)["parent"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let scope = read_record(&vault, &genesis)["scope"].clone();
+    let mut v = read_record(&vault, &a);
+    v["scope"] = "0".repeat(32).into();
+    let forged = write_bytes(&vault, &canonical(&v));
+    set_head(&vault, &forged);
+
+    let store = vault.to_str().unwrap();
+    for args in [
+        &["verify", "--store", store, "--json"][..],
+        &["verify", "--scope", "demo", "--store", store, "--json"][..],
+    ] {
+        let r = env.histor(args);
+        let doc = r.json();
+        assert_eq!((r.code, doc["status"].as_str()), (1, Some("failed")));
+        assert_eq!(doc["scope"], scope, "{args:?}");
+        let blamed: Vec<&str> = doc["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["code"] == "scope_mismatch")
+            .map(|f| f["record"].as_str().unwrap())
+            .collect();
+        assert_eq!(blamed, vec![forged.as_str()], "{args:?}");
+    }
+}
