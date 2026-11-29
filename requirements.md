@@ -668,7 +668,12 @@ authorized scopes that do.
 5. The keep registers the tar's containment ([§FS-erase.4](requirements.md#4-registered-containment)): one
    `details.contains` row `{container, member}` per distinct regular-file
    member, the member being the SHA-256 of its bytes, so erasing a member
-   takes the whole tar. Bytes histor cannot read as a tar are refused
+   takes the whole tar. A member that itself reads as a tar is listed the
+   same way, its own members' rows naming it as their container, at any
+   depth, so the closure reaches the held tar from a member nested in it; a
+   member that does not read as a tar is only bytes.
+   [§DF-nested-archive-containment](docs/decisions/functional/nested-archive-containment.md#df-nested-archive-containment-a-tar-inside-a-kept-tar-registers-its-members)
+   Bytes histor cannot read as a tar are refused
    `native_verify_failed`, exit 1, verifier or not: a held archive whose
    members are unknown would let a member outlive its erasure. A tar with an
    erased member is refused `erased`, exit 1, checked again under the lock:
