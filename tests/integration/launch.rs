@@ -959,6 +959,93 @@ fn keep_all_holds_the_commits_that_carry_a_work_the_scope_holds() {
     assert_eq!(again.json()["status"], "noop");
 }
 
+/// §FS-trace.10 item 3, §FS-trace.9 item 7, §DF-line-blame-runs: a line
+/// range names the revision each run of its lines blames to, and a blamed
+/// revision that reaches no work is a gap of its own, so a human line on
+/// top of a kept agent commit is never read as the agent's work, and the
+/// range grades that line as the line alone does.
+#[test]
+fn a_line_range_maps_each_run_of_lines_to_its_revision() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("line-runs");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let w = env
+        .histor_in(&app, &["begin"], &[], b"")
+        .out()
+        .trim()
+        .to_string();
+    let agent = commit(
+        &app,
+        "f.txt",
+        "a\nb\n",
+        &format!("agent\n\nHistor-Work: {w}\n"),
+    );
+    let tree = app.to_str().unwrap();
+    let kept = env.histor_in(
+        &app,
+        &["keep", "--repo", tree, &format!("git:{agent}")],
+        &[],
+        b"",
+    );
+    assert_eq!(kept.code, 0, "{}", String::from_utf8_lossy(&kept.stderr));
+    let human = commit(&app, "f.txt", "a\nb\nc\n", "human");
+    let (agent, human) = (format!("git:sha1:{agent}"), format!("git:sha1:{human}"));
+
+    let trace = |q: &str| {
+        let t = env.histor_in(&app, &["--json", "trace", q], &[], b"");
+        assert_eq!(t.code, 0, "{q}: {}", String::from_utf8_lossy(&t.stderr));
+        t.json()
+    };
+    // The cause_unknown and work_unknown rows of one subject.
+    let reach = |v: &serde_json::Value, subject: &str| -> Vec<serde_json::Value> {
+        v["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|g| g["subject"] == subject)
+            .filter(|g| g["code"] == "cause_unknown" || g["code"] == "work_unknown")
+            .cloned()
+            .collect()
+    };
+
+    let range = trace("line:f.txt:1-3");
+    assert_eq!(
+        range["query"]["lines"],
+        serde_json::json!({"start": 1, "end": 3, "blame": [
+            {"start": 1, "end": 2, "revision": agent},
+            {"start": 3, "end": 3, "revision": human},
+        ]}),
+        "{range}"
+    );
+    assert_eq!(range["status"], "partial", "{range}");
+    assert_eq!(reach(&range, &agent), Vec::<serde_json::Value>::new());
+    let human_gaps = reach(&range, &human);
+    assert_eq!(human_gaps.len(), 1, "{range}");
+    assert_eq!(human_gaps[0]["code"], "cause_unknown", "{range}");
+
+    // Line 3 alone: no record, and the same gap row for its revision.
+    let alone = trace("line:f.txt:3");
+    assert_eq!(alone["status"], "no_record", "{alone}");
+    assert_eq!(reach(&alone, &human), human_gaps, "{alone}");
+    assert_eq!(
+        alone["query"]["lines"]["blame"],
+        serde_json::json!([{"start": 3, "end": 3, "revision": human}])
+    );
+
+    // Text prints each run in the selector section, abbreviated.
+    let t = env.histor_in(&app, &["trace", "line:f.txt:1-3"], &[], b"");
+    let out = t.out();
+    for want in [
+        format!("blame 1-2 {}\n", &agent[..21]),
+        format!("blame 3-3 {}\n", &human[..21]),
+    ] {
+        assert!(out.contains(&want), "{want:?} in {out}");
+    }
+}
+
 fn pre_push_formats(format: &str) {
     let env = Env::new(&format!("hook-push-{format}"));
     let app = repo(&env.dir.join("app"), format);

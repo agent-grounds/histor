@@ -591,7 +591,16 @@ fn a_line_query_blames_the_checkout() {
     ]);
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
     let v = r.json();
-    assert_eq!(v["query"]["lines"], json!({"start": 1, "end": 2}), "{v}");
+    let lines = &v["query"]["lines"];
+    assert_eq!(
+        (&lines["start"], &lines["end"]),
+        (&json!(1), &json!(2)),
+        "{v}"
+    );
+    let runs = lines["blame"].as_array().expect("one blame run");
+    assert_eq!(runs.len(), 1, "one commit wrote both lines: {v}");
+    assert_eq!((&runs[0]["start"], &runs[0]["end"]), (&json!(1), &json!(2)));
+    assert_eq!(runs[0]["revision"], v["query"]["revision"], "{v}");
     assert!(v["gaps"].to_string().contains("editor_unavailable"), "{v}");
     let r = fx.env.histor(&[
         "trace", "--scope", "demo", "--repo", "repo", "--line", "b.txt:1",

@@ -33,15 +33,17 @@ pub fn resolve(dir: &Path, rev: &str) -> Result<(String, String), Refused> {
     Ok((oid, format))
 }
 
-/// The distinct commits that last changed lines `start..=end` of `path` at
-/// `oid`, in the order blame first reports them.
-pub fn blame(
-    dir: &Path,
-    oid: &str,
-    path: &str,
-    start: u32,
-    end: u32,
-) -> Result<Vec<String>, Refused> {
+/// A run of consecutive lines one commit last changed. §FS-trace.5
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub commit: String,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The runs of lines `start..=end` of `path` at `oid`, in line order, each
+/// naming the commit that last changed it. §DF-line-blame-runs
+pub fn blame(dir: &Path, oid: &str, path: &str, start: u32, end: u32) -> Result<Vec<Run>, Refused> {
     let object = format!("{oid}:{path}");
     if run(dir, &["cat-file", "-e", &object]).is_err() {
         return Err(Refused::Path(format!("{path} is missing at {oid}")));
@@ -71,7 +73,7 @@ pub fn blame(
     if lines(&porcelain) < u64::from(end) - u64::from(start) + 1 {
         return Err(short());
     }
-    Ok(commits(&porcelain))
+    Ok(runs(&porcelain))
 }
 
 /// The number of blamed lines: each carries one tab-prefixed content line.
@@ -79,17 +81,31 @@ fn lines(porcelain: &str) -> u64 {
     porcelain.lines().filter(|l| l.starts_with('\t')).count() as u64
 }
 
-/// The commit of every porcelain header line, first appearance first.
-fn commits(porcelain: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+/// Every porcelain header line `<commit> <orig> <final>[ <count>]` as its
+/// final line and commit, merged into runs of consecutive lines.
+fn runs(porcelain: &str) -> Vec<Run> {
+    let mut lines: Vec<(u32, &str)> = Vec::new();
     for line in porcelain.lines() {
         let mut parts = line.split(' ');
         let Some(first) = parts.next() else { continue };
-        let header = matches!(first.len(), 40 | 64)
-            && first.bytes().all(|b| b.is_ascii_hexdigit())
-            && parts.next().is_some_and(|n| n.parse::<u32>().is_ok());
-        if header && !out.iter().any(|c| c == first) {
-            out.push(first.to_string());
+        let hex = matches!(first.len(), 40 | 64) && first.bytes().all(|b| b.is_ascii_hexdigit());
+        let orig = parts.next().and_then(|n| n.parse::<u32>().ok());
+        let fin = parts.next().and_then(|n| n.parse::<u32>().ok());
+        if let (true, Some(_), Some(n)) = (hex, orig, fin) {
+            lines.push((n, first));
+        }
+    }
+    lines.sort_unstable();
+    let mut out: Vec<Run> = Vec::new();
+    for (n, c) in lines {
+        match out.last_mut() {
+            Some(r) if r.commit == c && r.end + 1 == n => r.end = n,
+            Some(r) if r.end == n => {}
+            _ => out.push(Run {
+                commit: c.to_string(),
+                start: n,
+                end: n,
+            }),
         }
     }
     out
@@ -100,13 +116,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn porcelain_headers_name_each_commit_once() {
+    fn porcelain_headers_merge_into_runs_of_lines() {
         let a = "a".repeat(40);
         let b = "b".repeat(40);
         let text = format!(
-            "{a} 1 1 2\nauthor x\n\tline one\n{a} 2 2\nauthor x\n\tline two\n{b} 7 3 1\n\t{a} 9 9\n"
+            "{a} 1 1 2\nauthor x\n\tline one\n{a} 2 2\nauthor x\n\tline two\n\
+             {b} 7 3 1\n\t{a} 9 9\n{a} 4 4 1\n\tline four\n"
         );
-        assert_eq!(commits(&text), vec![a, b]);
-        assert_eq!(lines(&text), 3);
+        let run = |c: &str, start, end| Run {
+            commit: c.to_string(),
+            start,
+            end,
+        };
+        assert_eq!(
+            runs(&text),
+            vec![run(&a, 1, 2), run(&b, 3, 3), run(&a, 4, 4)]
+        );
+        assert_eq!(lines(&text), 4);
     }
 }

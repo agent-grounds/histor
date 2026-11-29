@@ -151,6 +151,14 @@ fn refused(r: Refused) -> ErrorEnv {
     }
 }
 
+/// Blame runs as `(start, end, revision)` in canonical selector form.
+/// §FS-trace.5 §DF-line-blame-runs
+fn blame_runs(format: &str, runs: Vec<blame::Run>) -> Vec<(u32, u32, String)> {
+    runs.into_iter()
+        .map(|r| (r.start, r.end, format!("git:{format}:{}", r.commit)))
+        .collect()
+}
+
 /// What a line query resolved before a vault is chosen: the checkout it
 /// blamed in, or the revision to blame in the held bytes.
 type Line = (Option<PathBuf>, Option<(Option<&'static str>, String)>);
@@ -213,13 +221,7 @@ fn line_query(
     };
     q.revision = Some(format!("git:{format}:{oid}"));
     match blame::blame(&dir, &oid, &path, *start, *end) {
-        Ok(commits) => {
-            q.blamed = commits
-                .iter()
-                .map(|c| format!("git:{format}:{c}"))
-                .collect();
-            q.seeds = q.blamed.clone();
-        }
+        Ok(runs) => q.set_blame(blame_runs(&format, runs)),
         Err(Refused::Unsupported(_)) => unsupported(q, q.revision.clone(), no_checkout),
         Err(e) => return Err(refused(e)),
     }
@@ -313,8 +315,7 @@ fn held_blame(pre: &Pre, w: &Walk<'_>, q: &mut Query) -> Result<(), ErrorEnv> {
     match blamed {
         Some(Ok((oid, f, commits))) => {
             q.revision = Some(format!("git:{f}:{oid}"));
-            q.blamed = commits.iter().map(|c| format!("git:{f}:{c}")).collect();
-            q.seeds = q.blamed.clone();
+            q.set_blame(blame_runs(&f, commits));
         }
         Some(Err(Refused::Unsupported(_))) => unsupported(
             q,
