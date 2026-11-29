@@ -554,6 +554,75 @@ fn custodian_tips_are_read_at_the_locator() {
     assert_eq!(v["items"][0]["dependencies"], serde_json::json!([]));
 }
 
+/// §FS-keep.7 item 1: `keep --all` records an observation of each declared
+/// custodian ref, even when the custodian is the scope's only target: a
+/// record without items, status `unheld` and receipt `null`
+/// (§FS-output.3 item 2), that a repeat at the same tips reuses and a moved
+/// tip supersedes.
+#[test]
+fn keep_all_observes_the_custodian_refs() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-all-custodian");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let m = git(&app, &["rev-parse", "HEAD"]);
+    let cust = env.dir.join("cust.git");
+    git(
+        &env.dir,
+        &["clone", "-q", "--bare", app.to_str().unwrap(), "cust.git"],
+    );
+    env.scope("demo", &[], &[&app], &[]);
+    let id = env.repo_id("demo");
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file)
+        .unwrap()
+        .replace("bundle     = \"self-contained\"", "bundle     = \"thin\"")
+        .replace("custodians = []", "custodians = [\"m\"]");
+    fs::write(
+        &file,
+        format!(
+            "{text}\n[custodians.m]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\nlocator = \"{}\"\n",
+            cust.display()
+        ),
+    )
+    .unwrap();
+    let all = || env.histor(&["--json", "--scope", "demo", "keep", "--all"]);
+
+    let r = all();
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "unheld", "a record that holds no bytes: {v}");
+    assert_eq!(v["items"], serde_json::json!([]));
+    assert_eq!(v["receipt"], serde_json::Value::Null, "no item, no custody");
+    let rec = v["record"].as_str().unwrap().to_string();
+    let refs = &body(&env, "demo", &rec)["details"]["custodian_refs"];
+    assert_eq!(
+        refs,
+        &serde_json::json!([{
+            "custodian": "m", "repository": id, "ref": "refs/heads/main", "oid": m,
+        }])
+    );
+
+    let v = all().json();
+    assert_eq!(
+        v["status"], "noop",
+        "the same tips are the same observation"
+    );
+    assert_eq!(v["record"], rec.as_str());
+
+    let n = commit(&app, "n.txt", "next\n", "N");
+    git(&app, &["push", "-q", cust.to_str().unwrap(), "HEAD:main"]);
+    let v = all().json();
+    assert_eq!(v["status"], "unheld");
+    let next = v["record"].as_str().unwrap();
+    assert_ne!(next, rec, "a moved tip is a new observation");
+    assert_eq!(
+        body(&env, "demo", next)["details"]["custodian_refs"][0]["oid"],
+        n
+    );
+}
+
 /// §FS-keep.2 item 4 §FS-revisions.7: a pull request's JSON is held as
 /// `pull.json`; `--offline` without `--from-json` is `source_unavailable`.
 #[test]

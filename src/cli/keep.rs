@@ -753,7 +753,7 @@ fn dry_run(g: &Global, d: &Declarations) -> Outcome {
 
 /// The parts of `--all`: every enrolled root, the sessions their accounting
 /// names, each once (§DF-session-named-once), and the custodian tips as
-/// observed details. §FS-keep.7 item 1
+/// the `custodian_refs` details. §FS-keep.7 item 1 §FS-revisions.5 item 1
 fn all_batch(d: &Declarations) -> Batch {
     let mut b = Batch::new(d.origins.first().map_or(d.name.clone(), |o| o.name.clone()));
     let roots = rhei::roots(d);
@@ -803,7 +803,14 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
         return Ok(dry_run(g, &w.decl));
     }
     let b = all_batch(&w.decl);
-    if b.parts.is_empty() && b.failures.is_empty() {
+    // An observed custodian tip is something to keep even with no item: it
+    // is appended as a record without items. §FS-keep.7 item 1
+    let observed = b
+        .details
+        .get("custodian_refs")
+        .and_then(Value::as_array)
+        .is_some_and(|t| !t.is_empty());
+    if b.parts.is_empty() && b.failures.is_empty() && !observed {
         let r = ResultEnv::noop(OP, None, Vec::new(), Vec::new());
         return Ok(finish_witness(g, &w, a.publish_witness, r));
     }
