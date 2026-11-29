@@ -936,14 +936,16 @@ pub fn answer(
     }
 }
 
-/// The retained `[links]` policy: both carriers on and models and cost off
-/// unless a retained policy says otherwise. §FS-scope-file.2 item 4
+/// The retained `[links]` policy, the policy object's `scope.links`: both
+/// carriers on and models and cost off unless a retained policy says
+/// otherwise. §FS-scope-file.1 §FS-scope-file.2 item 4 §FS-trace.7 item 3
 fn links(w: &Walk<'_>, works: &[String]) -> Links {
     let policy = w.policy(works).map(|(_, p)| p);
     let flag = |k: &str, default: bool| {
         policy
             .as_ref()
-            .and_then(|p| p.get("links"))
+            .and_then(|p| p.get("scope"))
+            .and_then(|s| s.get("links"))
             .and_then(|l| l.get(k))
             .and_then(Value::as_bool)
             .unwrap_or(default)
