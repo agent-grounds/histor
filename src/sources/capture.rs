@@ -429,6 +429,25 @@ fn build_bundles(store: &Store, parts: &mut [Part]) -> Result<(), Error> {
     Ok(())
 }
 
+/// A body never registers an erased member: a container holding one would
+/// re-import the erased bytes inside it, and containers are held whole, so
+/// the call refuses `erased`. Checked here, under the lock, against the
+/// erasures an erase just committed. §FS-erase.3 item 2 §FS-keep.6 item 5
+fn refuse_erased_members(txn: &Txn<'_>, details: &Map<String, Value>) -> Result<(), Error> {
+    let rows = details.get("contains").and_then(Value::as_array);
+    for row in rows.into_iter().flatten() {
+        let id = |k| row.get(k).and_then(Value::as_str).and_then(ObjectId::parse);
+        if let Some(m) = id("member").filter(|m| txn.erasures().targets.contains(m)) {
+            let c = id("container").map_or_else(String::new, |c| format!(" in {c}"));
+            return Err(Error::new(
+                "erased",
+                format!("member {m}{c} is erased and is not re-imported"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Appends the request as one record, or reuses the record of the same
 /// observation. §FS-keep.4 §FS-append.1 §FS-append.3
 pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
@@ -462,6 +481,7 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         .collect();
     let omitted_rows = sorted(omitted.iter().map(|(p, r)| omission(p, r)).collect());
     let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
+        refuse_erased_members(txn, &req.details)?;
         // Each file is read once, here, and hashed as it is staged: the
         // identity names exactly the bytes held. §FS-append.1 step 4
         let staged = req

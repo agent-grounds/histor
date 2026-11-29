@@ -599,6 +599,54 @@ fn erasing_a_member_takes_the_archive_that_contains_it() {
     assert_eq!(r.error()["code"], "native_verify_failed");
 }
 
+/// §FS-erase.3 item 2 §FS-keep.6 item 5: nothing resurrects an erased hash,
+/// not even inside a tar kept after the erasure. An archive with an erased
+/// member is refused `erased`, exit 1, whole, and appends nothing, so its
+/// bytes are never served as held custody.
+#[test]
+fn an_archive_kept_after_an_erasure_refuses_its_erased_member() {
+    let (env, _plans, root) = setup("archive-after-erase");
+    let secret: &[u8] = b"TOKEN=SYNTHETIC-0114\n";
+    fs::write(root.join("t.txt"), secret).unwrap();
+    root_selector(&env, &root);
+    let s = sha256(secret);
+    let target = format!("object:{s}");
+    let r = env.histor(&["--json", "erase", &target, "--reason", "test"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let head = env.histor(&["--json", "log"]).out();
+
+    let bytes = ustar(&[("t.txt", Some(secret)), ("u.txt", Some(b"other\n"))]);
+    let tar = env.dir.join("sec.tar");
+    fs::write(&tar, &bytes).unwrap();
+    let a = sha256(&bytes);
+    let bin = fake_rhei(&env.dir, &a);
+    let manifest = "c".repeat(64);
+    let args = [
+        "--json",
+        "keep",
+        "--archive",
+        tar.to_str().unwrap(),
+        "--run",
+        "r1",
+        "--digest",
+        &manifest,
+    ];
+    let r = env.histor_with(&args, &[("PATH", bin.to_str().unwrap())]);
+    let e = r.error();
+    assert_eq!((r.code, &e["code"]), (1, &json!("erased")), "{e}");
+    assert!(e["detail"].as_str().unwrap().contains(&target), "{e}");
+    assert_eq!(
+        env.histor(&["--json", "log"]).out(),
+        head,
+        "nothing appended"
+    );
+    let raw = env.histor(&["show", "--raw", &format!("object:{a}")]);
+    assert_eq!(raw.code, 1, "{}", String::from_utf8_lossy(&raw.stderr));
+    assert!(raw.stdout.is_empty(), "no byte of the tar is served");
+    let verify = env.histor(&["--json", "verify"]);
+    assert_eq!(verify.code, 0, "{}", verify.out());
+}
+
 /// §FS-trace.9 items 2, 7 and 8 §FS-trace.10 item 4: a held archive that
 /// reaches no work is an answer, not `no_record`: an object or record query
 /// shows the archive and its native-verify coverage and is `partial` with the
