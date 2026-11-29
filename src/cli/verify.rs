@@ -360,7 +360,8 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         .transpose()?;
     let target =
         resolve_read(g, OP, None)?.ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
-    if !target.root.exists() {
+    // §FS-vault.1: an empty directory is no vault, as a missing path is.
+    if !Vault::exists(&target.root) {
         return Err(ErrorEnv::new(
             OP,
             "scope_unknown",

@@ -534,3 +534,49 @@ fn a_selector_verifies_what_the_walk_reaches() {
         .clone();
     assert_eq!(f["object"], b.as_str());
 }
+
+/// §FS-vault.1 §FS-cli.3 item 4: `--store` on a directory holding neither
+/// `VAULT_FORMAT` nor `HEAD` is no vault, reported as for a path that does
+/// not exist; a vault whose `VAULT_FORMAT` is missing beside a `HEAD`, or
+/// names another version, stays `unsupported_version`. §DF-no-vault
+#[test]
+fn an_empty_store_directory_is_no_vault() {
+    let env = Env::new("no-vault");
+    let empty = env.dir.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let missing = env.dir.join("nonexistent");
+    for dir in [&empty, &missing] {
+        let store = dir.to_str().unwrap();
+        for verb in ["verify", "log"] {
+            let r = env.histor(&[verb, "--store", store, "--json"]);
+            let e = r.error();
+            assert_eq!(
+                (r.code, e["code"].as_str()),
+                (1, Some("scope_unknown")),
+                "{verb} {store}"
+            );
+            assert_eq!(
+                e["detail"],
+                format!("no vault at {store}"),
+                "{verb} {store}"
+            );
+        }
+    }
+
+    let vault = env.init("demo");
+    let store = vault.to_str().unwrap();
+    fs::remove_file(vault.join("VAULT_FORMAT")).unwrap();
+    let r = env.histor(&["log", "--store", store, "--json"]);
+    assert_eq!(
+        (r.code, r.error()["code"].as_str()),
+        (1, Some("unsupported_version"))
+    );
+    let r = env.histor(&["verify", "--store", store, "--json"]);
+    assert_eq!(codes(&r.json()), vec!["unsupported_version"]);
+    fs::write(vault.join("VAULT_FORMAT"), "histor.vault.v2\n").unwrap();
+    let r = env.histor(&["log", "--store", store, "--json"]);
+    assert_eq!(
+        (r.code, r.error()["code"].as_str()),
+        (1, Some("unsupported_version"))
+    );
+}

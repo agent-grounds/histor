@@ -78,13 +78,16 @@ impl Vault {
         self.root.join("tmp")
     }
 
-    /// Whether `root` holds a vault at all.
+    /// Whether `root` holds a vault at all: `VAULT_FORMAT` or `HEAD`. A path
+    /// holding neither, an empty directory included, is no vault.
+    /// §FS-vault.1 §DF-no-vault
     pub fn exists(root: &Path) -> bool {
         root.join("VAULT_FORMAT").exists() || root.join("HEAD").exists()
     }
 
-    /// Opens an existing vault of this format. A missing vault is
-    /// `scope_unknown`; any other `VAULT_FORMAT` is `unsupported_version`.
+    /// Opens an existing vault of this format. No vault at `root` is
+    /// `scope_unknown`; a vault with any other or no `VAULT_FORMAT` is
+    /// `unsupported_version`. §FS-vault.1
     pub fn open(root: &Path) -> Result<Vault, Error> {
         let v = Vault::at(root);
         match fs::read(v.format_file()) {
@@ -97,7 +100,7 @@ impl Vault {
                     VAULT_FORMAT.trim_end()
                 ),
             )),
-            Err(_) if !root.exists() => Err(Error::new(
+            Err(_) if !Vault::exists(root) => Err(Error::new(
                 "scope_unknown",
                 format!("no vault at {}", root.display()),
             )),

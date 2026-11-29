@@ -1680,6 +1680,12 @@ mode = "off"   # off | append-only | git-backup
 
 `<scope>` is the scope's name. Any other `VAULT_FORMAT` is
 `unsupported_version`. [§DF-git-layout](docs/decisions/functional/git-layout.md#df-git-layout-storage-follows-gits-layout-and-keeps-erasable-data-in-bodies)
+A directory is a vault when it holds `VAULT_FORMAT` or `HEAD`. A path that
+holds neither, an empty directory included, is no vault: every verb reports it
+as for a path that does not exist, `scope_unknown`, exit 1 ([§FS-cli.3](requirements.md#3-which-scopes-a-call-may-see) item 4).
+A vault whose `VAULT_FORMAT` is missing or names another version is
+`unsupported_version`.
+[§DF-no-vault](docs/decisions/functional/no-vault.md#df-no-vault-a-directory-without-vault_format-or-head-is-no-vault)
 
 ### 2. Readable without histor
 
