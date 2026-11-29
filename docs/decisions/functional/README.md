@@ -26,6 +26,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-root-identity](root-identity.md#df-root-identity-a-rhei-root-is-its-directory-not-its-path) | T3: a rhei root is its directory, not its path |
 | [§DF-isolated-proof](isolated-proof.md#df-isolated-proof-the-acceptance-proof-runs-isolated-or-not-at-all) | D09: the acceptance proof runs isolated |
 | [§DF-git-decides-authored](git-decides-authored.md#df-git-decides-authored-git-decides-what-a-disposal-holds) | E2E-7: git decides what a disposal holds |
+| [§DF-dispose-covers-workspace](dispose-covers-workspace.md#df-dispose-covers-workspace-a-held-disposal-covers-the-workspace-source) | E2E r2: a held disposal covers the workspace source |
 | [§DF-dispose-holds-head](dispose-holds-head.md#df-dispose-holds-head-a-disposal-holds-the-commits-only-head-or-a-local-branch-keeps) | E2E-9/D9: a disposal holds what only HEAD or a local branch keeps |
 | [§DF-dispose-holds-own-repository](dispose-holds-own-repository.md#df-dispose-holds-own-repository-disposing-a-main-checkout-holds-what-only-its-git-directory-keeps) | E2E r2: disposing a main checkout holds what only its git directory keeps |
 | [§DF-dispose-records-deletions](dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted) | E2E-31/D31: a disposal records the tracked files the worktree deleted |
