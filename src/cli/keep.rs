@@ -1353,6 +1353,15 @@ fn dispose_parts(
     p.details.insert("roots".into(), json!(roots));
     p.details.insert("deleted".into(), json!(deleted));
     p.details.insert(prefix_key.into(), prefix);
+    // A head no tip holds is named with the refs that kept it, part of the
+    // item's identity. §FS-workspace.2 item 3 §DF-dispose-names-unheld-head
+    if let (Some(h), false) = (&head, bound.head_refs.is_empty()) {
+        let on = json!(bound.head_refs);
+        p.nodes.insert(h.clone(), json!({ "observed_on": on }));
+        if let Value::Object(inv) = &mut p.inventory {
+            inv.insert("head_observed_on".into(), on);
+        }
+    }
     // A held disposal observes its workspace, as a root's capture does its
     // own. §FS-workspace.2 §DF-dispose-covers-workspace
     p.coverage

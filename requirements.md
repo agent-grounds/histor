@@ -1481,7 +1481,8 @@ Every code id `BUILD.json` lists is an object of some `repo/<repo-key>/` or a
 gap. A commit reaches `repo/` only as bytes a reached record holds: a held
 bundle, its tips and ancestors, a commit held at zero distance, or a
 prerequisite fetched for them. A commit a reached record only names, as a pull
-request's `lands` names the commit it landed, is in no `repo/` until a record
+request's `lands` names the commit it landed or a disposal its `head` a remote
+keeps ([§FS-workspace.2](requirements.md#2-disposal) item 3), is in no `repo/` until a record
 holds it, such as a keep of the base branch after the merge, which the walk
 reaches as the commit's oldest holder even when the branch moved on before the
 keep ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 2). Each such code id
@@ -2391,7 +2392,20 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
    held commit its files apply to and the branch each tip was after the
    worktree and the branch are gone; a commit held only through a reflog
    entry or another worktree's HEAD records no name.
-   [§DF-dispose-observes-refs](docs/decisions/functional/dispose-observes-refs.md#df-dispose-observes-refs-a-disposal-records-the-refs-each-held-tip-was-read-under) A boundary holding the
+   [§DF-dispose-observes-refs](docs/decisions/functional/dispose-observes-refs.md#df-dispose-observes-refs-a-disposal-records-the-refs-each-held-tip-was-read-under)
+   A disposal names its `head` whether or not it holds it. A `head` that a
+   remote-tracking or custodian ref keeps is no tip above, so the record
+   holds no revision for it, and the workspace item records as that commit's
+   `observed_on` `HEAD` and every ref whose commit it is, part of the item's
+   identity: trace of the workspace or of the disposal's record lists the
+   commit as a revision node with those names, so the reader sees that the
+   files apply to a base the vault does not hold and which ref kept it, and
+   a restore that reaches no record holding it carries its `code_unheld` gap
+   ([§FS-restore.5](requirements.md#5-missing-bytes)). The receipt is unchanged: such a ref is no custodian
+   ([§FS-revisions.4](requirements.md#4-bundles) item 2), so no dependency row names it. A named,
+   unheld `head` does not reach the disposal: the base may be anyone's
+   commit, and trace of it answers as before.
+   [§DF-dispose-names-unheld-head](docs/decisions/functional/dispose-names-unheld-head.md#df-dispose-names-unheld-head-a-disposal-names-a-head-it-does-not-hold) A boundary holding the
    repository's own git directory, its main checkout, deletes the repository
    with it: that `.git` is the worktree's repository, not a nested one (item
    2), and every commit git still reaches only there, from any other ref (a

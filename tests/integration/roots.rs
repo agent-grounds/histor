@@ -3122,6 +3122,96 @@ fn a_disposal_records_the_refs_each_held_tip_was_read_under() {
     assert_eq!(item(&ws2)["head"], rev.as_str());
 }
 
+/// §FS-workspace.2 item 3 §FS-restore.5 §DF-dispose-names-unheld-head: when a
+/// remote-tracking ref keeps the disposed worktree's HEAD, the disposal holds
+/// no revision for it, yet names it: trace of the workspace lists the head
+/// with the refs it was read under, so the reader sees who kept the base, and
+/// a restore of the disposal carries its `code_unheld` gap. The head does not
+/// reach the disposal: trace of the commit stays `no_record`.
+#[test]
+fn a_disposal_names_a_head_a_remote_keeps() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-unheld-head");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let base = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["update-ref", "refs/remotes/origin/main", &base]);
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            wt.to_str().unwrap(),
+            "origin/main",
+        ],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::write(wt.join("a.txt"), "edit\n").unwrap();
+    env.scope("demo", &[&env.dir.join("plans")], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
+    let record = v["record"].as_str().unwrap().to_string();
+    git(
+        &app,
+        &["worktree", "remove", "--force", wt.to_str().unwrap()],
+    );
+
+    let rev = format!("git:sha1:{base}");
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let t = env
+        .histor(&["trace", "--scope", "demo", &ws, "--json"])
+        .json();
+    let node = t["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == rev.as_str())
+        .cloned();
+    assert_eq!(
+        node.map(|n| n["attributes"]["observed_on"].clone()),
+        Some(json!([
+            "HEAD",
+            "refs/heads/main",
+            "refs/remotes/origin/main"
+        ])),
+        "{t}"
+    );
+    let text = env.histor(&["trace", "--scope", "demo", &ws]);
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        text.lines().any(
+            |l| l.starts_with(&format!("node revision git:sha1:{}", &base[..12]))
+                && l.contains("refs/remotes/origin/main")
+        ),
+        "{text}"
+    );
+
+    let out = env.histor(&["restore", "--scope", "demo", &record, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let m: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("out/manifest.json")).unwrap()).unwrap();
+    let gaps: Vec<&Value> = m["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["subject"] == rev.as_str())
+        .collect();
+    assert_eq!(gaps.len(), 1, "{m}");
+    assert_eq!(gaps[0]["code"], "code_unheld");
+
+    let t = env
+        .histor(&["trace", "--scope", "demo", &rev, "--json"])
+        .json();
+    assert_eq!(t["status"], "no_record", "{t}");
+}
+
 /// §FS-workspace.2 item 3 §DF-dispose-holds-own-repository: disposing a
 /// repository's own checkout deletes its git directory, so every commit git
 /// still reaches only there (the stash, an unpushed tag's commit, a
