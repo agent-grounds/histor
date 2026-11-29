@@ -943,6 +943,28 @@ fn a_held_root_without_a_work_answers_partial() {
     assert_eq!(v["gaps"][0]["code"], "cause_unknown", "{v}");
 }
 
+/// §FS-trace.9 item 7: `cause_unknown` is the answer that reaches no retained
+/// record, `work_unknown` the one that reaches a record but no work; each
+/// gap's detail says which, so the two never read alike.
+#[test]
+fn cause_unknown_detail_says_nothing_retained_is_reached() {
+    let (env, _plans, root) = setup("cause-unknown-detail");
+    let detail = |target: &str, code: &str| -> String {
+        let r = env.histor(&["trace", "--scope", "demo", target, "--format", "json"]);
+        let v = r.json();
+        let g = v["gaps"].as_array().unwrap().iter();
+        let g = g.filter(|g| g["code"] == code).collect::<Vec<_>>();
+        assert_eq!(g.len(), 1, "{v}");
+        g[0]["detail"].as_str().unwrap().to_owned()
+    };
+    let absent = format!("rhei:local/{}", "0".repeat(32));
+    let cause = detail(&absent, "cause_unknown");
+    let work = detail(&root_selector(&env, &root), "work_unknown");
+    assert_eq!(cause, "no retained record is reached");
+    assert!(!cause.contains("work"), "{cause}");
+    assert_ne!(cause, work);
+}
+
 /// §FS-output.5 §FS-keep.5: candidates lists selectors only for an ambiguous
 /// or malformed selector. A target another scope owns, and a target that
 /// cannot be held, refuse with no candidates; the detail names the owning

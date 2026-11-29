@@ -965,7 +965,7 @@ pub fn answer(
     // §FS-trace.9 item 7 §FS-trace.9 item 8 §DF-held-is-an-answer
     let reached_any = w.reached_any();
     if !reached_any {
-        let d = "no retained record reaches a work";
+        let d = "no retained record is reached";
         push_gap(&mut gaps, gap(&q.id, "cause_unknown", d, Value::Null));
     } else if works.is_empty() {
         let d = "the held records reach no work";
