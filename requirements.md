@@ -2032,6 +2032,9 @@ name; a task is no node of its own. Each accounting-named session is also
 An invocation record that is not a JSON object establishes no run, task,
 session or model row; it is reported instead ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4, [§FS-sources.5](requirements.md#5-prompts)
 item 3). [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)
+An agent task the root's own spawn records under `runtime/spawns/` show ran,
+but that no invocation record names, is no task of the run; it is a named
+`accounting` gap instead ([§FS-sources.5](requirements.md#5-prompts) item 3). [§DF-uncovered-agent-task-is-a-gap](docs/decisions/functional/uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)
 
 The same invocation records establish the root's model rows (§FS-trace.5),
 one per distinct (`state`, `model`, harness), the harness named as for a
@@ -2101,6 +2104,11 @@ capability.
    A root's `accounting` row is also a `gap` when any of its invocation
    records is not a JSON object, with reason `N of M invocation records
    unreadable`. [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)
+   So is it when an agent spawn record (`runtime/spawns/*.json` with `kind`
+   `agent`) names a `task` no invocation record names, with reason `N of M
+   agent tasks without invocation records: T1, T2`, the uncovered tasks
+   sorted; with both, the reasons are joined by `; `, unreadable first.
+   [§DF-uncovered-agent-task-is-a-gap](docs/decisions/functional/uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)
 
 ### 6. Forge
 

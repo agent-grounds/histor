@@ -1633,6 +1633,73 @@ fn a_root_establishes_its_runs_and_tasks() {
     }
 }
 
+/// §FS-sources.1 §FS-sources.5 item 3 §FS-coverage.1
+/// §DF-uncovered-agent-task-is-a-gap: an agent task the root's own spawn
+/// records show ran, but that no invocation record names, keeps the run's
+/// `tasks` to the accounting and makes the root's `accounting` row a gap
+/// naming the task; a program spawn, which writes no invocation record, and a
+/// covered agent task are no gap.
+#[test]
+fn an_agent_spawn_without_accounting_is_a_named_gap() {
+    let (env, _plans, root) = setup("root-uncovered");
+    let inv = root.join("runtime/accounting/invocations");
+    fs::write(
+        inv.join("i2.json"),
+        r#"{"agent":"a-1","run_id":"r1","task_id":"t1"}"#,
+    )
+    .unwrap();
+    let spawns = root.join("runtime/spawns");
+    fs::create_dir_all(&spawns).unwrap();
+    let spawn = |name: &str, kind: &str, task: &str| {
+        let body = format!(r#"{{"kind":"{kind}","worker":"w","task":"{task}","code":0}}"#);
+        fs::write(spawns.join(name), body).unwrap();
+    };
+    spawn("task-t1.json", "agent", "t1");
+    spawn("task-t2.json", "agent", "t2");
+    spawn("task-t3.json", "program", "t3");
+    let sel = root_selector(&env, &root);
+    let t = env
+        .histor(&["trace", "--scope", "demo", &sel, "--json"])
+        .json();
+    let run = t["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["kind"] == "run")
+        .cloned()
+        .unwrap();
+    assert_eq!(run["attributes"]["tasks"], json!(["t1"]), "{t}");
+    let acc: Vec<&Value> = t["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["source"] == "accounting" && r["subject"] == sel.as_str())
+        .collect();
+    assert_eq!(acc.len(), 1, "{t}");
+    assert_eq!(acc[0]["state"], "gap", "{t}");
+    assert_eq!(
+        acc[0]["reason"], "1 of 2 agent tasks without invocation records: t2",
+        "{t}"
+    );
+    fs::write(
+        inv.join("i3.json"),
+        r#"{"agent":"a-2","run_id":"r1","task_id":"t2"}"#,
+    )
+    .unwrap();
+    let again = root_selector(&env, &root);
+    let t = env
+        .histor(&["trace", "--scope", "demo", &again, "--json"])
+        .json();
+    let acc = t["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["source"] == "accounting" && r["subject"] == again.as_str())
+        .cloned()
+        .unwrap();
+    assert_eq!(acc["state"], "present", "{t}");
+}
+
 /// §FS-sources.1 §FS-coverage.6 §DF-models-from-accounting: a root's
 /// invocation records establish its model rows, one per (state, model,
 /// harness), with exact recorded micro-USD apart from a count of unknown

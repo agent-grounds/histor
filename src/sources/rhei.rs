@@ -393,6 +393,40 @@ pub fn unreadable(files: &[File]) -> Vec<String> {
         .collect()
 }
 
+const SPAWNS: &[u8] = b"runtime/spawns/";
+
+/// The agent tasks a root's held spawn records show ran but that no
+/// invocation record names as its `task_id`, sorted and distinct, with the
+/// count of distinct agent tasks. A program spawn writes no invocation record,
+/// so only a record whose `kind` is `agent` is reconciled, by task.
+/// §FS-sources.1 §FS-sources.5 item 3 §DF-uncovered-agent-task-is-a-gap
+pub fn uncovered_tasks(files: &[File]) -> (Vec<String>, usize) {
+    let json = |f: &File| {
+        f.body
+            .read()
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    };
+    let covered: BTreeSet<String> = files
+        .iter()
+        .filter(|f| is_invocation(&f.path))
+        .filter_map(|f| json(f)?["task_id"].as_str().map(str::to_owned))
+        .collect();
+    let agent: BTreeSet<String> = files
+        .iter()
+        .filter(|f| {
+            f.path
+                .strip_prefix(SPAWNS)
+                .is_some_and(|n| n.ends_with(b".json") && !n.contains(&b'/'))
+        })
+        .filter_map(json)
+        .filter(|v| v["kind"] == "agent")
+        .filter_map(|v| v["task"].as_str().map(str::to_owned))
+        .collect();
+    let n = agent.len();
+    (agent.difference(&covered).cloned().collect(), n)
+}
+
 /// A root's model rows, from its held invocation records in path order: one
 /// per distinct (`state`, `model`, harness), a missing field `null`, with the
 /// record count, the exact sum of the USD-priced records' `amount_micro`
@@ -609,8 +643,9 @@ const MISSING_EVIDENCE: &str = "missing_evidence";
 /// one removed or replaced since it was found holds nothing of it, so it is
 /// `bytes_missing`, never an empty inventory. `accounting` is graded like
 /// `rhei-prompts`: no invocation record is a `gap`, and so is one it cannot
-/// read. §FS-workspace.1 §FS-begin.5 §FS-sources.5 item 3
-/// §DF-unreadable-invocation-is-reported
+/// read or an agent task it does not cover. §FS-workspace.1 §FS-begin.5
+/// §FS-sources.5 item 3 §DF-unreadable-invocation-is-reported
+/// §DF-uncovered-agent-task-is-a-gap
 pub fn inventory(root: &Root) -> Result<Inventory, Error> {
     let target = root.selector();
     let shown = root.path.display().to_string();
@@ -638,15 +673,25 @@ pub fn inventory(root: &Root) -> Result<Inventory, Error> {
         .any(|f| f.path.starts_with(b"runtime/accounting/invocations/"));
     let unread = unreadable(&inv.files).len();
     let records = inv.files.iter().filter(|f| is_invocation(&f.path)).count();
-    inv.coverage.push(match (accounting, unread) {
+    let (uncovered, agents) = uncovered_tasks(&inv.files);
+    let mut gaps = Vec::new();
+    if unread > 0 {
+        gaps.push(format!(
+            "{unread} of {records} invocation records unreadable"
+        ));
+    }
+    // An agent spawn no invocation record covers. §DF-uncovered-agent-task-is-a-gap
+    if !uncovered.is_empty() {
+        gaps.push(format!(
+            "{} of {agents} agent tasks without invocation records: {}",
+            uncovered.len(),
+            uncovered.join(", ")
+        ));
+    }
+    inv.coverage.push(match (accounting, gaps.is_empty()) {
         (false, _) => coverage(&target, "accounting", "gap", MISSING_EVIDENCE),
-        (true, 0) => coverage(&target, "accounting", "present", ""),
-        (true, n) => coverage(
-            &target,
-            "accounting",
-            "gap",
-            &format!("{n} of {records} invocation records unreadable"),
-        ),
+        (true, true) => coverage(&target, "accounting", "present", ""),
+        (true, false) => coverage(&target, "accounting", "gap", &gaps.join("; ")),
     });
     Ok(inv)
 }
