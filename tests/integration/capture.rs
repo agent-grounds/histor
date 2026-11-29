@@ -926,7 +926,7 @@ fn a_zero_distance_revision_restores_from_its_code_base() {
 /// §FS-restore.5 §FS-restore.2 item 5 §DF-thin-bundles: `--allow-partial`
 /// exports what is available. A self-contained bundle materializes
 /// `repo/<repo-key>/` although another bundle of the same repository lacks
-/// its base; only that bundle has a gap.
+/// a base the self-contained one does not carry; only that bundle has a gap.
 #[test]
 fn a_restorable_bundle_materializes_beside_one_missing_its_base() {
     if !has_git() {
@@ -934,11 +934,13 @@ fn a_restorable_bundle_materializes_beside_one_missing_its_base() {
     }
     let env = Env::new("cap-partial-repo");
     let app = repo(&env.dir.join("app"), "sha1");
+    commit(&app, "m.txt", "m\n", "M");
     let cust = env.dir.join("cust.git");
     let app_dir = app.to_str().unwrap();
     git(&env.dir, &["clone", "-q", "--bare", app_dir, "cust.git"]);
     git(&app, &["checkout", "-q", "-b", "f"]);
     let x = commit(&app, "x.txt", "x\n", "X");
+    git(&app, &["checkout", "-q", "-b", "g", "main~1"]);
     let y = commit(&app, "y.txt", "y\n", "Y");
     env.scope("demo", &[], &[&app], &[]);
     let id = env.repo_id("demo");
@@ -981,10 +983,15 @@ fn a_restorable_bundle_materializes_beside_one_missing_its_base() {
     assert_eq!(gaps[0]["code"], "missing_required");
     assert_eq!(mf["repositories"][0]["materialized"], true, "{mf}");
     let restored = env.dir.join(format!("out/repo/{key}"));
-    for c in [&x, &y] {
-        let spec = format!("{c}^{{commit}}");
-        assert_eq!(git(&restored, &["rev-parse", "--verify", &spec]), *c);
-    }
+    let spec = format!("{y}^{{commit}}");
+    assert_eq!(git(&restored, &["rev-parse", "--verify", &spec]), y);
+    let absent = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&restored)
+        .args(["cat-file", "-e", &format!("{x}^{{commit}}")])
+        .status()
+        .unwrap();
+    assert!(!absent.success(), "X needs the missing base");
 }
 
 /// §FS-restore.5 §FS-restore.1 item 3 §FS-output.3 items 2 and 4

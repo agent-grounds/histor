@@ -9,7 +9,10 @@ when a carried commit is a seed of the walk: a git id the query names, or a
 blamed revision. Carrying relates the commit to nothing, so the walk matches
 it against the seeds only. A carried commit without a trailer answers
 `partial` with `work_unknown` and the bundle as its artifact; restore exports
-that bundle.
+that bundle. A commit a held bundle carries, its tip or one in its item's
+`carries`, also supplies another bundle's prerequisite, so an older thin
+bundle of a revision later kept self-contained resolves without a code base.
+[§FS-restore.5](../../../requirements.md#5-missing-bytes)
 [§FS-revisions.4](../../../requirements.md#4-bundles) [§FS-revisions.8](../../../requirements.md#8-links-in-commits-and-pull-requests) [§FS-trace.9](../../../requirements.md#9-what-the-walk-reads) [§FS-trace.10](../../../requirements.md#10-resolving-the-query) [§FS-restore.1](../../../requirements.md#1-forms)
 
 **Why.** Only a keep's target counted as held, so the non-tip commits of a
@@ -21,4 +24,8 @@ repository and off the bundles, and gives the same bytes for the same cut.
 Matching carriage against the seeds only stops every later self-contained
 bundle, which carries all history, from being reached from every older
 entity. The list grows with a self-contained bundle's history; a thin
-bundle bounds it at its base.
+bundle bounds it at its base. Counting only tips as supplied bases refused
+the ship sequence's own idempotent re-keep after the base branch moved: the
+self-contained bundle held the thin one's base, yet restore reported it
+missing. A resolved bundle brings every ancestor of its tips, so whatever a
+keep listed as carried below such a tip is present.
