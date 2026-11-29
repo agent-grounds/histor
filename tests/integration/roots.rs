@@ -1266,6 +1266,113 @@ fn an_unreadable_root_file_is_lost_alone() {
     assert_eq!(rows[0]["path"], "tasks/z.md");
 }
 
+/// §FS-workspace.3 §FS-workspace.2 item 1 §DF-unlisted-directory-is-lost: a
+/// directory whose entries cannot be listed is lost as its own path, never
+/// held as an empty `directory` entry. An untracked one, a tracked one (whose
+/// tracked file is then no deletion) and one inside a contained root each
+/// refuse a strict disposal, exit 1, naming the directory, with nothing
+/// published; with `--allow-loss` each is a `loss` row and a `loss` omission.
+#[test]
+fn an_unlistable_directory_is_lost_not_held_empty() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-unlisted");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir_all(wt.join("kept")).unwrap();
+    commit(&wt, "kept/t.txt", "t\n", "kept");
+    let root = rhei_root(
+        &wt.join("panta/p"),
+        "s-5",
+        &env.dir.join("sessions/s-5.jsonl"),
+    );
+    fs::create_dir_all(wt.join("notes")).unwrap();
+    fs::write(wt.join("notes/draft.txt"), "only copy\n").unwrap();
+    fs::write(wt.join("kept/u.txt"), "u\n").unwrap();
+    fs::create_dir_all(root.join("tasks/sub")).unwrap();
+    fs::write(root.join("tasks/sub/s.md"), "s\n").unwrap();
+    let dirs = [wt.join("notes"), wt.join("kept"), root.join("tasks/sub")];
+    let chmod = |m: u32| {
+        for d in &dirs {
+            fs::set_permissions(d, fs::Permissions::from_mode(m)).unwrap();
+        }
+    };
+    chmod(0o000);
+    if fs::read_dir(&dirs[0]).is_ok() {
+        chmod(0o755);
+        return; // a superuser lists it anyway
+    }
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+    let dir = wt.to_str().unwrap();
+
+    let before = head(&env.vault("demo"));
+    let strict = keep(&env, &["--dispose", dir, "--require-held"]);
+    let after_strict = head(&env.vault("demo"));
+    let loss = keep(&env, &["--dispose", dir, "--allow-loss", "accepted"]);
+    chmod(0o755);
+    assert_eq!(strict.code, 1, "{}", strict.out());
+    assert_eq!(after_strict, before, "nothing was published");
+    let detail = strict.error()["detail"].as_str().unwrap().to_string();
+    assert!(
+        dirs.iter().any(|d| detail.contains(d.to_str().unwrap())),
+        "the refusal names the directory: {detail}"
+    );
+    assert_eq!(loss.code, 0, "{}", String::from_utf8_lossy(&loss.stderr));
+    let v = loss.json();
+    assert_eq!(v["status"], "loss");
+    let rec = v["record"].as_str().unwrap();
+    let b = body(&env, "demo", rec);
+    let items = b["details"]["items"].as_array().unwrap();
+    let lost = |prefix: &str| -> Vec<Value> {
+        let row = items
+            .iter()
+            .find(|i| i["target"].as_str().unwrap().starts_with(prefix))
+            .unwrap();
+        assert_eq!(row["status"], "loss", "{row}");
+        row["loss"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["path"].clone())
+            .collect()
+    };
+    assert_eq!(lost("workspace:"), vec![json!("kept"), json!("notes")]);
+    assert_eq!(lost("rhei:"), vec![json!("tasks/sub")]);
+    let ws = items
+        .iter()
+        .find(|i| i["target"].as_str().unwrap().starts_with("workspace:"))
+        .unwrap();
+    assert_eq!(
+        ws["deleted"],
+        json!([]),
+        "a tracked file it cannot see is no deletion"
+    );
+    let omitted: Vec<&str> = b["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["reason"] == "loss")
+        .map(|o| o["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(omitted.len(), 3, "{omitted:?}");
+    for end in ["/kept", "/notes", "/tasks/sub"] {
+        assert!(omitted.iter().any(|p| p.ends_with(end)), "{omitted:?}");
+    }
+    let entries = tree(&env, "demo", rec);
+    assert!(
+        !entries.iter().any(|e| ["/kept", "/notes", "/tasks/sub"]
+            .iter()
+            .any(|x| e.0.ends_with(x))),
+        "an unlisted directory is never held empty: {entries:?}"
+    );
+}
+
 /// §FS-erase.3 item 2 §FS-workspace.3 §FS-keep.3 item 6: a live source that
 /// still has erased bytes never re-imports them. A keep of its root refuses
 /// with `erased`; with `--allow-loss` it records a loss that holds every
