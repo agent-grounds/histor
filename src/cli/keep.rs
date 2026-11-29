@@ -898,13 +898,17 @@ fn all_batch(d: &Declarations, works: &BTreeSet<String>) -> Batch {
 }
 
 /// A session the scope already holds blocks nothing when its transcript
-/// cannot be read, as one its harness cleaned up: its failure is dropped, so
-/// it adds no item and no finding. Held is a `held` item of an earlier record
-/// whose objects no erasure withholds.
-/// §FS-keep.7 item 4 §DF-held-session-source-may-vanish
+/// cannot be read or located, as one its harness cleaned up: its failure, or
+/// its unlocated `unheld` part, is dropped, so it adds no item and no finding
+/// and its newest coverage stays the held one. Held is a `held` item of an
+/// earlier record whose objects no erasure withholds.
+/// §FS-keep.7 item 4 §DF-held-session-source-may-vanish §DF-newest-coverage
 fn drop_held_sessions(store: &store::Store, b: &mut Batch) -> Result<(), ErrorEnv> {
     let session = |t: &str| t.starts_with("session:");
-    if !b.failures.iter().any(|f| session(&f.target)) {
+    // A secrets transcript is reported by its `secret` omission, never
+    // dropped. §DF-secret-transcript-is-not-taken
+    let unlocated = |p: &Part| p.hold == Hold::Unheld && p.omitted.is_empty() && session(&p.target);
+    if !b.failures.iter().any(|f| session(&f.target)) && !b.parts.iter().any(unlocated) {
         return Ok(());
     }
     let err = |e| ErrorEnv::from_store(OP, e);
@@ -933,6 +937,8 @@ fn drop_held_sessions(store: &store::Store, b: &mut Batch) -> Result<(), ErrorEn
     }
     b.failures
         .retain(|f| !(session(&f.target) && held.contains(&f.target)));
+    b.parts
+        .retain(|p| !(unlocated(p) && held.contains(&p.target)));
     Ok(())
 }
 

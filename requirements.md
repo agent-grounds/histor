@@ -765,8 +765,10 @@ authorized scopes that do.
    refuses, exit 1. [§DF-unlocated-session-is-reported](docs/decisions/functional/unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate)
    The exception is a session the scope already holds: a `held` item of an
    earlier record whose objects no erasure withholds. Its transcript that
-   cannot be read, as one its harness cleaned up, adds no item and no
-   finding, and the call keeps everything else.
+   cannot be read, or that no locator finds any more, as one its harness
+   cleaned up, adds no item and no finding: its newest
+   `accounting-transcripts` row stays the held one, and the call keeps
+   everything else with its receipt.
    [§DF-held-session-source-may-vanish](docs/decisions/functional/held-session-source-may-vanish.md#df-held-session-source-may-vanish-a-held-sessions-vanished-transcript-blocks-nothing)
    A session whose transcript is a secrets file ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)) is
    likewise an `unheld` item with an `accounting-transcripts` gap; its

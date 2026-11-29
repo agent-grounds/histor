@@ -423,3 +423,59 @@ fn a_held_session_whose_transcript_vanished_blocks_nothing() {
     assert_eq!(r.code, 1, "{}", r.out());
     assert_eq!(r.error()["code"], "bytes_missing", "{}", r.out());
 }
+
+/// §FS-keep.7 item 4 §DF-held-session-source-may-vanish §DF-newest-coverage:
+/// a held session found by a locator, whose transcript its harness later
+/// cleans up, is not unlocated: `--all` adds no `unheld` item and no
+/// finding for it, every later call keeps a receipt, and trace still grades
+/// its `accounting-transcripts` coverage present.
+#[test]
+fn a_held_located_session_whose_transcript_vanished_stays_present() {
+    let env = Env::new("sessions-located-vanished");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    env.scope("demo", &[&plans], &[], &[]);
+    name_session(&root, "i2.json", "claude-code", "s-cld");
+    let transcript = env
+        .dir
+        .join("home/.claude/projects/-srv-work-app/s-cld.jsonl");
+    write(&transcript, b"{\"synthetic\":\"claude\"}\n");
+    let first = keep(&env, &["--all"]);
+    assert_eq!(first.code, 0, "{}", first.out());
+    let sel = first.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap().to_string())
+        .find(|t| t.ends_with("/claude-code/s-cld"))
+        .unwrap();
+    fs::remove_file(&transcript).unwrap();
+    for _ in 0..2 {
+        let r = keep(&env, &["--all"]);
+        assert_eq!(r.code, 0, "{}", r.out());
+        let a = r.json();
+        assert_ne!(a["receipt"], Value::Null, "{a}");
+        assert_eq!(a["findings"], serde_json::json!([]), "{a}");
+        let unheld = a["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|i| i["status"] == "unheld");
+        assert!(!unheld, "{a}");
+    }
+    let t = env
+        .histor(&["trace", "--scope", "demo", &sel, "--json"])
+        .json();
+    let rows: Vec<&Value> = t["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["subject"] == sel.as_str() && c["source"] == "accounting-transcripts")
+        .collect();
+    assert_eq!(rows.len(), 1, "{t}");
+    assert_eq!(rows[0]["state"], "present", "{t}");
+}
