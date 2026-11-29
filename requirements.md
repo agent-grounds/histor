@@ -1302,7 +1302,11 @@ cache, the index included. Its answer is a pure function of local bytes.
    differs is `scope_mismatch`, and that id is the reported `scope`.
 3. Objects: presence, hash, native verification of archives, and bundle
    dependencies against each supplied `--code-base`. With a selector, the
-   object checks cover that entity's closure only.
+   object checks cover that entity's closure only. Native verification runs
+   the installed verifier as keep does ([§FS-keep.6](requirements.md#6-native-archives)) on each held archive, once
+   per archive and recorded digest, against a private copy staged outside the
+   vault: a rejection is `native_verify_failed`; no verifier, or one that
+   does not support the evidence, adds no finding.
 4. Erasures, the index and the witness ([§FS-witness.4](requirements.md#4-verifying)).
 
 ### 3. Findings

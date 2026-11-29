@@ -3,7 +3,9 @@
 //! local-only. Its answer is a pure function of local bytes. §FS-verify
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
@@ -16,6 +18,7 @@ use super::{
 use crate::git::{bundle_header, cli as git};
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
 use crate::model::trees::Tree;
+use crate::sources::rhei::{self, Native};
 use crate::store::chain::{self, Erasures};
 use crate::store::records::{self, Record};
 use crate::store::vault::{Vault, VAULT_FORMAT};
@@ -181,6 +184,69 @@ fn check_bundles(
                     Some(id),
                     Some(o),
                     format!("{dep} is in no --code-base"),
+                ));
+            }
+        }
+    }
+}
+
+/// Archives: the installed native verifier, run as keep runs it on a private
+/// copy staged outside the vault, with the digest the record carries, once
+/// per archive and digest. A rejection fails; no verifier, or evidence it does
+/// not support, adds nothing. §FS-verify.2 item 3 §FS-keep.6
+fn check_archives(
+    vault: &Vault,
+    cut: &[(RecordId, Record)],
+    closure: &BTreeMap<ObjectId, RecordId>,
+    erasures: &Erasures,
+    findings: &mut Vec<Finding>,
+) {
+    let parse = |o: &ObjectId| {
+        objects::read(vault, o)
+            .ok()
+            .and_then(|b| canonical::parse(&b).ok())
+    };
+    let mut seen = BTreeSet::new();
+    for (id, r) in cut {
+        let Some(t) = r
+            .tree
+            .as_ref()
+            .filter(|t| closure.contains_key(t))
+            .and_then(parse)
+            .and_then(|v| Tree::from_value(&v).ok())
+        else {
+            continue;
+        };
+        let body = r.body.as_ref().and_then(parse);
+        let items = body.as_ref().and_then(|b| b["details"]["items"].as_array());
+        let digest = |o: &ObjectId| {
+            items?
+                .iter()
+                .find(|i| i["kind"] == "archive" && i["target"] == o.to_string().as_str())?
+                ["digest"]
+                .as_str()
+        };
+        for e in t.entries.iter().filter(|e| e.kind == "archive") {
+            let Some(o) = e.object.as_ref().filter(|o| !erasures.targets.contains(o)) else {
+                continue;
+            };
+            let Some(d) = digest(o).filter(|d| seen.insert((o.clone(), d.to_string()))) else {
+                continue;
+            };
+            // Missing or mismatched bytes are already an object finding.
+            let Ok(bytes) = objects::read(vault, o) else {
+                continue;
+            };
+            let name = e.path.rsplit(|&b| b == b'/').next().unwrap_or_default();
+            let name = OsStr::from_bytes(name);
+            if let Ok(Native::Failed(detail)) =
+                rhei::verify_staged(&std::env::temp_dir(), name, &bytes, d)
+            {
+                findings.push(Finding::new(
+                    "native_verify_failed",
+                    Some(id),
+                    Some(o),
+                    detail,
                 ));
             }
         }
@@ -371,6 +437,7 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         &a.code_base,
         &mut findings,
     );
+    check_archives(&vault, &cut, &closure, &erasures, &mut findings);
     check_erasures(&erasures, &mut findings);
     if a.at.is_none() && sel.is_none() {
         check_leftovers(&vault, &full, &erasures, &mut findings);
