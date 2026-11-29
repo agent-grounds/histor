@@ -1457,7 +1457,10 @@ cache, the index included. Its answer is a pure function of local bytes.
    `HEAD` there is no chain, and `--store` alone reports `scope` `null`.
    [§DF-unplaced-witness](docs/decisions/functional/unplaced-witness.md#df-unplaced-witness-a-given-checkpoint-is-always-read-even-without-a-chain)
 3. Objects: presence, hash, native verification of archives, and bundle
-   dependencies against each supplied `--code-base`. With a selector, the
+   dependencies against each supplied `--code-base`. A commit held at zero
+   distance is a dependency too: its own oid is a prerequisite of its
+   repo-key as restore reads it ([§FS-restore.5](requirements.md#5-missing-bytes)), so it is
+   checked like a bundle base. With a selector, the
    object checks cover that entity's closure only: the objects of every
    record `log` lists for it ([§FS-log.1](requirements.md#1-selection)) and of every record the walk trace and
    restore make for it reaches ([§FS-trace.9](requirements.md#9-what-the-walk-reads) items 1-2, [§FS-trace.10](requirements.md#10-resolving-the-query)), so a selector

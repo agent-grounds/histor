@@ -155,8 +155,11 @@ fn check_objects(
     }
 }
 
-/// Bundle prerequisites: a tip of another retained bundle, or a commit in a
-/// supplied `--code-base`; without one they are unchecked. §FS-verify.2 item 3
+/// Bundle prerequisites, and commits held at zero distance, whose own oid is
+/// the prerequisite of their repository as restore reads it: a tip of another
+/// retained bundle, or a commit in a supplied `--code-base`; without one they
+/// are unchecked. §FS-verify.2 item 3 §FS-verify.3 §FS-restore.5
+/// §FS-revisions.5
 fn check_bundles(
     vault: &Vault,
     cut: &[(RecordId, Record)],
@@ -166,7 +169,13 @@ fn check_bundles(
     findings: &mut Vec<Finding>,
 ) {
     let mut bundles = Vec::new();
+    let mut zero = Vec::new();
     for (id, r) in cut {
+        zero.extend(
+            held_at_zero(vault, r, closure, erasures)
+                .into_iter()
+                .map(|dep| (id.clone(), dep)),
+        );
         let Some(tree) = r.tree.as_ref().filter(|t| closure.contains_key(t)) else {
             continue;
         };
@@ -192,32 +201,74 @@ fn check_bundles(
         .iter()
         .flat_map(|(_, _, h)| h.refs.iter().map(|(o, _)| o.clone()))
         .collect();
-    for (id, o, h) in &bundles {
-        for p in h.prerequisites.iter().filter(|p| !tips.contains(*p)) {
-            let dep = format!("git:{}:{p}", h.format);
-            if code_bases.is_empty() {
-                findings.push(Finding::new(
-                    "external_dependency_unchecked",
-                    Some(id),
-                    Some(o),
-                    format!("{dep}: no --code-base"),
-                ));
-                continue;
-            }
-            let spec = format!("{p}^{{commit}}");
-            if !code_bases
+    let prerequisites = bundles
+        .iter()
+        .flat_map(|(id, o, h)| {
+            h.prerequisites
                 .iter()
-                .any(|cb| git::run(cb, &["cat-file", "-e", &spec]).is_ok())
-            {
-                findings.push(Finding::new(
-                    "dependency_missing",
-                    Some(id),
-                    Some(o),
-                    format!("{dep} is in no --code-base"),
-                ));
-            }
+                .map(move |p| (id, Some(o), (h.format.to_string(), p.clone()), ""))
+        })
+        .chain(
+            zero.iter()
+                .map(|(id, dep)| (id, None, dep.clone(), " (held at zero distance)")),
+        );
+    for (id, o, (format, p), how) in prerequisites.filter(|(_, _, (_, p), _)| !tips.contains(p)) {
+        let dep = format!("git:{format}:{p}{how}");
+        if code_bases.is_empty() {
+            findings.push(Finding::new(
+                "external_dependency_unchecked",
+                Some(id),
+                o,
+                format!("{dep}: no --code-base"),
+            ));
+            continue;
+        }
+        let spec = format!("{p}^{{commit}}");
+        if !code_bases
+            .iter()
+            .any(|cb| git::run(cb, &["cat-file", "-e", &spec]).is_ok())
+        {
+            findings.push(Finding::new(
+                "dependency_missing",
+                Some(id),
+                o,
+                format!("{dep} is in no --code-base"),
+            ));
         }
     }
+}
+
+/// The commits a record holds at zero distance, as `(format, oid)`: a git
+/// item whose base is its own target has no bundle, so its commit is a
+/// prerequisite like a bundle base. Read from the record's body when the
+/// closure covers it. §FS-revisions.5 §FS-restore.5
+fn held_at_zero(
+    vault: &Vault,
+    r: &Record,
+    closure: &BTreeMap<ObjectId, RecordId>,
+    erasures: &Erasures,
+) -> Vec<(String, String)> {
+    let Some(body) = r
+        .body
+        .as_ref()
+        .filter(|b| closure.contains_key(b) && !erasures.targets.contains(b))
+        .and_then(|b| objects::read(vault, b).ok())
+        .and_then(|b| canonical::parse(&b).ok())
+    else {
+        return Vec::new();
+    };
+    body["details"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| i["kind"] == "git" && i["target"].is_string() && i["base"] == i["target"])
+        .filter_map(|i| {
+            Some((
+                i["format"].as_str()?.to_string(),
+                i["oid"].as_str()?.to_string(),
+            ))
+        })
+        .collect()
 }
 
 /// Archives: the installed native verifier, run as keep runs it on a private
