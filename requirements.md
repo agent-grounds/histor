@@ -1900,7 +1900,7 @@ delta without commits, so its bundle is cut at the base's parents instead.
 
 | Case | How it is recorded |
 |---|---|
-| Pull-request observations | Each keeps the base name and oid, head repository, name and oid, body, state, and merge style and oid. A retarget appends, never rewrites. |
+| Pull-request observations | Each keeps the base name and oid, head repository, name and oid, title, body, state, and merge style and oid. A retarget appends, never rewrites. |
 | Stacks | Superseded upper heads are held before a force-push or deletion, by the same caller rule. |
 | Merge queues | Queue and group revisions are distinct observations. |
 | Deleted feature branches | They do not break recovery, which uses declared prerequisites. |
@@ -1951,12 +1951,14 @@ delta without commits, so its bundle is cut at the base's parents instead.
    observed. A revision kept from a release branch thus reads as observed on
    that branch, with no landing observed on main; anything more about branches
    waits for RM-phase-2. [§DF-observed-refs](docs/decisions/functional/observed-refs.md#df-observed-refs-a-revision-records-the-refs-it-was-observed-under)
-3. A pull request's node carries `state` in lowercase, `base_ref`,
+3. A pull request's node carries `state` in lowercase, `title`, `base_ref`,
    `head_ref`, `head_oid`, `merge_oid`, `merged_at` and `merge_style`
    (item 1), each as its newest
    reached observation recorded it, `null` when the forge gave none, so a
-   trace of the pull request says from which head it merged and when.
-   `merged_at` is the forge's UTC timestamp, kept as given. [§DF-pr-node](docs/decisions/functional/pr-node.md#df-pr-node-a-pull-requests-node-says-when-it-merged-and-from-which-head)
+   trace of the pull request says what it was, from which head it merged and
+   when. `merged_at` is the forge's UTC timestamp, kept as given, and `title`
+   the forge's title as given. [§DF-pr-node](docs/decisions/functional/pr-node.md#df-pr-node-a-pull-requests-node-says-when-it-merged-and-from-which-head)
+   [§DF-pr-title](docs/decisions/functional/pr-title.md#df-pr-title-a-pull-requests-node-names-its-title)
 
 ### 8. Links in commits and pull requests
 
@@ -2236,7 +2238,7 @@ A forge observation comes from `keep pr:… --from-json FILE`, or from `gh` when
 online. Histor never writes the forge.
 
 1. Online, histor asks the forge's GraphQL API through `gh api graphql
-   --hostname HOST` for the pull request's `number`, `url`, `state`, `body`,
+   --hostname HOST` for the pull request's `number`, `url`, `state`, `title`, `body`,
    `baseRefName`, `baseRefOid`, `headRefName`, `headRefOid`,
    `headRepository{name}`, `headRepositoryOwner{login}`, `mergeCommit{oid}`,
    `mergedAt` and `isCrossRepository`, and holds the pull request object gh

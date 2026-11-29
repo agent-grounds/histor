@@ -16,7 +16,7 @@ use crate::store::Error;
 /// observation keeps, by the names `gh pr view --json` uses, so a
 /// `--from-json` file reads the same. §FS-sources.6 item 1 §DF-forge-query
 pub const QUERY: &str = "query($owner:String!,$repo:String!,$number:Int!){\
-repository(owner:$owner,name:$repo){pullRequest(number:$number){number url state body \
+repository(owner:$owner,name:$repo){pullRequest(number:$number){number url state title body \
 baseRefName baseRefOid headRefName headRefOid headRepository{name} headRepositoryOwner{login} \
 mergeCommit{oid} mergedAt isCrossRepository}}}";
 
@@ -109,6 +109,7 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
     p.details.insert("kind".into(), json!("forge"));
     for (key, path) in [
         ("state", &["state"][..]),
+        ("title", &["title"]),
         ("base_ref", &["baseRefName"]),
         ("base_oid", &["baseRefOid"]),
         ("head_ref", &["headRefName"]),
@@ -130,11 +131,19 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
     }
     let named = named.into_iter().map(Value::String).collect();
     p.details.insert("works".into(), Value::Array(named));
-    // The node's state in the trace's lowercase vocabulary, its refs, the
-    // head it merged from, and the merge commit and time. §FS-revisions.7 item 3
+    // The node's state in the trace's lowercase vocabulary, its title, its
+    // refs, the head it merged from, and the merge commit and time.
+    // §FS-revisions.7 item 3 §DF-pr-title
     let state = v["state"].as_str().map(str::to_ascii_lowercase);
     p.attributes.insert("state".into(), json!(state));
-    for key in ["base_ref", "head_ref", "head_oid", "merge_oid", "merged_at"] {
+    for key in [
+        "title",
+        "base_ref",
+        "head_ref",
+        "head_oid",
+        "merge_oid",
+        "merged_at",
+    ] {
         p.attributes.insert(key.into(), p.details[key].clone());
     }
     let merge = v["mergeCommit"]["oid"]
