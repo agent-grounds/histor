@@ -149,6 +149,7 @@ fn bind(
         origin,
         observation: None,
         work: vec![wk.clone()],
+        rewrites: false,
         policy: w.decl.policy.clone(),
         parts: Vec::new(),
         details,

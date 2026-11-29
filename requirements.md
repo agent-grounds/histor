@@ -53,8 +53,9 @@ confers custody, or `null` when no record does. A receipt can be shown with
 1. Relation types are exactly `part-of`, `authored`, `lands`, `rewrites`,
    `reviews`, `supersedes` and `answers`, whatever the basis. `(A, type, B)`
    reads "A type B": a run is `part-of` a root, a session `authored` a commit,
-   a commit `lands` a work or pull request, C `supersedes` B, a review `reviews`
-   a revision, a pull request `answers` an issue.
+   a commit `lands` a work or pull request, a work `rewrites` a remote head
+   it pushed over, C `supersedes` B, a review `reviews` a revision, a pull
+   request `answers` an issue.
 2. Contradictory assertions coexist; identical assertions deduplicate by id.
 3. A relation lives in an erasable event body, never in a record header.
 
@@ -426,9 +427,12 @@ both works' trailers once each.
 pushes.
 
 1. It keeps every replaced or deleted remote head, that is every tuple whose
-   remote oid is not all zeros, as a `superseded` revision ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)),
-   with the bound work when there is one. Both object formats are handled: 40
-   or 64 zeros.
+   remote oid is not all zeros, as a `superseded` revision ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)).
+   Both object formats are handled: 40 or 64 zeros. With a bound work W, the
+   record's `work` array names W and each kept head H is related as
+   `W rewrites H` with basis `declared`, never `part-of`: a push asserts
+   nothing about which work produced H, which stays whatever earlier records
+   say. [§DF-push-rewrites](docs/decisions/functional/push-rewrites.md#df-push-rewrites-a-push-relates-a-replaced-head-to-the-pushing-work-by-rewrites)
 2. It reads the complete stdin; a forwarding hook passes it unchanged. A
    pre-commit stage cannot substitute for it, because it skips deletion tuples
    and selects at most one ref.

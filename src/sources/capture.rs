@@ -136,6 +136,9 @@ pub struct Request {
     pub origin: String,
     pub observation: Option<String>,
     pub work: Vec<WorkId>,
+    /// True when the works rewrite the items instead of containing them: a
+    /// pre-push keep. §FS-hook.2 item 1
+    pub rewrites: bool,
     pub policy: Value,
     pub parts: Vec<Part>,
     /// Further body details; part of the identity, so never a time.
@@ -298,16 +301,17 @@ fn build_bundles(store: &Store, parts: &mut [Part]) -> Result<(), Error> {
 pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
     // Each item is `part-of` the works the call associates, the assertion
     // trace and restore reach it by. §FS-keep.3 item 5 §FS-trace.9 item 1
+    // A pushing work `rewrites` the heads instead. §FS-hook.2 item 1
     for p in &mut req.parts {
         for w in &req.work {
             let w = w.to_string();
-            p.relations.push(relation(
-                &p.target,
-                "part-of",
-                &w,
-                "declared",
-                evidence(None, None),
-            ));
+            let (from, ty, to) = if req.rewrites {
+                (w.as_str(), "rewrites", p.target.as_str())
+            } else {
+                (p.target.as_str(), "part-of", w.as_str())
+            };
+            let r = relation(from, ty, to, "declared", evidence(None, None));
+            p.relations.push(r);
         }
     }
     let policy = objects::hash(&canonical_bytes(&req.policy)?);

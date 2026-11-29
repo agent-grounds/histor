@@ -303,6 +303,48 @@ fn pre_push_keeps_replaced_and_deleted_heads() {
     pre_push_formats("sha256");
 }
 
+/// §FS-hook.2 item 1 §DF-push-rewrites: a head the bound work pushes over is
+/// related to it by `rewrites`, never `part-of`; the push asserts nothing
+/// about which work produced the head.
+#[test]
+fn pre_push_relates_a_replaced_head_by_rewrites() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-push-rewrites");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let old = git(&app, &["rev-parse", "HEAD"]);
+    let new = commit(&app, "n.txt", "new\n", "rewrite");
+    env.scope("demo", &[], &[&app], &[]);
+    let stdin = format!("refs/heads/main {new} refs/heads/main {old}\n");
+    let tree = app.to_str().unwrap();
+    let bound = [("HISTOR_WORK", WORK_B), ("HISTOR_WORKTREE", tree)];
+    let r = env.histor_in(
+        &app,
+        &["hook", "pre-push", "origin", "u"],
+        &bound,
+        stdin.as_bytes(),
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let rec = read_record(&env.vault("demo"), &head(&env.vault("demo")));
+    assert_eq!(rec["work"][0], WORK_B, "the record names the pushing work");
+    let target = format!("git:sha1:{old}");
+    let t = env.histor(&["trace", "--scope", "demo", &target, "--format", "json"]);
+    assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+    let rels: Vec<String> = t.json()["relations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| format!("{} {} {} {}", r["from"], r["type"], r["to"], r["basis"]))
+        .collect();
+    assert_eq!(
+        rels,
+        [format!(
+            "\"{WORK_B}\" \"rewrites\" \"{target}\" \"declared\""
+        )]
+    );
+}
+
 /// §FS-hook.2 item 4: a repository no scope enrolls is not histor's.
 #[test]
 fn pre_push_in_an_unenrolled_repository_keeps_nothing() {
