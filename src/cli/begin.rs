@@ -18,7 +18,7 @@ use super::keep::root_part;
 use super::{ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
 use crate::git;
 use crate::model::ids::{RecordId, WorkId};
-use crate::sources::capture::{self, Request};
+use crate::sources::capture::{self, evidence, relation, Request};
 use crate::sources::revisions;
 use crate::sources::rhei::{self, Root};
 use crate::sources::scope::Declarations;
@@ -137,8 +137,9 @@ fn check_report(
     Ok(abs)
 }
 
-/// Appends the launch's `bind` record: its work, worktree and root. Every
-/// begin appends one. §FS-begin.1 item 3
+/// Appends the launch's `bind` record: its work, worktree and root, which it
+/// relates `part-of` the work so a keep of the root reaches it. Every begin
+/// appends one. §FS-begin.1 item 3 §DF-bound-root-is-part-of-its-work
 fn bind(
     w: &Writer,
     wk: &WorkId,
@@ -153,6 +154,19 @@ fn bind(
         json!(revisions::enrolled(&w.decl, top)),
     );
     let origin = root.map_or(w.decl.name.clone(), |r| r.origin.clone());
+    let relations = root
+        .map(|r| {
+            let to = wk.to_string();
+            relation(
+                &r.selector(),
+                "part-of",
+                &to,
+                "declared",
+                evidence(None, None),
+            )
+        })
+        .into_iter()
+        .collect();
     let req = Request {
         kind: Kind::Bind,
         operation: OP,
@@ -163,6 +177,7 @@ fn bind(
         policy: w.decl.policy.clone(),
         parts: Vec::new(),
         details,
+        relations,
         reuse: false,
         stable: None,
     };

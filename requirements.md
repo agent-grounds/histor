@@ -388,7 +388,10 @@ worktree. [§DF-explicit-binding](docs/decisions/functional/explicit-binding.md#
    never changes its parent's.
 3. Every begin appends one `bind` record, which is one launch: its work, its
    worktree, its enrolled repository or `null` and, with `--rhei`, its root.
-   Trace shows each launch on its work's node ([§FS-trace.9](requirements.md#9-what-the-walk-reads)).
+   That record relates the root `part-of` the work with basis `declared`, so
+   a later keep of the root without `--work` still reaches the work, and trace
+   of the work lists the root. Trace shows each launch on its work's node
+   ([§FS-trace.9](requirements.md#9-what-the-walk-reads)). [§DF-bound-root-is-part-of-its-work](docs/decisions/functional/bound-root-is-part-of-its-work.md#df-bound-root-is-part-of-its-work-a-root-bound-by-begin-is-part-of-its-work)
 4. The scope a begin binds in must not leave the worktree to another owner:
    when another authorized scope enrolls the worktree's repository and the
    bound scope does not, begin refuses with `scope_forbidden`, exit 2, names

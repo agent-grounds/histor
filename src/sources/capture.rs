@@ -160,6 +160,10 @@ pub struct Request {
     pub parts: Vec<Part>,
     /// Further body details; part of the identity, so never a time.
     pub details: Map<String, Value>,
+    /// Relations the record asserts beyond its items', such as a bound root
+    /// `part-of` its work. Each follows from the work and details, so it
+    /// stays out of the identity. §FS-begin.1 item 3
+    pub relations: Vec<Value>,
     /// False for a bind: every launch appends. §FS-begin.1 item 3
     pub reuse: bool,
     /// Re-checks the source inventory after staging, before publishing.
@@ -396,7 +400,8 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
             },
             "observed_at": canonical::utc_time(SystemTime::now()),
             "source_event_id": req.observation,
-            "relations": sorted(req.parts.iter().flat_map(|p| p.relations.clone()).collect()),
+            "relations": sorted(req.parts.iter().flat_map(|p| p.relations.clone())
+                .chain(req.relations.iter().cloned()).collect()),
             "coverage": sorted(req.parts.iter().flat_map(|p| p.coverage.clone()).map(|mut c| {
                 c["profile"] = req.policy["scope"]["coverage"]["profile"].clone();
                 c
