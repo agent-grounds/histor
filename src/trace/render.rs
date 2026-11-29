@@ -81,7 +81,18 @@ fn fields(name: &str, r: &Value) -> String {
         "relation" => put(&["from", "type", "to", "basis"]),
         "review" => put(&["review_id", "verdict", "reviewed_oid"]),
         "model" => put(&["role", "model", "harness"]),
-        "artifact" => put(&["kind", "object", "state"]),
+        // The path first, then the state; a null kind or object is left
+        // out, and a non-UTF-8 path names its key. §FS-trace.4 §DF-artifact-paths
+        "artifact" => {
+            match r["path"].as_str() {
+                Some(_) => put(&["path"]),
+                None => f.extend(["path_b64".to_string(), word(&r["path_b64"])]),
+            }
+            f.push(word(&r["state"]));
+            for k in ["kind", "object"].into_iter().filter(|k| !r[*k].is_null()) {
+                f.push(word(&r[k]));
+            }
+        }
         "candidate" => put(&["kind", "id"]),
         "gap" => put(&["code", "subject"]),
         _ => {}

@@ -1275,6 +1275,80 @@ fn a_disposals_workspace_target_is_a_selector() {
     assert!(!env.dir.join("o-none").exists());
 }
 
+/// §FS-trace.4 §FS-trace.5 §FS-show item 4 §DF-artifact-paths: trace of a
+/// disposal's `workspace:` selector names every path the capture records:
+/// a held file with its object, a path the worktree deleted from its head
+/// as `deleted` and a secret it left out as `secret`, each by its tree path.
+/// Show refuses the selector, which names no node, and points to trace.
+#[test]
+fn trace_of_a_disposal_names_what_it_held_deleted_and_left_out() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-artifacts");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    commit(&wt, "a.txt", "a\n", "a");
+    fs::remove_file(wt.join("a.txt")).unwrap();
+    fs::write(wt.join("n.txt"), "synthetic note\n").unwrap();
+    fs::write(wt.join(".env"), "TOKEN=synthetic\n").unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+    let k = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let top = ws.replace('%', "%25").replace('/', "%2F");
+    let held = format!("object:{}", sha256(b"synthetic note\n"));
+
+    let shown = env.histor(&["--json", "show", "--scope", "demo", &ws]);
+    assert_eq!(shown.code, 2, "{}", String::from_utf8_lossy(&shown.stdout));
+    assert_eq!(shown.error()["code"], "selector_invalid");
+    assert_eq!(
+        shown.error()["detail"],
+        "a workspace names no node; trace or restore it instead"
+    );
+
+    let t = env.histor(&["--json", "trace", "--scope", "demo", &ws]);
+    assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stdout));
+    let rows = t.json()["artifacts"].as_array().unwrap().clone();
+    let at = |p: &str| {
+        rows.iter()
+            .find(|r| r["path"] == format!("{top}/{p}"))
+            .unwrap_or_else(|| panic!("{p}: {rows:?}"))
+            .clone()
+    };
+    assert_eq!(
+        at("n.txt"),
+        json!({"bytes": "15", "dependencies": [], "kind": "file",
+               "object": held, "path": format!("{top}/n.txt"), "state": "present"})
+    );
+    assert_eq!(
+        at("a.txt"),
+        json!({"bytes": null, "dependencies": [], "kind": null,
+               "object": null, "path": format!("{top}/a.txt"), "state": "deleted"})
+    );
+    assert_eq!(at(".env")["state"], "secret");
+    assert_eq!(at(".env")["object"], Value::Null);
+    let paths: Vec<&str> = rows.iter().filter_map(|r| r["path"].as_str()).collect();
+    let mut sorted = paths.clone();
+    sorted.sort();
+    assert_eq!(paths, sorted, "artifacts sort by path");
+
+    let text = env.histor(&["trace", "--scope", "demo", &ws]);
+    let text = String::from_utf8(text.stdout).unwrap();
+    for line in [
+        format!("artifact {top}/.env secret"),
+        format!("artifact {top}/a.txt deleted"),
+        format!("artifact {top}/n.txt present file {} bytes 15", &held[..19]),
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+    }
+}
+
 /// §FS-restore.2 items 2 and 5 §FS-keep.9 item 4 §DF-disposal-latest: a
 /// disposal is one coherent observation of its boundary, so restore composes
 /// `workspace/latest/` from it: the uncommitted files at the top and each

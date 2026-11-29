@@ -3,6 +3,7 @@
 //! to `HEAD`; never the index, the scope file, the clock or the network.
 //! §AR-trace §FS-trace.1 §FS-trace.8
 
+mod artifacts;
 pub mod render;
 
 use std::cell::RefCell;
@@ -12,7 +13,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::git::bundle_header;
 use crate::model::ids::{hex, ObjectId, RecordId};
 use crate::model::trees::{Entry, Tree};
 use crate::sources::capture::merge_attributes;
@@ -585,7 +585,7 @@ pub fn answer(
     let mut models: Vec<Value> = Vec::new();
     let mut reviews: Vec<Value> = Vec::new();
     let mut candidates: Vec<Value> = Vec::new();
-    let mut artifacts: BTreeMap<(String, String), Value> = BTreeMap::new();
+    let mut artifacts = artifacts::Artifacts::default();
     let mut attributes: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     // Coverage rows per (subject, source), with the record that observed them.
     let mut observed: BTreeMap<(String, String), (usize, Vec<Value>)> = BTreeMap::new();
@@ -639,26 +639,7 @@ pub fn answer(
                 _ => {}
             }
         }
-        for e in entries {
-            let Some(o) = &e.object else { continue };
-            let state = w.state(o);
-            let deps: Vec<String> = if e.kind == "bundle" && state == "present" {
-                w.store
-                    .and_then(|s| s.object(o).ok())
-                    .and_then(|b| bundle_header::parse(&b))
-                    .map(|h| h.dependencies())
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            artifacts
-                .entry((o.to_string(), e.kind.clone()))
-                .or_insert_with(|| {
-                    json!({"object": o.to_string(), "kind": e.kind,
-                           "bytes": canonical::decimal(e.bytes), "state": state,
-                           "dependencies": deps})
-                });
-        }
+        artifacts.add(w, l);
         let Body::Ok(body) = &l.body else {
             continue;
         };
@@ -989,7 +970,7 @@ pub fn answer(
         })
         .collect();
     let mut relations = relations;
-    let mut artifacts: Vec<Value> = artifacts.into_values().collect();
+    let mut artifacts: Vec<Value> = artifacts.rows();
     sort_rows(&mut nodes, &[&["id"]]);
     sort_rows(
         &mut relations,
@@ -1005,7 +986,7 @@ pub fn answer(
         &mut reviews,
         &[&["review_id"], &["reviewed_oid"], &["evidence", "record"]],
     );
-    sort_rows(&mut artifacts, &[&["object"], &["kind"]]);
+    sort_rows(&mut artifacts, &[&["path"], &["kind"], &["object"]]);
     sort_rows(&mut candidates, &[&["kind"], &["id"]]);
 
     let disclose = qualified || reached_any;
