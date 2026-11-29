@@ -1139,6 +1139,12 @@ recovered/
    the manifest, when the latest is ambiguous across roots: the observations
    reached span more than one root, a disposal and the roots it contains
    counting as one. [§DF-disposal-latest](docs/decisions/functional/disposal-latest.md#df-disposal-latest-a-disposal-restores-as-the-worktree-it-was)
+   A disposal's uncommitted files and deleted paths apply to its `head`
+   ([§FS-workspace.2](requirements.md#2-disposal) item 3): the manifest's `workspaces` rows name that commit for
+   the disposal's observation directory and, when it lays out the latest, for
+   `workspace/latest`, so the worktree is that commit minus the `deleted` rows
+   plus the exported files.
+   [§DF-restore-workspace-base](docs/decisions/functional/restore-workspace-base.md#df-restore-workspace-base-a-restored-disposal-names-the-commit-its-files-apply-to)
 3. `BUILD.json` records the known instruction-file observations, never a whole
    home directory. [§FS-sources.5](requirements.md#5-prompts)
 
@@ -1154,7 +1160,8 @@ recovered/
    escaping means it resolves outside the root the entry was captured under.
    [§DF-restore-unsafe-symlinks](docs/decisions/functional/restore-unsafe-symlinks.md#df-restore-unsafe-symlinks-restore-omits-an-unsafe-symlink-and-continues)
 5. **Manifest.** `manifest.json` is canonical `histor.restore.v1`
-   `{schema, scope, head, query, files, omitted, gaps, repositories}`: one
+   `{schema, scope, head, query, files, omitted, gaps, repositories,
+   workspaces}`: one
    file row `{path, object, bytes, kind, mode, record, source, run, harness,
    original_path}` per exported file, `mode` being the entry's tree mode,
    `run` the run the evidence ties the file to: the `run` its capture item
@@ -1170,8 +1177,14 @@ recovered/
    recovery-tree path and its link text; a path a workspace observation
    deleted from its `head` with reason `deleted` where it would have been
    exported, [§FS-workspace.2](requirements.md#2-disposal) item 1),
-   the gap rows of [§FS-trace.5](requirements.md#5-json), and per repo-key its bundles, prerequisites
-   and whether `repo/` was materialized.
+   the gap rows of [§FS-trace.5](requirements.md#5-json), per repo-key its bundles, prerequisites
+   and whether `repo/` was materialized, and per reached disposal one
+   `workspaces` row `{path, record, repo_key, head}`: its observation
+   directory `workspace/observations/<record64>/<top>`, a second row with path
+   `workspace/latest` when the latest is laid out from it, the disposal's
+   record, its repository's repo-key and its workspace item's `head` (each
+   `null` outside git, `head` also on an unborn branch), whether or not
+   `repo/` holds that commit.
 6. **BUILD.json** is canonical `histor.build.v1` `{schema, histor, scope,
    head, sources, adapters, models, code, instruction_files}`.
 
