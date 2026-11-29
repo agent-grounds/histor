@@ -769,6 +769,53 @@ fn link_refuses_unrecorded_minted_ids_and_self_relations() {
     }
 }
 
+/// A malformed selector's refusal names the form it came closest to: a short
+/// bare hex is a git id abbreviated too far, a bare word points at its lines,
+/// and an unknown type before a colon is named. §FS-identifiers.2 item 3
+/// §DF-selector-hints
+#[test]
+fn malformed_selectors_refuse_with_a_typed_hint() {
+    let fx = fixture("selector-hints");
+    let before = head(&fx.vault);
+    let short = &REV["git:sha1:".len()..][..10];
+    let cases = [
+        (
+            vec!["trace", short],
+            "git id abbreviated below 12 hex digits",
+        ),
+        (
+            vec!["trace", "F1A2B3C4D5E6"],
+            "git id must be lowercase hex",
+        ),
+        (
+            vec!["trace", "f"],
+            "not a selector: \"f\"; lines are line:f:<start>[-<end>]",
+        ),
+        (
+            vec!["trace", "workspace:abc"],
+            "unknown selector type \"workspace:\"; types are histor, record, \
+             object, git, pr, issue, rhei, session, matter, mail and line",
+        ),
+        (
+            vec!["link", short, REV, "--as", "lands"],
+            "git id abbreviated below 12 hex digits",
+        ),
+    ];
+    for (args, detail) in cases {
+        let mut argv = vec![args[0], "--scope", "demo"];
+        argv.extend(&args[1..]);
+        let r = fx.env.histor(&argv);
+        let e = r.error();
+        assert_eq!(
+            (r.code, e["code"].clone(), e["detail"].clone()),
+            (2, json!("selector_invalid"), json!(detail)),
+            "{args:?}"
+        );
+        assert_eq!(e["candidates"], json!([]), "{args:?}");
+    }
+    assert_eq!(head(&fx.vault), before, "nothing written");
+}
+
 /// §FS-restore.2 §FS-restore.3 §FS-restore.5
 #[test]
 fn restore_lays_out_a_recovery_tree_and_refuses_an_existing_destination() {

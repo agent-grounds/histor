@@ -137,6 +137,15 @@ A run and a review are named under their root:
 2. A line path is relative: never absolute, never traversing, and with no empty,
    `.` or `..` component. A range is positive, ordered (`start <= end`) and
    inside the file at the resolved revision.
+3. A malformed selector's refusal names the form it came closest to, so a
+   retry is one edit away. Text with no `:` that is all hex digits, at least
+   4 of them (git's shortest abbreviation), is refused as a git id: shorter
+   than 12 digits, not lowercase, or longer than 64. Any other text with no
+   `:` is refused with its lines, `line:<text>:<start>[-<end>]`. Text whose
+   part before the first `:` is a lowercase word that names no selector type,
+   and that is no line shorthand either, is refused as that unknown type,
+   listing the types. Each detail is in `detail`; `candidates` stays empty.
+   [§DF-selector-hints](docs/decisions/functional/selector-hints.md#df-selector-hints-a-malformed-selector-names-the-form-it-came-closest-to)
 
 ### 3. Abbreviation
 
