@@ -940,7 +940,9 @@ Histor-Work: histor:v1:<32hex>
    `unsupported`: a required source is unsupported, or no resolver can answer
    a line query; `review_absent`: `reviewed-code` is uncovered; `no_target`: a
    review row has no reviewed oid; `no_landing_observed`: a pull request
-   whose attributes say `merged` has no `lands` relation, or one whose state
+   whose attributes say `merged` has no `lands` relation, or has one but a
+   `merge_style` that is not a string, so the landing of its commits other
+   than the merge commit is undetermined ([§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) item 1), or one whose state
    is `closed` when no `lands` relation reaches a pull request `part-of` a
    work it is `part-of` (abandoned work, [§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles));
    `editor_unavailable`: a revision a line query resolved to has no recorded
@@ -1729,9 +1731,17 @@ delta without commits, so its bundle is cut at the base's parents instead.
      merge commit by `git patch-id --stable`, in order: each of those lands;
    - `squash` otherwise: the merge commit lands.
 
-   Without the pull request's commits in the checkout, or without the
-   checkout or its merge commit, `merge_style` is `null` and only the merge
-   commit lands. Each `lands` has basis `observed` and locator `pull.json`. [§DF-merge-styles](docs/decisions/functional/merge-styles.md#df-merge-styles-every-commit-a-merged-pull-request-landed-lands-it)
+   Without the base oid in the checkout, as a `--from-json` from a gh whose
+   `pr view` has no `baseRefOid` gives it, the pull request's commits are
+   `git rev-list HEAD ^MERGE`: the head's commits the merge commit does not
+   contain. [§DF-landing-without-base](docs/decisions/functional/landing-without-base.md#df-landing-without-base-a-landing-the-checkout-cannot-tell-is-a-gap)
+
+   Without the pull request's commits in the checkout (none, or a head the
+   merge commit already contains when the base oid is unknown), or without
+   the checkout or its merge commit, `merge_style` is `null` and only the
+   merge commit lands; trace then reports the landing of the other commits
+   as undetermined ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 7).
+   Each `lands` has basis `observed` and locator `pull.json`. [§DF-merge-styles](docs/decisions/functional/merge-styles.md#df-merge-styles-every-commit-a-merged-pull-request-landed-lands-it)
 2. A revision's node carries `observed_on`: the full ref names it was
    observed under, sorted and without duplicates. `keep --repo R REF` records
    the ref its target resolves through, as `git rev-parse
@@ -1744,7 +1754,8 @@ delta without commits, so its bundle is cut at the base's parents instead.
    that branch, with no landing observed on main; anything more about branches
    waits for RM-phase-2. [§DF-observed-refs](docs/decisions/functional/observed-refs.md#df-observed-refs-a-revision-records-the-refs-it-was-observed-under)
 3. A pull request's node carries `state` in lowercase, `base_ref`,
-   `head_ref`, `head_oid`, `merge_oid` and `merged_at`, each as its newest
+   `head_ref`, `head_oid`, `merge_oid`, `merged_at` and `merge_style`
+   (item 1), each as its newest
    reached observation recorded it, `null` when the forge gave none, so a
    trace of the pull request says from which head it merged and when.
    `merged_at` is the forge's UTC timestamp, kept as given. [§DF-pr-node](docs/decisions/functional/pr-node.md#df-pr-node-a-pull-requests-node-says-when-it-merged-and-from-which-head)
@@ -1963,7 +1974,9 @@ online. Histor never writes the forge.
    list. A `gh` failure, or no pull request, is `source_unavailable`, exit 1.
    [§DF-forge-query](docs/decisions/functional/forge-query.md#df-forge-query-an-online-pull-request-is-asked-of-the-forges-graphql-api)
 2. `--from-json` takes the same object, by the same field names, as
-   `gh pr view --json` prints it; a field it lacks is recorded as null.
+   `gh pr view --json` prints it; a field it lacks is recorded as null. The
+   landing ([§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) item 1) reads `state`, `mergeCommit`,
+   `headRefOid` and `baseRefOid`, and `keep --help` names them.
 
 ### 7. Mail
 

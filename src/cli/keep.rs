@@ -76,7 +76,10 @@ pub struct Args {
     /// The caller's observation identity, for idempotency.
     #[arg(long, value_name = "ID")]
     pub observation: Option<String>,
-    /// The forge's pull-request JSON for a `pr:` target.
+    // The help names the fields the landing reads. §FS-sources.6
+    /// The forge's pull-request JSON for a `pr:` target, as `gh pr view
+    /// --json` prints it. The landing reads `state`, `mergeCommit`,
+    /// `headRefOid` and `baseRefOid`.
     #[arg(long, value_name = "FILE")]
     pub from_json: Option<PathBuf>,
     /// Exit 1 unless every item is held.

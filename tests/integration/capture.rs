@@ -719,8 +719,8 @@ fn a_pull_request_is_held_from_its_json() {
         object(&env, "demo", t[0].2.as_deref().unwrap()),
         pr.as_bytes()
     );
-    // Trace reads the observation: the merge lands the pull request, whose
-    // node carries the observed state, so no landing is missing. §FS-trace.9
+    // The merge lands the pull request; without the merge commit in a checkout
+    // the rest of its landing is undetermined. §FS-trace.9 §DF-landing-without-base
     let tr = env.histor(&[
         "trace",
         "--scope",
@@ -740,11 +740,17 @@ fn a_pull_request_is_held_from_its_json() {
             .any(|r| r["type"] == "lands" && r["from"] == lands.as_str()),
         "{a}"
     );
-    assert!(!a["gaps"]
+    let missing: Vec<_> = a["gaps"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|g| g["code"] == "no_landing_observed"));
+        .filter(|g| g["code"] == "no_landing_observed")
+        .map(|g| g["detail"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        missing,
+        ["merge_style is null: the landing of commits other than the merge commit is undetermined"]
+    );
     assert!(a["artifacts"]
         .as_array()
         .unwrap()
@@ -800,6 +806,7 @@ fn a_pull_requests_node_shows_when_it_merged_and_from_which_head() {
             "head_oid": head,
             "head_ref": "feat",
             "merge_oid": merge,
+            "merge_style": null,
             "merged_at": "2026-01-01T00:00:00Z",
             "state": "merged",
         })
@@ -1151,6 +1158,102 @@ fn every_commit_a_pull_request_landed_lands_it() {
     let (style, lands) = keep_pr(4, &"0".repeat(40), &"e".repeat(40), &s);
     assert_eq!(style, serde_json::Value::Null);
     assert_eq!(lands, vec![s]);
+}
+
+/// §FS-revisions.7 item 1, §FS-sources.6 item 2, §DF-landing-without-base: a
+/// pull request kept from JSON without `baseRefOid`, which gh 2.45's `pr view`
+/// cannot print, still lands every rebased commit its checkout shows. When the
+/// merge commit already contains its head the landing is undetermined:
+/// `merge_style` is null on the node and trace says so with the gap
+/// `no_landing_observed` (§FS-trace.9 item 7), never a silent complete answer.
+#[test]
+fn a_pull_request_without_its_base_oid_lands_what_its_checkout_shows() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("pr-no-base");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let rev = |spec: &str| git(&app, &["rev-parse", spec]);
+    let keep_pr = |n: u32, head: &str, merge: &str| {
+        let pr = serde_json::json!({
+            "state": "MERGED", "body": "", "baseRefName": "main",
+            "headRefName": format!("f{n}"), "headRefOid": head, "mergeCommit": {"oid": merge},
+        });
+        let json = env.dir.join(format!("pull{n}.json"));
+        fs::write(&json, pr.to_string()).unwrap();
+        let target = format!("pr:forge.example/acme/app#{n}");
+        let r = keep(&env, &[&target, "--from-json", json.to_str().unwrap()]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        let b = body(&env, "demo", r.json()["record"].as_str().unwrap());
+        let mut lands: Vec<String> = b["relations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["type"] == "lands")
+            .map(|r| r["from"].as_str().unwrap()["git:sha1:".len()..].to_string())
+            .collect();
+        lands.sort();
+        (
+            target,
+            b["details"]["items"][0]["merge_style"].clone(),
+            lands,
+        )
+    };
+
+    // Rebase: the head's commits the merge commit does not contain pair with
+    // the rebased ones, as the base oid would have shown.
+    git(&app, &["checkout", "-q", "-b", "f1"]);
+    let p1 = commit(&app, "f.txt", "one\n", "p1");
+    let p2 = commit(&app, "f.txt", "one\ntwo\n", "p2");
+    git(&app, &["checkout", "-q", "main"]);
+    commit(&app, "b.txt", "b\n", "main moves");
+    git(&app, &["cherry-pick", &p1, &p2]);
+    let (r1, r2) = (rev("HEAD~1"), rev("HEAD"));
+    let (_, style, lands) = keep_pr(1, &p2, &r2);
+    assert_eq!(style, "rebase");
+    let mut want = vec![r1, r2];
+    want.sort();
+    assert_eq!(lands, want);
+
+    // Fast-forward: the merge commit is the head, so without the base oid
+    // nothing tells which of its ancestors were the pull request's.
+    commit(&app, "g.txt", "g\n", "q1");
+    let q2 = commit(&app, "g.txt", "g\nh\n", "q2");
+    let (target, style, lands) = keep_pr(2, &q2, &q2);
+    assert_eq!(style, serde_json::Value::Null);
+    assert_eq!(lands, vec![q2]);
+    let t = env.histor(&["trace", "--scope", "demo", &target, "--json"]);
+    assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+    let a = t.json();
+    assert_eq!(a["status"], "partial", "{a}");
+    let node = a["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == target.as_str())
+        .expect("the pull request's node");
+    assert_eq!(
+        node["attributes"].get("merge_style"),
+        Some(&serde_json::Value::Null),
+        "{node}"
+    );
+    let gaps: Vec<_> = a["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["subject"] == target.as_str())
+        .map(|g| g["code"].as_str().unwrap())
+        .collect();
+    assert!(gaps.contains(&"no_landing_observed"), "{a}");
 }
 
 /// §FS-revisions.7 item 2, §DF-observed-refs: a revision records the refs it

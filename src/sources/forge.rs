@@ -156,7 +156,10 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
         Some(l) => (l.style, l.commits),
         None => (None, merge.map(str::to_string).into_iter().collect()),
     };
+    // The node says how it merged; `null` is a landing trace reports as
+    // undetermined. §FS-revisions.7 item 3 §DF-landing-without-base
     p.details.insert("merge_style".into(), json!(style));
+    p.attributes.insert("merge_style".into(), json!(style));
     // Each landed commit was observed on the base branch. §FS-revisions.7
     // item 2 §DF-observed-refs
     let base = v["baseRefName"].as_str().filter(|b| !b.is_empty());

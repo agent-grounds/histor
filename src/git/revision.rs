@@ -193,9 +193,10 @@ fn patch_id(dir: &Path, oid: &str) -> Result<Option<String>, String> {
 /// its second parent and not its first land); `rebase` when the pull request's
 /// N commits, `head` not `base`, match the N first-parent commits ending at
 /// `merge` by patch-id in order (each lands); otherwise `squash` (the merge
-/// commit lands). Without `head` and `base` in the repository the style is
-/// unknown and the merge commit lands. `None` when `merge` is absent.
-/// §FS-revisions.7 item 1 §DF-merge-styles
+/// commit lands). Without `base` in the repository the pull request's commits
+/// are `head` not `merge`. Without `head`, or with none of its commits, the
+/// style is unknown and the merge commit lands. `None` when `merge` is absent.
+/// §FS-revisions.7 item 1 §DF-merge-styles §DF-landing-without-base
 pub fn landing(
     dir: &Path,
     merge: &str,
@@ -225,9 +226,12 @@ pub fn landing(
         style,
         commits: vec![merge.to_string()],
     };
-    let (Some(head), Some(base)) = (known(head)?, known(base)?) else {
+    let Some(head) = known(head)? else {
         return Ok(Some(only_merge(None)));
     };
+    // A forge rebase or squash writes new commits, so the head's commits the
+    // merge commit lacks are the base's selection. §DF-landing-without-base
+    let base = known(base)?.unwrap_or_else(|| merge.to_string());
     let own = oids(dir, &["rev-list", &head, &format!("^{base}"), "--"])?;
     if own.is_empty() {
         return Ok(Some(only_merge(None)));
