@@ -788,6 +788,20 @@ pub fn answer(
     // nest under `scope`. §FS-trace.9 item 6
     let works = w.works();
     let held = coverage.len();
+    // A produced revision no superseded row names is a head: approval of its
+    // predecessor never transfers, so `reviewed-code` grades it on its own.
+    // §FS-trace.9 item 6 §FS-revisions.1 item 2
+    let named_by = |source: &str| -> BTreeSet<&str> {
+        coverage[..held]
+            .iter()
+            .filter(|r| r["source"] == source)
+            .filter_map(|r| r["subject"].as_str())
+            .collect()
+    };
+    let heads: Vec<String> = named_by("produced-code")
+        .difference(&named_by("superseded-code"))
+        .map(|h| h.to_string())
+        .collect();
     for work in &works {
         let Some((pl, policy)) = w.policy(std::slice::from_ref(work)) else {
             continue;
@@ -829,15 +843,34 @@ pub fn answer(
                 let state = r["state"].as_str().unwrap_or_default();
                 subjects.entry(subject).or_default().push(state);
             }
+            if s == "reviewed-code" {
+                for h in &heads {
+                    subjects.entry(h).or_default();
+                }
+            }
             let named = !subjects.is_empty();
-            let mut uncovered: Vec<(String, String)> = subjects
+            let graded: Vec<(String, Option<String>)> = subjects
                 .into_iter()
                 .filter(|(_, st)| {
                     !st.iter()
                         .any(|t| matches!(*t, "present" | "not_applicable"))
                 })
-                .map(|(subject, st)| (subject.to_string(), st[0].to_string()))
+                .map(|(subject, st)| (subject.to_string(), st.first().map(|t| t.to_string())))
                 .collect();
+            let mut uncovered: Vec<(String, String)> = Vec::new();
+            for (subject, state) in graded {
+                // A head no review row names gets its own gap row.
+                let unseen =
+                    |r: &Value| r["subject"] != subject.as_str() || r["source"] != s.as_str();
+                if state.is_none() && coverage.iter().all(unseen) {
+                    coverage.push(json!({
+                        "subject": subject, "profile": profile, "source": s, "state": "gap",
+                        "reason": "no retained review of this produced revision",
+                        "evidence": ev,
+                    }));
+                }
+                uncovered.push((subject, state.unwrap_or_else(|| "gap".into())));
+            }
             if !named {
                 coverage.push(json!({
                     "subject": work, "profile": profile, "source": s, "state": "gap",

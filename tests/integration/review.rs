@@ -238,3 +238,72 @@ fn a_review_id_bound_to_one_commit_refuses_another() {
         .collect();
     assert_eq!(reviewed, [&json!(format!("git:sha1:{a}"))]);
 }
+
+/// §FS-revisions.1 item 2 §FS-trace.9 item 6: approval of A never transfers
+/// to its successor. With `reviewed-code` required, a produced head C kept as
+/// superseding a reviewed A is graded on its own review: the trace of C names
+/// `review_absent` with C as subject and is `partial` until a review of C is
+/// recorded; the superseded A needs no further review.
+#[test]
+fn a_produced_head_needs_its_own_review() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("rv-head");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let a = commit(&app, "r.txt", "reviewed\n", "A");
+    let c = commit(&app, "r.txt", "shipped\n", "C");
+    let plans = env.dir.join("plans");
+    let root = plans.join("p");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("x.rhei.md"), "P\n").unwrap();
+    env.scope("demo", &[&plans], &[&app], &[]);
+    let file = env.scope_file("demo");
+    let text: String = fs::read_to_string(&file)
+        .unwrap()
+        .lines()
+        .map(|l| match l.starts_with("require ") {
+            true => "require = [\"reviewed-code\", \"produced-code\"]\n".to_string(),
+            false => format!("{l}\n"),
+        })
+        .collect();
+    fs::write(&file, text).unwrap();
+    let (dir, rt) = (app.to_str().unwrap(), root.to_str().unwrap());
+    let r = env.histor(&["begin", "--scope", "demo", "--rhei", rt, "--repo", dir]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let w = String::from_utf8(r.stdout).unwrap().trim().to_string();
+    let (ga, gc) = (format!("git:{a}"), format!("git:{c}"));
+    let keep = |extra: &[&str]| {
+        let mut args = vec!["keep", "--scope", "demo", "--repo", dir, "--work", &w];
+        args.extend_from_slice(extra);
+        let r = env.histor(&args);
+        assert_eq!(r.code, 0, "{}", r.out());
+    };
+    keep(&[&ga, "--as", "produced"]);
+    keep(&[&ga, "--as", "reviewed", "--review", "o/r/t/1"]);
+    keep(&[&gc, "--as", "produced", "--supersedes", &ga]);
+
+    let absent = |t: &Value| -> Vec<String> {
+        t["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|g| g["code"] == "review_absent")
+            .map(|g| g["subject"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let t = env
+        .histor(&["--json", "trace", "--scope", "demo", &gc])
+        .json();
+    assert_eq!(t["status"], "partial", "{t}");
+    assert_eq!(absent(&t), [format!("git:sha1:{c}")]);
+    let gated = env.histor(&["trace", "--scope", "demo", &gc, "--require-complete"]);
+    assert_eq!(gated.code, 3, "{}", gated.out());
+
+    keep(&[&gc, "--as", "reviewed", "--review", "o/r/t/2"]);
+    let t = env
+        .histor(&["--json", "trace", "--scope", "demo", &gc])
+        .json();
+    assert_eq!(t["status"], "complete", "{t}");
+    assert!(absent(&t).is_empty());
+}
