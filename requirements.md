@@ -824,7 +824,7 @@ Histor-Work: histor:v1:<32hex>
    target is in it.
 3. **Bodies.** From each reached body the walk reads `relations`, the
    `coverage` rows, and in `details`: `attributes` (`{<selector>: {...}}`,
-   merged oldest first), `models`, `reviews`, `candidates`, `retired`
+   merged oldest first; `observed_on` lists accumulate), `models`, `reviews`, `candidates`, `retired`
    (the roots an ephor ledger entry retired), and a `loss` record's `items`
    and `reason`. A reached `bind` record is one launch: it adds
    `{record, repository, root, worktree}`, from its record id and its
@@ -1613,6 +1613,17 @@ delta without commits, so its bundle is cut at the base's parents instead.
    Without the pull request's commits in the checkout, or without the
    checkout or its merge commit, `merge_style` is `null` and only the merge
    commit lands. Each `lands` has basis `observed` and locator `pull.json`. [§DF-merge-styles](docs/decisions/functional/merge-styles.md#df-merge-styles-every-commit-a-merged-pull-request-landed-lands-it)
+2. A revision's node carries `observed_on`: the full ref names it was
+   observed under, sorted and without duplicates. `keep --repo R REF` records
+   the ref its target resolves through, as `git rev-parse
+   --symbolic-full-name` prints it (none for an oid or an expression); the
+   pre-push hook ([§FS-hook.2](requirements.md#2-pre-push)) records the remote refs whose head it keeps; keeping
+   a merged pull request records `refs/heads/<base>` for each commit it lands.
+   The names are part of a git item's identity, so the same oid observed under
+   another ref appends, and trace shows every name its reached records
+   observed. A revision kept from a release branch thus reads as observed on
+   that branch, with no landing observed on main; anything more about branches
+   waits for RM-phase-2. [§DF-observed-refs](docs/decisions/functional/observed-refs.md#df-observed-refs-a-revision-records-the-refs-it-was-observed-under)
 
 ### 8. Links in commits and pull requests
 

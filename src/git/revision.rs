@@ -83,6 +83,26 @@ pub fn unkept_tips(dir: &Path, head: Option<&str>, kept: &[String]) -> Result<Ve
     Ok(out)
 }
 
+/// The full ref name `spec` resolves through, as `git rev-parse
+/// --symbolic-full-name` prints it: `refs/heads/release/1` for `release/1`,
+/// the checked-out branch for `HEAD`; none for an oid or an expression.
+/// §FS-revisions.7 item 2
+pub fn full_ref(dir: &Path, spec: &str) -> Option<String> {
+    if spec.is_empty() || spec.starts_with('-') {
+        return None;
+    }
+    let args = [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--symbolic-full-name",
+        spec,
+    ];
+    cli::text(dir, &args)
+        .ok()
+        .filter(|r| r.starts_with("refs/"))
+}
+
 /// Whether every object reachable from `oid`, down to `base` when given, is
 /// present locally. Missing objects refuse before any rewrite.
 /// §FS-revisions.3 item 4

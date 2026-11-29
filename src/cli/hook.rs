@@ -174,7 +174,13 @@ fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
     b.details.insert("remote".into(), json!(remote));
     for oid in oids {
         match git_part(&w.decl, &k, oid, false)? {
-            Ok(p) => b.parts.push(p),
+            Ok(mut p) => {
+                // The remote refs the head was observed under.
+                // §FS-revisions.7 item 2
+                let on = tuples.iter().filter(|t| t.remote_oid == oid);
+                revisions::observe(&mut p, on.map(|t| t.remote_ref.clone()));
+                b.parts.push(p);
+            }
             Err(f) => b.failures.push(f),
         }
     }

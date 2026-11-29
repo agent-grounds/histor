@@ -6,9 +6,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-use super::capture::{coverage, evidence, relation, BundleJob, Dep, Hold, Part};
+use super::capture::{coverage, evidence, merge_attributes, relation, BundleJob, Dep, Hold, Part};
 use super::scope::Declarations;
 use crate::git::{bundle, revision};
 use crate::model::ids::{decode_component, encode_component, WorkId};
@@ -143,6 +143,7 @@ pub fn revision(decl: &Declarations, ask: &Ask, spec: &str) -> Result<Revision, 
         "role": ask.role, "review": ask.review, "base": base_sel,
         "custodian": base.as_ref().map(|b| b.tip.custodian.clone()),
     });
+    observe(&mut p, revision::full_ref(&ask.repo, spec));
     describe(&mut p, ask, Some(&oid));
     join_trailers(&mut p, ask, &oid)?;
     p.details.insert("base".into(), json!(base_sel));
@@ -159,6 +160,26 @@ pub fn revision(decl: &Declarations, ask: &Ask, spec: &str) -> Result<Revision, 
         "",
     ));
     Ok(Revision::Part(Box::new(p)))
+}
+
+/// Records the ref names the revision was observed under as its node's
+/// `observed_on`, sorted and without duplicates, and in its identity, so the
+/// same oid observed under another ref appends. Nothing observed adds
+/// nothing. §FS-revisions.7 item 2 §DF-observed-refs
+pub fn observe(p: &mut Part, refs: impl IntoIterator<Item = String>) {
+    let refs: Map<String, Value> = [(
+        "observed_on".to_string(),
+        Value::Array(refs.into_iter().map(Value::String).collect()),
+    )]
+    .into_iter()
+    .collect();
+    if refs["observed_on"].as_array().is_some_and(Vec::is_empty) {
+        return;
+    }
+    merge_attributes(&mut p.attributes, &refs);
+    if let Value::Object(inv) = &mut p.inventory {
+        inv.insert("observed_on".into(), p.attributes["observed_on"].clone());
+    }
 }
 
 /// The role, review and supersedes facts every revision part carries.

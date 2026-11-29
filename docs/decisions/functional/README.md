@@ -64,5 +64,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-pr-joins](pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works) | E2E-3: a kept pull request's block joins it to its works |
 | [§DF-forge-query](forge-query.md#df-forge-query-an-online-pull-request-is-asked-of-the-forges-graphql-api) | E2E-22: an online pull request is asked of the forge's GraphQL API |
 | [§DF-merge-styles](merge-styles.md#df-merge-styles-every-commit-a-merged-pull-request-landed-lands-it) | E2E-23: every commit a merged pull request landed lands it |
+| [§DF-observed-refs](observed-refs.md#df-observed-refs-a-revision-records-the-refs-it-was-observed-under) | E2E-43: a revision records the refs it was observed under |
 
 This index is navigational — citations should target the decision ID directly, never this file.

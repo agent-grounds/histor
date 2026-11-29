@@ -5,8 +5,8 @@ SHA-256 of the canonical observation tuple — scope and origin, observation
 identity, inventory, effective policy, work, role, review identity and
 asserted relations — and records it in the event body. The inventory of a
 file target is its tree of content hashes; the inventory of a git target is
-its repository, object format, full oid and chosen base, never the bundle
-bytes. A later keep with the same identity and record kind reuses the earlier
+its repository, object format, full oid, chosen base and the refs it was
+observed under, never the bundle bytes. A later keep with the same identity and record kind reuses the earlier
 record and stages nothing. Each item carries the identity a keep of it alone
 would carry, so a keep that adds no details of its own also reuses the newest
 record holding all of its items, such as a root `keep --all` held beside others. [§FS-keep.9](../../../requirements.md#9-the-capture-record) [§FS-append.3](../../../requirements.md#3-idempotency)
