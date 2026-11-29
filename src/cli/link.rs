@@ -75,8 +75,8 @@ fn invalid(detail: impl Into<String>) -> ErrorEnv {
 
 /// One endpoint, resolved to exactly one entity's canonical selector. A git
 /// id is full or resolves in `--repo`; a work, or a rhei root, run or review,
-/// is one a record of the scope names (a run or review also through its
-/// root); an abbreviation or a host-less forge id resolves among the retained
+/// is one a record of the scope names in the namespace (a run or review also
+/// through its root); an abbreviation or a host-less forge id resolves among the retained
 /// ids; any other id is its producer's name. §FS-link item 2
 /// §DF-link-endpoints
 fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, ErrorEnv> {
@@ -102,8 +102,8 @@ fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, Err
             sel.kind()
         ))),
         Selector::Work(work) => {
-            let recorded = w.records.iter().any(|l| l.rec.work.contains(work));
-            if recorded {
+            // Named as a record's work or a relation endpoint, as show finds it.
+            if ns.contains(&work.to_string()) {
                 Ok(work.to_string())
             } else {
                 Err(invalid(format!("{s}: the scope has recorded no such work")))
