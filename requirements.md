@@ -569,7 +569,9 @@ pushes.
    and selects at most one ref.
 3. When a remote head's objects are missing locally (unknown ancestry), it
    refuses with exit 1 under `on_failure = "refuse"`, which stops the push;
-   under `warn` it records a durable unheld observation and exits 0.
+   under `warn` it records a durable unheld observation and exits 0. The
+   observation names the head as an unheld item with its `observed_on` refs,
+   so trace of that head reaches it ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 2).
 4. A repository that no scope enrolls is not histor's: exit 0, nothing kept.
 
 ## FS-keep: hold targets durably
@@ -908,9 +910,13 @@ Histor-Work: histor:v1:<32hex>
 2. **Reached records.** A record of the cut is reached when a relation of its
    body touches the component, its `work` array names a work in it, a
    top-level directory of its tree names an entity in it (a node, or an
-   object: a native archive is held under `object:<sha256>/`), or it is a `loss`
+   object: a native archive is held under `object:<sha256>/`), it is a `loss`
    record with a lost item (a `details.items` row in status `loss`) whose
-   target is in it.
+   target is in it, or it has an unheld item (a `details.items` row in status
+   `unheld`) whose target is in it: a durable unheld observation, such as the
+   one `warn` records for a pushed-over head whose objects are missing
+   ([§FS-hook.2](requirements.md#2-pre-push) item 3), answers for the target it could not hold.
+   [§DF-unheld-is-reached](docs/decisions/functional/unheld-is-reached.md#df-unheld-is-reached-an-unheld-observation-is-reached-through-its-target)
 3. **Bodies.** From each reached body the walk reads `relations`, the
    `coverage` rows, and in `details`: `attributes` (`{<selector>: {...}}`,
    merged oldest first; `observed_on` lists accumulate), `models`, `reviews`, `candidates`, `retired`
@@ -967,7 +973,8 @@ Histor-Work: histor:v1:<32hex>
    that target as subject, the recorded reason as detail and the record as
    evidence ([§FS-workspace.3](requirements.md#3-loss)); `cause_unknown`: the answer reaches no retained record;
    `work_unknown`: the answer reaches a retained record, such as a held root,
-   archive, revision or session, but no work, with the query as subject.
+   archive, revision or session or an unheld observation, but no work, with
+   the query as subject.
 8. **Status.** `no_record` when the answer reaches no retained record,
    whatever facts it lists; otherwise `partial` when any gap exists, else
    `complete`. A held entity that reaches no work is therefore `partial`,

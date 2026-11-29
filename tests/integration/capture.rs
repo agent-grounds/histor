@@ -415,6 +415,84 @@ fn allow_loss_needs_a_reason() {
     assert_eq!(head(&env.vault("demo")), before, "nothing was appended");
 }
 
+/// §FS-hook.2 item 3, §FS-trace.9 items 2 and 8, §DF-unheld-is-reached: the
+/// durable unheld observation `warn` records for a pushed-over head whose
+/// objects are missing is reached through its item's target, so trace of
+/// that head answers `partial`, showing its refs and the gap row, never
+/// `no_record`. The same holds for a direct keep under `warn`.
+#[test]
+fn an_unheld_observation_answers_for_its_target() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("unheld-reached");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[("on_failure = \"refuse\"", "on_failure = \"warn\"")],
+    );
+    let local = git(&app, &["rev-parse", "HEAD"]);
+    let trace = |sel: &str| {
+        let t = env.histor(&["trace", "--scope", "demo", sel, "--json"]);
+        assert_eq!(t.code, 0, "{}", String::from_utf8_lossy(&t.stderr));
+        t.json()
+    };
+
+    // A forced push over a remote head this clone never fetched.
+    let theirs = "1".repeat(40);
+    let stdin = format!("refs/heads/main {local} refs/heads/main {theirs}\n");
+    let r = env.histor_in(
+        &app,
+        &["--json", "hook", "pre-push", "origin", "u"],
+        &[],
+        stdin.as_bytes(),
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.json()["status"], "unheld");
+    let sel = format!("git:sha1:{theirs}");
+    let a = trace(&sel);
+    assert_eq!(a["status"], "partial", "{a}");
+    let node = a["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == sel);
+    let refs = &node.expect("the revision node")["attributes"]["observed_on"];
+    assert_eq!(refs, &serde_json::json!(["refs/heads/main"]), "{a}");
+    let row = a["coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["subject"] == sel && c["source"] == "superseded-code");
+    let row = row.expect("the superseded-code row");
+    assert_eq!(row["state"], "gap");
+    assert_eq!(
+        row["reason"],
+        format!("the repository does not have {theirs}")
+    );
+    let codes: Vec<&str> = a["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|g| g["code"].as_str())
+        .collect();
+    assert_eq!(codes, ["work_unknown"], "{a}");
+
+    // A direct keep of a revision the repository lacks, under warn.
+    let lacked = "2".repeat(40);
+    let r = keep(&env, &["--repo", app.to_str().unwrap(), &lacked]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.json()["status"], "unheld");
+    let a = trace(&format!("git:sha1:{lacked}"));
+    assert_eq!(a["status"], "partial", "{a}");
+
+    // Nothing held matches a third oid: that alone is no_record.
+    let a = trace(&format!("git:sha1:{}", "3".repeat(40)));
+    assert_eq!(a["status"], "no_record", "{a}");
+}
+
 /// §FS-revisions.5 §FS-revisions.6: under `bundle = "thin"` a branch depends
 /// on the custodian's base, a revision at the custodian's tip holds no
 /// bundle unless it is an annotated tag, and a revision with no merge base
