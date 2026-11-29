@@ -1440,6 +1440,13 @@ Every record is published in this order:
 
 Updates to `refs/` and `index/` follow, and they cannot retract anything.
 
+A call that publishes no record at step 6 (a refusal such as
+`inventory_changed`, a failure, a reused receipt) removes every object file
+its step 4 created before it releases the lock, so the store is as it was and
+stdout stays empty (§FS-cli.5 item 2). An object file that was already there
+stays. Only a crash leaves staged objects behind, as informational
+`unreferenced_object` findings. §DF-refusal-leaves-no-objects
+
 ### 2. Crashes
 
 1. A crash before step 7 leaves an orphan that confers no receipt.

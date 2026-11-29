@@ -1716,6 +1716,67 @@ fn dispose_refuses_a_mode_changed_during_the_call() {
     assert_eq!(head(&vault), after);
 }
 
+/// Every file under `dir`, relative to it, sorted.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(entries) = fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.map(Result::unwrap) {
+            if e.file_type().unwrap().is_dir() {
+                todo.push(e.path());
+            } else {
+                out.push(e.path().strip_prefix(dir).unwrap().to_path_buf());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// §FS-append.1 §FS-cli.5 item 2 §FS-workspace.2 item 2: a disposal refused
+/// with `inventory_changed` after staging its files' bytes leaves the vault
+/// as it was: stdout empty, `HEAD` unmoved, no object file it wrote, so
+/// verify finds no `unreferenced_object`.
+#[test]
+fn dispose_refused_after_staging_leaves_no_objects() {
+    if !has_git() || !Path::new("/proc/locks").is_file() {
+        return;
+    }
+    let env = Env::new("dispose-refused-objects");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::write(wt.join("n.txt"), "synthetic uncommitted bytes\n").unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+    let vault = env.vault("demo");
+    let before = head(&vault);
+    let objects = files_under(&vault.join("objects"));
+
+    let r = dispose_around(&env, &vault, &wt, || {
+        fs::write(wt.join("late.txt"), "synthetic late bytes\n").unwrap();
+    });
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "inventory_changed");
+    assert!(r.stdout.is_empty(), "{}", r.out());
+    assert_eq!(head(&vault), before);
+    assert_eq!(files_under(&vault.join("objects")), objects);
+    let v = env.histor(&["--scope", "demo", "--json", "verify"]).json();
+    let unreferenced: Vec<&Value> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "unreferenced_object")
+        .collect();
+    assert!(unreferenced.is_empty(), "{unreferenced:?}");
+}
+
 /// §FS-output.3 item 7 §FS-workspace.2 caller step 3 §DF-receipt-lists-omissions:
 /// the receipt itself lists every omitted path with its reason, exactly as the
 /// record's body does, and one read of its `tree` lists every held path with
