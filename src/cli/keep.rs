@@ -467,7 +467,7 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     b.observation = a.observation.clone();
     b.work = w_work.into_iter().collect();
     b.allow_loss = a.allow_loss.clone();
-    let strict = a.require_held;
+    let strict = a.require_held || a.allow_loss.is_some(); // §FS-keep.5
     let mut origin: Option<String> = None;
     for t in &tgts {
         match t {
