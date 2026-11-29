@@ -1881,3 +1881,64 @@ fn a_prerequisite_another_held_bundle_carries_needs_no_code_base() {
     );
     fgit(&restored, &["cat-file", "-e", &format!("{f}^{{commit}}")]);
 }
+
+/// §FS-witness.4: the verifier is pinned by absolute path, so the program
+/// that runs is the file whose bytes matched the pin. A bare name is never
+/// looked up in the working directory or `PATH`; it leaves the state
+/// `unavailable`, and an unpinned program on `PATH` cannot authenticate.
+#[test]
+fn a_verifier_named_without_an_absolute_path_never_authenticates() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture("witness-path");
+    let cp = checkpoint(&fx);
+    let cp = cp.to_str().unwrap();
+    let write = |p: &Path, exit: u8| {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, format!("#!/bin/sh\nexit {exit}\n")).unwrap();
+        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let pinned = fx.env.dir.join("vf");
+    write(&pinned, 3);
+    let other = fx.env.dir.join("other");
+    write(&other.join("vf"), 0);
+    let pin = sha256(&fs::read(&pinned).unwrap());
+    let file = fx.env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap().replace(
+        "[witness]\n",
+        &format!("[witness]\nverifier = \"vf@sha256:{pin}\"\n"),
+    );
+    fs::write(&file, text).unwrap();
+    let path = format!(
+        "{}:{}",
+        other.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let verify = |extra: &[&str]| {
+        let mut a = vec![
+            "verify",
+            "--scope",
+            "demo",
+            "--format",
+            "json",
+            "--witness-file",
+            cp,
+        ];
+        a.extend_from_slice(extra);
+        fx.env.histor_with(&a, &[("PATH", &path)])
+    };
+    let r = verify(&[]);
+    let w = r.json()["witness"].clone();
+    assert_eq!(
+        (r.code, w["state"].clone(), w["authenticated"].clone()),
+        (0, json!("unavailable"), json!(false)),
+        "{}",
+        r.out()
+    );
+    let r = verify(&["--require-witness"]);
+    assert_eq!(
+        (r.code, r.error()["code"].clone()),
+        (1, json!("witness_failed")),
+        "{}",
+        r.out()
+    );
+}

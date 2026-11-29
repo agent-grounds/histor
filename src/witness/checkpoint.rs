@@ -170,12 +170,17 @@ enum Auth {
 /// Runs the pinned verifier `<program>@sha256:<64hex>` with the checkpoint
 /// file as its one argument, no shell and no input: a pin mismatch leaves
 /// the state unavailable, exit 0 authenticates, anything else rejects.
-/// §FS-witness.4
+/// `<program>` must be an absolute path, so the file hashed is the file run:
+/// a bare name is never searched in `PATH`. §FS-witness.4 §DF-verifier-path
 fn authenticate(verifier: &str, file: &Path) -> Auth {
     use sha2::{Digest, Sha256};
     let Some((program, pin)) = verifier.rsplit_once("@sha256:") else {
         return Auth::Unpinned;
     };
+    let program = Path::new(program);
+    if !program.is_absolute() {
+        return Auth::Unpinned;
+    }
     let Ok(bytes) = std::fs::read(program) else {
         return Auth::Unpinned;
     };
