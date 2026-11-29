@@ -8,7 +8,7 @@ $ [.] histor init disp --sources both --plan-root $W/wt/panta --repo $W/app
 | status unheld
 $ [.] histor --json keep --scope disp --dispose $W/wt --require-held
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#1>","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"workspace:$W%2Fwt","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
+| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"git:sha1:3dec408d26e260b2a5df26e36977a68d0febadd7","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#1>","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"rhei:local/<h#2>","tree":"object:<H#3>"},{"dependencies":[],"policy":"object:<H#2>","status":"held","target":"workspace:$W%2Fwt","tree":"object:<H#3>"}],"operation":"keep","receipt":"record:<H#4>","record":"record:<H#4>","schema":"histor.result.v1","status":"held"}
 ok   two roots and the workspace are held as one boundary
 ok   disposal custody deletes nothing
 $ [.] histor --json keep --scope disp --dispose $W/stray

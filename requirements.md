@@ -649,7 +649,8 @@ binding reaches answers `partial` with the gap `work_unknown`
    ([§FS-restore.2](requirements.md#2-layout)).
 4. **Disposal.** The uncommitted files of a disposal are one item whose target
    is `workspace:` and the percent-encoded canonical boundary path. That target
-   is a selector ([§FS-identifiers.1](requirements.md#1-grammar)).
+   is a selector ([§FS-identifiers.1](requirements.md#1-grammar)); the
+   revisions it holds are git items beside it ([§FS-workspace.2](requirements.md#2-disposal) item 3).
 
 ## FS-link: declare a missing association
 
@@ -1616,6 +1617,13 @@ whole boundary and deletes nothing.
 2. Unknown ownership refuses without copying a byte. A required file that
    changed, missing bytes or a full disk also refuse, exit 1, and the files
    stay.
+3. In a git worktree it records HEAD's full oid, the base the uncommitted
+   files apply to, as the workspace item's `head` (`null` on an unborn branch
+   or outside git). Each HEAD or local-branch tip that no remote-tracking ref
+   and no custodian ref of the repository reaches is held, in the same record,
+   as a `produced` revision ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)), so a commit only HEAD or a
+   local branch keeps survives the removal. A tip whose objects are missing
+   refuses like missing bytes. [§DF-dispose-holds-head](docs/decisions/functional/dispose-holds-head.md#df-dispose-holds-head-a-disposal-holds-the-commits-only-head-or-a-local-branch-keeps)
 
 The caller's sequence:
 
