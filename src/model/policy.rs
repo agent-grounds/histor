@@ -35,6 +35,8 @@ pub enum Sources {
 pub struct Repository {
     pub name: String,
     pub id: String,
+    /// The names `--repo` also accepts for it. §FS-identifiers.5 item 1
+    pub aliases: Vec<String>,
     pub paths: Vec<String>,
     pub object_format: String,
 }
@@ -251,6 +253,7 @@ pub fn parse(text: &str) -> Result<ScopeFile, String> {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .into(),
+            aliases: strings(r.get("aliases")),
             paths: strings(r.get("paths")),
             object_format: r
                 .get("object_format")
@@ -364,9 +367,10 @@ pub fn render_generic(
     }
     for r in repositories {
         out.push_str(&format!(
-            "\n[repositories.{}]\nid            = \"{}\"\naliases       = []\npaths         = {}\nobject_format = \"{}\"\n",
+            "\n[repositories.{}]\nid            = \"{}\"\naliases       = {}\npaths         = {}\nobject_format = \"{}\"\n",
             r.name,
             r.id,
+            toml_strings(&r.aliases),
             toml_strings(&r.paths),
             r.object_format
         ));
@@ -408,6 +412,7 @@ mod tests {
         Repository {
             name: "app".into(),
             id: format!("local:{}", "2".repeat(32)),
+            aliases: Vec::new(),
             paths: vec!["/srv/work/app".into()],
             object_format: "sha1".into(),
         }

@@ -12,11 +12,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::{ambiguous_in, cut, parse_selector, resolve_read, ErrorEnv, Format, Global, Outcome};
+use super::{
+    ambiguous_in, cut, parse_selector, resolve_read, ErrorEnv, Format, Global, Outcome, Target,
+};
 use crate::git::blame::{self, Refused, RESOLVER};
 use crate::git::bundle_header;
 use crate::git::cli::run as git;
 use crate::model::ids::{match_prefix, Match, ObjectId, RecordId};
+use crate::model::policy::ScopeFile;
 use crate::model::selectors::{ForgeKind, HexRef, Selector};
 use crate::sources::revisions::repo_key;
 use crate::store::{canonical, Store};
@@ -419,10 +422,49 @@ pub(super) fn prepare(text: &str, repo: Option<&str>, rev: Option<&str>) -> Resu
     })
 }
 
-/// Resolves what depends on the chain: abbreviations, host-less forge ids,
-/// and the seeds of record and object queries. §FS-trace.10
-pub(super) fn resolve(pre: &Pre, w: &Walk<'_>) -> Result<Query, ErrorEnv> {
+/// `--repo REPO-ID` names a logical repository by its `local:` id or an alias
+/// the scope file declares for it; only the id enters the answer, so every
+/// spelling answers the same bytes. §FS-identifiers.5 item 1 §FS-trace.10 item 3
+fn repository_id(repo: &str, file: Option<&ScopeFile>) -> Result<String, ErrorEnv> {
+    if repo.starts_with("local:") {
+        return Ok(repo.to_string());
+    }
+    let ids: Vec<String> = file
+        .into_iter()
+        .flat_map(|f| f.repositories.iter())
+        .filter(|r| r.aliases.iter().any(|a| a == repo))
+        .map(|r| r.id.clone())
+        .collect();
+    match ids.len() {
+        1 => Ok(ids.into_iter().next().unwrap_or_default()),
+        0 => Err(ErrorEnv::new(
+            OP,
+            "selector_invalid",
+            "--repo names no readable checkout, local: id or alias of the scope file",
+        )),
+        _ => Err(ErrorEnv::new(
+            OP,
+            "selector_ambiguous",
+            "the alias names several repositories",
+        )
+        .with_candidates(ids)),
+    }
+}
+
+/// Resolves what depends on the chain and the scope file: the repository an
+/// alias names, abbreviations, host-less forge ids, and the seeds of record
+/// and object queries. §FS-trace.10
+pub(super) fn resolve(
+    pre: &Pre,
+    w: &Walk<'_>,
+    file: Option<&ScopeFile>,
+) -> Result<Query, ErrorEnv> {
     let mut q = pre.query.clone();
+    // With no vault chosen nothing matched, and the answer discloses nothing more.
+    // §FS-identifiers.7 item 2
+    if let (Some(repo), Some(_)) = (&pre.query.repository, w.store) {
+        q.repository = Some(repository_id(repo, file)?);
+    }
     let ns = w.namespace();
     let pick = |want: &dyn Fn(&str) -> bool| -> Result<Option<String>, ErrorEnv> {
         let hits: Vec<String> = ns.iter().filter(|s| want(s)).cloned().collect();
@@ -567,12 +609,12 @@ fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let mut pre = prepare(&selector_text(&a)?, a.repo.as_deref(), a.rev.as_deref())?;
     pre.code_bases = a.code_base.clone();
     let qualified = g.scope.is_some() || g.store.is_some();
-    let probe = |s: &Store| {
+    let probe = |t: &Target, s: &Store| {
         let Ok((_, chain)) = cut(OP, s, a.at.as_deref()) else {
             return false;
         };
         let mut w = Walk::new(Some(s), &chain);
-        match resolve(&pre, &w) {
+        match resolve(&pre, &w, t.file.as_ref()) {
             Ok(q) => {
                 w.start(&q.seeds);
                 w.reached_any()
@@ -595,7 +637,7 @@ fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let mut w = Walk::new(store.as_ref(), &chain);
     // A checkout never names the repository: neither its path nor the
     // scope file enters the answer. §FS-trace.10 item 3 §FS-trace.8 item 2
-    let q = resolve(&pre, &w)?;
+    let q = resolve(&pre, &w, target.as_ref().and_then(|t| t.file.as_ref()))?;
     w.start(&q.seeds);
     let scope = chain.last().map(|(_, r)| r.scope.hex().to_string());
     let answer = trace::answer(

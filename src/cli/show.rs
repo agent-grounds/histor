@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use super::trace::{prepare, resolve};
 use super::{
     ambiguous_in, cut, emit, parse_selector, render_text, resolve_object, resolve_read,
-    resolve_record, ErrorEnv, Global, Outcome,
+    resolve_record, ErrorEnv, Global, Outcome, Target,
 };
 use crate::model::selectors::Selector;
 use crate::store::records::{self, display_map};
@@ -51,7 +51,7 @@ fn show(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         ));
     }
     let sel = parse_selector(OP, &a.selector)?;
-    let probe = |s: &Store| {
+    let probe = |_: &Target, s: &Store| {
         let Ok((_, chain)) = cut(OP, s, None) else {
             return false;
         };
@@ -149,12 +149,12 @@ fn entity(g: &Global, a: &Args, sel: &Selector) -> Result<Outcome, ErrorEnv> {
         e
     };
     let pre = prepare(&a.selector, None, None).map_err(ours)?;
-    let probe = |s: &Store| {
+    let probe = |t: &Target, s: &Store| {
         let Ok((_, chain)) = cut(OP, s, a.at.as_deref()) else {
             return false;
         };
         let mut w = Walk::new(Some(s), &chain);
-        match resolve(&pre, &w) {
+        match resolve(&pre, &w, t.file.as_ref()) {
             Ok(q) => {
                 w.start(&q.seeds);
                 w.reached_any()
@@ -166,7 +166,7 @@ fn entity(g: &Global, a: &Args, sel: &Selector) -> Result<Outcome, ErrorEnv> {
     let store = target.open(OP)?;
     let (start, chain) = cut(OP, &store, a.at.as_deref())?;
     let mut w = Walk::new(Some(&store), &chain);
-    let q = resolve(&pre, &w).map_err(ours)?;
+    let q = resolve(&pre, &w, target.file.as_ref()).map_err(ours)?;
     w.start(&q.seeds);
     if !w.reached_any() {
         return Err(missing("entity"));

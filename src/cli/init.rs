@@ -222,6 +222,7 @@ fn init(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
                 declared.push(Repository {
                     name: repo_name(path, &declared),
                     id: format!("local:{}", random_hex(16).map_err(store_err)?),
+                    aliases: Vec::new(),
                     paths: vec![utf8(path)?],
                     object_format: format.clone(),
                 });

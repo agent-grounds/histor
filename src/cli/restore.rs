@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 
 use super::trace::{prepare, resolve};
-use super::{ambiguous_in, cut, resolve_read, ErrorEnv, Global, Item, Outcome, ResultEnv, Status};
+use super::{
+    ambiguous_in, cut, resolve_read, ErrorEnv, Global, Item, Outcome, ResultEnv, Status, Target,
+};
 use crate::model::ids::{ObjectId, RecordId};
 use crate::restore::{self, image, publish, Options};
 use crate::store::{Error, Finding, Store};
@@ -81,12 +83,12 @@ fn restore(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     }
     let text = a.selector.clone().unwrap_or_default();
     let pre = prepare(&text, None, None)?;
-    let probe = |s: &Store| {
+    let probe = |_: &Target, s: &Store| {
         let Ok((_, chain)) = cut(OP, s, a.at.as_deref()) else {
             return false;
         };
         let mut w = Walk::new(Some(s), &chain);
-        match resolve(&pre, &w) {
+        match resolve(&pre, &w, None) {
             Ok(q) => {
                 w.start(&q.seeds);
                 w.reached_any()
@@ -100,7 +102,7 @@ fn restore(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let (start, chain) = cut(OP, &store, a.at.as_deref())?;
     let full = store.chain(&store.head().map_err(err)?).map_err(err)?;
     let mut w = Walk::new(Some(&store), &chain);
-    let q = resolve(&pre, &w)?;
+    let q = resolve(&pre, &w, None)?;
     w.start(&q.seeds);
     let scope = chain.last().map(|(_, r)| r.scope.hex().to_string());
     let answer = trace::answer(
