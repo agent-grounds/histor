@@ -464,14 +464,15 @@ pub fn uncovered_tasks(files: &[File]) -> (Vec<String>, usize) {
 }
 
 /// A root's model rows, from its held invocation records in path order: one
-/// per distinct (`state`, `model`, harness), a missing field `null`, with the
-/// record count, the exact sum of the USD-priced records' `amount_micro`
+/// per distinct (run, `state`, `model`, harness), a missing field `null`, with
+/// the record count, the exact sum of the USD-priced records' `amount_micro`
 /// (`null` when none is priced), the count of the others, the sessions the
-/// records name and the first record as evidence. `subject` is the root's
+/// records name and the first record as evidence. `subject` is the run the
+/// records name, or the root when they name none; `root` is the root's
 /// selector, so trace keeps only the newest capture's rows. §FS-sources.1
-/// §FS-coverage.6 §DF-models-from-accounting
-pub fn models(files: &[File], origin: &str, subject: &str) -> Vec<Value> {
-    type Key = (Option<String>, Option<String>, Option<String>);
+/// §FS-coverage.6 §DF-models-from-accounting §DF-model-row-names-its-run
+pub fn models(files: &[File], root: &Root) -> Vec<Value> {
+    type Key = (String, Option<String>, Option<String>, Option<String>);
     struct Row {
         invocations: u64,
         known: Option<u128>,
@@ -489,7 +490,8 @@ pub fn models(files: &[File], origin: &str, subject: &str) -> Vec<Value> {
         };
         let text = |k: &str| v[k].as_str().map(String::from);
         let h = harness(&v);
-        let key = (text("state"), text("model"), h.map(String::from));
+        let subject = id_of(&v["run_id"]).map_or_else(|| root.selector(), |r| root.run_selector(r));
+        let key = (subject, text("state"), text("model"), h.map(String::from));
         let row = rows.entry(key).or_insert_with(|| Row {
             invocations: 0,
             known: None,
@@ -508,12 +510,13 @@ pub fn models(files: &[File], origin: &str, subject: &str) -> Vec<Value> {
             None => row.unknown += 1,
         }
         if let (Some(h), Some(id)) = (h, id_of(&v["cli_session"]["id"])) {
-            row.sessions.insert(session_selector(origin, h, id));
+            row.sessions.insert(session_selector(&root.origin, h, id));
         }
     }
     rows.into_iter()
-        .map(|((role, model, harness), r)| {
-            json!({"subject": subject, "role": role, "model": model, "harness": harness,
+        .map(|((subject, role, model, harness), r)| {
+            json!({"subject": subject, "root": root.selector(),
+                   "role": role, "model": model, "harness": harness,
                    "source_unit": "invocation", "invocations": r.invocations.to_string(),
                    "known_micro_usd": r.known.map(|n| n.to_string()),
                    "unknown_count": r.unknown.to_string(), "prompts": [],

@@ -80,7 +80,7 @@ fn fields(name: &str, r: &Value) -> String {
         "node" => put(&["kind", "id"]),
         "relation" => put(&["from", "type", "to", "basis"]),
         "review" => put(&["review_id", "verdict", "reviewed_oid"]),
-        "model" => put(&["role", "model", "harness"]),
+        "model" => put(&["role", "model", "harness", "subject"]),
         // The path first, then the state; a null kind or object is left
         // out, and a non-UTF-8 path names its key. §FS-trace.4 §DF-artifact-paths
         "artifact" => {

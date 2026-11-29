@@ -838,17 +838,22 @@ pub fn answer(
                 }
             }
         }
-        for row in l.details("models").into_iter().filter(|r| w.admits(r)) {
-            // A newer capture of a subject replaces an older one's rows.
-            // §FS-coverage.6 item 4 §DF-models-from-accounting
-            let subject = row["subject"]
-                .as_str()
-                .map_or(l.id.to_string(), String::from);
-            let slot = model_rows.entry(subject).or_insert((i, Vec::new()));
+        for row in l.details("models") {
+            // A newer capture of a root replaces its older rows; an older row
+            // names its root as `subject`. §FS-coverage.6 item 4
+            // §DF-models-from-accounting §DF-model-row-names-its-run
+            let root = row.get("root").or_else(|| row.get("subject"));
+            let root = root.and_then(Value::as_str);
+            if root.is_some_and(|r| !w.component.contains(r)) {
+                continue;
+            }
+            let root = root.map_or(l.id.to_string(), String::from);
+            let slot = model_rows.entry(root).or_insert((i, Vec::new()));
             if slot.0 != i {
                 *slot = (i, Vec::new());
             }
             let keys = [
+                "subject",
                 "model",
                 "harness",
                 "role",
@@ -1191,7 +1196,13 @@ pub fn answer(
     sort_rows(&mut gaps, &[&["subject"], &["code"], &["detail"]]);
     sort_rows(
         &mut models,
-        &[&["role"], &["model"], &["harness"], &["source_unit"]],
+        &[
+            &["role"],
+            &["model"],
+            &["harness"],
+            &["source_unit"],
+            &["subject"],
+        ],
     );
     sort_rows(
         &mut reviews,

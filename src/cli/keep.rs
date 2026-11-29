@@ -323,7 +323,7 @@ fn root_part(root: &Root) -> Result<(Part, Vec<Failure>), Error> {
     for (sel, tasks) in rhei::session_tasks(&p.files, &root.origin) {
         p.nodes.insert(sel, json!({"tasks": tasks}));
     }
-    p.models = rhei::models(&p.files, &root.origin, &p.target);
+    p.models = rhei::models(&p.files, root);
     Ok((p, lost))
 }
 
