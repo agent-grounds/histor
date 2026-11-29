@@ -1179,7 +1179,14 @@ fn a_disposals_workspace_target_is_a_selector() {
     let k = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
     assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
     let k = k.json();
-    let ws = k["items"][0]["target"].as_str().unwrap().to_string();
+    let ws = k["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["target"].as_str())
+        .find(|t| t.starts_with("workspace:"))
+        .unwrap()
+        .to_string();
     assert!(ws.starts_with("workspace:%2F"), "{ws}");
     let record = k["record"].as_str().unwrap().to_string();
     let held = format!("object:{}", sha256(b"uncommitted\n"));
@@ -1195,7 +1202,8 @@ fn a_disposals_workspace_target_is_a_selector() {
             .iter()
             .map(|a| a["object"].as_str().unwrap())
             .collect();
-        assert_eq!(objects, vec![held.as_str()], "{sel}");
+        // HEAD's commit is held beside the files. §FS-workspace.2 item 3
+        assert!(objects.contains(&held.as_str()), "{sel}: {objects:?}");
     }
     let t = env
         .histor(&["--json", "trace", "--scope", "demo", &ws])
@@ -1257,6 +1265,8 @@ fn a_disposal_restores_its_worktree_as_it_was() {
     }
     let env = Env::new("dispose-latest");
     let app = repo(&env.dir.join("app"), "sha1");
+    fs::write(app.join(".gitignore"), "target/\n").unwrap();
+    commit(&app, ".gitignore", "target/\n", "ignore");
     let wt = env.dir.join("wt");
     git(
         &app,
@@ -1293,7 +1303,7 @@ fn a_disposal_restores_its_worktree_as_it_was() {
         .filter(|r| r["reason"] == "rebuildable-cache")
         .map(|r| r["path"].as_str().unwrap())
         .collect();
-    assert!(cache.contains(&"workspace/latest/target/out"), "{cache:?}");
+    assert!(cache.contains(&"workspace/latest/target"), "{cache:?}");
     let obs = format!(
         "workspace/observations/{}/",
         record.trim_start_matches("record:")
@@ -1301,7 +1311,7 @@ fn a_disposal_restores_its_worktree_as_it_was() {
     assert!(
         cache
             .iter()
-            .any(|p| p.starts_with(&obs) && p.ends_with("/target/out")),
+            .any(|p| p.starts_with(&obs) && p.ends_with("/target")),
         "{cache:?}"
     );
 }
