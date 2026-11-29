@@ -511,6 +511,118 @@ fn commit_msg_leaves_an_empty_message_unchanged() {
     assert_eq!(r.out(), want, "a subject is not empty");
 }
 
+/// Git bound to `WORK_A` in `dir`, in `env`'s home, as a harness would run it.
+fn bound_git(env: &Env, dir: &Path, args: &[&str]) -> String {
+    let mut cmd = std::process::Command::new("git");
+    for (k, v) in env.command(&[]).get_envs() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
+    let out = cmd
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("HISTOR_WORK", WORK_A)
+        .env("HISTOR_WORKTREE", dir)
+        .env("GIT_EDITOR", "true")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "A")
+        .env("GIT_AUTHOR_EMAIL", "a@example.invalid")
+        .env("GIT_COMMITTER_NAME", "A")
+        .env("GIT_COMMITTER_EMAIL", "a@example.invalid")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// §FS-hook.1 item 5: commit-msg runs only where git runs it, so under a
+/// binding a plain cherry-pick, revert, rebase or am commits without the
+/// trailer, and each covered form, which makes the commit with `git commit`,
+/// carries it.
+#[test]
+fn only_commits_git_commit_makes_carry_the_trailer() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-skips");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    git(&app, &["checkout", "-q", "-b", "side"]);
+    fs::write(app.join("p.txt"), "p\n").unwrap();
+    git(&app, &["add", "p.txt"]);
+    let carried = format!("Histor-Work: {WORK_B}");
+    git(&app, &["commit", "-q", "-m", "P", "-m", &carried]);
+    let p = git(&app, &["rev-parse", "HEAD"]);
+    let q = commit(&app, "q.txt", "q\n", "Q");
+    git(&app, &["checkout", "-q", "main"]);
+    commit(&app, "b.txt", "b\n", "B");
+    let hook = app.join(".git/hooks/commit-msg");
+    let bin = env!("CARGO_BIN_EXE_histor");
+    let script =
+        format!("#!/bin/sh\n'{bin}' hook commit-msg \"$1\" > \"$1.h\" && mv \"$1.h\" \"$1\"\n");
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| bound_git(&env, &app, args);
+    let works = |rev: &str| {
+        let f = "--format=%(trailers:key=Histor-Work,valueonly,separator=%x2C)";
+        run(&["log", "-1", f, rev])
+    };
+    let (a, b) = (WORK_A, WORK_B);
+    let patch = env.dir.join("q.patch");
+    fs::write(&patch, run(&["format-patch", "-1", "--stdout", &q]) + "\n").unwrap();
+
+    for (skips, args) in [
+        ("cherry-pick", &["cherry-pick", p.as_str()][..]),
+        ("edited cherry-pick", &["cherry-pick", "-e", p.as_str()]),
+        ("edited revert", &["revert", "HEAD"]),
+        ("revert --no-edit", &["revert", "--no-edit", "HEAD"]),
+        ("am", &["am", "-q", patch.to_str().unwrap()]),
+    ] {
+        run(args);
+        let want = if args[0] == "cherry-pick" { b } else { "" };
+        assert_eq!(works("HEAD"), want, "{skips} skips commit-msg");
+        if skips == "am" {
+            run(&["commit", "-q", "--amend", "--no-edit"]);
+            assert_eq!(works("HEAD"), a, "amending what am wrote is covered");
+        }
+        run(&["reset", "-q", "--hard", "HEAD~1"]);
+    }
+
+    run(&["checkout", "-q", "-b", "replay", "side"]);
+    run(&["rebase", "-q", "main"]);
+    assert_eq!(works("HEAD~1"), b, "a replay keeps the trailers it carries");
+    assert_eq!(works("HEAD"), "", "and gains none");
+    run(&[
+        "rebase",
+        "-q",
+        "--exec",
+        "git commit -q --amend --no-edit",
+        "main",
+    ]);
+    assert_eq!(works("HEAD~1"), format!("{b},{a}"), "covered rebase");
+    assert_eq!(works("HEAD"), a, "covered rebase");
+    run(&["checkout", "-q", "main"]);
+
+    run(&["cherry-pick", "--no-commit", &p]);
+    run(&["commit", "-q", "-C", &p]);
+    assert_eq!(works("HEAD"), format!("{b},{a}"), "covered backport");
+    run(&["revert", "--no-commit", "HEAD"]);
+    run(&["commit", "-q", "--no-edit"]);
+    assert_eq!(run(&["log", "-1", "--format=%s"]), "Revert \"P\"");
+    assert_eq!(works("HEAD"), a, "covered revert");
+    run(&["merge", "-q", "--no-ff", "--no-edit", "side"]);
+    assert_eq!(works("HEAD"), a, "git merge runs commit-msg");
+}
+
 /// §FS-revisions.8 item 4, §FS-sources.1: a kept commit's `Histor-Work:` trailer
 /// joins it to the work, `part-of` with basis `recorded`, so the commit and
 /// its lines answer through the work; a malformed value joins nothing.
