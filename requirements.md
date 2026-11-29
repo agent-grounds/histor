@@ -157,6 +157,15 @@ refuses a record or an object.
    and that is no line shorthand either, is refused as that unknown type,
    listing the types. Each detail is in `detail`; `candidates` stays empty.
    [§DF-selector-hints](docs/decisions/functional/selector-hints.md#df-selector-hints-a-malformed-selector-names-the-form-it-came-closest-to)
+4. An option that takes one selector form refuses any other value by naming
+   that form, never with the hints of item 3: `--at` takes a record id,
+   `record:<hex>`, and `--rev` a git id, `git:<hex>`, `git:sha1:<hex>`,
+   `git:sha256:<hex>` or bare hex, each of 12 to 64 lowercase hex digits
+   (`--at takes record:<12-64 lowercase hex>, not "HEAD~1"`). A value spelled
+   as that form keeps its own reason after the form
+   (`--rev takes git:<12-64 lowercase hex>: git id must be lowercase hex`).
+   `candidates` stays empty.
+   [§DF-option-values](docs/decisions/functional/option-values.md#df-option-values-an-option-value-is-checked-against-the-form-the-option-takes)
 
 ### 3. Abbreviation
 
@@ -177,7 +186,8 @@ candidates.
 
 1. `--repo DIR` names a readable enrolled checkout; `--repo REPO-ID` names a
    logical repository by its `local:<32hex>` id or one of its aliases.
-   `--rev GIT-ID` names the revision. An alias resolves through the scope
+   `--rev GIT-ID` names the revision by its id, never by a ref name
+   ([§FS-identifiers.2](requirements.md#2-parsing) item 4). An alias resolves through the scope
    file's `aliases` to that id, and only the id enters an answer; an alias the
    scope file does not declare, or one given with `--store` alone, is
    `selector_invalid`, exit 2.
@@ -188,6 +198,10 @@ candidates.
    ([§FS-trace.10](requirements.md#10-resolving-the-query) item 3).
 4. A path or line missing at the resolved revision is exit 2, never a search
    through history.
+5. Each `--code-base REPO` that trace, restore or verify takes names a
+   readable git repository; a path that is none is a `usage` error, exit 2,
+   before anything is read or written.
+   [§DF-option-values](docs/decisions/functional/option-values.md#df-option-values-an-option-value-is-checked-against-the-form-the-option-takes)
 
 ### 6. Reader flags
 

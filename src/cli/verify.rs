@@ -9,7 +9,10 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use super::log::{mentions, resolve};
-use super::{emit, parse_selector, resolve_read, resolve_record, ErrorEnv, Global, Outcome};
+use super::{
+    at_record, code_bases, emit, parse_selector, resolve_read, resolve_record, ErrorEnv, Global,
+    Outcome,
+};
 use crate::git::{bundle_header, cli as git};
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
 use crate::model::trees::Tree;
@@ -253,6 +256,7 @@ fn check_leftovers(
 }
 
 fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
+    code_bases(OP, &a.code_base)?;
     let sel = a
         .selector
         .as_deref()
@@ -334,13 +338,7 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             full.clone()
         }
         Some(at) => {
-            let crate::model::selectors::Selector::Record(h) = parse_selector(OP, at)? else {
-                return Err(ErrorEnv::new(
-                    OP,
-                    "selector_invalid",
-                    "--at takes a record id",
-                ));
-            };
+            let h = at_record(OP, at)?;
             let start = resolve_record(OP, &h, &full)?.ok_or_else(|| {
                 ErrorEnv::new(OP, "selector_invalid", "--at names no record of the chain")
             })?;

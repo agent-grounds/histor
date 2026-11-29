@@ -354,7 +354,7 @@ pub fn parse(s: &str) -> Result<Selector, Refusal> {
     }
     // Bare hex means a git revision (§FS-identifiers.3 item 3); hex of git's
     // shortest abbreviation or more takes git:'s refusals. §FS-identifiers.2 item 3
-    if s.len() >= GIT_MIN_ABBREV && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if bare_hex(s) {
         let digits = hex_ref(s, 64, "git")?;
         return Ok(Selector::BareHex(digits.digits().to_string()));
     }
@@ -365,6 +365,12 @@ pub fn parse(s: &str) -> Result<Selector, Refusal> {
 
 /// The shortest abbreviation git itself accepts.
 const GIT_MIN_ABBREV: usize = 4;
+
+/// Whether colon-less text reads as a git id: all hex digits, at least as
+/// many as git's shortest abbreviation. §FS-identifiers.2 item 3
+pub fn bare_hex(s: &str) -> bool {
+    s.len() >= GIT_MIN_ABBREV && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
 
 /// Every selector type, as §FS-identifiers.1 lists them.
 const TYPES: [&str; 12] = [

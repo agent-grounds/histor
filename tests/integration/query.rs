@@ -850,6 +850,102 @@ fn malformed_selectors_refuse_with_a_typed_hint() {
     assert_eq!(head(&fx.vault), before, "nothing written");
 }
 
+/// An option that takes one form names that form when refused, never the
+/// positional selector's line hint, and a value spelled as the form keeps its
+/// own reason. §FS-identifiers.2 item 4 §FS-trace.3 §DF-option-values
+#[test]
+fn option_values_refuse_with_the_form_the_option_takes() {
+    let fx = fixture("option-values");
+    let before = head(&fx.vault);
+    let at = "--at takes record:<12-64 lowercase hex>";
+    let rev = "--rev takes git:<12-64 lowercase hex>";
+    let cases = [
+        (
+            vec!["trace", WORK_A, "--at", "HEAD~1"],
+            format!("{at}, not \"HEAD~1\""),
+        ),
+        (
+            vec!["trace", WORK_A, "--at", REV],
+            format!("{at}, not \"{REV}\""),
+        ),
+        (
+            vec!["trace", WORK_A, "--at", "record:main"],
+            format!("{at}: record id must be lowercase hex"),
+        ),
+        (
+            vec!["restore", WORK_A, "--to", "out", "--at", "main"],
+            format!("{at}, not \"main\""),
+        ),
+        (vec!["log", "--at", "feat"], format!("{at}, not \"feat\"")),
+        (
+            vec!["verify", "--at", "feat"],
+            format!("{at}, not \"feat\""),
+        ),
+        (
+            vec!["trace", "--rev", "feat", "line:x:1"],
+            format!("{rev}, not \"feat\""),
+        ),
+        (
+            vec!["trace", "--rev", "main", "line:x:1"],
+            format!("{rev}, not \"main\""),
+        ),
+        (
+            vec!["trace", "--rev", "git:feat", "line:x:1"],
+            format!("{rev}: git id must be lowercase hex"),
+        ),
+        (
+            vec!["trace", "--rev", "cafe", "line:x:1"],
+            format!("{rev}: git id abbreviated below 12 hex digits"),
+        ),
+    ];
+    for (args, detail) in cases {
+        let mut argv = vec![args[0], "--scope", "demo"];
+        argv.extend(&args[1..]);
+        let r = fx.env.histor(&argv);
+        let e = r.error();
+        assert_eq!(
+            (r.code, e["code"].clone(), e["detail"].clone()),
+            (2, json!("selector_invalid"), json!(detail)),
+            "{args:?}"
+        );
+        assert_eq!(e["candidates"], json!([]), "{args:?}");
+    }
+    assert!(!fx.env.dir.join("out").exists(), "nothing published");
+    assert_eq!(head(&fx.vault), before, "nothing written");
+}
+
+/// A `--code-base` that names no readable git repository is a usage error,
+/// exit 2, before anything is read or written. §FS-identifiers.5 item 5
+/// §DF-option-values
+#[test]
+fn a_missing_code_base_is_refused() {
+    let fx = fixture("missing-code-base");
+    let before = head(&fx.vault);
+    let base = ["--code-base", "missing-base"];
+    for args in [
+        vec!["restore", WORK_A, "--to", "out"],
+        vec!["trace", WORK_A],
+        vec!["verify"],
+    ] {
+        let mut argv = vec![args[0], "--scope", "demo"];
+        argv.extend(&args[1..]);
+        argv.extend(base);
+        let r = fx.env.histor(&argv);
+        let e = r.error();
+        assert_eq!(
+            (r.code, e["code"].clone(), e["detail"].clone()),
+            (
+                2,
+                json!("usage"),
+                json!("--code-base \"missing-base\" is no readable git repository")
+            ),
+            "{args:?}"
+        );
+    }
+    assert!(!fx.env.dir.join("out").exists(), "nothing published");
+    assert_eq!(head(&fx.vault), before, "nothing written");
+}
+
 /// §FS-restore.2 §FS-restore.3 §FS-restore.5
 #[test]
 fn restore_lays_out_a_recovery_tree_and_refuses_an_existing_destination() {

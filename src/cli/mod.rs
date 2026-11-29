@@ -722,6 +722,60 @@ pub fn parse_selector(op: &str, s: &str) -> Result<Selector, ErrorEnv> {
         .map_err(|r| ErrorEnv::new(op, "selector_invalid", r.detail).with_candidates(r.candidates))
 }
 
+/// Parses the value of an option that takes one selector form, `form` as a
+/// refusal names it. Any other value is refused naming that form, never with
+/// the positional selector's hints; a value `typed` as the form keeps its own
+/// reason after it. §FS-identifiers.2 item 4
+pub fn option_value<T>(
+    op: &str,
+    flag: &str,
+    form: &str,
+    text: &str,
+    typed: bool,
+    pick: impl FnOnce(Selector) -> Option<T>,
+) -> Result<T, ErrorEnv> {
+    let refuse =
+        |why: String| ErrorEnv::new(op, "selector_invalid", format!("{flag} takes {form}{why}"));
+    match selectors::parse(text) {
+        Ok(sel) => pick(sel).ok_or_else(|| refuse(format!(", not {text:?}"))),
+        Err(r) if typed => Err(refuse(format!(": {}", r.detail))),
+        Err(_) => Err(refuse(format!(", not {text:?}"))),
+    }
+}
+
+/// `--at`'s value: a record id, abbreviated to no fewer than 12 digits.
+/// §FS-trace.3 §FS-identifiers.2 item 4
+pub fn at_record(op: &str, at: &str) -> Result<HexRef, ErrorEnv> {
+    let typed = at.starts_with("record:");
+    option_value(
+        op,
+        "--at",
+        "record:<12-64 lowercase hex>",
+        at,
+        typed,
+        |s| match s {
+            Selector::Record(h) => Some(h),
+            _ => None,
+        },
+    )
+}
+
+/// Each `--code-base` names a readable git repository, checked before
+/// anything is read or written. §FS-identifiers.5 item 5
+pub fn code_bases(op: &str, bases: &[PathBuf]) -> Result<(), ErrorEnv> {
+    match bases
+        .iter()
+        .find(|b| crate::git::cli::run(b, &["rev-parse", "--git-dir"]).is_err())
+    {
+        Some(b) => Err(ErrorEnv::new(
+            op,
+            "usage",
+            format!("--code-base {b:?} is no readable git repository"),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Resolves a record selector within a chain, newest first: a full id or a
 /// unique abbreviation. `Ok(None)` when nothing matches. §FS-identifiers.3
 pub fn resolve_record(
@@ -781,13 +835,7 @@ pub fn cut(
     let Some(at) = at else {
         return Ok((head, chain));
     };
-    let Selector::Record(h) = parse_selector(op, at)? else {
-        return Err(ErrorEnv::new(
-            op,
-            "selector_invalid",
-            "--at takes a record id",
-        ));
-    };
+    let h = at_record(op, at)?;
     let start = resolve_record(op, &h, &chain)?.ok_or_else(|| {
         ErrorEnv::new(op, "selector_invalid", "--at names no record of the chain")
     })?;

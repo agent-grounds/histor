@@ -13,14 +13,15 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::{
-    ambiguous_in, cut, parse_selector, resolve_read, ErrorEnv, Format, Global, Outcome, Target,
+    ambiguous_in, at_record, code_bases, cut, option_value, parse_selector, resolve_read, ErrorEnv,
+    Format, Global, Outcome, Target,
 };
 use crate::git::blame::{self, Refused, RESOLVER};
 use crate::git::bundle_header;
 use crate::git::cli::run as git;
 use crate::model::ids::{match_prefix, Match, ObjectId, RecordId};
 use crate::model::policy::ScopeFile;
-use crate::model::selectors::{ForgeKind, HexRef, Selector};
+use crate::model::selectors::{self, ForgeKind, HexRef, Selector};
 use crate::sources::revisions::repo_key;
 use crate::store::{canonical, Store};
 use crate::trace::{self, render, Query, Walk};
@@ -174,13 +175,14 @@ fn line_query(
         // Only a logical repository id names the repository. §FS-trace.10 item 3
         q.repository = repo.map(str::to_string);
     }
-    let rev =
-        match rev {
-            Some(r) => Some(git_parts(&parse_selector(OP, r)?).ok_or_else(|| {
-                ErrorEnv::new(OP, "selector_invalid", "--rev takes a git revision")
-            })?),
-            None => None,
-        };
+    // `--rev` takes a git id, never a ref name. §FS-identifiers.2 item 4
+    let rev = rev
+        .map(|r| {
+            let typed = r.starts_with("git:") || selectors::bare_hex(r);
+            let form = "git:<12-64 lowercase hex>";
+            option_value(OP, "--rev", form, r, typed, |s| git_parts(&s))
+        })
+        .transpose()?;
     let no_checkout = "no readable checkout resolves the line";
     let Some(dir) = co else {
         // A logical repository id never invents a HEAD. §FS-identifiers.5
@@ -606,6 +608,10 @@ fn one<'a, I: Iterator<Item = &'a str>>(h: &HexRef, ids: I) -> Result<Option<Str
 }
 
 fn trace(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
+    // Option values are refused before any scope is probed.
+    // §FS-identifiers.2 item 4 §FS-identifiers.5 item 5
+    code_bases(OP, &a.code_base)?;
+    a.at.as_deref().map(|at| at_record(OP, at)).transpose()?;
     let mut pre = prepare(&selector_text(&a)?, a.repo.as_deref(), a.rev.as_deref())?;
     pre.code_bases = a.code_base.clone();
     let qualified = g.scope.is_some() || g.store.is_some();
