@@ -1157,6 +1157,12 @@ recovered/
    `{schema, scope, head, query, files, omitted, gaps, repositories}`: one
    file row `{path, object, bytes, kind, mode, record, source, run, harness,
    original_path}` per exported file, `mode` being the entry's tree mode,
+   `run` the run the evidence ties the file to: the `run` its capture item
+   records (an archive kept with `--run`), else the run its item's target is
+   `part-of` in the record's relations (a session its accounting names under
+   a run), else null, as for a root's own files, a workspace observation and
+   a bundle
+   [§DF-restore-run-from-evidence](docs/decisions/functional/restore-run-from-evidence.md#df-restore-run-from-evidence-a-restored-file-names-only-the-run-its-evidence-ties-it-to),
    the omitted parts with their reasons (each capture's own omissions
    ([§FS-objects.3](requirements.md#3-omissions)) at their recovery-tree paths, under the observation
    and, when written, under `workspace/latest/`; an unsafe symlink as

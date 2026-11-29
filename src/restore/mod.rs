@@ -131,16 +131,29 @@ fn deleted_row(p: &Path) -> Value {
     omission(p.as_os_str().as_bytes(), "deleted")
 }
 
-/// The first run a record's relations name, for the manifest.
-fn run_of(l: &Loaded<'_>) -> Value {
-    let mut runs: Vec<&String> = l
-        .relations
+/// The run the evidence ties an entry to: the `run` its capture item records
+/// (an archive kept with `--run`), else the run its item's target is
+/// `part-of` in the record's relations (a session its accounting names under
+/// a run), else null: a root's own files, a workspace or a bundle are no
+/// run's. §FS-restore.2 item 5 §DF-restore-run-from-evidence
+fn run_of(l: &Loaded<'_>, e: &Entry) -> Value {
+    let Some(target) = top_level(&e.path) else {
+        return Value::Null;
+    };
+    let items = l.details("items");
+    let recorded = items
         .iter()
-        .flat_map(|r| [&r.from, &r.to])
-        .filter(|e| node_kind(e) == Some("run"))
-        .collect();
-    runs.sort();
-    runs.first().map_or(Value::Null, |r| json!(r))
+        .find(|i| i["target"] == target.as_str())
+        .and_then(|i| i["run"].as_str());
+    if let Some(run) = recorded {
+        return json!(run);
+    }
+    l.relations
+        .iter()
+        .filter(|r| r.from == target && r.ty == "part-of" && node_kind(&r.to) == Some("run"))
+        .map(|r| &r.to)
+        .min()
+        .map_or(Value::Null, |r| json!(r))
 }
 
 /// Plans, stages and fills the recovery tree in `staged`, which must not
@@ -712,7 +725,7 @@ fn file_row(p: &Path, o: &ObjectId, e: &Entry, l: &Loaded<'_>, original: &[u8]) 
         "mode": e.mode.as_str(),
         "record": l.id.to_string(),
         "source": l.source(),
-        "run": run_of(l),
+        "run": run_of(l, e),
         "harness": harness,
         "original_path": {k: v},
     })
