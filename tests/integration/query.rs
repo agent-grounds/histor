@@ -1942,3 +1942,45 @@ fn a_verifier_named_without_an_absolute_path_never_authenticates() {
         r.out()
     );
 }
+
+/// §FS-witness.4 §DF-verifier-not-run: a pinned verifier that cannot be
+/// started never ran, so it neither rejected nor authenticated the
+/// checkpoint: the state stays `unavailable`, with no
+/// `witness_invalid_signature` finding.
+#[test]
+fn a_verifier_that_cannot_be_started_leaves_the_witness_unavailable() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture("witness-not-run");
+    let cp = checkpoint(&fx);
+    // Pinned, and exits 0 when run, but lacks the execute bit.
+    verifier(&fx, "plain", 0, None);
+    let p = fx.env.dir.join("plain");
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+    let r = fx.env.histor(&[
+        "verify",
+        "--scope",
+        "demo",
+        "--format",
+        "json",
+        "--witness-file",
+        cp.to_str().unwrap(),
+    ]);
+    let doc = r.json();
+    let w = &doc["witness"];
+    assert_eq!(
+        (r.code, w["state"].clone(), w["authenticated"].clone()),
+        (0, json!("unavailable"), json!(false)),
+        "{}",
+        r.out()
+    );
+    let codes: Vec<_> = doc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].clone())
+        .collect();
+    assert!(
+        !codes.contains(&json!("witness_invalid_signature")),
+        "{codes:?}"
+    );
+}

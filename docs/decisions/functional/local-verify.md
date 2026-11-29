@@ -29,7 +29,9 @@
    is `true` only when the pinned verifier accepted the checkpoint, so an
    `equal` that `--require-witness` refuses reads differently from one it
    accepts. A rejection's finding says the verifier rejected the checkpoint,
-   not that it disagrees with the chain. [§FS-output.4](../../../requirements.md#4-historverifyv1) [§FS-witness.4](../../../requirements.md#4-verifying)
+   not that it disagrees with the chain; a verifier that could not be started
+   rejected nothing and leaves the state `unavailable`
+   ([§DF-verifier-not-run](verifier-not-run.md#df-verifier-not-run-a-verifier-that-cannot-be-started-leaves-the-witness-unavailable)). [§FS-output.4](../../../requirements.md#4-historverifyv1) [§FS-witness.4](../../../requirements.md#4-verifying)
 
 **Why.** A verify answer is then a pure function of local bytes, so the same
 vault always verifies the same way. And a receipt is never lost to a failure

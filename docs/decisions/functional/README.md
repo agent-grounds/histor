@@ -115,6 +115,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-queried-record-is-reached](queried-record-is-reached.md#df-queried-record-is-reached-a-record-the-query-names-is-reached) | E2E r2: a record the query names is reached, so an erased tree is a gap, not `no_record` |
 | [§DF-erase-crash-leftover](erase-crash-leftover.md#df-erase-crash-leftover-erase-removes-the-bytes-a-crash-left-behind) | E2E r2: erase removes the bytes a crash left behind |
 | [§DF-verifier-path](verifier-path.md#df-verifier-path-the-witness-verifier-is-pinned-by-absolute-path) | E2E r2: the witness verifier is pinned by absolute path |
+| [§DF-verifier-not-run](verifier-not-run.md#df-verifier-not-run-a-verifier-that-cannot-be-started-leaves-the-witness-unavailable) | E2E r2: a verifier that cannot be started leaves the witness unavailable |
 | [§DF-verify-covers-the-walk](verify-covers-the-walk.md#df-verify-covers-the-walk-a-selector-verifies-what-its-walk-reaches) | E2E r2: a selector verifies what its walk reaches |
 | [§DF-unplaced-witness](unplaced-witness.md#df-unplaced-witness-a-given-checkpoint-is-always-read-even-without-a-chain) | E2E r2: a given checkpoint is always read, even without a chain |
 | [§DF-append-rebuilds-index](append-rebuilds-index.md#df-append-rebuilds-index-every-append-leaves-the-index-current) | E2E r2: every append leaves the index current |
