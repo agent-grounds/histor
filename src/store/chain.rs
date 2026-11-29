@@ -435,8 +435,37 @@ fn build(txn: &Txn<'_>, d: Draft) -> Result<Record, Error> {
     Record::from_value(&record.to_value()).map_err(|e| Error::new("record_invalid", e))
 }
 
+/// The scope id a vault verified without a configured scope carries: its
+/// genesis's, never `HEAD`'s. The walk follows each record's stored `parent`
+/// from `start`, so a record that fails its own checks does not hide the
+/// genesis behind it, and answers the scope of the oldest record that reads
+/// as a record; a missing or unparseable record ends it (the chain is
+/// broken). `None` when no record on the way reads. §FS-verify.2 item 2
+pub fn identity(vault: &Vault, start: &RecordId) -> Option<ScopeId> {
+    let mut seen = HashSet::new();
+    let mut next = Some(start.clone());
+    let mut scope = None;
+    while let Some(id) = next.take().filter(|id| seen.insert(id.clone())) {
+        let Some(value) = fs::read(records::path(vault, &id))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        else {
+            break;
+        };
+        if let Ok(r) = Record::from_value(&value) {
+            scope = Some(r.scope);
+        }
+        next = value
+            .get("parent")
+            .and_then(serde_json::Value::as_str)
+            .and_then(RecordId::parse);
+    }
+    scope
+}
+
 /// The chain checks of verify, from `start` to genesis: hash, canonical
-/// bytes, shape, scope, parent and `seq`. Returns the records it could read,
+/// bytes, shape, scope against `expected_scope` (the configured id or
+/// [`identity`]), parent and `seq`. Returns the records it could read,
 /// newest first, and its findings. §FS-verify.2 item 1
 pub fn check(
     vault: &Vault,
@@ -508,10 +537,8 @@ pub fn check(
         next = r.parent.clone();
         out.push((id, r));
     }
-    // Without a configured scope the identity is the genesis's (the oldest
-    // record read when the chain is broken), never `HEAD`'s. §FS-verify.2 item 2
-    let expected = expected_scope.or_else(|| out.last().map(|(_, r)| &r.scope));
-    if let Some(expected) = expected {
+    // The identity is the caller's: the configured scope or [`identity`]. §FS-verify.2 item 2
+    if let Some(expected) = expected_scope {
         for (id, r) in &out {
             if &r.scope != expected {
                 findings.push(Finding::new(

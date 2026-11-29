@@ -366,7 +366,9 @@ stdout for every mutation and for `restore`.
 
 ### 4. histor.verify.v1
 
-`{schema, scope, head, status, findings, witness}`. `status` is `ok` or
+`{schema, scope, head, status, findings, witness}`. `head` is the record
+`HEAD` names, even one that fails its checks, and `null` only when `HEAD`
+itself is missing or malformed. `status` is `ok` or
 `failed`; `witness` is `{state, seq, head, authenticated}`, where
 `authenticated` is `true` only when the pinned verifier accepted the
 checkpoint ([§FS-witness.4](requirements.md#4-verifying)).
@@ -1385,7 +1387,11 @@ cache, the index included. Its answer is a pure function of local bytes.
 2. The vault's format and the scope identity: every record carries the
    scope's configured id or, with `--store` alone, its genesis's (the oldest
    readable record's when the chain is broken), never `HEAD`'s; a record that
-   differs is `scope_mismatch`, and that id is the reported `scope`.
+   differs is `scope_mismatch`, and that id is the reported `scope`. The walk
+   to the genesis follows each record's stored `parent`, so a record that
+   fails its own checks does not hide the genesis behind it; with no readable
+   `HEAD` there is no chain, and `--store` alone reports `scope` `null`.
+   [§DF-unplaced-witness](docs/decisions/functional/unplaced-witness.md#df-unplaced-witness-a-given-checkpoint-is-always-read-even-without-a-chain)
 3. Objects: presence, hash, native verification of archives, and bundle
    dependencies against each supplied `--code-base`. With a selector, the
    object checks cover that entity's closure only: the objects of every
@@ -2446,7 +2452,7 @@ caller's step.
 | State | Meaning | Finding |
 |---|---|---|
 | `not_configured` | Witness off and no file given. | none |
-| `unavailable` | The file is missing, unreadable or empty. | none |
+| `unavailable` | The file is missing, unreadable or empty, or no readable `HEAD` record exists to place its checkpoint on. | none |
 | `malformed` | Its last line is not one canonical `histor.witness.v1` checkpoint ([§FS-witness.1](requirements.md#1-payload)). | none |
 | `foreign` | The checkpoint names another scope id. | `witness_foreign` |
 | `equal` | The checkpoint names the local record at its `seq`, which is `HEAD`. | none |
@@ -2454,6 +2460,11 @@ caller's step.
 | `ahead` | The checkpoint's `seq` is beyond `HEAD`. | `witness_ahead` |
 | `conflict` | The local record at the checkpoint's `seq` differs. | `witness_conflict` |
 | `invalid_signature` | The checkpoint fails its verifier. | `witness_invalid_signature` |
+
+A given file is always read, whatever the mode and whatever the chain's
+state, and every state a well-formed checkpoint reaches carries its `seq` and
+`head`: a checkpoint is `foreign` whenever a scope is known, even when no
+`HEAD` record reads. [§DF-unplaced-witness](docs/decisions/functional/unplaced-witness.md#df-unplaced-witness-a-given-checkpoint-is-always-read-even-without-a-chain)
 
 `ahead`, `conflict`, `foreign` and `invalid_signature` always fail: a
 checkpoint that does not describe this chain cannot be told from a replaced
