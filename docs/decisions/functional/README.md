@@ -45,6 +45,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-erasure-audit](erasure-audit.md#df-erasure-audit-an-objects-log-shows-its-erasure) | D72: an object's log shows its erasure |
 | [§DF-push-rewrites](push-rewrites.md#df-push-rewrites-a-push-relates-a-replaced-head-to-the-pushing-work-by-rewrites) | D13: a push relates a replaced head to the pushing work by `rewrites` |
 | [§DF-push-fast-forward](push-fast-forward.md#df-push-fast-forward-a-fast-forward-push-keeps-nothing) | D50: a fast-forward push keeps nothing |
+| [§DF-push-any-object](push-any-object.md#df-push-any-object-a-pushed-head-is-kept-whatever-object-it-is) | E2E r3: a pushed head is kept whatever object it is |
 | [§DF-empty-message](empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding) | D21: an empty commit message stays empty under a binding |
 | [§DF-squash-trailers](squash-trailers.md#df-squash-trailers-a-trailer-left-in-the-body-moves-into-the-trailer-block) | E2E r1: a trailer a squash left in the body moves into the trailer block |
 | [§DF-trailer-past-divider](trailer-past-divider.md#df-trailer-past-divider-the-trailer-goes-past-a-----line-in-the-message) | E2E r2: the commit-msg trailer goes past a `---` line, where git parses it |

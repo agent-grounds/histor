@@ -586,6 +586,48 @@ fn a_pre_push_refusal_names_the_way_past_it() {
     );
 }
 
+/// §FS-hook.2 item 1, §DF-push-any-object: a remote head that does not peel
+/// to a commit, an annotated tag on a blob or a tree, is kept as the object
+/// the remote named when the repository has it, never refused as missing.
+#[test]
+fn a_pushed_head_that_is_no_commit_is_kept_as_itself() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("push-any-object");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let local = git(&app, &["rev-parse", "HEAD"]);
+    let file = env.dir.join("key.txt");
+    fs::write(&file, "key\n").unwrap();
+    let blob = git(&app, &["hash-object", "-w", file.to_str().unwrap()]);
+    git(&app, &["tag", "-a", "key", "-m", "key", &blob]);
+    let tag = git(&app, &["rev-parse", "refs/tags/key"]);
+    let tree = git(&app, &["rev-parse", "HEAD^{tree}"]);
+    let zero = "0".repeat(40);
+    let stdin = format!(
+        "(delete) {zero} refs/tags/key {tag}\n\
+         refs/heads/main {local} refs/heads/snapshot {tree}\n"
+    );
+    let r = env.histor_in(
+        &app,
+        &["--json", "hook", "pre-push", "origin", "u"],
+        &[],
+        stdin.as_bytes(),
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held", "{v}");
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    for (oid, on) in [(&tag, "refs/tags/key"), (&tree, "refs/heads/snapshot")] {
+        let sel = format!("git:sha1:{oid}");
+        let items = v["items"].as_array().unwrap();
+        assert!(items.iter().any(|i| i["target"] == sel.as_str()), "{v}");
+        let seen = &b["details"]["attributes"][sel.as_str()]["observed_on"];
+        assert_eq!(seen, &serde_json::json!([on]), "{b}");
+    }
+}
+
 /// §FS-revisions.5 §FS-revisions.6: under `bundle = "thin"` a branch depends
 /// on the custodian's base, a revision at the custodian's tip holds no
 /// bundle unless it is an annotated tag, and a revision with no merge base
