@@ -84,8 +84,8 @@ const DISAGREES: &str = "the witness checkpoint disagrees with the chain";
 /// first, authenticating it with the pinned verifier when one is configured.
 /// Without a file the state is `not_configured` when the witness is
 /// off and `unavailable` otherwise; a missing, unreadable or empty file is
-/// `unavailable`, a last line that is not one canonical checkpoint
-/// `malformed`, and another scope's checkpoint `foreign`. §FS-witness.4
+/// `unavailable`, a last line that is not exactly one canonical checkpoint
+/// payload `malformed` (§FS-witness.1), and another scope's checkpoint `foreign`. §FS-witness.4
 pub fn compare(
     file: Option<&Path>,
     verifier: Option<&str>,
@@ -106,16 +106,26 @@ pub fn compare(
         return State::bare("malformed");
     };
     let fields = (
-        v.get("schema").and_then(Value::as_str),
-        v.get("scope").and_then(Value::as_str),
+        v.get("scope")
+            .and_then(Value::as_str)
+            .and_then(ScopeId::from_hex),
         v.get("seq").and_then(Value::as_str).and_then(parse_decimal),
         v.get("head")
             .and_then(Value::as_str)
             .and_then(RecordId::parse),
+        match v.get("previous") {
+            Some(Value::Null) => Some(None),
+            Some(p) => p.as_str().and_then(RecordId::parse).map(Some),
+            None => None,
+        },
     );
-    let (Some(WITNESS_SCHEMA), Some(their_scope), Some(seq), Some(head)) = fields else {
+    let (Some(their_scope), Some(seq), Some(head), Some(previous)) = fields else {
         return State::bare("malformed");
     };
+    // Exactly the payload histor writes: no extra key, no other schema. §FS-witness.1
+    if payload(&their_scope, seq, &head, previous.as_ref()) != v {
+        return State::bare("malformed");
+    }
     let state = |s| State {
         state: s,
         seq: Some(seq),
@@ -125,7 +135,7 @@ pub fn compare(
     let Some((_, local_head)) = chain.first() else {
         return state("unavailable");
     };
-    if their_scope != scope.hex() {
+    if their_scope != *scope {
         return state("foreign");
     }
     if seq > local_head.seq {
