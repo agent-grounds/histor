@@ -20,7 +20,7 @@ use super::{emit, parse_selector, ErrorEnv, Global, Outcome, ResultEnv};
 use crate::git;
 use crate::model::ids::{encode_component, ObjectId};
 use crate::model::selectors::{ForgeKind, Selector};
-use crate::model::trees::Mode;
+use crate::model::trees::{path_field, Mode};
 use crate::sources::capture::{coverage, evidence, relation, File, Hold, Part};
 use crate::sources::revisions::{self, Ask, Revision};
 use crate::sources::rhei::{self, Native, Root, Session};
@@ -865,12 +865,22 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
     p.files = bound.files;
     p.omitted = bound.omitted;
     let roots: Vec<String> = bound.roots.iter().map(Root::selector).collect();
+    // What the worktree deleted from `head`. §FS-workspace.2 item 1 §DF-dispose-records-deletions
+    let deleted: Vec<Value> = bound
+        .deleted
+        .iter()
+        .map(|d| {
+            let (k, v) = path_field(d);
+            json!({ k: v })
+        })
+        .collect();
     let head = bound
         .head
         .as_ref()
         .map(|h| revisions::selector(&bound.format, h));
     p.inventory = json!({
         "boundary": boundary, "repository": bound.repository, "roots": roots, "head": head,
+        "deleted": deleted,
     });
     p.details.insert("kind".into(), json!("workspace"));
     p.details.insert("head".into(), json!(head));
@@ -878,6 +888,7 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
     p.details
         .insert("repository".into(), json!(bound.repository));
     p.details.insert("roots".into(), json!(roots));
+    p.details.insert("deleted".into(), json!(deleted));
     for (path, e) in bound.missing {
         b.failures.push(Failure {
             path: Some(path),
@@ -909,6 +920,9 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
         }
     }
     let mut print: Print = Vec::new();
+    for d in bound.deleted {
+        print.push((target.clone(), d, "deleted".into()));
+    }
     print.push((target, Vec::new(), head.unwrap_or_default()));
     for p in &b.parts {
         print.push((p.target.clone(), Vec::new(), String::new()));

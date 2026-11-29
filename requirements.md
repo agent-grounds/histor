@@ -991,7 +991,9 @@ recovered/
    ([§FS-objects.3](requirements.md#3-omissions)) at their recovery-tree paths, under the observation
    and, when written, under `workspace/latest/`; an unsafe symlink as
    `{path|path_b64, reason: "unsafe_symlink", link|link_b64}`, its
-   recovery-tree path and its link text),
+   recovery-tree path and its link text; a path a workspace observation
+   deleted from its `head` with reason `deleted` where it would have been
+   exported, [§FS-workspace.2](requirements.md#2-disposal) item 1),
    the gap rows of [§FS-trace.5](requirements.md#5-json), and per repo-key its bundles, prerequisites
    and whether `repo/` was materialized.
 6. **BUILD.json** is canonical `histor.build.v1` `{schema, histor, scope,
@@ -1623,6 +1625,11 @@ whole boundary and deletes nothing.
    ignored files are captured. Outside a git worktree a cache directory is
    known by its name alone. A secrets file ([§FS-privacy.3](requirements.md#3-what-histor-never-takes))
    goes in as a `secret` omission. [§DF-git-decides-authored](docs/decisions/functional/git-decides-authored.md#df-git-decides-authored-git-decides-what-a-disposal-holds)
+   A tracked file the worktree deleted, staged or not, is recorded on the
+   workspace item as a `deleted` path row (`{path}`, or `{path_b64}`), so the
+   disposed state is `head` minus the deleted paths plus the held files; a
+   path HEAD lacks is no deletion. The deletions belong to the item's
+   identity and to the inventory item 2 checks. [§DF-dispose-records-deletions](docs/decisions/functional/dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted)
 2. Unknown ownership refuses without copying a byte. A required file whose
    path, mode or bytes changed between the inventory and the receipt, a
    repeat's included, refuses with `inventory_changed`; missing bytes or a

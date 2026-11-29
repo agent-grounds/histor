@@ -20,6 +20,7 @@ use crate::git::bundle_header::{self, Header};
 use crate::git::cli::run as git;
 use crate::model::ids::ObjectId;
 use crate::model::trees::{base64_decode, omission, path_field, Entry, Mode};
+use crate::sources::capture::top;
 use crate::store::{canonical, Error};
 use crate::trace::{evidence, gap, node_kind, top_level, Answer, Body, Loaded, Walk};
 
@@ -102,6 +103,33 @@ fn rel(prefix: &str, path: &[u8]) -> PathBuf {
     PathBuf::from(prefix).join(OsStr::from_bytes(path))
 }
 
+/// What a record's items (`details.items`) deleted from their `head`: each
+/// workspace item's target and the deleted path under it.
+/// §FS-workspace.2 item 1 §DF-dispose-records-deletions
+fn deletions(items: &[&Value]) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for item in items {
+        let Some(target) = item["target"].as_str() else {
+            continue;
+        };
+        for d in item["deleted"].as_array().into_iter().flatten() {
+            let path = match (d["path"].as_str(), d["path_b64"].as_str()) {
+                (Some(p), _) => Some(p.as_bytes().to_vec()),
+                (None, Some(b)) => base64_decode(b),
+                _ => None,
+            };
+            out.extend(path.map(|p| (target.to_string(), p)));
+        }
+    }
+    out
+}
+
+/// The omitted row of a deleted path where it would have been exported.
+/// §FS-restore.2 item 5
+fn deleted_row(p: &Path) -> Value {
+    omission(p.as_os_str().as_bytes(), "deleted")
+}
+
 /// The first run a record's relations name, for the manifest.
 fn run_of(l: &Loaded<'_>) -> Value {
     let mut runs: Vec<&String> = l
@@ -129,7 +157,8 @@ pub fn tree(
     let mut gaps: Vec<Value> = Vec::new();
     let mut omitted: Vec<Value> = Vec::new();
     let mut bundles: BTreeMap<String, Vec<(ObjectId, Header, PathBuf)>> = BTreeMap::new();
-    let mut observations: Vec<(&Loaded<'_>, Vec<&Entry>)> = Vec::new();
+    type Observation<'l, 'r> = (&'l Loaded<'r>, Vec<&'l Entry>, Vec<(String, Vec<u8>)>);
+    let mut observations: Vec<Observation<'_, '_>> = Vec::new();
     let mut add = |p: PathBuf, planned: Planned| -> Result<(), Error> {
         if !representable(&p) {
             return Err(Error::new(
@@ -235,8 +264,14 @@ pub fn tree(
                 &reason,
             ));
         }
-        if !workspace.is_empty() {
-            observations.push((l, workspace));
+        let gone = deletions(&l.details("items"));
+        for (t, d) in &gone {
+            omitted.push(deleted_row(
+                &rel(&prefix, top(t).as_bytes()).join(OsStr::from_bytes(d)),
+            ));
+        }
+        if !workspace.is_empty() || !gone.is_empty() {
+            observations.push((l, workspace, gone));
         }
     }
 
@@ -245,11 +280,12 @@ pub fn tree(
     // paths. §FS-restore.2 item 2 §DF-disposal-latest
     let roots: BTreeSet<String> = observations
         .iter()
-        .flat_map(|(l, es)| {
+        .flat_map(|(l, es, gone)| {
             let fold = contained(l);
             es.iter()
                 .filter_map(|e| top_level(&e.path))
                 .map(move |t| fold.get(&t).map_or(t, |(ws, _)| ws.clone()))
+                .chain(gone.iter().map(|(t, _)| t.clone()))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -257,7 +293,7 @@ pub fn tree(
         (0, _) | (_, None) => {
             omitted.push(json!({"path": "workspace/latest", "reason": "no workspace observation"}))
         }
-        (1, Some((l, es))) => {
+        (1, Some((l, es, gone))) => {
             let fold = contained(l);
             let at = |path: &[u8]| -> Option<PathBuf> {
                 let rest = path.splitn(2, |b| *b == b'/').nth(1)?;
@@ -276,6 +312,9 @@ pub fn tree(
                 if let Some(p) = at(&path) {
                     omitted.push(omission(p.as_os_str().as_bytes(), &reason));
                 }
+            }
+            for (_, d) in gone {
+                omitted.push(deleted_row(&rel("workspace/latest", d)));
             }
         }
         _ => omitted.push(json!({"path": "workspace/latest",
@@ -658,6 +697,23 @@ mod tests {
         assert!(safe_link(b"t/link", b"x/y"));
         assert!(!safe_link(b"t/link", b"../../etc"));
         assert!(!safe_link(b"t/link", b"/etc/passwd"));
+    }
+
+    #[test]
+    /// §FS-restore.2 item 5: a deleted path is omitted where it would be exported.
+    fn deletions_name_their_workspace_and_path() {
+        let item = json!({"target": "workspace:%2Fw", "deleted": [{"path": "x.txt"}, {"path_b64": "Yf8"}]});
+        let got = deletions(&[&item, &json!({"target": "git:sha1:00"})]);
+        let ws = "workspace:%2Fw".to_string();
+        assert_eq!(
+            got,
+            vec![(ws.clone(), b"x.txt".to_vec()), (ws, b"a\xff".to_vec())]
+        );
+        let row = deleted_row(&rel("workspace/latest", b"a\xff"));
+        assert_eq!(
+            row,
+            json!({"path_b64": "d29ya3NwYWNlL2xhdGVzdC9h/w", "reason": "deleted"})
+        );
     }
 
     #[test]

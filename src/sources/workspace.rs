@@ -1,7 +1,8 @@
 //! The disposal boundary: who owns it, its contained rhei roots, its
-//! authorized uncommitted files with path, mode and bytes, the rebuildable
-//! caches left out as omissions, and its HEAD with the commits only HEAD or a
-//! local branch keeps. Nothing here deletes. §FS-workspace.2 §AR-sources
+//! authorized uncommitted files with path, mode and bytes, the tracked files
+//! it deleted, the rebuildable caches left out as omissions, and its HEAD with
+//! the commits only HEAD or a local branch keeps. Nothing here deletes.
+//! §FS-workspace.2 §AR-sources
 
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -52,6 +53,41 @@ pub struct Boundary {
     /// HEAD and local-branch tips no remote-tracking ref and no custodian
     /// reaches: held as produced revisions. §FS-workspace.2 item 3
     pub tips: Vec<String>,
+    /// Paths of `head`, relative to `dir`, the worktree no longer has as a
+    /// file, sorted. §FS-workspace.2 item 1 §DF-dispose-records-deletions
+    pub deleted: Vec<Vec<u8>>,
+}
+
+/// Where a boundary sits in its worktree: the top level, the pathspec that
+/// limits git to the boundary, and the prefix to strip from git's paths.
+struct Place {
+    top: PathBuf,
+    spec: String,
+    prefix: Vec<u8>,
+}
+
+fn place(dir: &Path) -> Result<Place, Error> {
+    let top = git::revision::toplevel(dir).map_err(|d| Error::new("io_failed", d))?;
+    let rel_dir = dir
+        .strip_prefix(&top)
+        .unwrap_or(Path::new(""))
+        .to_path_buf();
+    let (spec, prefix) = if rel_dir.as_os_str().is_empty() {
+        (".".to_string(), Vec::new())
+    } else {
+        let mut p = rel_dir.as_os_str().as_bytes().to_vec();
+        p.push(b'/');
+        (rel_dir.to_string_lossy().to_string(), p)
+    };
+    Ok(Place { top, spec, prefix })
+}
+
+impl Place {
+    fn rel(&self, path: &[u8]) -> Vec<u8> {
+        path.strip_prefix(self.prefix.as_slice())
+            .unwrap_or(path)
+            .to_vec()
+    }
 }
 
 fn unknown(detail: String) -> Error {
@@ -161,21 +197,12 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<
 
 /// The uncommitted files of a git boundary: untracked, modified and ignored
 /// paths under `dir`, from `git status`, never an invented oid. Only an
-/// ignored (`!!`) path can be a cache.
-fn uncommitted(b: &mut Boundary) -> Result<(), Error> {
-    let top = git::revision::toplevel(&b.dir).map_err(|d| Error::new("io_failed", d))?;
-    let rel_dir = b
-        .dir
-        .strip_prefix(&top)
-        .unwrap_or(Path::new(""))
-        .to_path_buf();
-    let spec = if rel_dir.as_os_str().is_empty() {
-        ".".to_string()
-    } else {
-        rel_dir.to_string_lossy().to_string()
-    };
+/// ignored (`!!`) path can be a cache; a deleted path still on disk (a
+/// conflict, or one untracked again) is held, an absent one is recorded by
+/// [`deleted`].
+fn uncommitted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
     let raw = git::cli::run(
-        &top,
+        &at.top,
         &[
             "status",
             "--porcelain=v1",
@@ -184,29 +211,19 @@ fn uncommitted(b: &mut Boundary) -> Result<(), Error> {
             "--untracked-files=all",
             "--ignored=matching",
             "--",
-            &spec,
+            &at.spec,
         ],
     )
     .map_err(|d| Error::new("io_failed", d))?;
-    let prefix: Vec<u8> = if rel_dir.as_os_str().is_empty() {
-        Vec::new()
-    } else {
-        let mut p = rel_dir.as_os_str().as_bytes().to_vec();
-        p.push(b'/');
-        p
-    };
     for entry in raw.split(|c| *c == 0).filter(|e| e.len() > 3) {
         let (xy, path) = (&entry[..2], &entry[3..]);
-        if xy.contains(&b'D') {
-            continue;
-        }
         let dir_entry = path.ends_with(b"/");
         let path = path.strip_suffix(b"/").unwrap_or(path);
-        let rel = path
-            .strip_prefix(prefix.as_slice())
-            .unwrap_or(path)
-            .to_vec();
-        let abs = top.join(std::ffi::OsStr::from_bytes(path));
+        let rel = at.rel(path);
+        let abs = at.top.join(std::ffi::OsStr::from_bytes(path));
+        if xy.contains(&b'D') && fs::symlink_metadata(&abs).is_err() {
+            continue;
+        }
         if xy == b"??" && dir_entry {
             return Err(unknown(format!(
                 "{} is a nested repository no scope declares",
@@ -215,6 +232,35 @@ fn uncommitted(b: &mut Boundary) -> Result<(), Error> {
         }
         walk(b, &abs, rel, xy == b"!!")?;
     }
+    Ok(())
+}
+
+/// The paths of HEAD under the boundary the worktree no longer has as a
+/// file, staged or not: what `git diff --diff-filter=D HEAD` lists, absent
+/// from disk or now a directory. A path HEAD lacks is no deletion.
+/// §FS-workspace.2 item 1 §DF-dispose-records-deletions
+fn deleted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
+    if b.head.is_none() {
+        return Ok(());
+    }
+    let args = [
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--diff-filter=D",
+        "HEAD",
+        "--",
+        &at.spec,
+    ];
+    let raw = git::cli::run(&at.top, &args).map_err(|d| Error::new("io_failed", d))?;
+    for path in raw.split(|c| *c == 0).filter(|p| !p.is_empty()) {
+        let abs = at.top.join(std::ffi::OsStr::from_bytes(path));
+        if fs::symlink_metadata(&abs).map_or(true, |m| m.is_dir()) {
+            b.deleted.push(at.rel(path));
+        }
+    }
+    b.deleted.sort();
     Ok(())
 }
 
@@ -270,12 +316,15 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
         b.roots.push(root);
     }
     if let Some(id) = b.repository.clone() {
-        uncommitted(&mut b)?;
+        let at = place(&b.dir)?;
+        uncommitted(&mut b, &at)?;
         head(decl, &mut b, &id)?;
+        deleted(&mut b, &at)?;
     } else {
         walk(&mut b, &dir.clone(), Vec::new(), true)?;
     }
     b.files.sort_by(|x, y| x.path.cmp(&y.path));
+    b.files.dedup_by(|x, y| x.path == y.path);
     b.omitted.sort();
     b.omitted.dedup();
     Ok(b)

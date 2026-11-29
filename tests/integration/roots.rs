@@ -1510,6 +1510,83 @@ fn dispose_holds_head_and_commits_no_remote_keeps() {
     assert!(!items.iter().any(|i| i["oid"] == pushed.as_str()));
 }
 
+/// §FS-workspace.2 item 1 §DF-dispose-records-deletions: a tracked file the
+/// worktree deleted, staged or not, is recorded on the workspace item as a
+/// `deleted` path, so the disposed state is `head` minus those paths plus the
+/// held files. A path HEAD lacks is no deletion; a different set of deletions
+/// is a different capture, and a deletion during the call refuses.
+#[test]
+fn dispose_records_tracked_files_the_worktree_deleted() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-deleted");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    commit(&wt, "x.txt", "x\n", "x");
+    commit(&wt, "y.txt", "y\n", "y");
+    commit(&wt, "z.txt", "z\n", "z");
+    fs::remove_file(wt.join("x.txt")).unwrap();
+    git(&wt, &["rm", "-q", "y.txt"]);
+    fs::write(wt.join("added.txt"), "a\n").unwrap();
+    git(&wt, &["add", "added.txt"]);
+    fs::remove_file(wt.join("added.txt")).unwrap();
+    fs::write(wt.join("n.txt"), "n\n").unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let item = |rec: &str| {
+        let b = body(&env, "demo", rec);
+        let items = b["details"]["items"].as_array().unwrap().clone();
+        items
+            .into_iter()
+            .find(|i| i["target"] == ws.as_str())
+            .unwrap()
+    };
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let rec = v["record"].as_str().unwrap().to_string();
+    assert_eq!(
+        item(&rec)["deleted"],
+        json!([{"path": "x.txt"}, {"path": "y.txt"}])
+    );
+    let held: Vec<String> = tree(&env, "demo", &rec)
+        .into_iter()
+        .map(|(p, _, _)| p)
+        .filter(|p| p.starts_with("workspace:"))
+        .collect();
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert!(held[0].ends_with("/n.txt"), "{held:?}");
+
+    git(&wt, &["checkout", "-q", "HEAD", "--", "x.txt"]);
+    let again = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    let w = again.json();
+    assert_eq!(w["status"], "held", "{}", again.out());
+    assert_ne!(w["record"], v["record"]);
+    assert_eq!(
+        item(w["record"].as_str().unwrap())["deleted"],
+        json!([{"path": "y.txt"}])
+    );
+
+    if Path::new("/proc/locks").is_file() {
+        let vault = env.vault("demo");
+        let before = head(&vault);
+        let r = dispose_around(&env, &vault, &wt, || {
+            fs::remove_file(wt.join("z.txt")).unwrap();
+        });
+        assert_eq!(r.code, 1, "{}", r.out());
+        assert_eq!(r.error()["code"], "inventory_changed");
+        assert_eq!(head(&vault), before);
+    }
+}
+
 /// §FS-workspace.1 §FS-workspace.2: a root is found under an origin's plan
 /// roots. Committed plans outside every plan root are no roots: the disposal
 /// holds without refusing, and the search enters their directory, so an
