@@ -1714,7 +1714,12 @@ the bytes held and a keep's memory does not grow with a file's size. A file
 that vanished or became a symlink since the walk refuses with
 `inventory_changed`. A repeat of the same observation discards what it staged
 ([§FS-append.3](requirements.md#3-idempotency)). Checking an object, before a
-record names it, before a receipt is reused, or in verify, streams it too.
+record names it, before a receipt is reused, or in verify, streams it too, and
+so does reading one: `show --raw`, restore and a scope image
+([§FS-restore.6](requirements.md#6-scope-images)) check an object through that
+buffer before writing any of it, then copy its bytes, or for an image its
+frame, through it, and a bundle's header is read without its pack, so none of
+them holds an object whole.
 [§DF-capture-identity](docs/decisions/functional/capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity)
 
 ### 2. Crashes

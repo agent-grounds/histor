@@ -325,6 +325,7 @@ fn bind_answer(g: &Global, wk: &WorkId, c: &capture::Committed) -> Outcome {
         return Outcome {
             exit: error.as_ref().map_or(0, |e| e.exit_code),
             stdout: format!("{wk}\n").into_bytes(),
+            stream: None,
             error,
         };
     }
@@ -436,6 +437,7 @@ fn exec(
     Ok(Outcome {
         exit,
         stdout: Vec::new(),
+        stream: None,
         error,
     })
 }

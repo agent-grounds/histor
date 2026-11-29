@@ -3,7 +3,7 @@
 //! §FS-objects.1 §AR-store
 
 use std::fs;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Read, Seek, Write};
 use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
@@ -145,11 +145,22 @@ pub fn publish(vault: &Vault, mut s: Staged) -> Result<ObjectId, Error> {
 /// size is checked without holding it: exactly one zstd frame, no
 /// dictionary, and bytes that hash to the id. §FS-append.1 step 4
 pub fn check(vault: &Vault, id: &ObjectId) -> Result<(), (&'static str, String)> {
+    open_frame(vault, id).map(drop)
+}
+
+/// An object's checked bytes, decoded as they are read through one fixed
+/// buffer. §FS-append.1 step 4
+pub type Reader = zstd::stream::read::Decoder<'static, io::BufReader<fs::File>>;
+
+/// Opens an object's frame and checks it through that same handle, then
+/// rewinds it, so a copy of the frame is of the bytes just checked.
+/// §FS-append.1 step 4
+pub fn open_frame(vault: &Vault, id: &ObjectId) -> Result<fs::File, (&'static str, String)> {
     let p = path(vault, id);
     let file =
         fs::File::open(&p).map_err(|e| ("object_missing", format!("{}: {e}", p.display())))?;
     let mismatch = |d: &str| ("object_mismatch", format!("{id}: {d}"));
-    let mut r = io::BufReader::with_capacity(BUFFER, file);
+    let mut r = io::BufReader::with_capacity(BUFFER, &file);
     let head = r.fill_buf().map_err(|e| mismatch(&e.to_string()))?;
     if !head.starts_with(&MAGIC) {
         return Err(mismatch("not exactly one zstd frame"));
@@ -173,7 +184,21 @@ pub fn check(vault: &Vault, id: &ObjectId) -> Result<(), (&'static str, String)>
     if hex(&hasher.finalize()) != id.hex() {
         return Err(mismatch("bytes do not hash to the id"));
     }
-    Ok(())
+    drop(rest);
+    (&file)
+        .seek(io::SeekFrom::Start(0))
+        .map_err(|e| mismatch(&e.to_string()))?;
+    Ok(file)
+}
+
+/// Opens an object for reading: [`open_frame`]'s checks, then its bytes
+/// decoded through one fixed buffer as the caller copies them, so reading or
+/// exporting an object never holds it whole. §FS-append.1 step 4
+pub fn open(vault: &Vault, id: &ObjectId) -> Result<Reader, (&'static str, String)> {
+    let file = open_frame(vault, id)?;
+    zstd::stream::read::Decoder::with_buffer(io::BufReader::with_capacity(BUFFER, file))
+        .map(|d| d.single_frame())
+        .map_err(|e| ("object_mismatch", format!("{id}: {e}")))
 }
 
 /// Every object file name in the store, as ids, sorted.

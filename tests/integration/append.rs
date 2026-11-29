@@ -69,8 +69,13 @@ fn a_failed_head_fsync_reports_the_moved_head_without_a_receipt() {
 
 /// Runs histor once, waiting with `wait4` so the peak resident set of that one
 /// child is read, and returns its exit code and peak RSS in KiB.
-#[allow(clippy::zombie_processes)] // wait4 reaps the child
 fn peak_rss(env: &Env, args: &[&str]) -> (i32, i64) {
+    peak_rss_to(env, args, std::process::Stdio::null())
+}
+
+/// [`peak_rss`] with stdout sent to `out`.
+#[allow(clippy::zombie_processes)] // wait4 reaps the child
+fn peak_rss_to(env: &Env, args: &[&str], out: std::process::Stdio) -> (i32, i64) {
     use std::process::{Command, Stdio};
     let child = Command::new(env!("CARGO_BIN_EXE_histor"))
         .args(args)
@@ -79,7 +84,7 @@ fn peak_rss(env: &Env, args: &[&str]) -> (i32, i64) {
         .env("XDG_DATA_HOME", env.dir.join("data"))
         .env("XDG_CONFIG_HOME", env.dir.join("config"))
         .env_remove("HISTOR_SCOPES")
-        .stdout(Stdio::null())
+        .stdout(out)
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
@@ -99,36 +104,12 @@ fn peak_rss(env: &Env, args: &[&str]) -> (i32, i64) {
 /// and discards what it staged, and nothing is left in `tmp/`.
 #[test]
 fn keeping_a_large_file_streams_it_in_bounded_memory() {
-    const SIZE: usize = 64 << 20;
     let env = Env::new("append-large");
     let plans = env.dir.join("plans");
     let root = plans.join("p1");
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("p.rhei.md"), "# Plan\n").unwrap();
-    // Incompressible, so a whole-file buffer or frame would show in the RSS.
-    // Written in chunks: the test's own peak is inherited by the child's
-    // `ru_maxrss` through exec.
-    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
-    let mut out = fs::File::create(root.join("big.bin")).unwrap();
-    let mut hasher = Sha256::new();
-    let mut chunk = Vec::with_capacity(1 << 20);
-    for _ in 0..SIZE >> 20 {
-        chunk.clear();
-        while chunk.len() < 1 << 20 {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            chunk.extend_from_slice(&x.to_le_bytes());
-        }
-        hasher.update(&chunk);
-        out.write_all(&chunk).unwrap();
-    }
-    drop(out);
-    let want: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let want = write_large(&root.join("big.bin"));
     env.scope("demo", &[&plans], &[], &[]);
 
     let r = root.to_str().unwrap();
@@ -156,6 +137,127 @@ fn keeping_a_large_file_streams_it_in_bounded_memory() {
         .collect();
     assert!(tmp.is_empty(), "{tmp:?}");
     let v = env.histor(&["--json", "verify", "--scope", "demo"]);
+    assert_eq!(v.json()["status"], "ok", "{}", v.out());
+}
+
+/// The size of the large files the streaming tests keep.
+const SIZE: usize = 64 << 20;
+
+/// Writes [`SIZE`] incompressible bytes to `path`, so a whole-file buffer or
+/// frame would show in the RSS, and returns their SHA-256 in hex. Written in
+/// chunks: the test's own peak is inherited by the child's `ru_maxrss`
+/// through exec.
+fn write_large(path: &std::path::Path) -> String {
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut out = fs::File::create(path).unwrap();
+    let mut hasher = Sha256::new();
+    let mut chunk = Vec::with_capacity(1 << 20);
+    for _ in 0..SIZE >> 20 {
+        chunk.clear();
+        while chunk.len() < 1 << 20 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            chunk.extend_from_slice(&x.to_le_bytes());
+        }
+        hasher.update(&chunk);
+        out.write_all(&chunk).unwrap();
+    }
+    hex(&hasher.finalize())
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The SHA-256 of a file, read in chunks.
+fn file_sha256(path: &std::path::Path) -> String {
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut fs::File::open(path).unwrap(), &mut hasher).unwrap();
+    hex(&hasher.finalize())
+}
+
+/// §FS-append.1 step 4: reading and exporting stream as keeping does. `show
+/// --raw`, a record's restore and a scope image check a 64 MiB object and
+/// copy it through one fixed buffer, so none needs memory near its size, and
+/// each writes exactly the bytes held.
+#[test]
+fn reading_a_large_object_streams_it_in_bounded_memory() {
+    let env = Env::new("read-large");
+    let plans = env.dir.join("plans");
+    let root = plans.join("p1");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("p.rhei.md"), "# Plan\n").unwrap();
+    let want = write_large(&root.join("big.bin"));
+    env.scope("demo", &[&plans], &[], &[]);
+    let kept = env.histor(&[
+        "--offline",
+        "keep",
+        "--scope",
+        "demo",
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(kept.code, 0, "{}", kept.out());
+    fs::remove_file(root.join("big.bin")).unwrap();
+    let rec = head(&env.vault("demo"));
+    let bounded = |what: &str, kib: i64| {
+        assert!(
+            kib < (SIZE as i64 / 1024) / 2,
+            "{what} peaked at {kib} KiB for a {} KiB object",
+            SIZE / 1024
+        );
+    };
+
+    let raw = env.dir.join("raw.bin");
+    let obj = format!("object:{want}");
+    let args = ["--offline", "show", "--scope", "demo", "--raw", &obj];
+    let (code, kib) = peak_rss_to(&env, &args, fs::File::create(&raw).unwrap().into());
+    assert_eq!(code, 0);
+    bounded("show --raw", kib);
+    assert_eq!(file_sha256(&raw), want);
+    fs::remove_file(&raw).unwrap();
+
+    let args = [
+        "--offline",
+        "restore",
+        "--scope",
+        "demo",
+        &rec,
+        "--to",
+        "rr",
+    ];
+    let (code, kib) = peak_rss(&env, &args);
+    assert_eq!(code, 0);
+    bounded("restore", kib);
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("rr/manifest.json")).unwrap()).unwrap();
+    let rows: Vec<&str> = manifest["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["object"] == json!(obj))
+        .map(|r| r["path"].as_str().unwrap())
+        .collect();
+    assert!(!rows.is_empty(), "{manifest}");
+    for p in rows {
+        assert_eq!(file_sha256(&env.dir.join("rr").join(p)), want, "{p}");
+    }
+    fs::remove_dir_all(env.dir.join("rr")).unwrap();
+
+    let args = [
+        "--offline",
+        "restore",
+        "--scope",
+        "demo",
+        "--scope-image",
+        "--to",
+        "img",
+    ];
+    let (code, kib) = peak_rss(&env, &args);
+    assert_eq!(code, 0);
+    bounded("a scope image", kib);
+    let img = env.dir.join("img");
+    let v = env.histor(&["--json", "verify", "--store", img.to_str().unwrap()]);
     assert_eq!(v.json()["status"], "ok", "{}", v.out());
 }
 

@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::model::ids::RecordId;
 use crate::store::records::{self, Record};
 use crate::store::vault::Vault;
-use crate::store::{index, objects, publish_file, Error, Store};
+use crate::store::{index, objects, publish_file, publish_from, Error, Store};
 
 /// Writes the image into `staged`, a path that does not exist yet, and
 /// returns its head and the number of objects it holds.
@@ -32,10 +32,11 @@ pub fn write(store: &Store, cut: &RecordId, staged: &Path) -> Result<(RecordId, 
         .iter()
         .filter(|o| !erased.contains(o))
     {
-        objects::read(&store.vault, o).map_err(|(_, d)| Error::new("bytes_missing", d))?;
-        let frame =
-            fs::read(objects::path(&store.vault, o)).map_err(|e| Error::io("read object", e))?;
-        publish_file(&dst, &objects::path(&dst, o), &frame)?;
+        // Checked, then copied frame and all through one fixed buffer.
+        // §FS-append.1 step 4
+        let mut frame = objects::open_frame(&store.vault, o)
+            .map_err(|(_, d)| Error::new("bytes_missing", d))?;
+        publish_from(&dst, &objects::path(&dst, o), &mut frame)?;
         n += 1;
     }
     publish_file(&dst, &dst.head_file(), format!("{head}\n").as_bytes())?;
