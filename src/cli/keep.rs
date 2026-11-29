@@ -600,6 +600,10 @@ fn archive(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
             "--digest is the tar's own hash, not its evidence-manifest digest",
         ));
     }
+    // Every regular-file member is registered, so erasing one takes the tar
+    // whole; bytes histor cannot list are refused. §FS-keep.6 item 5
+    let members =
+        rhei::archive_members(&bytes).map_err(|d| ErrorEnv::new(OP, "native_verify_failed", d))?;
     let native = match verify_held(&w, tar, &bytes, &digest)? {
         Native::Failed(d) => return Err(ErrorEnv::new(OP, "native_verify_failed", d)),
         n => n,
@@ -631,6 +635,11 @@ fn archive(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     });
     let origin = w.decl.origins.first().map(|o| o.name.clone());
     let mut b = Batch::new(origin.unwrap_or_else(|| w.decl.name.clone()));
+    let rows = members
+        .iter()
+        .map(|m| json!({"container": target, "member": m.to_string()}));
+    b.details
+        .insert("contains".into(), Value::Array(rows.collect()));
     b.parts.push(p);
     let c = commit(OP, &w, b)?;
     Ok(Outcome::changed(g, &result(OP, &c), None))
