@@ -2607,7 +2607,7 @@ caller's step.
 | State | Meaning | Finding |
 |---|---|---|
 | `not_configured` | Witness off and no file given. | none |
-| `unavailable` | The file is missing, unreadable or empty, or no readable `HEAD` record exists to place its checkpoint on. | none |
+| `unavailable` | The file is missing, unreadable or empty, no readable `HEAD` record exists to place its checkpoint on, or a pinned verifier that never ran leaves an `equal` or `behind` checkpoint unauthenticated. | none |
 | `malformed` | Its last line is not one canonical `histor.witness.v1` checkpoint ([§FS-witness.1](requirements.md#1-payload)). | none |
 | `foreign` | The checkpoint names another scope id. | `witness_foreign` |
 | `equal` | The checkpoint names the local record at its `seq`, which is `HEAD`. | none |
@@ -2636,7 +2636,9 @@ and no input; exit 0 authenticates the checkpoint, and any other end of a
 program that ran is `invalid_signature`, whose finding says the verifier
 rejected the checkpoint. A program that is not an absolute path, whose bytes
 differ from the pin, or that cannot be started, such as a file without the
-execute bit, never ran: it leaves the state `unavailable`. The verify witness carries `authenticated`, `true` only
+execute bit, never ran, which costs only authentication: it leaves an `equal`
+or `behind` state `unavailable`, and a `conflict` stays `conflict`, as
+`ahead` and `foreign` already do. The verify witness carries `authenticated`, `true` only
 when the verifier accepted the checkpoint, so an `equal` without it shows why
 `--require-witness` fails: only an authenticated `equal` satisfies it.
 [§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports) [§DF-verifier-path](docs/decisions/functional/verifier-path.md#df-verifier-path-the-witness-verifier-is-pinned-by-absolute-path) [§DF-verifier-not-run](docs/decisions/functional/verifier-not-run.md#df-verifier-not-run-a-verifier-that-cannot-be-started-leaves-the-witness-unavailable)

@@ -157,7 +157,11 @@ pub fn compare(
     };
     match verifier.map(|v| authenticate(v, file)) {
         None => {}
-        Some(Auth::NotRun) => out.state = "unavailable",
+        // A verifier that never ran costs only authentication: a conflict
+        // still fails, and only a verdict it could vouch for becomes no
+        // evidence. §DF-verifier-not-run
+        Some(Auth::NotRun) if out.state != "conflict" => out.state = "unavailable",
+        Some(Auth::NotRun) => {}
         Some(Auth::Rejected) => out.state = "invalid_signature",
         Some(Auth::Accepted) => out.authenticated = true,
     }
@@ -172,8 +176,9 @@ enum Auth {
 }
 
 /// Runs the pinned verifier `<program>@sha256:<64hex>` with the checkpoint
-/// file as its one argument, no shell and no input: a pin mismatch, or a
-/// program that cannot be started, leaves the state unavailable; exit 0
+/// file as its one argument, no shell and no input. On a pin mismatch, or a
+/// program that cannot be started, it never ran, which leaves an `equal` or
+/// `behind` state unavailable and a `conflict` as it is; exit 0
 /// authenticates, and any other end of a program that ran rejects.
 /// `<program>` must be an absolute path, so the file hashed is the file run:
 /// a bare name is never searched in `PATH`. §FS-witness.4 §DF-verifier-path

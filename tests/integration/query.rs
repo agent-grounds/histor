@@ -2197,3 +2197,62 @@ fn a_verifier_that_cannot_be_started_leaves_the_witness_unavailable() {
         "{codes:?}"
     );
 }
+
+/// §FS-witness.4 §DF-verifier-not-run: a verifier that never ran costs only
+/// authentication. A checkpoint naming another record at `HEAD`'s `seq` is
+/// `conflict`, with its finding and exit 1, whether the pinned program lacks
+/// the execute bit, is not an absolute path, or no longer matches its pin.
+#[test]
+fn a_verifier_that_never_ran_does_not_hide_a_conflict() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture("witness-not-run-conflict");
+    let cp = checkpoint(&fx);
+    let mut line: Value = serde_json::from_slice(&fs::read(&cp).unwrap()).unwrap();
+    line["head"] = json!(format!("record:{}", "0".repeat(64)));
+    fs::write(&cp, canonical(&line)).unwrap();
+    let file = fx.env.scope_file("demo");
+    let base = fs::read_to_string(&file).unwrap();
+    let verify = || {
+        let r = fx.env.histor(&[
+            "verify",
+            "--scope",
+            "demo",
+            "--format",
+            "json",
+            "--witness-file",
+            cp.to_str().unwrap(),
+        ]);
+        let doc = r.json();
+        let codes: Vec<_> = doc["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["code"].clone())
+            .collect();
+        let w = &doc["witness"];
+        assert_eq!(
+            (r.code, w["state"].clone(), w["authenticated"].clone()),
+            (1, json!("conflict"), json!(false)),
+            "{}",
+            r.out()
+        );
+        assert!(codes.contains(&json!("witness_conflict")), "{codes:?}");
+    };
+    // Pinned, exits 0 when run, but lacks the execute bit.
+    verifier(&fx, "plain", 0, None);
+    fs::set_permissions(fx.env.dir.join("plain"), fs::Permissions::from_mode(0o644)).unwrap();
+    verify();
+    // Pinned to other bytes, as after an upgrade.
+    fs::write(&file, &base).unwrap();
+    verifier(&fx, "upgraded", 0, Some(&"0".repeat(64)));
+    verify();
+    // Not an absolute path.
+    fs::write(&file, &base).unwrap();
+    let pin = sha256(b"#!/bin/sh\nexit 0\n");
+    let text = base.replace(
+        "[witness]\n",
+        &format!("[witness]\nverifier = \"vf@sha256:{pin}\"\n"),
+    );
+    fs::write(&file, text).unwrap();
+    verify();
+}

@@ -30,7 +30,8 @@
    `equal` that `--require-witness` refuses reads differently from one it
    accepts. A rejection's finding says the verifier rejected the checkpoint,
    not that it disagrees with the chain; a verifier that could not be started
-   rejected nothing and leaves the state `unavailable`
+   rejected nothing and leaves an `equal` or `behind` state `unavailable`,
+   while a `conflict` still fails
    ([§DF-verifier-not-run](verifier-not-run.md#df-verifier-not-run-a-verifier-that-cannot-be-started-leaves-the-witness-unavailable)). [§FS-output.4](../../../requirements.md#4-historverifyv1) [§FS-witness.4](../../../requirements.md#4-verifying)
 
 **Why.** A verify answer is then a pure function of local bytes, so the same
