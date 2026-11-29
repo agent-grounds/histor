@@ -1355,6 +1355,53 @@ fn a_line_query_by_repository_id_blames_the_held_revision() {
     );
 }
 
+/// Equivalent spellings resolve to one full-id query and so to the same bytes:
+/// an encoded `/` in a line path is the path separator, and an alias in
+/// `--repo` is the logical id it names; an alias the scope file does not
+/// declare is exit 2. §FS-trace.8 item 1 §FS-identifiers.2 item 2
+/// §FS-identifiers.5 item 1 §FS-trace.10 item 3
+#[test]
+fn equivalent_spellings_answer_the_same_bytes() {
+    use crate::fixture::{commit, has_git, repo};
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("line-spellings");
+    let app = repo(&env.dir.join("app"), "sha1");
+    fs::create_dir_all(app.join("d")).unwrap();
+    let c2 = commit(&app, "d/f.txt", "one\ntwo\n", "second");
+    let alias = "forge.example/acme/app";
+    let aliased = format!("aliases       = [\"{alias}\"]");
+    env.scope("demo", &[], &[&app], &[("aliases       = []", &aliased)]);
+    let id = env.repo_id("demo");
+    let dir = app.to_str().unwrap();
+    let r = env.histor(&["keep", "--scope", "demo", "--repo", dir, &c2]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let rev = format!("git:sha1:{c2}");
+    let trace = |repo: &str, line: &str| {
+        let args = [
+            "--json", "trace", "--scope", "demo", "--repo", repo, "--rev",
+        ];
+        env.histor(&[&args[..], &[&rev, line]].concat())
+    };
+    let ok = |repo: &str, line: &str| {
+        let r = trace(repo, line);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stdout));
+        r.out()
+    };
+    let first = ok(&id, "line:d/f.txt:2");
+    let v: Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(v["query"]["id"], "line:d/f.txt:2", "{v}");
+    assert_eq!(v["query"]["repository"], id.as_str(), "{v}");
+    assert_eq!(ok(&id, "line:d%2Ff.txt:2"), first, "encoded separator");
+    assert_eq!(ok(alias, "line:d/f.txt:2"), first, "alias");
+    let r = trace("forge.example/acme/other", "line:d/f.txt:2");
+    assert_eq!(
+        (r.code, r.error()["code"].clone()),
+        (2, json!("selector_invalid"))
+    );
+}
+
 /// A thin bundle materializes only with its prerequisites from
 /// `--code-base`; without one the resolver is `unsupported`.
 /// §FS-trace.10 item 3 §FS-revisions.5 §DF-held-blame

@@ -233,19 +233,27 @@ fn line(rest: &str) -> Result<Selector, Refusal> {
     if path.starts_with('/') {
         return refuse("a line path is relative, never absolute");
     }
+    // A git path component never holds `/`, so an encoded one separates
+    // components like a bare one: `d%2Ff` and `d/f` are one path, one id.
+    // §FS-identifiers.2 item 2 §FS-trace.8 item 1
     let mut parts = Vec::new();
     for raw in path.split('/') {
-        let part = component(raw).map_err(|r| Refusal {
+        let decoded = component(raw).map_err(|r| Refusal {
             detail: format!("line path: {}", r.detail),
             candidates: Vec::new(),
         })?;
-        if part == "." || part == ".." {
-            return refuse("a line path has no . or .. component");
+        for part in decoded.split('/') {
+            if part.is_empty() {
+                return refuse("a line path is relative, with no empty component");
+            }
+            if part == "." || part == ".." {
+                return refuse("a line path has no . or .. component");
+            }
+            if part.contains('\0') {
+                return refuse("a line path has no NUL byte");
+            }
+            parts.push(part.to_string());
         }
-        if part.contains('\0') {
-            return refuse("a line path has no NUL byte");
-        }
-        parts.push(part);
     }
     Ok(Selector::Line {
         path: parts,
@@ -618,6 +626,11 @@ mod tests {
         );
         assert_eq!(ok("src/main.rs:4").to_string(), "line:src/main.rs:4");
         assert_eq!(ok("line:a%3Ab.rs:1").to_string(), "line:a%3Ab.rs:1");
+        assert_eq!(ok("line:src%2Fmain.rs:4"), ok("line:src/main.rs:4"));
+        assert_eq!(ok("line:src%2Fmain.rs:4").to_string(), "line:src/main.rs:4");
+        bad("line:%2Fetc/passwd:1");
+        bad("line:a%2F..%2Fx.rs:1");
+        bad("line:a%2F%2Fx.rs:1");
         bad("line:/etc/passwd:1");
         bad("line:../x.rs:1");
         bad("line:a/../x.rs:1");

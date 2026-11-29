@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::{
     ambiguous_in, cut, emit, parse_selector, resolve_object, resolve_read, resolve_record,
-    ErrorEnv, Global, Outcome,
+    ErrorEnv, Global, Outcome, Target,
 };
 use crate::model::ids::{ObjectId, RecordId};
 use crate::model::selectors::{HexRef, Selector};
@@ -137,7 +137,7 @@ fn log(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         .as_deref()
         .map(|s| parse_selector(OP, s))
         .transpose()?;
-    let probe = |s: &Store| {
+    let probe = |_: &Target, s: &Store| {
         let Some(sel) = &sel else { return true };
         let Ok((_, chain)) = cut(OP, s, None) else {
             return false;
@@ -148,11 +148,7 @@ fn log(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             Err(e) => ambiguous_in(&e),
         }
     };
-    let Some(target) = resolve_read(
-        g,
-        OP,
-        sel.as_ref().map(|_| &probe as &dyn Fn(&Store) -> bool),
-    )?
+    let Some(target) = resolve_read(g, OP, sel.as_ref().map(|_| &probe as &super::Probe<'_>))?
     else {
         return Ok(answer(g, None, None, Vec::new()));
     };

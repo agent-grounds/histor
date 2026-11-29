@@ -145,7 +145,9 @@ refuses a record or an object.
    Invalid encoding refuses with exit 2.
 2. A line path is relative: never absolute, never traversing, and with no empty,
    `.` or `..` component. A range is positive, ordered (`start <= end`) and
-   inside the file at the resolved revision.
+   inside the file at the resolved revision. A path component never holds `/`,
+   so an encoded `%2F` separates components as a bare `/` does, and the rule
+   holds for the decoded path; the query id spells the path with bare `/`.
 3. A malformed selector's refusal names the form it came closest to, so a
    retry is one edit away. Text with no `:` that is all hex digits, at least
    4 of them (git's shortest abbreviation), is refused as a git id: shorter
@@ -175,7 +177,10 @@ candidates.
 
 1. `--repo DIR` names a readable enrolled checkout; `--repo REPO-ID` names a
    logical repository by its `local:<32hex>` id or one of its aliases.
-   `--rev GIT-ID` names the revision.
+   `--rev GIT-ID` names the revision. An alias resolves through the scope
+   file's `aliases` to that id, and only the id enters an answer; an alias the
+   scope file does not declare, or one given with `--store` alone, is
+   `selector_invalid`, exit 2.
 2. A readable enrolled checkout may resolve an omitted revision to its `HEAD`,
    once. The resolved full oid is printed and becomes part of the query.
 3. A logical repository id never invents a `HEAD`: a line query against one
@@ -894,8 +899,8 @@ Histor-Work: histor:v1:<32hex>
    not materialize is the resolver row `unsupported`, never `selector_invalid`.
    `--code-base` is read for nothing else.
    [§DF-held-blame](docs/decisions/functional/held-blame.md#df-held-blame-a-line-query-by-logical-repository-blames-the-held-revision)
-   `query.repository` is the logical repository id `--repo` names, else
-   `null`: a checkout resolves the revision and the blame but never names a
+   `query.repository` is the logical repository id `--repo` names, by id or
+   alias, else `null`: a checkout resolves the revision and the blame but never names a
    repository, so the answer is the same from the vault, from its scope image
    and after the scope file's paths change ([§FS-trace.8](requirements.md#8-projection-stability) item 2).
 4. A record query starts from the entities that record names; an object

@@ -623,6 +623,9 @@ pub fn named_target(g: &Global, op: &str, name: &str) -> Result<Target, ErrorEnv
     })
 }
 
+/// Whether a scope's vault matches an unqualified read, given its target.
+pub type Probe<'a> = dyn Fn(&Target, &Store) -> bool + 'a;
+
 /// Resolves the one scope a read answers from. `--scope` names it, `--store`
 /// names a vault directly; otherwise exactly one authorized scope must
 /// match, and `probe` (when given) decides which scopes match. `Ok(None)`
@@ -630,7 +633,7 @@ pub fn named_target(g: &Global, op: &str, name: &str) -> Result<Target, ErrorEnv
 pub fn resolve_read(
     g: &Global,
     op: &str,
-    probe: Option<&dyn Fn(&Store) -> bool>,
+    probe: Option<&Probe<'_>>,
 ) -> Result<Option<Target>, ErrorEnv> {
     if let Some(name) = &g.scope {
         return named_target(g, op, name).map(Some);
@@ -663,7 +666,7 @@ pub fn resolve_read(
                     Err(e) if e.code == "scope_unknown" => continue,
                     t => t?,
                 };
-                if t.open(op).is_ok_and(|s| probe(&s)) {
+                if t.open(op).is_ok_and(|s| probe(&t, &s)) {
                     hits.push(t);
                 }
             }
