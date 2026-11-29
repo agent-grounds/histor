@@ -2264,7 +2264,12 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
    the bytes again and then lists the boundary again, so a path that appears,
    or a file written or replaced (its size, times or inode differ from
    before its last read), while the bytes are read is still seen before the
-   receipt. [§DF-dispose-lists-after-reading](docs/decisions/functional/dispose-lists-after-reading.md#df-dispose-lists-after-reading-a-disposal-lists-its-boundary-after-its-last-read)
+   receipt. The refusal's detail names the first changed entry in sorted
+   order and how it changed, so the writer that was not excluded can be
+   found: a file's path on disk with `bytes`, `mode`, `written` (its lstat
+   moved after its last read), `appeared` or `vanished`, a held tip that
+   appeared or vanished, or `HEAD` with what it was and is.
+   [§DF-dispose-lists-after-reading](docs/decisions/functional/dispose-lists-after-reading.md#df-dispose-lists-after-reading-a-disposal-lists-its-boundary-after-its-last-read)
 3. In a git worktree it records HEAD's full oid, the base the uncommitted
    files apply to, as the workspace item's `head` (`null` on an unborn branch
    or outside git). Each HEAD or local-branch tip that no remote-tracking ref

@@ -3744,6 +3744,8 @@ fn dispose_refuses_a_mode_changed_during_the_call() {
     let r = dispose_around(&env, &vault, &wt, || chmod(0o644));
     assert_eq!(r.code, 1, "{}", r.out());
     assert_eq!(r.error()["code"], "inventory_changed");
+    let mode = format!("{} changed during the inventory: mode", script.display());
+    assert_eq!(r.error()["detail"], mode.as_str());
     assert_eq!(head(&vault), before);
     assert!(script.is_file());
 
@@ -3862,6 +3864,9 @@ fn dispose_refuses_a_change_made_while_its_bytes_are_checked() {
     });
     assert_eq!(r.code, 1, "{}", r.out());
     assert_eq!(r.error()["code"], "inventory_changed");
+    let added = wt.join("added-during.txt");
+    let appeared = format!("{} changed during the inventory: appeared", added.display());
+    assert_eq!(r.error()["detail"], appeared.as_str());
     assert_eq!(head(&vault), before);
     fs::remove_file(wt.join("added-during.txt")).unwrap();
 
@@ -3871,6 +3876,60 @@ fn dispose_refuses_a_change_made_while_its_bytes_are_checked() {
     });
     assert_eq!(r.code, 1, "{}", r.out());
     assert_eq!(r.error()["code"], "inventory_changed");
+    let written = format!(
+        "{} changed during the inventory: written",
+        wt.join("a.txt").display()
+    );
+    assert_eq!(r.error()["detail"], written.as_str());
+    assert_eq!(head(&vault), before);
+}
+
+/// §FS-workspace.2 item 2 §FS-output.5: an `inventory_changed` refusal names
+/// the path that changed and how, so the writer that was not excluded can be
+/// found: a file whose bytes changed before the append says `bytes`, one
+/// removed while the last check reads a large file says `vanished`.
+#[test]
+fn dispose_refusal_names_the_changed_path() {
+    if !has_git() || !Path::new("/proc/locks").is_file() {
+        return;
+    }
+    let env = Env::new("dispose-names-change");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let (a, big) = (wt.join("a.txt"), wt.join("big.bin"));
+    fs::write(&a, "synthetic one\n").unwrap();
+    let block: Vec<u8> = (0..=255u8).cycle().take(1 << 16).collect();
+    let mut out = fs::File::create(&big).unwrap();
+    for _ in 0..256 {
+        std::io::Write::write_all(&mut out, &block).unwrap();
+    }
+    drop(out);
+    env.scope("demo", &[], &[&app], &[]);
+    let vault = env.vault("demo");
+    let before = head(&vault);
+
+    let r = dispose_around(&env, &vault, &wt, || {
+        fs::write(&a, "synthetic two\n").unwrap();
+    });
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "inventory_changed");
+    let bytes = format!("{} changed during the inventory: bytes", a.display());
+    assert_eq!(r.error()["detail"], bytes.as_str());
+    assert_eq!(head(&vault), before);
+
+    // `a.txt` sorts before `big.bin`, so it was read and listed already.
+    let r = dispose_during_last_read(&env, &vault, &wt, &big, || {
+        fs::remove_file(&a).unwrap();
+    });
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "inventory_changed");
+    let vanished = format!("{} changed during the inventory: vanished", a.display());
+    assert_eq!(r.error()["detail"], vanished.as_str());
     assert_eq!(head(&vault), before);
 }
 
