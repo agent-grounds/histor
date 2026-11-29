@@ -3034,6 +3034,56 @@ fn dispose_refuses_a_nested_repository() {
     assert!(cached.join(".git").is_dir());
 }
 
+/// §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories: a nested
+/// repository inside a contained root is left to the root's capture, which
+/// omits its `.git` as `git-repository` exactly as keeping the root alone
+/// does; the disposal around the root holds instead of refusing.
+#[test]
+fn dispose_leaves_a_nested_repository_in_a_contained_root_to_the_root() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-nested-in-root");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let root = wt.join("panta/p");
+    let clone = root.join("runtime/clone");
+    fs::create_dir_all(&clone).unwrap();
+    fs::write(root.join("p.rhei.md"), "P\n").unwrap();
+    git(&clone, &["init", "-q", "-b", "main"]);
+    commit(&clone, "lib.txt", "v1\n", "only-here");
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+    let reasons = |v: &Value| -> Vec<(String, String)> {
+        v["omitted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| {
+                let p = o["path"].as_str().unwrap();
+                let tail = p.rsplit_once("/runtime/").map_or(p, |(_, t)| t);
+                (tail.to_string(), o["reason"].as_str().unwrap().to_string())
+            })
+            .collect()
+    };
+
+    let alone = keep(&env, &["--scope", "demo", root.to_str().unwrap()]);
+    assert_eq!(alone.code, 0, "{}", String::from_utf8_lossy(&alone.stderr));
+    let want = vec![("clone/.git".to_string(), "git-repository".to_string())];
+    assert_eq!(reasons(&alone.json()), want);
+
+    let args = ["--scope", "demo", "--dispose", wt.to_str().unwrap()];
+    let r = keep(&env, &[&args[..], &["--require-held"]].concat());
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stdout));
+    assert_eq!(r.json()["status"], "held");
+    assert_eq!(reasons(&r.json()), want);
+    assert!(clone.join(".git").is_dir(), "the disposal deletes nothing");
+}
+
 /// §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories: a
 /// submodule checked out in a linked worktree keeps its repository under the
 /// worktree's git directory, which the removal deletes, so it refuses as a

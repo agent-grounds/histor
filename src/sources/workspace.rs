@@ -247,7 +247,10 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<
 /// paths under `dir`, from `git status`, never an invented oid. Only an
 /// ignored (`!!`) path can be a cache; a deleted path still on disk (a
 /// conflict, or one untracked again) is held, an absent one is recorded by
-/// [`deleted`]. Returns the ignored paths, which [`empty_dirs`] leaves alone.
+/// [`deleted`]. A nested repository git lists as an untracked directory
+/// refuses, unless a contained root holds it: that root's capture omits its
+/// `.git` (§FS-workspace.2 item 2). Returns the ignored paths, which
+/// [`empty_dirs`] leaves alone.
 fn uncommitted(b: &mut Boundary, at: &Place) -> Result<HashSet<PathBuf>, Error> {
     let mut ignored = HashSet::new();
     let raw = git::cli::run(
@@ -273,7 +276,7 @@ fn uncommitted(b: &mut Boundary, at: &Place) -> Result<HashSet<PathBuf>, Error> 
         if xy.contains(&b'D') && fs::symlink_metadata(&abs).is_err() {
             continue;
         }
-        if xy == b"??" && dir_entry {
+        if xy == b"??" && dir_entry && !in_root(b, &abs) {
             return Err(nested(&abs));
         }
         walk(b, &abs, rel, xy == b"!!")?;
