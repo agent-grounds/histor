@@ -722,7 +722,10 @@ Histor-Work: histor:v1:<32hex>
    `coverage` rows, and in `details`: `attributes` (`{<selector>: {...}}`,
    merged oldest first), `models`, `reviews`, `candidates`, `retired`
    (the roots an ephor ledger entry retired), and a `loss` record's `items`
-   and `reason`. A row that names a `subject`
+   and `reason`. Coverage rows are read oldest first like `attributes`: the
+   rows of a newer reached record for a `(subject, source)` replace an older
+   record's, so the newest observation is the one the answer shows and
+   grades. [§DF-newest-coverage](docs/decisions/functional/newest-coverage.md#df-newest-coverage-the-newest-observation-is-the-coverage) A row that names a `subject`
    outside the component is left out, as is a tree entry whose top-level
    directory names an entity outside it. A row without `evidence` gets
    `{record, object, locator}` naming its record and body.
