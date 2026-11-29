@@ -214,7 +214,7 @@ fn fake_rhei(dir: &Path, bad_digest: &str) -> PathBuf {
 fn archives_are_held_byte_for_byte_and_natively_verified() {
     let (env, _plans, _root) = setup("root-archive");
     let tar = env.dir.join("run-1.tar");
-    let bytes = b"synthetic tar bytes\n".repeat(8);
+    let bytes = ustar(&[("manifest.json", Some(b"{}\n"))]);
     fs::write(&tar, &bytes).unwrap();
     let tar_hash = sha256(&bytes);
     let manifest = "c".repeat(64);
@@ -288,7 +288,7 @@ fn archives_are_held_byte_for_byte_and_natively_verified() {
 fn an_archive_keep_whose_verification_improved_appends_a_record() {
     let (env, _plans, _root) = setup("archive-improved");
     let tar = env.dir.join("run-1.tar");
-    fs::write(&tar, b"synthetic tar bytes\n".repeat(8)).unwrap();
+    fs::write(&tar, ustar(&[("manifest.json", Some(b"{}\n"))])).unwrap();
     let manifest = "c".repeat(64);
     let empty = env.dir.join("empty-bin");
     fs::create_dir_all(&empty).unwrap();
@@ -342,7 +342,7 @@ fn an_archive_keep_whose_verification_improved_appends_a_record() {
 fn the_native_verifier_sees_exactly_the_held_bytes() {
     let (env, _plans, _root) = setup("archive-swap");
     let tar = env.dir.join("run-1.tar");
-    let bytes = b"synthetic tar bytes, first\n".repeat(4);
+    let bytes = ustar(&[("manifest.json", Some(b"{\"first\": true}\n"))]);
     fs::write(&tar, &bytes).unwrap();
     let seen = env.dir.join("seen");
     let bin = env.dir.join("swap-bin");
@@ -376,6 +376,103 @@ fn the_native_verifier_sees_exactly_the_held_bytes() {
     let tmp = env.vault("demo").join("tmp");
     let left: Vec<_> = fs::read_dir(&tmp).unwrap().flatten().collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// A ustar archive of `(name, bytes)` members; `None` is a directory.
+fn ustar(members: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, data) in members {
+        let data = data.unwrap_or_default();
+        let mut h = [0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[100..107].copy_from_slice(b"0000644");
+        h[108..115].copy_from_slice(b"0000000");
+        h[116..123].copy_from_slice(b"0000000");
+        h[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
+        h[136..147].copy_from_slice(b"00000000000");
+        h[148..156].copy_from_slice(b"        ");
+        h[156] = if name.ends_with('/') { b'5' } else { b'0' };
+        h[257..265].copy_from_slice(b"ustar\x0000");
+        let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+        h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+        out.extend_from_slice(&h);
+        out.extend_from_slice(data);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+    }
+    out.resize(out.len() + 1024, 0);
+    out
+}
+
+/// §FS-keep.6 item 5 §FS-erase.2 item 1 §FS-erase.4: an archive keep
+/// registers each regular-file member, so erasing a member held elsewhere
+/// takes the whole tar; bytes that are not a tar are refused.
+#[test]
+fn erasing_a_member_takes_the_archive_that_contains_it() {
+    let (env, _plans, root) = setup("archive-erase");
+    let secret: &[u8] = b"TOKEN=SYNTHETIC-0001\n";
+    let other: &[u8] = b"other\n";
+    fs::write(root.join("t.txt"), secret).unwrap();
+    root_selector(&env, &root);
+    let bytes = ustar(&[
+        ("d/", None),
+        ("d/t.txt", Some(secret)),
+        ("u.txt", Some(other)),
+    ]);
+    let tar = env.dir.join("sec.tar");
+    fs::write(&tar, &bytes).unwrap();
+    let (a, s) = (sha256(&bytes), sha256(secret));
+    let bin = fake_rhei(&env.dir, &a);
+    let path = bin.to_str().unwrap();
+    let manifest = "c".repeat(64);
+    let archive = |t: &Path| {
+        let t = t.to_str().unwrap();
+        let args = [
+            "--json",
+            "keep",
+            "--archive",
+            t,
+            "--run",
+            "r1",
+            "--digest",
+            &manifest,
+        ];
+        env.histor_with(&args, &[("PATH", path)])
+    };
+    let r = archive(&tar);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let b = body(&env, "demo", r.json()["record"].as_str().unwrap());
+    let mut rows: Vec<Value> = [&s, &sha256(other)]
+        .iter()
+        .map(|m| json!({"container": format!("object:{a}"), "member": format!("object:{m}")}))
+        .collect();
+    rows.sort_by_key(|r| r["member"].as_str().unwrap().to_string());
+    assert_eq!(b["details"]["contains"], Value::Array(rows), "{b}");
+
+    let target = format!("object:{s}");
+    let erase = |extra: &[&str]| {
+        let mut args = vec!["--json", "erase", &target, "--reason", "test"];
+        args.extend_from_slice(extra);
+        env.histor(&args)
+    };
+    let dry = erase(&["--dry-run"]);
+    assert_eq!(dry.code, 0, "{}", String::from_utf8_lossy(&dry.stderr));
+    let items = dry.json()["items"].to_string();
+    assert!(items.contains(&format!("\"object:{a}\"")), "{items}");
+    let r = erase(&[]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let raw = env.histor(&["show", "--raw", &format!("object:{a}")]);
+    let err = String::from_utf8_lossy(&raw.stderr);
+    assert_eq!(raw.code, 1, "the tar is erased whole: {err}");
+    assert!(err.contains("erased"), "{err}");
+    assert!(raw.stdout.is_empty(), "no byte of the tar is shown");
+    let verify = env.histor(&["--json", "verify"]);
+    assert_eq!(verify.code, 0, "{}", verify.out());
+
+    let junk = env.dir.join("junk.tar");
+    fs::write(&junk, b"synthetic bytes that are not a tar\n".repeat(20)).unwrap();
+    let r = archive(&junk);
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "native_verify_failed");
 }
 
 /// §FS-workspace.2 §FS-keep.9 item 4: a disposal holds the contained root

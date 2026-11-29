@@ -515,6 +515,12 @@ exit 1. [§FS-workspace.4](requirements.md#4-strict-custody)
    capture's inventory and so of its identity ([§FS-keep.9](requirements.md#9-the-capture-record)): a keep under the
    same state reuses the earlier record, and a keep whose native verification
    improved appends a new one. [§DF-archive-verification-identity](docs/decisions/functional/archive-verification-identity.md#df-archive-verification-identity-an-archives-verification-state-is-part-of-its-identity)
+5. The keep registers the tar's containment ([§FS-erase.4](requirements.md#4-registered-containment)): one
+   `details.contains` row `{container, member}` per distinct regular-file
+   member, the member being the SHA-256 of its bytes, so erasing a member
+   takes the whole tar. Bytes histor cannot read as a tar are refused
+   `native_verify_failed`, exit 1, verifier or not: a held archive whose
+   members are unknown would let a member outlive its erasure.
 
 ### 7. Reconciling a scope
 
@@ -948,7 +954,8 @@ closure starts at the target and adds every container of a member in it and
 both sides of every derived copy touching it, until nothing changes. Both
 erasure records name the works of every record that references a closure
 object. `--dry-run` answers `noop` with one item per closure object and per
-record that references one, its blast radius.
+record that references one, its blast radius. An archive keep registers
+its members ([§FS-keep.6](requirements.md#6-native-archives) item 4).
 
 ## FS-reindex: rebuild what is derived
 

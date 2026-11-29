@@ -4,6 +4,7 @@
 //! with every omission's reason. Also the call to the native verifier.
 //! §FS-workspace.1 §FS-keep.6 §FS-sources.5 §DF-root-identity
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -16,9 +17,9 @@ use sha2::{Digest, Sha256};
 
 use super::capture::{coverage, File};
 use super::scope::{Declarations, Origin};
-use crate::model::ids::{encode_component, hex};
+use crate::model::ids::{encode_component, hex, ObjectId};
 use crate::model::trees::Mode;
-use crate::store::{canonical, Error};
+use crate::store::{canonical, objects, Error};
 
 /// One enrolled rhei root.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -487,6 +488,90 @@ pub fn verify_archive(tar: &Path, digest: &str) -> Native {
     }
 }
 
+/// The distinct regular-file members of a tar, each the SHA-256 of its bytes:
+/// the containment an archive keep registers. Bytes that are not a tar ending
+/// in a zero block are an error. §FS-keep.6 item 5 §FS-erase.4
+pub fn archive_members(tar: &[u8]) -> Result<BTreeSet<ObjectId>, String> {
+    let mut out = BTreeSet::new();
+    let (mut at, mut pax_size) = (0usize, None);
+    loop {
+        let h = tar
+            .get(at..at + 512)
+            .ok_or("not a tar: it ends before its end-of-archive block")?;
+        if h.iter().all(|&b| b == 0) {
+            return Ok(out);
+        }
+        let stored = tar_number(&h[148..156]).ok_or("not a tar: bad header checksum")?;
+        let sum: u64 = h
+            .iter()
+            .enumerate()
+            .map(|(i, &b)| u64::from(if (148..156).contains(&i) { b' ' } else { b }))
+            .sum();
+        if stored != sum {
+            return Err("not a tar: bad header checksum".into());
+        }
+        let own = tar_number(&h[124..136]).ok_or("not a tar: bad member size")?;
+        let flag = h[156];
+        let meta = matches!(flag, b'x' | b'g' | b'L' | b'K');
+        let size = if meta {
+            own
+        } else {
+            pax_size.take().unwrap_or(own)
+        };
+        let size = usize::try_from(size).map_err(|_| "not a tar: member too large")?;
+        let start = at + 512;
+        let data = start
+            .checked_add(size)
+            .and_then(|end| tar.get(start..end))
+            .ok_or("not a tar: a member is truncated")?;
+        match flag {
+            b'x' => pax_size = pax_record(data, "size"),
+            0 | b'0' | b'7' => {
+                out.insert(objects::hash(data));
+            }
+            _ => {}
+        }
+        at = start + size.div_ceil(512) * 512;
+    }
+}
+
+/// A tar header number: octal, or GNU base-256 when the high bit is set.
+fn tar_number(field: &[u8]) -> Option<u64> {
+    if field.first().is_some_and(|b| b & 0x80 != 0) {
+        return field[1..]
+            .iter()
+            .try_fold(u64::from(field[0] & 0x7f), |n, &b| {
+                n.checked_mul(256)?.checked_add(u64::from(b))
+            });
+    }
+    let mut digits = field
+        .iter()
+        .skip_while(|&&b| b == b' ')
+        .take_while(|&&b| b != 0 && b != b' ');
+    digits.try_fold(0u64, |n, &b| {
+        (b'0'..=b'7')
+            .contains(&b)
+            .then(|| n.checked_mul(8)?.checked_add(u64::from(b - b'0')))?
+    })
+}
+
+/// The numeric value of `key` in a pax extended header, if present.
+fn pax_record(mut data: &[u8], key: &str) -> Option<u64> {
+    let mut found = None;
+    while let Some(sp) = data.iter().position(|&b| b == b' ') {
+        let len: usize = std::str::from_utf8(&data[..sp]).ok()?.parse().ok()?;
+        let rec = data.get(sp + 1..len.checked_sub(1)?)?;
+        if let Some(v) = rec
+            .strip_prefix(key.as_bytes())
+            .and_then(|r| r.strip_prefix(b"="))
+        {
+            found = std::str::from_utf8(v).ok()?.parse().ok();
+        }
+        data = data.get(len..)?;
+    }
+    found
+}
+
 /// The source's own latest modification time, as a canonical time.
 pub fn source_time(t: Option<SystemTime>) -> Value {
     t.map_or(Value::Null, |t| Value::String(canonical::utc_time(t)))
@@ -495,6 +580,24 @@ pub fn source_time(t: Option<SystemTime>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// §FS-keep.6 item 5: header numbers are octal or base-256, and a pax
+    /// `size` record overrides the next member's size.
+    #[test]
+    fn tar_numbers_and_pax_sizes_are_read() {
+        assert_eq!(tar_number(b"0000644\0"), Some(0o644));
+        assert_eq!(tar_number(b"  17 \0"), Some(0o17));
+        assert_eq!(tar_number(&[0x80, 0, 0, 1, 0]), Some(256));
+        assert_eq!(tar_number(b"9\0"), None);
+        assert_eq!(
+            pax_record(b"12 size=300\n14 path=a/b/c\n", "size"),
+            Some(300)
+        );
+        assert_eq!(pax_record(b"14 path=a/b/c\n", "size"), None);
+        assert_eq!(pax_record(b"99 size=1\n", "size"), None);
+        assert!(archive_members(b"").is_err());
+        assert_eq!(archive_members(&[0; 1024]), Ok(BTreeSet::new()));
+    }
 
     #[test]
     fn wildcards_stay_within_a_component() {
