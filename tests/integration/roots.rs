@@ -1568,6 +1568,121 @@ fn a_disposal_restores_its_worktree_as_it_was() {
     );
 }
 
+/// §FS-restore.2 item 5 §DF-restore-run-from-evidence: a manifest row names
+/// a run only where the evidence ties its file to that run: the transcript of
+/// a session the accounting names under run `r1`, and an archive kept with
+/// `--run`, as its capture records it. The boundary's uncommitted files, the
+/// root's own files and a commit's bundle are no run's.
+#[test]
+fn restore_names_a_run_only_where_the_evidence_ties_the_file() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("restore-run");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let transcript = env.dir.join("sessions/s-1.jsonl");
+    let root = rhei_root(&wt.join("panta/p"), "s-1", &transcript);
+    fs::write(root.join("runtime/run.json"), "{\"id\":\"r1\"}\n").unwrap();
+    fs::write(
+        root.join("runtime/accounting/invocations/i1.json"),
+        format!(
+            r#"{{"agent":"claude-code","run_id":"r1","cli_session":{{"id":"s-1","store_path":"{}"}}}}"#,
+            transcript.display()
+        ),
+    )
+    .unwrap();
+    fs::write(wt.join("notes.txt"), "hand-edit\n").unwrap();
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+    let k = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let k = k.json();
+    let record = k["record"].as_str().unwrap().to_string();
+    let target = k["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["target"].as_str())
+        .find(|t| t.starts_with("rhei:"))
+        .unwrap()
+        .to_string();
+    let manifest = |to: &str| -> Value {
+        serde_json::from_slice(&fs::read(env.dir.join(to).join("manifest.json")).unwrap()).unwrap()
+    };
+
+    let out = env.histor(&["restore", "--scope", "demo", &record, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let m = manifest("out");
+    let files = m["files"].as_array().unwrap();
+    for f in files {
+        assert_eq!(f["run"], Value::Null, "{f}");
+    }
+    for kind in ["bundle", "file"] {
+        assert!(files.iter().any(|f| f["kind"] == kind), "{kind}: {files:?}");
+    }
+    assert!(
+        files
+            .iter()
+            .any(|f| f["path"] == "workspace/latest/notes.txt"),
+        "{files:?}"
+    );
+
+    let r = keep(&env, &["--all"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let held = r.json()["record"].as_str().unwrap().to_string();
+    let out = env.histor(&["restore", "--scope", "demo", &held, "--to", "root"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let m = manifest("root");
+    let files = m["files"].as_array().unwrap();
+    let r1 = format!("{target}/run/r1");
+    for f in files {
+        let want = if f["kind"] == "transcript" {
+            json!(r1)
+        } else {
+            Value::Null
+        };
+        assert_eq!(f["run"], want, "{f}");
+    }
+    assert!(files.iter().any(|f| f["kind"] == "transcript"), "{files:?}");
+
+    let tar = env.dir.join("a.tar");
+    let bytes = ustar(&[("a", Some(b"a\n"))]);
+    fs::write(&tar, &bytes).unwrap();
+    let bin = fake_rhei(&env.dir, &"0".repeat(64));
+    let digest = "c".repeat(64);
+    let args = [
+        "--json",
+        "keep",
+        "--scope",
+        "demo",
+        "--archive",
+        tar.to_str().unwrap(),
+        "--run",
+        "run-42",
+        "--digest",
+        &digest,
+    ];
+    let a = env.histor_with(&args, &[("PATH", bin.to_str().unwrap())]);
+    assert_eq!(a.code, 0, "{}", String::from_utf8_lossy(&a.stderr));
+    let sel = format!("object:{}", sha256(&bytes));
+    let out = env.histor(&["restore", "--scope", "demo", &sel, "--to", "arch"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let m = manifest("arch");
+    let row = m["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["kind"] == "archive")
+        .cloned()
+        .unwrap();
+    assert_eq!(row["run"], "run-42", "{row}");
+}
+
 /// §FS-sources.1 §DF-runs-from-accounting: a root's held records establish
 /// its runs: each run its invocation records or `runtime/run.json` name is a
 /// `run` node `part-of` the root with that record as evidence, its tasks are
