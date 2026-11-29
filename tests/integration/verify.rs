@@ -233,6 +233,56 @@ fn a_witness_file_is_compared_locally() {
     assert_eq!(required.error()["code"], "witness_failed");
 }
 
+/// §FS-witness.4 §FS-verify.3: a checkpoint for another scope is `foreign`,
+/// never a fork, and a present file that is not one canonical checkpoint line
+/// is `malformed`, never the same answer as a missing one.
+#[test]
+fn a_foreign_or_malformed_witness_file_is_told_apart() {
+    let env = Env::new("witness-edges");
+    let vault = env.init("demo");
+    let g = head(&vault);
+    env.histor(&["reindex"]);
+    let scope = read_record(&vault, &g)["scope"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let verify_file = |name: &str, bytes: &[u8]| {
+        let p = env.dir.join(name);
+        fs::write(&p, bytes).unwrap();
+        let r = env.histor(&["verify", "--json", "--witness-file", p.to_str().unwrap()]);
+        let doc = r.json();
+        (r.code, doc["witness"]["state"].clone(), codes(&doc))
+    };
+    let point = |scope: &str| serde_json::json!({"schema": "histor.witness.v1", "scope": scope, "seq": "0", "head": g, "previous": null});
+    let other = "f".repeat(32);
+    assert_ne!(scope, other);
+    let foreign = verify_file("other.json", &canonical(&point(&other)));
+    assert_eq!(
+        foreign,
+        (
+            1,
+            serde_json::json!("foreign"),
+            vec!["witness_foreign".to_string()]
+        )
+    );
+    let pretty = serde_json::to_string_pretty(&point(&scope)).unwrap();
+    for (name, bytes) in [
+        ("pretty.json", pretty.as_bytes()),
+        ("garbage.json", b"garbage\n".as_slice()),
+        ("binary.json", b"\xff\xfe\n".as_slice()),
+    ] {
+        assert_eq!(
+            verify_file(name, bytes),
+            (0, serde_json::json!("malformed"), Vec::<String>::new()),
+            "{name}"
+        );
+    }
+    let empty = verify_file("empty.json", b"");
+    assert_eq!(empty.1, "unavailable", "an empty file holds no checkpoint");
+    let good = verify_file("good.json", &canonical(&point(&scope)));
+    assert_eq!(good.1, "equal");
+}
+
 /// §FS-verify.2 item 2 §FS-verify.3: with `--store` alone the scope identity is
 /// the genesis's, so a forged `HEAD` with a foreign scope is the record that
 /// mismatches, never the genuine genesis, and the reported scope is the vault's.

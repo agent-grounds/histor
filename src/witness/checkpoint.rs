@@ -61,27 +61,31 @@ impl State {
         })
     }
 
-    /// `ahead`, `conflict` and `invalid_signature` always fail. §FS-witness.4
+    /// `ahead`, `conflict`, `foreign` and `invalid_signature` always fail.
+    /// §FS-witness.4
     pub fn finding(&self) -> Option<Finding> {
-        let code = match self.state {
-            "ahead" => "witness_ahead",
-            "conflict" => "witness_conflict",
-            "invalid_signature" => "witness_invalid_signature",
+        let (code, detail) = match self.state {
+            "ahead" => ("witness_ahead", DISAGREES),
+            "conflict" => ("witness_conflict", DISAGREES),
+            "foreign" => (
+                "witness_foreign",
+                "the witness checkpoint names another scope",
+            ),
+            "invalid_signature" => ("witness_invalid_signature", DISAGREES),
             _ => return None,
         };
-        Some(Finding::new(
-            code,
-            self.head.as_ref(),
-            None,
-            "the witness checkpoint disagrees with the chain",
-        ))
+        Some(Finding::new(code, self.head.as_ref(), None, detail))
     }
 }
+
+const DISAGREES: &str = "the witness checkpoint disagrees with the chain";
 
 /// Compares the last checkpoint in `file` with the local chain, given newest
 /// first, authenticating it with the pinned verifier when one is configured.
 /// Without a file the state is `not_configured` when the witness is
-/// off and `unavailable` otherwise. §FS-witness.4
+/// off and `unavailable` otherwise; a missing, unreadable or empty file is
+/// `unavailable`, a last line that is not one canonical checkpoint
+/// `malformed`, and another scope's checkpoint `foreign`. §FS-witness.4
 pub fn compare(
     file: Option<&Path>,
     verifier: Option<&str>,
@@ -92,14 +96,14 @@ pub fn compare(
     let Some(file) = file else {
         return State::unchecked(mode);
     };
-    let Ok(text) = std::fs::read_to_string(file) else {
+    let Ok(bytes) = std::fs::read(file) else {
         return State::bare("unavailable");
     };
-    let Some(line) = text.lines().rev().find(|l| !l.is_empty()) else {
+    let Some(line) = bytes.split(|b| *b == b'\n').rev().find(|l| !l.is_empty()) else {
         return State::bare("unavailable");
     };
-    let Ok(v) = canonical::parse(format!("{line}\n").as_bytes()) else {
-        return State::bare("unavailable");
+    let Ok(v) = canonical::parse(&[line, b"\n"].concat()) else {
+        return State::bare("malformed");
     };
     let fields = (
         v.get("schema").and_then(Value::as_str),
@@ -110,7 +114,7 @@ pub fn compare(
             .and_then(RecordId::parse),
     );
     let (Some(WITNESS_SCHEMA), Some(their_scope), Some(seq), Some(head)) = fields else {
-        return State::bare("unavailable");
+        return State::bare("malformed");
     };
     let state = |s| State {
         state: s,
@@ -122,7 +126,7 @@ pub fn compare(
         return state("unavailable");
     };
     if their_scope != scope.hex() {
-        return state("conflict");
+        return state("foreign");
     }
     if seq > local_head.seq {
         return state("ahead");
