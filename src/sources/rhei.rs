@@ -623,11 +623,37 @@ pub fn verify_archive(tar: &Path, digest: &str) -> Native {
     }
 }
 
-/// The distinct regular-file members of a tar, each the SHA-256 of its bytes:
-/// the containment an archive keep registers. Bytes that are not a tar ending
-/// in a zero block are an error. §FS-keep.6 item 5 §FS-erase.4
-pub fn archive_members(tar: &[u8]) -> Result<BTreeSet<ObjectId>, String> {
-    let mut out = BTreeSet::new();
+/// The containment an archive keep registers for the tar `id` holds: one
+/// `(container, member)` pair per distinct regular-file member, each the
+/// SHA-256 of its bytes, and the same for every member that itself reads as a
+/// tar, at any depth, so the closure reaches the held tar from a nested
+/// member. Bytes that are not a tar ending in a zero block are an error at
+/// the top; a member that is not one is only bytes. §FS-keep.6 item 5
+/// §FS-erase.4
+pub fn archive_members(
+    id: &ObjectId,
+    tar: &[u8],
+) -> Result<BTreeSet<(ObjectId, ObjectId)>, String> {
+    let mut rows = BTreeSet::new();
+    let mut seen = BTreeSet::from([id.clone()]);
+    let mut todo = vec![(id.clone(), tar_members(tar)?)];
+    while let Some((container, members)) = todo.pop() {
+        for data in members {
+            let m = objects::hash(data);
+            if seen.insert(m.clone()) {
+                if let Ok(nested) = tar_members(data) {
+                    todo.push((m.clone(), nested));
+                }
+            }
+            rows.insert((container.clone(), m));
+        }
+    }
+    Ok(rows)
+}
+
+/// The bytes of each regular-file member of a tar, in order.
+fn tar_members(tar: &[u8]) -> Result<Vec<&[u8]>, String> {
+    let mut out = Vec::new();
     let (mut at, mut pax_size) = (0usize, None);
     loop {
         let h = tar
@@ -661,9 +687,7 @@ pub fn archive_members(tar: &[u8]) -> Result<BTreeSet<ObjectId>, String> {
             .ok_or("not a tar: a member is truncated")?;
         match flag {
             b'x' => pax_size = pax_record(data, "size"),
-            0 | b'0' | b'7' => {
-                out.insert(objects::hash(data));
-            }
+            0 | b'0' | b'7' => out.push(data),
             _ => {}
         }
         at = start + size.div_ceil(512) * 512;
@@ -730,8 +754,8 @@ mod tests {
         );
         assert_eq!(pax_record(b"14 path=a/b/c\n", "size"), None);
         assert_eq!(pax_record(b"99 size=1\n", "size"), None);
-        assert!(archive_members(b"").is_err());
-        assert_eq!(archive_members(&[0; 1024]), Ok(BTreeSet::new()));
+        assert!(tar_members(b"").is_err());
+        assert_eq!(tar_members(&[0; 1024]), Ok(Vec::new()));
     }
 
     #[test]

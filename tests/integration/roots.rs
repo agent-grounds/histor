@@ -599,6 +599,66 @@ fn erasing_a_member_takes_the_archive_that_contains_it() {
     assert_eq!(r.error()["code"], "native_verify_failed");
 }
 
+/// §FS-keep.6 item 5 §FS-erase.2 item 1 §FS-erase.4: a member that is itself
+/// a tar is listed too, its members' rows naming it as their container, so
+/// erasing a secret nested in a tar inside a kept tar takes the inner tar and
+/// the held outer tar whole; a tar kept later with the secret nested in it is
+/// refused `erased`.
+#[test]
+fn erasing_a_member_of_a_nested_tar_takes_the_outer_archive() {
+    let (env, _plans, root) = setup("archive-nested");
+    let secret: &[u8] = b"TOKEN=SYNTHETIC-0102\n";
+    fs::write(root.join("t.txt"), secret).unwrap();
+    root_selector(&env, &root);
+    let inner = ustar(&[("t.txt", Some(secret))]);
+    let outer = ustar(&[("inner.tar", Some(&inner))]);
+    let (o, i, s) = (sha256(&outer), sha256(&inner), sha256(secret));
+    let manifest = "c".repeat(64);
+    let archive = |name: &str, bytes: &[u8]| {
+        let tar = env.dir.join(name);
+        fs::write(&tar, bytes).unwrap();
+        let bin = fake_rhei(&env.dir, &sha256(bytes));
+        let args = [
+            "--json",
+            "keep",
+            "--archive",
+            tar.to_str().unwrap(),
+            "--run",
+            "r1",
+            "--digest",
+            &manifest,
+        ];
+        env.histor_with(&args, &[("PATH", bin.to_str().unwrap())])
+    };
+    let r = archive("outer.tar", &outer);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let b = body(&env, "demo", r.json()["record"].as_str().unwrap());
+    let row = |c: &str, m: &str| json!({"container": format!("object:{c}"), "member": format!("object:{m}")});
+    let mut rows = vec![row(&o, &i), row(&i, &s)];
+    rows.sort_by_key(|r| (r["container"].to_string(), r["member"].to_string()));
+    assert_eq!(b["details"]["contains"], Value::Array(rows), "{b}");
+
+    let target = format!("object:{s}");
+    let dry = env.histor(&["--json", "erase", &target, "--reason", "t", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{}", dry.out());
+    let items = dry.json()["items"].to_string();
+    for id in [&o, &i] {
+        assert!(items.contains(&format!("\"object:{id}\"")), "{items}");
+    }
+    let r = env.histor(&["--json", "erase", &target, "--reason", "t"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let raw = env.histor(&["show", "--raw", &format!("object:{o}")]);
+    assert_eq!(raw.code, 1, "{}", String::from_utf8_lossy(&raw.stderr));
+    assert!(raw.stdout.is_empty(), "no byte of the outer tar is served");
+    let verify = env.histor(&["--json", "verify"]);
+    assert_eq!(verify.code, 0, "{}", verify.out());
+
+    let again = ustar(&[("inner.tar", Some(&inner)), ("u.txt", Some(b"other\n"))]);
+    let r = archive("again.tar", &again);
+    let e = r.error();
+    assert_eq!((r.code, &e["code"]), (1, &json!("erased")), "{e}");
+}
+
 /// §FS-erase.1 item 1 §FS-erase.4 §FS-keep.6 item 5: a member held only
 /// inside an archive, which no record references directly, is still erasable
 /// by its own hash because the archive keep registered it: the dry-run lists
