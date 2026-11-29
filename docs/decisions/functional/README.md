@@ -100,5 +100,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-restore-path-b64](restore-path-b64.md#df-restore-path-b64-a-restored-file-keeps-its-own-row-whatever-its-name) | A restored file keeps its own row, whatever its name |
 | [§DF-restore-staging-reclaimed](restore-staging-reclaimed.md#df-restore-staging-reclaimed-a-dead-restores-staging-is-reclaimed-by-the-next-restore) | A dead restore's staging is reclaimed by the next restore |
 | [§DF-store-scope](store-scope.md#df-store-scope-a-write-never-lands-in-another-scopes-vault) | E2E r1: a write never lands in another scope's vault |
+| [§DF-corrupt-is-not-missing](corrupt-is-not-missing.md#df-corrupt-is-not-missing-a-corrupt-object-is-named-as-corruption) | E2E r1: a corrupt object is named as corruption, and a repeat keep repairs it |
 
 This index is navigational — citations should target the decision ID directly, never this file.

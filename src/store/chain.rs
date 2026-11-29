@@ -272,6 +272,17 @@ impl Txn<'_> {
         Ok(id)
     }
 
+    /// Publishes a repeat's staged copy in place of a held copy that is
+    /// missing or corrupt; a sound copy is left alone and the staged one
+    /// discarded, and erased bytes are never re-imported.
+    /// §FS-append.3 items 2 and 4 §DF-corrupt-is-not-missing
+    pub fn repair(&mut self, s: objects::Staged) -> Result<(), Error> {
+        if self.erasures.targets.contains(&s.id) {
+            return Ok(());
+        }
+        self.publish(s).map(drop)
+    }
+
     /// Checks an object is present and sound without holding it, withholding
     /// erased bytes. §FS-append.1 step 4
     pub fn check_object(&self, id: &ObjectId) -> Result<(), Error> {
@@ -311,9 +322,10 @@ impl Txn<'_> {
     }
 
     /// A receipt is reused only when its record is in the chain and its
-    /// whole object closure is present, sound and not erased.
-    /// §FS-append.3 item 1
-    fn verify_reuse(&self, id: &RecordId) -> Result<(), Error> {
+    /// whole object closure is present, sound and not erased. An object a
+    /// repair put back is named by the record, so it stays.
+    /// §FS-append.3 items 1 and 4
+    fn verify_reuse(&mut self, id: &RecordId) -> Result<(), Error> {
         let record = self
             .find(|r, _| r == id)?
             .map(|_| ())
@@ -323,6 +335,7 @@ impl Txn<'_> {
         for o in &r.objects {
             self.check_object(o)?;
         }
+        self.created.retain(|o| !r.objects.contains(o));
         Ok(())
     }
 }

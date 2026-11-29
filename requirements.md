@@ -883,7 +883,7 @@ landed oid.
 
 An artifact row is one path a reached record names under the walk, by its
 tree path ([§FS-keep.4](requirements.md#4-one-call-one-record)): a tree entry, with its kind, object, bytes and
-the object's `state` (`present`, `missing` or `erased`), or a path the
+the object's `state` (`present`, `erased`, `corrupt` or `missing`), or a path the
 capture names without holding it, with `object`, `kind` and `bytes` null
 and `state` the reason: an omission's own reason ([§FS-objects.3](requirements.md#3-omissions)), or
 `deleted` for a path a workspace item deleted from its `head`
@@ -892,10 +892,10 @@ gives it. [§DF-artifact-paths](docs/decisions/functional/artifact-paths.md#df-a
 
 ### 6. Gap codes
 
-`missing_required`, `erased`, `unsupported`, `review_absent`, `no_target`,
-`no_landing_observed`, `cause_unknown`, `work_unknown`, `editor_unavailable`,
-`retired_plan_unindexed_phase1`, `loss` and `code_unheld`. A new code is added
-here before code emits it.
+`missing_required`, `object_mismatch`, `erased`, `unsupported`,
+`review_absent`, `no_target`, `no_landing_observed`, `cause_unknown`,
+`work_unknown`, `editor_unavailable`, `retired_plan_unindexed_phase1`, `loss`
+and `code_unheld`. A new code is added here before code emits it.
 
 ### 7. The PR block
 
@@ -972,8 +972,8 @@ Histor-Work: histor:v1:<32hex>
    canonical `{basis, evidence, from, to, type}` its body holds. The same
    assertion from several records is one row, with the oldest evidence.
 5. **Artifacts.** Every tree entry with an object is an artifact whose state is
-   `present`, `erased` or `missing`; a bundle's dependencies are its
-   prerequisite oids.
+   `present`, `erased`, `corrupt` (held bytes that do not hash to the id) or
+   `missing`; a bundle's dependencies are its prerequisite oids.
 6. **Requirements.** Each work's requirements are the `scope.coverage.require`
    list of the `histor.policy.v1` object retained by the newest reached record
    that names the work and has a policy; the object nests the scope file's
@@ -993,7 +993,9 @@ Histor-Work: histor:v1:<32hex>
    empty) also requires `producer-sources`, which nothing covers: its row is
    in state `not_enrolled`.
 7. **Gaps.** `missing_required`: a reached record's object is missing or a
-   required source is uncovered; `erased`: such an object is erased;
+   required source is uncovered; `object_mismatch`: such an object is
+   corrupt, with detail `the bytes do not hash to the id`, the finding keep,
+   show and verify name it by; `erased`: such an object is erased;
    `unsupported`: a required source is unsupported, or no resolver can answer
    a line query; `review_absent`: `reviewed-code` is uncovered; `no_target`: a
    review row has no reviewed oid; `no_landing_observed`: a pull request
@@ -1230,8 +1232,10 @@ live authority.
 
 ### 5. Missing bytes
 
-A missing required object or bundle base refuses with exit 1 and publishes
-nothing. `--code-base REPO` supplies a custodian's repository for bundle
+A missing required object or bundle base refuses with `bytes_missing`, exit 1,
+and publishes nothing; a corrupt one refuses the same way with
+`object_mismatch`, so corruption is never reported as a deleted file.
+[§DF-corrupt-is-not-missing](docs/decisions/functional/corrupt-is-not-missing.md#df-corrupt-is-not-missing-a-corrupt-object-is-named-as-corruption) `--code-base REPO` supplies a custodian's repository for bundle
 prerequisites. `--allow-partial` exports what is available plus a gap list in
 `manifest.json`, never an empty substitute, and exits 0. A commit held at zero
 distance has no bundle ([§FS-revisions.5](requirements.md#5-choosing-a-base)): its oid is a prerequisite of its
@@ -1718,8 +1722,9 @@ Step 4 streams. Each source file is read once, under the lock, and hashed as
 it is staged in `tmp/` through one fixed buffer, so the bytes an id names are
 the bytes held and a keep's memory does not grow with a file's size. A file
 that vanished or became a symlink since the walk refuses with
-`inventory_changed`. A repeat of the same observation discards what it staged
-([§FS-append.3](requirements.md#3-idempotency)). Checking an object, before a
+`inventory_changed`. A repeat of the same observation discards what it staged,
+except what repairs a missing or corrupt object
+([§FS-append.3](requirements.md#3-idempotency) item 4). Checking an object, before a
 record names it, before a receipt is reused, or in verify, streams it too, and
 so does reading one: `show --raw`, restore and a scope image
 ([§FS-restore.6](requirements.md#6-scope-images)) check an object through that
@@ -1761,6 +1766,11 @@ never makes a new observation.
    custody.
 3. **Index.** A missing or stale index never establishes a fact. Readers use
    the authoritative records, or refuse until a rebuild.
+4. **Repair.** A repeat whose staged bytes hash to an object the vault holds
+   missing or corrupt publishes them in its place before the receipt is
+   reused; a sound copy is left alone and the staged one discarded. Erased
+   bytes are never repaired (item 2).
+   [§DF-corrupt-is-not-missing](docs/decisions/functional/corrupt-is-not-missing.md#df-corrupt-is-not-missing-a-corrupt-object-is-named-as-corruption)
 
 ## FS-revisions: reviewed, produced and superseded code is held
 

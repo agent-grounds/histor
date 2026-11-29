@@ -51,8 +51,9 @@ pub const STATES: [&str; 6] = [
 ];
 
 /// The gap codes, each added to the spec before it is emitted. §FS-trace.6
-pub const GAP_CODES: [&str; 12] = [
+pub const GAP_CODES: [&str; 13] = [
     "missing_required",
+    "object_mismatch",
     "erased",
     "unsupported",
     "review_absent",
@@ -65,6 +66,18 @@ pub const GAP_CODES: [&str; 12] = [
     "loss",
     "code_unheld",
 ];
+
+/// The gap a corrupt object leaves: its held bytes do not hash to its id,
+/// the verify finding keep and show refuse with. §FS-trace.9 item 7
+/// §DF-corrupt-is-not-missing
+pub fn corrupt_gap(o: &ObjectId, evidence: Value) -> Value {
+    gap(
+        &o.to_string(),
+        "object_mismatch",
+        "the bytes do not hash to the id",
+        evidence,
+    )
+}
 
 /// The node kind an entity id names, or `None` for anything that is not a
 /// node. §FS-trace.5
@@ -549,7 +562,9 @@ impl<'a> Walk<'a> {
             .collect()
     }
 
-    /// `present`, `erased` or `missing`, read once per object.
+    /// `present`, `erased`, `corrupt` (held bytes that do not hash to the
+    /// id) or `missing`, read once per object. §FS-trace.9 item 5
+    /// §DF-corrupt-is-not-missing
     pub fn state(&self, o: &ObjectId) -> &'static str {
         if let Some(s) = self.states.borrow().get(o) {
             return s;
@@ -563,10 +578,12 @@ impl<'a> Walk<'a> {
             .unwrap_or(false);
         let s = if erased {
             "erased"
-        } else if objects::check(&store.vault, o).is_ok() {
-            "present"
         } else {
-            "missing"
+            match objects::check(&store.vault, o) {
+                Ok(()) => "present",
+                Err(("object_mismatch", _)) => "corrupt",
+                Err(_) => "missing",
+            }
         };
         self.states.borrow_mut().insert(o.clone(), s);
         s
@@ -711,7 +728,8 @@ pub fn answer(
                        "basis": r.basis, "evidence": l.fill(Some(&r.written))})
             });
         }
-        // The record's own objects: a missing or erased one is a gap.
+        // The record's own objects: a missing, corrupt or erased one is a
+        // gap. §FS-trace.9 item 7
         let entries = w.entries(l);
         let mut needed: Vec<&ObjectId> = [&l.rec.policy, &l.rec.tree, &l.rec.body]
             .into_iter()
@@ -731,6 +749,7 @@ pub fn answer(
                         ev,
                     ),
                 ),
+                "corrupt" => push_gap(&mut gaps, corrupt_gap(o, ev)),
                 _ => {}
             }
         }
