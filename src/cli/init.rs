@@ -216,6 +216,13 @@ fn init(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
                     root.display()
                 )));
             }
+            // A plan root is a rhei source. §FS-init.1 item 3 §DF-origin-needs-rhei
+            if !want.plan_roots.is_empty() && !matches!(want.sources, Sources::Rhei | Sources::Both)
+            {
+                return Err(usage(
+                    "--plan-root needs rhei enrolled: pass --sources rhei or --sources both",
+                ));
+            }
             let scope_id = random_hex(16).map_err(store_err)?;
             let mut declared: Vec<Repository> = Vec::new();
             for (path, format) in &repos {

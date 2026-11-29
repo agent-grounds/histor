@@ -304,3 +304,45 @@ impl TextStatus for crate::common::Run {
             .to_string()
     }
 }
+
+/// An origin is a rhei source: `init --plan-root` with a `--sources` that
+/// does not enroll rhei writes nothing, and a scope file that declares an
+/// origin under `rhei = false` refuses, so `keep --all` holds no root there.
+/// §FS-init.1 item 3 §FS-scope-file.3 item 5 §DF-origin-needs-rhei
+#[test]
+fn a_plan_root_needs_rhei_enrolled() {
+    let env = Env::new("origin-needs-rhei");
+    let plans = env.dir.join("plans");
+    crate::fixture::rhei_root(
+        &plans.join("a"),
+        "s-1",
+        &env.dir
+            .join("h/.codex/sessions/2026/11/28/rollout-x-s-1.jsonl"),
+    );
+    let p = plans.to_str().unwrap();
+    for sources in [&["--sources", "agents"][..], &[]] {
+        let mut args = vec!["init", "demo", "--plan-root", p];
+        args.extend(sources);
+        let r = env.histor(&args);
+        assert_eq!(r.code, 2, "{args:?}");
+        assert_eq!(r.error()["code"], "usage");
+        assert!(r.error()["detail"].as_str().unwrap().contains("rhei"));
+        assert!(!env.scope_file("demo").exists(), "nothing is written");
+        assert!(!env.vault("demo").exists(), "nothing is written");
+    }
+
+    env.scope(
+        "edited",
+        &[&plans],
+        &[],
+        &[(
+            "rhei                     = true",
+            "rhei                     = false",
+        )],
+    );
+    let r = env.histor(&["keep", "--scope", "edited", "--all", "--json"]);
+    assert_eq!(r.code, 2, "{}", r.out());
+    assert!(r.error()["detail"].as_str().unwrap().contains("rhei"));
+    let r = env.histor(&["--scope", "edited", "log"]);
+    assert_eq!(r.code, 2, "every command reads the scope file the same way");
+}

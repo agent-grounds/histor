@@ -239,6 +239,13 @@ pub fn parse(text: &str) -> Result<ScopeFile, String> {
             .cloned()
             .unwrap_or_default()
     };
+    // An origin is a rhei source, so a scope that does not enroll rhei holds
+    // no rhei root. §FS-scope-file.3 item 5 §DF-origin-needs-rhei
+    let enrolled_origins = table.get("enrollment").and_then(|e| e.get("origins"));
+    let declares_origin = !named("origins").is_empty() || !strings(enrolled_origins).is_empty();
+    if declares_origin && !rhei {
+        return Err("an origin needs [sources] rhei = true".into());
+    }
     let mut plan_roots: Vec<String> = named("origins")
         .values()
         .flat_map(|o| strings(o.get("plan_roots")))
