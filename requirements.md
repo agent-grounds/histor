@@ -216,8 +216,9 @@ are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-beg
 ### 2. Global options
 
 1. `--scope S` names the scope by its name.
-2. `--store DIR` names a vault directory directly, such as a replica. The
-   scope's identity then comes from the vault's genesis record. A verb that
+2. `--store DIR` names a vault directory directly, such as a replica. A
+   relative `DIR` resolves against the current directory, once, before the
+   verb runs. The scope's identity then comes from the vault's genesis record. A verb that
    needs the scope file (`begin`, `keep`, `hook`) also needs `--scope`.
 3. `--offline` forbids every network access: no `gh`, no forge request.
    Histor never fetches from git in any mode.

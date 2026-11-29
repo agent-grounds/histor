@@ -166,9 +166,16 @@ pub fn dispatch(cli: Cli) -> Outcome {
             "--format pr is accepted only by trace",
         ));
     }
+    // §FS-cli.2 item 2: a relative `--store` resolves against the current
+    // directory once, so no later step (a bundle's alternates file, a
+    // subprocess run elsewhere) reads it against another directory.
+    let store = match cli.store.map(std::path::absolute).transpose() {
+        Ok(s) => s,
+        Err(e) => return Outcome::refuse(ErrorEnv::new(op, "usage", format!("--store: {e}"))),
+    };
     let g = Global {
         scope: cli.scope,
-        store: cli.store,
+        store,
         offline: cli.offline,
         format,
     };

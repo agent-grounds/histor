@@ -50,6 +50,45 @@ fn unbundle(env: &Env, bytes: &[u8], format: &str, prerequisites_from: Option<&P
     git(&dir, &["rev-parse", "refs/got"])
 }
 
+/// §FS-cli.2 item 2 §FS-keep.2 item 5: a relative `--store` resolves against
+/// the current directory, so a revision kept from inside the checkout through
+/// a relative vault path is held, not refused over the bundle's alternates.
+#[test]
+fn a_relative_store_resolves_against_the_current_directory() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-rel-store");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let a = commit(&app, "b.txt", "two\n", "second");
+    env.scope("demo", &[], &[&app], &[]);
+    let r = env.histor_in(
+        &app,
+        &[
+            "--json",
+            "keep",
+            "--scope",
+            "demo",
+            "--store",
+            "../data/histor/demo",
+            "--repo",
+            ".",
+            &a,
+        ],
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stdout));
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let rec = v["record"].as_str().unwrap();
+    assert_eq!(head(&env.vault("demo")), rec);
+    assert_eq!(
+        body(&env, "demo", rec)["details"]["items"][0]["oid"],
+        a.as_str()
+    );
+}
+
 /// §FS-keep.4 §FS-keep.9 §FS-revisions.6 §FS-append.3: a produced revision is
 /// held self-contained, the source repository is untouched, and a repeat is
 /// `noop` with the same receipt.
