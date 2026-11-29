@@ -382,10 +382,14 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         .as_ref()
         .and_then(|f| f.witness_verifier.as_deref());
     let mut findings = Vec::new();
-    let report = |findings: Vec<Finding>,
+    // A given checkpoint is always read and placed as far as the chain
+    // allows; `full` empty means no readable `HEAD` record. §FS-witness.4
+    let report = |mut findings: Vec<Finding>,
                   scope: Option<&ScopeId>,
                   head: Option<&RecordId>,
-                  witness: checkpoint::State| {
+                  full: &[(RecordId, Record)]| {
+        let witness = checkpoint::compare(a.witness_file.as_deref(), verifier, &mode, scope, full);
+        findings.extend(witness.finding());
         finish(g, findings, scope, head, witness, a.require_witness)
     };
 
@@ -397,37 +401,27 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             None,
             "VAULT_FORMAT is not histor.vault.v1",
         ));
-        return Ok(report(
-            findings,
-            expected.as_ref(),
-            None,
-            checkpoint::State::unchecked(&mode),
-        ));
+        return Ok(report(findings, expected.as_ref(), None, &[]));
     }
     let head = match chain::read_head(&vault) {
         Ok(h) => h,
         Err(e) => {
+            // No HEAD, no chain: `--store` alone has no identity to report.
             findings.push(Finding::new("head_missing", None, None, e.detail));
-            return Ok(report(
-                findings,
-                expected.as_ref(),
-                None,
-                checkpoint::State::unchecked(&mode),
-            ));
+            return Ok(report(findings, expected.as_ref(), None, &[]));
         }
     };
 
-    // §FS-verify.2 item 1: the chain from HEAD, or from the --at cut.
-    let (full, chain_findings) = chain::check(&vault, &head, expected.as_ref());
+    // §FS-verify.2 items 1-2: the chain from HEAD, or from the --at cut,
+    // against the configured scope or the genesis's.
+    let scope = expected.or_else(|| chain::identity(&vault, &head));
+    let (full, chain_findings) = chain::check(&vault, &head, scope.as_ref());
     if full.is_empty() {
-        // HEAD names no readable record, so nothing is reachable to judge leftovers by.
+        // HEAD names no readable record, so nothing is reachable to judge
+        // leftovers by; HEAD still names it. §FS-output.4
         findings.extend(chain_findings);
-        let state = checkpoint::State::unchecked(&mode);
-        return Ok(report(findings, expected.as_ref(), None, state));
+        return Ok(report(findings, scope.as_ref(), Some(&head), &[]));
     }
-    let scope = expected
-        .clone()
-        .or_else(|| full.last().map(|(_, r)| r.scope.clone()));
     let cut = match &a.at {
         None => {
             findings.extend(chain_findings);
@@ -479,12 +473,7 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     if a.at.is_none() {
         findings.extend(index::check(&vault, &full));
     }
-    let witness = match &scope {
-        Some(s) => checkpoint::compare(a.witness_file.as_deref(), verifier, &mode, s, &full),
-        None => checkpoint::State::unchecked(&mode),
-    };
-    findings.extend(witness.finding());
-    Ok(report(findings, scope.as_ref(), Some(&head), witness))
+    Ok(report(findings, scope.as_ref(), Some(&head), &full))
 }
 
 /// `histor.verify.v1` on stdout; status `failed` and exit 1 when a failing

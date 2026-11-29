@@ -45,8 +45,8 @@ impl State {
         }
     }
 
-    /// The state when no chain could be compared.
-    pub fn unchecked(mode: &str) -> State {
+    /// The state without a file: `not_configured` when the witness is off.
+    fn unchecked(mode: &str) -> State {
         State::bare(if mode == "off" {
             "not_configured"
         } else {
@@ -86,16 +86,19 @@ impl State {
 const DISAGREES: &str = "the witness checkpoint disagrees with the chain";
 
 /// Compares the last checkpoint in `file` with the local chain, given newest
-/// first, authenticating it with the pinned verifier when one is configured.
-/// Without a file the state is `not_configured` when the witness is
-/// off and `unavailable` otherwise; a missing, unreadable or empty file is
-/// `unavailable`, a last line that is not exactly one canonical checkpoint
-/// payload `malformed` (§FS-witness.1), and another scope's checkpoint `foreign`. §FS-witness.4
+/// first from `HEAD`'s record, authenticating it with the pinned verifier when
+/// one is configured. Without a file the state is `not_configured` when the
+/// witness is off and `unavailable` otherwise; a missing, unreadable or empty
+/// file is `unavailable`, a last line that is not exactly one canonical
+/// checkpoint payload `malformed` (§FS-witness.1), and a checkpoint naming
+/// another scope than the vault's (`None`: none known) `foreign`. An empty
+/// chain (no readable `HEAD` record) cannot place the checkpoint: it stays
+/// `unavailable`, carrying the checkpoint's `seq` and `head`. §FS-witness.4
 pub fn compare(
     file: Option<&Path>,
     verifier: Option<&str>,
     mode: &str,
-    scope: &ScopeId,
+    scope: Option<&ScopeId>,
     chain: &[(RecordId, Record)],
 ) -> State {
     let Some(file) = file else {
@@ -137,12 +140,12 @@ pub fn compare(
         head: Some(head.clone()),
         authenticated: false,
     };
+    if scope.is_some_and(|s| *s != their_scope) {
+        return state("foreign");
+    }
     let Some((_, local_head)) = chain.first() else {
         return state("unavailable");
     };
-    if their_scope != *scope {
-        return state("foreign");
-    }
     if seq > local_head.seq {
         return state("ahead");
     }

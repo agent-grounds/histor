@@ -389,6 +389,105 @@ fn a_forged_head_scope_mismatches_against_the_genesis() {
     }
 }
 
+/// §FS-verify.2 item 2 §FS-witness.4 §FS-output.4: a `HEAD` record that
+/// fails its shape still reports the genesis's scope and the record `HEAD`
+/// names, and a given checkpoint is read whatever the chain's state: it stays
+/// `unavailable` with its `seq` and `head`, never `not_configured`, and with
+/// a known scope another scope's checkpoint is still `foreign`.
+/// §DF-unplaced-witness
+#[test]
+fn a_checkpoint_is_read_when_head_is_unreadable() {
+    let env = Env::new("unplaced-witness");
+    let vault = env.init("demo");
+    let a = append(&vault, &[WORK_A], None);
+    let genesis = read_record(&vault, &a)["parent"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let scope = read_record(&vault, &genesis)["scope"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let checkpoint = |scope: &str| {
+        let v = serde_json::json!({"schema": "histor.witness.v1", "scope": scope, "seq": "1", "head": a, "previous": null});
+        let p = env.dir.join("witness.json");
+        fs::write(&p, canonical(&v)).unwrap();
+        p.to_str().unwrap().to_string()
+    };
+    let mut v = read_record(&vault, &a);
+    v["x"] = "1".into();
+    let forged = write_bytes(&vault, &canonical(&v));
+    set_head(&vault, &forged);
+
+    let store = vault.to_str().unwrap();
+    let ours = checkpoint(&scope);
+    let run = |args: &[&str]| {
+        let r = env.histor(args);
+        assert_eq!(r.code, 1, "{args:?}");
+        r.json()
+    };
+    let unplaced =
+        serde_json::json!({"state": "unavailable", "seq": "1", "head": a, "authenticated": false});
+    for args in [
+        &[
+            "verify",
+            "--store",
+            store,
+            "--witness-file",
+            &ours,
+            "--json",
+        ][..],
+        &[
+            "verify",
+            "--scope",
+            "demo",
+            "--witness-file",
+            &ours,
+            "--json",
+        ][..],
+    ] {
+        let doc = run(args);
+        assert_eq!(codes(&doc), vec!["record_invalid"], "{args:?}");
+        assert_eq!(doc["scope"], scope.as_str(), "{args:?}");
+        assert_eq!(doc["head"], forged.as_str(), "{args:?}");
+        assert_eq!(doc["witness"], unplaced, "{args:?}");
+    }
+
+    fs::remove_file(vault.join("HEAD")).unwrap();
+    let doc = run(&[
+        "verify",
+        "--store",
+        store,
+        "--witness-file",
+        &ours,
+        "--json",
+    ]);
+    assert_eq!(codes(&doc), vec!["head_missing"]);
+    assert_eq!((&doc["scope"], &doc["head"]), (&Value::Null, &Value::Null));
+    assert_eq!(doc["witness"], unplaced);
+    let doc = run(&[
+        "verify",
+        "--scope",
+        "demo",
+        "--witness-file",
+        &ours,
+        "--json",
+    ]);
+    assert_eq!(doc["scope"], scope.as_str());
+    assert_eq!(doc["witness"], unplaced);
+    let theirs = checkpoint(&"0".repeat(32));
+    let doc = run(&[
+        "verify",
+        "--scope",
+        "demo",
+        "--witness-file",
+        &theirs,
+        "--json",
+    ]);
+    assert_eq!(codes(&doc), vec!["head_missing", "witness_foreign"]);
+    assert_eq!(doc["witness"]["state"], "foreign");
+}
+
 /// §FS-verify.2 item 3 §FS-trace.9 items 1-2 §FS-trace.10 item 4: a
 /// selector's object checks cover every record the walk trace and restore
 /// make for it reaches, so `verify record:R` fails on a corrupt object of a
