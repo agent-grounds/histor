@@ -345,6 +345,30 @@ fn empties(
     Ok(())
 }
 
+/// The special files of a git boundary, which git never lists: every
+/// directory under `path` is read, outside `.git`, contained roots and the
+/// ignored paths [`uncommitted`] walked, and each FIFO, socket or device met
+/// is a `special-file` omission. §FS-objects.3 §FS-workspace.2 item 1
+/// §DF-dispose-omits-special-files
+fn special_files(b: &mut Boundary, path: &Path, rel: &[u8], ignored: &HashSet<PathBuf>) {
+    for e in fs::read_dir(path).into_iter().flatten().flatten() {
+        let (p, name) = (e.path(), e.file_name());
+        if name == ".git" || in_root(b, &p) || ignored.contains(&p) {
+            continue;
+        }
+        let mut r = rel.to_vec();
+        if !r.is_empty() {
+            r.push(b'/');
+        }
+        r.extend_from_slice(name.as_bytes());
+        match e.file_type() {
+            Ok(t) if t.is_dir() => special_files(b, &p, &r, ignored),
+            Ok(t) if t.is_file() || t.is_symlink() => {}
+            _ => b.omitted.push((r, "special-file".into())),
+        }
+    }
+}
+
 /// Refuses a submodule checked out under the boundary, which `git status`
 /// lists only when it changed, and a linked worktree whose git directory holds
 /// `modules/`: their repositories go with the removal, which `git worktree
@@ -479,6 +503,7 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
         submodules(&b, &at)?;
         let ignored = uncommitted(&mut b, &at)?;
         empty_dirs(&mut b, &at, &ignored)?;
+        special_files(&mut b, &dir, &[], &ignored);
         head(decl, &mut b, &id)?;
         deleted(&mut b, &at)?;
     } else {
