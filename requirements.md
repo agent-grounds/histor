@@ -781,7 +781,8 @@ authorized scopes that do.
    is kept `produced`, so its trailer joins it to that work
    ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 4); a checkout that cannot be read adds none. A
    landed copy among them is graded through the head its pull request merged
-   from ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
+   from, and a commit a held bundle carries through that bundle's target
+   ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
    [§DF-reconcile-keeps-trailered-commits](docs/decisions/functional/reconcile-keeps-trailered-commits.md#df-reconcile-keeps-trailered-commits-keep---all-holds-the-commits-that-carry-a-work-the-scope-holds)
    A forge source is `[sources] forge`. The pull requests that carry a work
    are those the scope holds: each `pr:` target of a declared repository whose
@@ -1138,7 +1139,13 @@ Histor-Work: histor:v1:<32hex>
    is also covered by a `reviewed-code` row for that pull request's
    `head_oid`: a rebase or squash copy is graded through the head it merged
    from, so a reconcile that holds the copy never makes the answer worse.
-   [§DF-landed-copy-is-graded-through-its-head](docs/decisions/functional/landed-copy-is-graded-through-its-head.md#df-landed-copy-is-graded-through-its-head-a-landed-copy-is-graded-on-the-review-of-the-head-it-merged-from) A policy whose
+   [§DF-landed-copy-is-graded-through-its-head](docs/decisions/functional/landed-copy-is-graded-through-its-head.md#df-landed-copy-is-graded-through-its-head-a-landed-copy-is-graded-on-the-review-of-the-head-it-merged-from) A revision a held
+   item's `carries` lists ([§FS-revisions.4](requirements.md#4-bundles) item 5) is also covered by a
+   `reviewed-code` row for that item's target: an intermediate commit of a
+   branch is graded through the head whose bundle carries it, so a reconcile
+   that holds it never makes the answer worse, while a descendant is never
+   covered by the review of a commit it carries.
+   [§DF-carried-commit-is-graded-through-its-head](docs/decisions/functional/carried-commit-is-graded-through-its-head.md#df-carried-commit-is-graded-through-its-head-a-commit-a-held-bundle-carries-is-graded-on-the-review-of-that-bundles-target) A policy whose
    `scope.sources` enrolls no producer source (`rhei` not true and `agents`
    empty) also requires `producer-sources`, which nothing covers: its row is
    in state `not_enrolled`.
@@ -2010,8 +2017,9 @@ never makes a new observation.
 1. Roles are `reviewed`, `produced` and `superseded`.
 2. A role alone is never approval; the verdict evidence is. Approval of A
    never transfers to B or C: where `reviewed-code` is required, a produced
-   head is graded on its own review, and a copy a merged pull request lands on
-   the review of the head it merged from ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
+   head is graded on its own review, a copy a merged pull request lands on
+   the review of the head it merged from, and a commit a held bundle carries
+   on the review of that bundle's target ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
    `keep --review` records a review row ([§FS-trace.5](requirements.md#5-json)) with `verdict`
    `null`: the role and the review id say a review of the commit happened,
    never how it ended, and no phase-1 source retains a verdict. The
