@@ -558,7 +558,9 @@ exit 1. [§FS-workspace.4](requirements.md#4-strict-custody)
 Old work is captured like new work: there is no backfill mode. A keep of an
 enrolled surviving root records `observed_at` as now and keeps the source's own
 dates, so a late capture never claims continuous custody. Work that survives
-nowhere answers `no_record` with the gap `cause_unknown`. [§DF-no-backfill](docs/decisions/functional/no-backfill.md#df-no-backfill-old-work-is-captured-like-new-work)
+nowhere answers `no_record` with the gap `cause_unknown`; a held root no
+binding reaches answers `partial` with the gap `work_unknown`
+([§FS-trace.9](requirements.md#9-what-the-walk-reads)). [§DF-no-backfill](docs/decisions/functional/no-backfill.md#df-no-backfill-old-work-is-captured-like-new-work)
 
 ### 9. The capture record
 
@@ -614,7 +616,8 @@ and candidates. It reads no live source, no network and no scope file.
 1. `status` is `complete`, `partial` or `no_record`.
 2. `complete` means every required coverage row is `present` or
    `not_applicable`; a missing required byte or capability makes the answer
-   `partial`; nothing retained about the query is `no_record`.
+   `partial`; anything held about the query is an answer, and only a query
+   nothing held matches is `no_record`.
 3. Exit 0 for every answer. With `--require-complete`, `partial` is exit 3 and
    `no_record` is exit 4.
 
@@ -666,7 +669,7 @@ landed oid.
 ### 6. Gap codes
 
 `missing_required`, `erased`, `unsupported`, `review_absent`, `no_target`,
-`no_landing_observed`, `cause_unknown`, `editor_unavailable`,
+`no_landing_observed`, `cause_unknown`, `work_unknown`, `editor_unavailable`,
 `retired_plan_unindexed_phase1` and `loss`. A new code is added here before
 code emits it.
 
@@ -750,11 +753,15 @@ Histor-Work: histor:v1:<32hex>
    ([§FS-workspace.5](requirements.md#5-retirement)); `loss`: a reached `loss` record lost an item whose
    target is in the component, or whose `work` array names a work in it, with
    that target as subject, the recorded reason as detail and the record as
-   evidence ([§FS-workspace.3](requirements.md#3-loss)); `cause_unknown`: the answer reaches no work.
-8. **Status.** `no_record` when the answer reaches no work, whatever facts it
-   lists; otherwise `partial` when any gap exists, else `complete`. An
-   unqualified query that reached no record answers with `scope`, `head` and
-   `erasure_head` all `null`. [§FS-identifiers.7](requirements.md#7-ambiguity-and-absence)
+   evidence ([§FS-workspace.3](requirements.md#3-loss)); `cause_unknown`: the answer reaches no retained record;
+   `work_unknown`: the answer reaches a retained record, such as a held root,
+   archive, revision or session, but no work, with the query as subject.
+8. **Status.** `no_record` when the answer reaches no retained record,
+   whatever facts it lists; otherwise `partial` when any gap exists, else
+   `complete`. A held entity that reaches no work is therefore `partial`,
+   never `no_record`. [§DF-held-is-an-answer](docs/decisions/functional/held-is-an-answer.md#df-held-is-an-answer-anything-held-is-an-answer)
+   An unqualified query that reached no record answers with `scope`, `head`
+   and `erasure_head` all `null`. [§FS-identifiers.7](requirements.md#7-ambiguity-and-absence)
 
 ### 10. Resolving the query
 
@@ -1501,7 +1508,7 @@ Retirement moves a plan and deletes nothing, so it is ungated in phase 1.
 
 | Sources | What the answer can establish |
 |---|---|
-| Agent logs only | With a `Histor-Work:` trailer or a `begin` binding, the work association. Without one, `no_record`, and an overlapping session is only a candidate. Phase 1 keeps no arbitrary interactive transcript, so a profile that requires session bytes is `partial`. |
+| Agent logs only | With a `Histor-Work:` trailer or a `begin` binding, the work association. Without one, the code reaches no work: `no_record` when nothing held matches it, `partial` with `work_unknown` when something does, and an overlapping session is only a candidate. Phase 1 keeps no arbitrary interactive transcript, so a profile that requires session bytes is `partial`. |
 | rhei only | Runs, tasks, reviews and accounting; recorded prompts and configs; native evidence; and accounting-named session bytes. It never invents interactive events or per-hunk edits. |
 | Both | The union. |
 | + forge | Observed pull-request facts: base name and oid, head repository, name and oid, body, state, merge style and landing. |

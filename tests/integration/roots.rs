@@ -718,3 +718,41 @@ fn a_root_file_with_erased_bytes_is_lost_alone() {
     assert_eq!(again.json()["record"], rec.as_str());
     assert_eq!(head(&vault), rec, "a repeat appends nothing");
 }
+
+/// §FS-trace.9 item 8 §FS-trace.2 item 2: a held root that reaches no work is
+/// an answer, `partial` with the gap `work_unknown`, never `no_record`; only
+/// a query nothing held matches is `no_record` with `cause_unknown`.
+#[test]
+fn a_held_root_without_a_work_answers_partial() {
+    let (env, _plans, root) = setup("root-no-work");
+    let target = root_selector(&env, &root);
+    let r = env.histor(&["trace", "--scope", "demo", &target, "--format", "json"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    let codes: Vec<&str> = v["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(v["status"], "partial", "{v}");
+    assert!(codes.contains(&"work_unknown"), "{codes:?}");
+    assert!(!codes.contains(&"cause_unknown"), "{codes:?}");
+    assert!(!v["artifacts"].as_array().unwrap().is_empty(), "{v}");
+    let r = env.histor(&[
+        "trace",
+        "--scope",
+        "demo",
+        &target,
+        "--format",
+        "json",
+        "--require-complete",
+    ]);
+    assert_eq!(r.code, 3);
+
+    let absent = format!("rhei:local/{}", "0".repeat(32));
+    let r = env.histor(&["trace", "--scope", "demo", &absent, "--format", "json"]);
+    let v = r.json();
+    assert_eq!(v["status"], "no_record", "{v}");
+    assert_eq!(v["gaps"][0]["code"], "cause_unknown", "{v}");
+}
