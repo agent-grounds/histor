@@ -887,8 +887,8 @@ gives it. [§DF-artifact-paths](docs/decisions/functional/artifact-paths.md#df-a
 
 `missing_required`, `erased`, `unsupported`, `review_absent`, `no_target`,
 `no_landing_observed`, `cause_unknown`, `work_unknown`, `editor_unavailable`,
-`retired_plan_unindexed_phase1` and `loss`. A new code is added here before
-code emits it.
+`retired_plan_unindexed_phase1`, `loss` and `code_unheld`. A new code is added
+here before code emits it.
 
 ### 7. The PR block
 
@@ -1009,6 +1009,8 @@ Histor-Work: histor:v1:<32hex>
    subject, so a range names the lines that reach no work and gives them the
    row the lines alone would give.
    [§DF-line-blame-runs](docs/decisions/functional/line-blame-runs.md#df-line-blame-runs-a-line-answer-maps-each-run-of-lines-to-its-revision)
+   `code_unheld`: in a recovery tree's manifest only, a code id `BUILD.json`
+   lists that no reached record holds and no `repo/` contains ([§FS-restore.5](requirements.md#5-missing-bytes)).
 8. **Status.** `no_record` when the answer reaches no retained record,
    whatever facts it lists; otherwise `partial` when any gap exists, else
    `complete`. A held entity that reaches no work is therefore `partial`,
@@ -1208,6 +1210,16 @@ its gap is `missing_required` with its target as subject, and the result's
 item is `unheld`, so its receipt is `null`
 ([§FS-output.3](requirements.md#3-historresultv1) items 2 and 4).
 [§DF-unheld-revision-restore](docs/decisions/functional/unheld-revision-restore.md#df-unheld-revision-restore-a-revision-no-record-holds-is-a-gap-not-a-receipt)
+Every code id `BUILD.json` lists is an object of some `repo/<repo-key>/` or a
+gap. A commit reaches `repo/` only as bytes a reached record holds: a held
+bundle, its tips and ancestors, a commit held at zero distance, or a
+prerequisite fetched for them. A commit a reached record only names, as a pull
+request's `lands` names the commit it landed, is in no `repo/` until a record
+holds it, such as a keep of the base branch after the merge. Each such code id
+that no other gap names has the gap `code_unheld` with the revision as subject
+and no evidence; it never refuses, and the result's item stays as the other
+gaps make it.
+[§DF-restore-code-gaps](docs/decisions/functional/restore-code-gaps.md#df-restore-code-gaps-a-code-id-no-repo-holds-is-a-gap-that-never-refuses)
 
 ### 6. Scope images
 
@@ -1224,6 +1236,10 @@ rhei verify "./recovered/archives/$ARCHIVE_SHA.tar" --digest "$MANIFEST_SHA" --j
 git -C "./recovered/repo/$REPO_KEY" diff "$REVIEWED" "$LANDED"
 cat ./recovered/BUILD.json
 ```
+
+`LANDED` is in `repo/` only when a reached record holds it, as
+`histor keep --scope "$S" --repo "$CHECKOUT" main` does after the merge;
+otherwise the manifest carries its `code_unheld` gap ([§FS-restore.5](requirements.md#5-missing-bytes)).
 
 ## FS-verify: check a vault, locally
 
