@@ -866,7 +866,12 @@ Histor-Work: histor:v1:<32hex>
    subject's row never covers another's, and an uncovered subject is a gap in
    the state its rows record. A required source that no row names adds a
    coverage row in state `gap` with the work as subject.
-   [§DF-coverage-per-subject](docs/decisions/functional/coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject) A policy whose
+   [§DF-coverage-per-subject](docs/decisions/functional/coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject) `reviewed-code`
+   also grades every head: each subject of a `produced-code` row that no
+   `superseded-code` row names. A head no `reviewed-code` row names adds a
+   coverage row in state `gap` with the head as subject, so approval of a
+   predecessor never covers it ([§FS-revisions.1](requirements.md#1-roles) item 2).
+   [§DF-heads-need-review](docs/decisions/functional/heads-need-review.md#df-heads-need-review-every-produced-head-is-graded-on-its-own-review) A policy whose
    `scope.sources` enrolls no producer source (`rhei` not true and `agents`
    empty) also requires `producer-sources`, which nothing covers: its row is
    in state `not_enrolled`.
@@ -1542,7 +1547,8 @@ never makes a new observation.
 
 1. Roles are `reviewed`, `produced` and `superseded`.
 2. A role alone is never approval; the verdict evidence is. Approval of A
-   never transfers to B or C.
+   never transfers to B or C: where `reviewed-code` is required, a produced
+   head is graded on its own review ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
 3. A review is of a commit, never of whatever `HEAD` is.
 4. A review id names one commit. A keep that would bind a review id to a
    target other than the one an earlier record or the same call binds it to
