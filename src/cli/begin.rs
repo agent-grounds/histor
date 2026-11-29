@@ -219,7 +219,12 @@ fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let joined = a.work.as_deref().map(|s| work(OP, s)).transpose()?;
     let rhei_path = match &a.rhei {
         Some(p) => {
-            Some(std::fs::canonicalize(p).map_err(|e| usage(format!("{}: {e}", p.display())))?)
+            let c = std::fs::canonicalize(p).map_err(|e| usage(format!("{}: {e}", p.display())))?;
+            // Not a root is the caller's mistake, as keep says. §FS-begin.2
+            if !rhei::is_root(&c) {
+                return Err(usage(format!("{} is not a rhei root", p.display())));
+            }
+            Some(c)
         }
         None => None,
     };

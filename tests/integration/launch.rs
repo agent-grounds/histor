@@ -209,6 +209,38 @@ fn begin_refuses_a_worktree_another_scope_owns() {
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
 }
 
+/// §FS-begin.2 §FS-workspace.1 §FS-cli.4: `--rhei` names a rhei root; a
+/// directory holding no `*.rhei.md` plan is a usage error, exit 2, as keep
+/// says of the same directory, and nothing is bound.
+#[test]
+fn begin_refuses_a_directory_that_is_not_a_rhei_root() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-not-a-root");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    let bare = plans.join("r2");
+    fs::create_dir_all(bare.join("tasks")).unwrap();
+    env.scope("demo", &[&plans], &[&app], &[]);
+    let bp = bare.to_str().unwrap();
+    let before = head(&env.vault("demo"));
+    let keep = env.histor_in(&app, &["keep", bp], &[], b"");
+    for args in [
+        &["begin", "--rhei", bp][..],
+        &["begin", "--rhei", bp, "--", "true"],
+    ] {
+        let r = env.histor_in(&app, args, &[], b"");
+        assert_eq!(r.code, 2, "{args:?}");
+        assert_eq!(r.code, keep.code, "{args:?}");
+        assert!(r.stdout.is_empty(), "{args:?}");
+        assert_eq!(r.error()["code"], "usage", "{args:?}");
+        assert_eq!(r.error()["code"], keep.error()["code"], "{args:?}");
+        assert_eq!(r.error()["detail"], format!("{bp} is not a rhei root"));
+        assert_eq!(head(&env.vault("demo")), before, "nothing is bound");
+    }
+}
+
 /// §FS-begin.2 §FS-begin.5: a root's work is reused across launches, a
 /// conflicting join refuses, a new root at a reused path gets its own work,
 /// and `--keep-on-exit` keeps the root into a report outside the workspace.
