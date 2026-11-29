@@ -26,6 +26,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-git-decides-authored](git-decides-authored.md#df-git-decides-authored-git-decides-what-a-disposal-holds) | E2E-7: git decides what a disposal holds |
 | [§DF-dispose-holds-head](dispose-holds-head.md#df-dispose-holds-head-a-disposal-holds-the-commits-only-head-or-a-local-branch-keeps) | E2E-9/D9: a disposal holds what only HEAD or a local branch keeps |
 | [§DF-dispose-records-deletions](dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted) | E2E-31/D31: a disposal records the tracked files the worktree deleted |
+| [§DF-refusal-leaves-no-objects](refusal-leaves-no-objects.md#df-refusal-leaves-no-objects-a-call-that-appends-no-record-leaves-no-object) | E2E-32: a call that appends no record leaves no object |
 | [§DF-receipt-lists-omissions](receipt-lists-omissions.md#df-receipt-lists-omissions-a-receipt-lists-what-it-left-out) | E2E-27: a receipt lists what it left out |
 | [§DF-phase1-goldens](phase1-goldens.md#df-phase1-goldens-the-first-proof-freezes-normalized-transcripts-over-hand-written-packs) | T5: normalized goldens over hand-written packs |
 | [§DF-one-commit-per-review](one-commit-per-review.md#df-one-commit-per-review-a-review-id-names-one-commit) | D42: a review id names one commit |

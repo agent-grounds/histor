@@ -192,6 +192,23 @@ pub struct Txn<'a> {
     head: RecordId,
     head_record: Record,
     erasures: Erasures,
+    /// The object files this call wrote that were not there before.
+    created: Vec<ObjectId>,
+}
+
+impl Drop for Txn<'_> {
+    /// A call that published no record removes the object files it created,
+    /// before the lock goes, so the store is as it was. A file that was
+    /// already there stays. §FS-append.1 §DF-refusal-leaves-no-objects
+    fn drop(&mut self) {
+        for id in &self.created {
+            let p = objects::path(self.vault, id);
+            let _ = fs::remove_file(&p);
+            if let Some(dir) = p.parent() {
+                let _ = fs::remove_dir(dir);
+            }
+        }
+    }
 }
 
 impl Txn<'_> {
@@ -217,7 +234,12 @@ impl Txn<'_> {
                 format!("{id} is erased and is not re-imported"),
             ));
         }
-        objects::put(self.vault, bytes)
+        let fresh = fs::symlink_metadata(objects::path(self.vault, &id)).is_err();
+        let id = objects::put(self.vault, bytes)?;
+        if fresh {
+            self.created.push(id.clone());
+        }
+        Ok(id)
     }
 
     /// Stores a structured object in its canonical bytes.
@@ -292,6 +314,7 @@ where
         head,
         head_record,
         erasures,
+        created: Vec::new(),
     };
     let draft = match plan(&mut txn)? {
         Plan::Nothing => return Ok(None),
@@ -307,6 +330,8 @@ where
     let record = build(&txn, draft)?;
     let (id, bytes) = record.encode();
     publish_file(vault, &records::path(vault, &id), &bytes)?;
+    // The record names its objects now: they stay, even if `HEAD` fails.
+    txn.created.clear();
     #[cfg(test)]
     if CRASH_BEFORE_HEAD.with(|c| c.get()) {
         return Err(Error::new("io_failed", "simulated crash before HEAD").into());
