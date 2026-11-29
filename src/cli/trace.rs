@@ -468,20 +468,6 @@ pub(super) fn resolve(
     if let (Some(repo), Some(_)) = (&pre.query.repository, w.store) {
         q.repository = Some(repository_id(repo, file)?);
     }
-    let ns = w.namespace();
-    let pick = |want: &dyn Fn(&str) -> bool| -> Result<Option<String>, ErrorEnv> {
-        let hits: Vec<String> = ns.iter().filter(|s| want(s)).cloned().collect();
-        match hits.len() {
-            0 => Ok(None),
-            1 => Ok(hits.into_iter().next()),
-            _ => Err(ErrorEnv::new(
-                OP,
-                "selector_ambiguous",
-                "the selector matches several retained ids",
-            )
-            .with_candidates(hits)),
-        }
-    };
     match &pre.sel {
         Selector::Line { .. } => held_blame(pre, w, &mut q)?,
         Selector::Record(h) => {
@@ -549,15 +535,7 @@ pub(super) fn resolve(
                             "bare hex names a git revision only in a repository context",
                         ));
                     }
-                    pick(&|s: &str| {
-                        let Some(rest) = s.strip_prefix("git:") else {
-                            return false;
-                        };
-                        let Some((f, h)) = rest.split_once(':') else {
-                            return false;
-                        };
-                        format.is_none_or(|want| want == f) && h.starts_with(&hex)
-                    })?
+                    retained(OP, sel, &w.namespace())?
                 }
             };
             let full = resolved.unwrap_or_else(|| match (format, hex.len()) {
@@ -567,6 +545,39 @@ pub(super) fn resolve(
                 (None, _) => format!("git:{hex}"),
             });
             q.id = full;
+        }
+        sel @ Selector::Forge { host: None, .. } => {
+            if let Some(hit) = retained(OP, sel, &w.namespace())? {
+                q.id = hit;
+            }
+        }
+        _ => {}
+    }
+    if q.seeds.is_empty() && !matches!(pre.sel, Selector::Line { .. }) {
+        q.seeds = vec![q.id.clone()];
+    }
+    Ok(q)
+}
+
+/// The retained id a git id or a host-less forge id names among `ns`: the
+/// one it matches, `None` when none does, `selector_ambiguous` with the
+/// candidates when several do. `log` resolves these selectors the same way.
+/// §FS-trace.10 items 1-2 §FS-identifiers.3 item 1 §FS-identifiers.4 §FS-log.1
+pub(super) fn retained(
+    op: &str,
+    sel: &Selector,
+    ns: &BTreeSet<String>,
+) -> Result<Option<String>, ErrorEnv> {
+    let want: Box<dyn Fn(&str) -> bool + '_> = match sel {
+        Selector::Git { format, hex } => {
+            let format = format.map(|f| f.name());
+            Box::new(move |s: &str| {
+                s.strip_prefix("git:")
+                    .and_then(|rest| rest.split_once(':'))
+                    .is_some_and(|(f, h)| {
+                        format.is_none_or(|want| want == f) && h.starts_with(hex.as_str())
+                    })
+            })
         }
         Selector::Forge {
             kind,
@@ -582,20 +593,25 @@ pub(super) fn resolve(
                 Some((o, r)) => format!("/{o}/{r}#{number}"),
                 None => format!("#{number}"),
             };
-            if let Some(hit) = pick(&|s: &str| {
+            Box::new(move |s: &str| {
                 s.strip_prefix(prefix).is_some_and(|rest| {
                     rest.ends_with(&tail) && (repo.is_some() || rest.matches('/').count() == 2)
                 })
-            })? {
-                q.id = hit;
-            }
+            })
         }
-        _ => {}
+        _ => return Ok(None),
+    };
+    let hits: Vec<String> = ns.iter().filter(|s| want(s)).cloned().collect();
+    match hits.len() {
+        0 => Ok(None),
+        1 => Ok(hits.into_iter().next()),
+        _ => Err(ErrorEnv::new(
+            op,
+            "selector_ambiguous",
+            "the selector matches several retained ids",
+        )
+        .with_candidates(hits)),
     }
-    if q.seeds.is_empty() && !matches!(pre.sel, Selector::Line { .. }) {
-        q.seeds = vec![q.id.clone()];
-    }
-    Ok(q)
 }
 
 /// A unique abbreviation among `ids`, or nothing.
