@@ -329,12 +329,48 @@ pub fn parse(s: &str) -> Result<Selector, Refusal> {
         }
     }
     if s.contains(':') {
-        return line(s);
+        return line(s).map_err(|r| match unknown_type(scheme) {
+            Some(hint) => hint,
+            None => r,
+        });
     }
-    if is_lower_hex(s) && (MIN_PREFIX..=64).contains(&s.len()) {
-        return Ok(Selector::BareHex(s.to_string()));
+    // Bare hex means a git revision (§FS-identifiers.3 item 3); hex of git's
+    // shortest abbreviation or more takes git:'s refusals. §FS-identifiers.2 item 3
+    if s.len() >= GIT_MIN_ABBREV && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let digits = hex_ref(s, 64, "git")?;
+        return Ok(Selector::BareHex(digits.digits().to_string()));
     }
-    refuse(format!("not a selector: {s:?}"))
+    refuse(format!(
+        "not a selector: {s:?}; lines are line:{s}:<start>[-<end>]"
+    ))
+}
+
+/// The shortest abbreviation git itself accepts.
+const GIT_MIN_ABBREV: usize = 4;
+
+/// Every selector type, as §FS-identifiers.1 lists them.
+const TYPES: [&str; 11] = [
+    "histor", "record", "object", "git", "pr", "issue", "rhei", "session", "matter", "mail", "line",
+];
+
+/// The refusal for a lowercase word before the first `:` that is no selector
+/// type, once the text failed as a line shorthand. §FS-identifiers.2 item 3
+fn unknown_type(scheme: &str) -> Option<Refusal> {
+    let word = !scheme.is_empty()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !word || TYPES.contains(&scheme) {
+        return None;
+    }
+    let (last, rest) = TYPES.split_last()?;
+    Some(Refusal {
+        detail: format!(
+            "unknown selector type \"{scheme}:\"; types are {} and {last}",
+            rest.join(", ")
+        ),
+        candidates: Vec::new(),
+    })
 }
 
 impl Selector {
@@ -441,6 +477,25 @@ mod tests {
 
     fn bad(s: &str) -> Refusal {
         parse(s).expect_err(s)
+    }
+
+    /// §FS-identifiers.2 item 3
+    #[test]
+    fn malformed_selectors_name_the_closest_form() {
+        let hint = |s: &str| bad(s).detail;
+        assert_eq!(hint("cafe"), "git id abbreviated below 12 hex digits");
+        assert_eq!(hint(&"A".repeat(40)), "git id must be lowercase hex");
+        assert_eq!(hint(&"a".repeat(65)), "git id longer than 64 hex digits");
+        assert_eq!(
+            hint("abc"),
+            "not a selector: \"abc\"; lines are line:abc:<start>[-<end>]"
+        );
+        assert!(
+            hint("commit:abc").starts_with("unknown selector type \"commit:\"; types are histor,")
+        );
+        assert_eq!(hint("README:x"), "a line range is positive decimal numbers");
+        assert_eq!(ok("notes:12").kind(), "line");
+        assert_eq!(ok(&"a".repeat(12)), Selector::BareHex("a".repeat(12)));
     }
 
     #[test]
