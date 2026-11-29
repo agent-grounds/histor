@@ -68,7 +68,9 @@ pub fn mentions(store: &Store, id: &RecordId, r: &Record, wanted: &Wanted) -> bo
         Wanted::Entity(e) => e,
     };
     match entity {
-        Selector::Work(w) => return r.work.contains(w),
+        // A keep without `--work` may still join a commit to the work through
+        // a body relation, so the tree and relations are checked too.
+        Selector::Work(w) if r.work.contains(w) => return true,
         Selector::Object(h) => {
             let named = |o: &ObjectId| o.hex() == h.digits();
             // An erase record names its targets only in its header. §FS-records.6
