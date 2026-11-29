@@ -1279,7 +1279,12 @@ Both records carry the erasure header ([§FS-records.6](requirements.md#6-erasur
 
 ### 3. Rules
 
-1. An interrupted erasure is pending and fails verify with `erase_pending`. A
+1. An interrupted erasure is pending and fails verify with `erase_pending`.
+   The same erase retried resumes it: a byte file or shard directory already
+   gone counts as deleted, so a scope image taken while it was pending, which
+   omits the tombstoned bytes ([§FS-restore.6](requirements.md#6-scope-images)), completes it with a retry
+   in the image. A retry that fails appends nothing, so stdout stays empty
+   ([§FS-cli.5](requirements.md#5-the-store-is-never-silent-about-a-change) item 2). A
    completed one verifies 0, and every trace that needed the bytes becomes
    `partial` with the gap `erased`.
 2. Nothing resurrects an erased hash: not a retry, `reindex`, a live-source

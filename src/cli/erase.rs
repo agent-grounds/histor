@@ -142,6 +142,9 @@ fn erase(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             &ResultEnv::noop(OP, Some(c.record), rows, vec![]),
             None,
         )),
+        // A retry that fails appends nothing: nothing changed, so stdout
+        // stays empty. §FS-erase.3 item 1 §FS-cli.5 item 2
+        Err(e) if !done.intent_new => Err(ErrorEnv::from_store(OP, e)),
         // The intent is durable and withholds the bytes; the erasure is
         // pending until a retry completes it. §FS-erase.3 item 1
         Err(e) => {
@@ -158,11 +161,7 @@ fn erase(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
                     )
                 })
                 .collect();
-            let r = if done.intent_new {
-                ResultEnv::appended(OP, done.intent, rows, pending)
-            } else {
-                ResultEnv::noop(OP, Some(done.intent), rows, pending)
-            };
+            let r = ResultEnv::appended(OP, done.intent, rows, pending);
             Ok(Outcome::changed(g, &r, Some(ErrorEnv::from_store(OP, e))))
         }
     }
