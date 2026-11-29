@@ -7,7 +7,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::capture::{coverage, evidence, relation, Body, File, Hold, Part};
 use super::rhei::{self, Root, Session};
@@ -210,15 +210,25 @@ pub fn unheld(root: &Root, s: &Session, detail: &str) -> Part {
 /// The session is `part-of` the root whose accounting names it, and of the
 /// run that accounting names. §DF-runs-from-accounting
 fn part_of(p: &mut Part, root: &Root, s: &Session) {
-    let object = ObjectId::from_hex(&s.invocation_sha);
-    let to = std::iter::once(root.selector()).chain(s.run.iter().map(|r| root.run_selector(r)));
-    for to in to {
-        p.relations.push(relation(
-            &p.target,
-            "part-of",
-            &to,
-            "recorded",
-            evidence(object.as_ref(), Some(&s.invocation)),
-        ));
+    p.relations.push(part_of_root(root, s));
+    if let Some(run) = &s.run {
+        let to = root.run_selector(run);
+        p.relations
+            .push(relation(&p.target, "part-of", &to, "recorded", invoked(s)));
     }
+}
+
+/// The session `s` is `part-of` `root`, whose record `s` names it in.
+/// §FS-sources.3 §DF-session-part-of-every-naming-root
+pub fn part_of_root(root: &Root, s: &Session) -> Value {
+    let from = s.selector(&root.origin);
+    relation(&from, "part-of", &root.selector(), "recorded", invoked(s))
+}
+
+/// The evidence of the invocation record that names `s`.
+fn invoked(s: &Session) -> Value {
+    evidence(
+        ObjectId::from_hex(&s.invocation_sha).as_ref(),
+        Some(&s.invocation),
+    )
 }
