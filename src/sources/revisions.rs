@@ -70,11 +70,11 @@ fn base_choice(
     ask: &Ask,
     oid: &str,
 ) -> Result<(Option<bundle::Base>, Vec<Value>), Error> {
-    let custodians: Vec<(String, Vec<String>)> = decl
+    let custodians: Vec<bundle::Custodian> = decl
         .custodians
         .iter()
         .filter(|c| c.repository == ask.repository)
-        .map(|c| (c.name.clone(), c.refs.clone()))
+        .map(|c| (c.name.clone(), c.locator.clone(), c.refs.clone()))
         .collect();
     if !decl.thin || custodians.is_empty() {
         return Ok((None, Vec::new()));

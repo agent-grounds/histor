@@ -759,7 +759,8 @@ fn all_batch(d: &Declarations) -> Batch {
         let Some(path) = repo.paths.first() else {
             continue;
         };
-        let found = git::bundle::tips(Path::new(path), &[(c.name.clone(), c.refs.clone())]);
+        let decl = (c.name.clone(), c.locator.clone(), c.refs.clone());
+        let found = git::bundle::tips(Path::new(path), &[decl]);
         for t in found.into_iter().flatten() {
             tips.push(json!({
                 "custodian": c.name, "repository": c.repository,

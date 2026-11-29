@@ -33,6 +33,9 @@ pub struct Custodian {
     pub name: String,
     pub repository: String,
     pub refs: Vec<String>,
+    /// Where the custodian's refs are listed; `None` reads the repository's
+    /// own. §FS-revisions.5 item 1
+    pub locator: Option<String>,
 }
 
 /// What capture reads from a scope file.
@@ -129,6 +132,7 @@ pub fn parse(text: &str) -> Result<Declarations, String> {
             name: name.clone(),
             repository: get(c, "repository").unwrap_or_default(),
             refs: strings(c.get("refs")),
+            locator: get(c, "locator"),
         });
     }
     let links = sub("links");
