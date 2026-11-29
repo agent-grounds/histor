@@ -410,6 +410,39 @@ fn erase_takes_the_closure_and_nothing_resurrects_it() {
     );
 }
 
+/// An audit by object finds its erasure: log lists the erase records whose
+/// header names the object, besides the record that held it. §FS-log.1
+/// §FS-records.6
+#[test]
+fn log_by_object_lists_the_erase_records_that_name_it() {
+    let fx = fixture("erase-log");
+    let r = fx
+        .env
+        .histor(&["erase", "--scope", "demo", &fx.prompt, "--reason", "test"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    for o in [&fx.prompt, &fx.archive] {
+        let got = fx
+            .env
+            .histor(&["log", "--scope", "demo", o, "--limit", "0", "--json"]);
+        assert_eq!(got.code, 0, "{}", String::from_utf8_lossy(&got.stderr));
+        let kinds: Vec<Value> = got.json()["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["kind"].clone())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                json!("erase-complete"),
+                json!("erase-intent"),
+                json!("capture")
+            ],
+            "{o}"
+        );
+    }
+}
+
 /// An intent without its completion withholds the bytes and fails verify.
 /// §FS-erase.3 item 1 §FS-verify.2 item 4
 #[test]
