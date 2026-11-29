@@ -611,6 +611,30 @@ impl Target {
     pub fn open(&self, op: &str) -> Result<Store, ErrorEnv> {
         Store::open(&self.root).map_err(|e| ErrorEnv::from_store(op, e))
     }
+
+    /// Opens the vault a write appends to: one whose `HEAD` carries the scope
+    /// file's `scope_id`, or `scope_mismatch` before anything is read or
+    /// appended. An unreadable `HEAD` is left to the append to report.
+    /// §FS-cli.2 item 2 §DF-store-scope
+    pub fn open_write(&self, op: &str) -> Result<Store, ErrorEnv> {
+        let store = self.open(op)?;
+        if let (Some(f), Ok(id)) = (&self.file, store.scope_id()) {
+            if id.hex() != f.scope_id {
+                return Err(ErrorEnv::new(
+                    op,
+                    "scope_mismatch",
+                    format!(
+                        "{} holds scope {}, not {}'s {}",
+                        self.root.display(),
+                        id.hex(),
+                        f.name,
+                        f.scope_id
+                    ),
+                ));
+            }
+        }
+        Ok(store)
+    }
 }
 
 pub fn named_target(g: &Global, op: &str, name: &str) -> Result<Target, ErrorEnv> {

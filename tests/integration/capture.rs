@@ -89,6 +89,48 @@ fn a_relative_store_resolves_against_the_current_directory() {
     );
 }
 
+/// §FS-cli.2 item 2 §FS-privacy.2 item 2: `--store` naming another scope's
+/// vault is `scope_mismatch`, exit 1, and appends nothing, so a mistyped
+/// replica path never mixes two scopes; the scope's own vault through
+/// `--store` still holds.
+#[test]
+fn a_store_of_another_scope_is_scope_mismatch_and_appends_nothing() {
+    let env = Env::new("cap-store-mismatch");
+    let (ra, rb) = (env.dir.join("ra"), env.dir.join("rb"));
+    fs::create_dir_all(&ra).unwrap();
+    fs::create_dir_all(&rb).unwrap();
+    fs::write(ra.join("a.rhei.md"), "A\n").unwrap();
+    fs::write(rb.join("b.rhei.md"), "B\n").unwrap();
+    env.scope("sa", &[&ra], &[], &[]);
+    env.scope("sb", &[&rb], &[], &[]);
+    let vb = env.vault("sb");
+    let before = head(&vb);
+    let store = vb.to_str().unwrap();
+    let keep = |scope: &str, root: &Path| {
+        let root = root.to_str().unwrap();
+        env.histor(&[
+            "--offline",
+            "--json",
+            "keep",
+            "--scope",
+            scope,
+            "--store",
+            store,
+            root,
+        ])
+    };
+
+    let r = keep("sa", &ra);
+    assert_eq!(r.code, 1, "{}", String::from_utf8_lossy(&r.stdout));
+    assert_eq!(r.error()["code"], "scope_mismatch");
+    assert!(r.stdout.is_empty());
+    assert_eq!(head(&vb), before);
+
+    let r = keep("sb", &rb);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.json()["status"], "held");
+}
+
 /// §FS-keep.4 §FS-keep.9 §FS-revisions.6 §FS-append.3: a produced revision is
 /// held self-contained, the source repository is untouched, and a repeat is
 /// `noop` with the same receipt.

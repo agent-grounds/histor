@@ -52,7 +52,7 @@ pub fn other_owners(
 
 fn open(op: &str, (target, decl): (Target, Declarations)) -> Result<Writer, ErrorEnv> {
     Ok(Writer {
-        store: target.open(op)?,
+        store: target.open_write(op)?,
         decl,
     })
 }
