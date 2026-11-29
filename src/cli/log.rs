@@ -3,6 +3,7 @@
 
 use serde_json::{json, Value};
 
+use super::trace::retained;
 use super::{
     ambiguous_in, cut, emit, parse_selector, resolve_object, resolve_read, resolve_record,
     ErrorEnv, Global, Outcome, Target,
@@ -12,7 +13,7 @@ use crate::model::selectors::{HexRef, Selector};
 use crate::model::trees::Tree;
 use crate::store::records::Record;
 use crate::store::{canonical, Store};
-use crate::trace::{is_held, top_level};
+use crate::trace::{is_held, top_level, Walk};
 
 const OP: &str = "log";
 
@@ -37,9 +38,12 @@ pub enum Wanted {
 }
 
 /// Resolves a selector against a chain. `Ok(None)` when an abbreviation
-/// matches nothing there.
+/// matches nothing there. A git id and a host-less forge id resolve among the
+/// retained ids as trace resolves them; one that matches none is taken as
+/// written. §FS-log.1 §FS-trace.10 items 1-2
 pub fn resolve(
     op: &str,
+    store: &Store,
     sel: &Selector,
     chain: &[(RecordId, Record)],
 ) -> Result<Option<Wanted>, ErrorEnv> {
@@ -53,6 +57,12 @@ pub fn resolve(
                 "selector_invalid",
                 "bare hex names a git revision only in a repository context",
             ))
+        }
+        sel @ (Selector::Git { .. } | Selector::Forge { host: None, .. }) => {
+            match retained(op, sel, &Walk::new(Some(store), chain).namespace())? {
+                Some(id) => Some(Wanted::Entity(parse_selector(op, &id)?)),
+                None => Some(Wanted::Entity(sel.clone())),
+            }
         }
         other => Some(Wanted::Entity(other.clone())),
     })
@@ -151,7 +161,7 @@ fn log(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         let Ok((_, chain)) = cut(OP, s, None) else {
             return false;
         };
-        match resolve(OP, sel, &chain) {
+        match resolve(OP, s, sel, &chain) {
             Ok(Some(w)) => chain.iter().any(|(id, r)| mentions(s, id, r, &w)),
             Ok(None) => false,
             Err(e) => ambiguous_in(&e),
@@ -165,7 +175,7 @@ fn log(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let (start, chain) = cut(OP, &store, a.at.as_deref())?;
     let scope = chain.last().map(|(_, r)| r.scope.hex().to_string());
     let wanted = match &sel {
-        Some(s) => match resolve(OP, s, &chain)? {
+        Some(s) => match resolve(OP, &store, s, &chain)? {
             Some(w) => Some(w),
             None => return Ok(answer(g, scope, Some(start), Vec::new())),
         },

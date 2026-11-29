@@ -1157,6 +1157,12 @@ zero distance, which has no tree entry, lists its record too
 erasure header names ([§FS-records.6](requirements.md#6-erasure-header)), so
 `log object:<id>` shows when and why that object was erased
 ([§DF-erasure-audit](docs/decisions/functional/erasure-audit.md#df-erasure-audit-an-objects-log-shows-its-erasure)).
+The selector resolves as trace resolves it: an abbreviated `git` id and
+`git:<hex>` without a format among the retained revisions, a forge id without
+a host and `pr:#N` among the retained forge ids
+([§FS-identifiers.3](requirements.md#3-abbreviation), [§FS-identifiers.4](requirements.md#4-forge-ids), [§FS-trace.10](requirements.md#10-resolving-the-query) items 1-2), so
+every spelling lists the records its full id lists; several matches are
+`selector_ambiguous`, exit 2.
 `--limit` defaults to 50, and 0 means all. An empty list is exit 0.
 
 ### 2. Output

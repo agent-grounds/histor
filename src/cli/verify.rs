@@ -443,7 +443,7 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let erasures = Erasures::of(&full);
     // §FS-verify.2 item 3: with a selector, only that entity's closure.
     let wanted = match &sel {
-        Some(s) => Some(resolve(OP, s, &cut)?.ok_or_else(|| {
+        Some(s) => Some(resolve(OP, &store, s, &cut)?.ok_or_else(|| {
             ErrorEnv::new(
                 OP,
                 "bytes_missing",

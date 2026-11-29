@@ -4,8 +4,11 @@
 
 use std::fs;
 
+use serde_json::json;
+
 use crate::common::{
-    append, head, object_path, put_object, record_path, set_head, write_record, Env, WORK_A, WORK_B,
+    append, canonical, event, head, object_path, put_object, record_path, set_head, write_record,
+    Env, WORK_A, WORK_B,
 };
 
 /// §FS-log.1 §FS-log.2
@@ -283,4 +286,57 @@ fn log_selects_a_record_that_names_the_work_only_in_its_relations() {
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0], (rec, "capture".to_string()));
     assert_eq!(rows[1].1, "bind");
+}
+
+/// §FS-log.1 §FS-identifiers.3 item 1 §FS-identifiers.4 §FS-trace.10 items
+/// 1-2: log resolves a selector as trace does, so an abbreviated git id,
+/// `git:<hex>` without a format, `pr:<owner>/<repo>#N` and `pr:#N` list the
+/// records their canonical id lists, and an abbreviation several retained ids
+/// share is `selector_ambiguous`, exit 2, never an empty list.
+#[test]
+fn log_resolves_abbreviated_and_host_less_selectors_as_trace_does() {
+    let env = Env::new("log-resolve");
+    let vault = env.init("demo");
+    let hex = "69b579b1b6e9076e9f198ee71f7172385ae6562f";
+    let git = format!("git:sha1:{hex}");
+    let pr = "pr:forge.example/acme/r2#1";
+    let none = json!({"record": null, "object": null, "locator": null});
+    let rel = |from: &str, to: &str| json!({"from": from, "type": "part-of", "to": to, "basis": "declared", "evidence": none});
+    let body = event(json!([rel(&git, WORK_A), rel(pr, WORK_A)]), json!({}));
+    let rec = append(&vault, &[], Some(&canonical(&body)));
+    let other = event(json!([rel(&git, WORK_B)]), json!({}));
+    let rec2 = append(&vault, &[], Some(&canonical(&other)));
+    let ids = |sel: &str| -> Vec<String> {
+        let r = env.histor(&["--json", "log", "--scope", "demo", sel]);
+        assert_eq!(r.code, 0, "{sel}: {}", String::from_utf8_lossy(&r.stderr));
+        r.json()["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["record"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(ids(&git), vec![rec2.clone(), rec.clone()]);
+    for sel in [format!("git:sha1:{}", &hex[..12]), format!("git:{hex}")] {
+        assert_eq!(ids(&sel), ids(&git), "{sel}");
+    }
+    assert_eq!(ids(pr), vec![rec.clone()]);
+    for sel in ["pr:#1", "pr:acme/r2#1"] {
+        assert_eq!(ids(sel), ids(pr), "{sel}");
+    }
+
+    // A second retained id under the same 12-digit prefix makes it ambiguous.
+    let twin = format!("git:sha1:{}{}", &hex[..12], "0".repeat(28));
+    let body = event(json!([rel(&twin, WORK_B)]), json!({}));
+    append(&vault, &[], Some(&canonical(&body)));
+    let r = env.histor(&[
+        "--json",
+        "log",
+        "--scope",
+        "demo",
+        &format!("git:{}", &hex[..12]),
+    ]);
+    assert_eq!(r.code, 2, "{}", r.out());
+    assert_eq!(r.error()["code"], "selector_ambiguous");
+    assert_eq!(r.error()["candidates"], json!([twin, git]));
 }
