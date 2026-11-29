@@ -567,6 +567,76 @@ fn a_pull_request_is_held_from_its_json() {
     assert_eq!(mail.code, 1);
 }
 
+/// §FS-sources.6 §FS-keep.2 item 4 §FS-revisions.7 §DF-forge-query: online, the
+/// pull request is asked of the forge's GraphQL API through `gh api`, never
+/// through `gh pr view`'s own field list, so a gh whose `pr view` lacks
+/// `baseRefOid` (2.45) still holds the observation with its base oid.
+#[test]
+fn an_online_pull_request_is_held_whatever_gh_pr_view_knows() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-pr-gh");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope(
+        "demo",
+        &[],
+        &[&app],
+        &[(
+            "aliases       = []",
+            "aliases       = [\"forge.example/acme/app\"]",
+        )],
+    );
+    let base = "a".repeat(40);
+    let pull = format!(r#"{{"baseRefName":"main","baseRefOid":"{base}","state":"OPEN"}}"#);
+    let bin = env.dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    // A gh that, like 2.45, refuses `baseRefOid` in `pr view --json`.
+    let gh = bin.join("gh");
+    fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n\
+             case \"$1 $2\" in\n\
+             'pr view') echo 'Unknown JSON field: \"baseRefOid\"' >&2; exit 1;;\n\
+             'api graphql') printf '%s\\n' '{pull}';;\n\
+             *) exit 1;;\nesac\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let r = env.histor_with(
+        &[
+            "--json",
+            "keep",
+            "--scope",
+            "demo",
+            "pr:forge.example/acme/app#7",
+        ],
+        &[("PATH", &path)],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stdout));
+    let v = r.json();
+    let args = fs::read_to_string(bin.join("gh.args")).unwrap();
+    let args: Vec<_> = args.lines().collect();
+    for a in [
+        "--hostname",
+        "forge.example",
+        "owner=acme",
+        "repo=app",
+        "number=7",
+    ] {
+        assert!(args.contains(&a), "{args:?}");
+    }
+    let t = tree(&env, "demo", v["record"].as_str().unwrap());
+    let held = object(&env, "demo", t[0].2.as_deref().unwrap());
+    assert_eq!(held, format!("{pull}\n").into_bytes(), "held byte-for-byte");
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(b["details"]["items"][0]["base_oid"], base.as_str());
+}
+
 /// §FS-revisions.7 (squash row), §FS-revisions.8 item 5, §FS-trace.7 item 1: a kept
 /// pull request's block joins it `part-of` each work, basis `observed`, so the
 /// squash commit it lands reaches the work and the PR block lists it; an id in

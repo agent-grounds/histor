@@ -62,5 +62,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-held-blame](held-blame.md#df-held-blame-a-line-query-by-logical-repository-blames-the-held-revision) | D24: a line query by logical repository blames the held revision |
 | [§DF-trailer-joins](trailer-joins.md#df-trailer-joins-a-held-commits-trailer-joins-it-to-its-work) | E2E-2: a held commit's trailer joins it to its work |
 | [§DF-pr-joins](pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works) | E2E-3: a kept pull request's block joins it to its works |
+| [§DF-forge-query](forge-query.md#df-forge-query-an-online-pull-request-is-asked-of-the-forges-graphql-api) | E2E-22: an online pull request is asked of the forge's GraphQL API |
 
 This index is navigational — citations should target the decision ID directly, never this file.

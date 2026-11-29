@@ -1804,6 +1804,17 @@ capability.
 A forge observation comes from `keep pr:… --from-json FILE`, or from `gh` when
 online. Histor never writes the forge.
 
+1. Online, histor asks the forge's GraphQL API through `gh api graphql
+   --hostname HOST` for the pull request's `number`, `url`, `state`, `body`,
+   `baseRefName`, `baseRefOid`, `headRefName`, `headRefOid`,
+   `headRepository{name}`, `headRepositoryOwner{login}`, `mergeCommit{oid}`,
+   `mergedAt` and `isCrossRepository`, and holds the pull request object gh
+   prints. It never depends on the installed gh's own `pr view --json` field
+   list. A `gh` failure, or no pull request, is `source_unavailable`, exit 1.
+   [§DF-forge-query](docs/decisions/functional/forge-query.md#df-forge-query-an-online-pull-request-is-asked-of-the-forges-graphql-api)
+2. `--from-json` takes the same object, by the same field names, as
+   `gh pr view --json` prints it; a field it lacks is recorded as null.
+
 ### 7. Mail
 
 A drafting session alone never establishes a sent message, and histor adds no
