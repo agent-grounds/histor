@@ -1606,7 +1606,13 @@ whole boundary and deletes nothing.
 
 1. It captures every contained root, every authorized uncommitted file (path,
    git's mode ([§FS-objects.2](requirements.md#2-trees) item 3) and bytes, with no invented git oid) and every required shared
-   snapshot or output. Rebuildable caches go in as omissions.
+   snapshot or output. Git decides what is authored: a tracked or untracked,
+   not ignored file is captured whatever its directory or name. Only an
+   ignored path in a cache directory (`target`, `node_modules`, `build`,
+   `dist` and the like) goes in as a `rebuildable-cache` omission; other
+   ignored files are captured. Outside a git worktree a cache directory is
+   known by its name alone. A secrets file ([§FS-privacy.3](requirements.md#3-what-histor-never-takes))
+   goes in as a `secret` omission. [§DF-git-decides-authored](docs/decisions/functional/git-decides-authored.md#df-git-decides-authored-git-decides-what-a-disposal-holds)
 2. Unknown ownership refuses without copying a byte. A required file that
    changed, missing bytes or a full disk also refuse, exit 1, and the files
    stay.
@@ -1862,7 +1868,10 @@ contract stays the same at every later stage.
 ### 3. What histor never takes
 
 Histor never collects credentials, keyrings, secrets files, environment values
-or whole configuration homes. Permitted originals are kept unredacted. A
+or whole configuration homes. A secrets file is known by its whole name:
+`.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, and names ending
+in `credentials` or `credentials.json`; a source file such as
+`credentials.rs` is not one. Permitted originals are kept unredacted. A
 redacted view is a labeled derived object that never claims the original's
 hash. Real mail, cross-scope agent queries and off-machine copies wait for
 confinement.

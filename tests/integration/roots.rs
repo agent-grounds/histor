@@ -1366,3 +1366,80 @@ fn a_root_establishes_its_runs_and_tasks() {
         assert!(rel(&session, &run_a).is_some(), "{session} part-of run-a");
     }
 }
+
+/// §FS-workspace.2 item 1 §FS-privacy.3: git decides what is authored. A
+/// tracked edit and untracked files are held whatever their directory or
+/// name (`build/`, `dist/`, a file named `build`, `credentials.rs`); only an
+/// ignored path under a cache directory is a `rebuildable-cache` omission and
+/// only a secrets file by its whole name is a `secret` omission.
+#[test]
+fn dispose_holds_authored_files_under_cache_and_secret_like_names() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-names");
+    let app = repo(&env.dir.join("app"), "sha1");
+    fs::create_dir_all(app.join("lib/build")).unwrap();
+    fs::write(app.join(".gitignore"), "target/\n").unwrap();
+    commit(&app, ".gitignore", "target/\n", "ignore");
+    commit(&app, "lib/build/mod.rs", "fn a() {}\n", "lib");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    let authored = [
+        "lib/build/mod.rs",
+        "scripts/build",
+        "docs/dist/notes.md",
+        "src/credentials.rs",
+    ];
+    for p in authored {
+        fs::create_dir_all(wt.join(p).parent().unwrap()).unwrap();
+        fs::write(wt.join(p), format!("// synthetic {p}\n")).unwrap();
+    }
+    fs::write(wt.join(".env"), "TOKEN=synthetic\n").unwrap();
+    fs::create_dir_all(wt.join("target/debug")).unwrap();
+    fs::write(wt.join("target/debug/x"), "cache").unwrap();
+    rhei_root(
+        &wt.join("panta/p"),
+        "s-4",
+        &env.dir.join("sessions/s-4.jsonl"),
+    );
+    env.scope("demo", &[&wt.join("panta")], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let record = v["record"].as_str().unwrap();
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let top = ws.replace('%', "%25").replace('/', "%2F");
+    let paths: Vec<String> = tree(&env, "demo", record)
+        .into_iter()
+        .map(|e| e.0)
+        .collect();
+    for p in authored {
+        assert!(paths.contains(&format!("{top}/{p}")), "{p}: {paths:?}");
+    }
+    let omitted: Vec<(String, String)> = body(&env, "demo", record)["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|o| {
+            let rel = o["path"]
+                .as_str()
+                .unwrap()
+                .strip_prefix(&format!("{top}/"))?;
+            Some((rel.to_string(), o["reason"].as_str().unwrap().to_string()))
+        })
+        .collect();
+    assert_eq!(
+        omitted,
+        vec![
+            (".env".to_string(), "secret".to_string()),
+            ("target".to_string(), "rebuildable-cache".to_string()),
+        ]
+    );
+}

@@ -383,7 +383,9 @@ pub fn omit_reason(rel: &[u8], is_dir: bool) -> Option<&'static str> {
     })
 }
 
-/// Credentials and secrets files are never taken. §FS-privacy.3
+/// Credentials and secrets files are never taken; they are recognized by
+/// their whole file name, so a source file such as `credentials.rs` is not
+/// one. §FS-privacy.3
 pub fn is_secret(name: &[u8]) -> bool {
     name == b".env"
         || name.starts_with(b".env.")
@@ -391,7 +393,8 @@ pub fn is_secret(name: &[u8]) -> bool {
         || name.ends_with(b".key")
         || name.starts_with(b"id_rsa")
         || name.starts_with(b"id_ed25519")
-        || name.windows(11).any(|w| w == b"credentials")
+        || name.ends_with(b"credentials")
+        || name.ends_with(b"credentials.json")
 }
 
 /// Reads one file or symlink as a tree file. §FS-objects.2 item 3
@@ -720,6 +723,8 @@ mod tests {
         );
         assert_eq!(omit_reason(b"sub/target", true), Some("build-output"));
         assert_eq!(omit_reason(b".env", false), Some("secret"));
+        assert_eq!(omit_reason(b".git-credentials", false), Some("secret"));
+        assert_eq!(omit_reason(b"src/credentials.rs", false), None);
         assert_eq!(omit_reason(b"runtime/run.log", false), None);
         assert_eq!(
             omit_reason(b"tasks/target", false),
