@@ -978,6 +978,67 @@ fn covered_squash_keeps_both_works_trailers() {
     assert_eq!(works(), format!("{a},{b}"), "covered squash");
 }
 
+/// §FS-hook.1 items 3 and 5, §DF-squash-trailers: `git merge --squash`
+/// quotes each squashed commit's message indented by four spaces, its
+/// `Histor-Work:` lines included, where git parses no trailer; the
+/// `git commit` that follows under a binding moves every quoted line into the
+/// trailer block, the last paragraph's included, so the squash joins the
+/// squashed works. A line in a paragraph not quoted throughout, such as a
+/// trailer's continuation, and any other indent stay as written; committed
+/// unbound, the message is unchanged.
+#[test]
+fn covered_squash_merge_joins_the_quoted_works() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-squash-merge");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let (a, b, c) = (WORK_A, WORK_B, "histor:v1:0000000000000000000000000000c0de");
+    let msg = env.dir.join("MSG");
+    let m = msg.to_str().unwrap();
+    let bound = [
+        ("HISTOR_WORK", a),
+        ("HISTOR_WORKTREE", app.to_str().unwrap()),
+    ];
+    let raw = format!(
+        "S\n\ncommit 2\n\n    Q\n\n    Histor-Work: {b}\n\nT: t\n    Histor-Work: {b}\n\n\
+         \x20   P\n     Histor-Work: {b}\n\n    Histor-Work: {b}\n"
+    );
+    fs::write(&msg, &raw).unwrap();
+    let r = env.histor_in(&app, &["hook", "commit-msg", m], &bound, b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let want = format!(
+        "S\n\ncommit 2\n\n    Q\n\nT: t\n    Histor-Work: {b}\n\n\
+         \x20   P\n     Histor-Work: {b}\n\nHistor-Work: {b}\nHistor-Work: {a}\n"
+    );
+    assert_eq!(r.out(), want);
+    let r = env.histor_in(&app, &["hook", "commit-msg", m], &[], b"");
+    assert_eq!(r.out(), raw, "unbound, the message is unchanged");
+
+    git(&app, &["checkout", "-q", "-b", "feat"]);
+    for (name, work) in [("p.txt", b), ("q.txt", c)] {
+        fs::write(app.join(name), "x\n").unwrap();
+        git(&app, &["add", name]);
+        let line = format!("Histor-Work: {work}");
+        git(&app, &["commit", "-q", "-m", name, "-m", &line]);
+    }
+    git(&app, &["checkout", "-q", "-"]);
+    let hook = app.join(".git/hooks/commit-msg");
+    let bin = env!("CARGO_BIN_EXE_histor");
+    let script =
+        format!("#!/bin/sh\n'{bin}' hook commit-msg \"$1\" > \"$1.h\" && mv \"$1.h\" \"$1\"\n");
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| bound_git(&env, &app, args);
+    run(&["merge", "-q", "--squash", "feat"]);
+    run(&["commit", "-q", "--no-edit"]);
+    let f = "--format=%(trailers:key=Histor-Work,valueonly,separator=%x2C)";
+    let works = run(&["log", "-1", f]);
+    assert_eq!(works, format!("{c},{b},{a}"), "covered squash merge");
+}
+
 /// §FS-revisions.8 item 4, §FS-sources.1: a kept commit's `Histor-Work:` trailer
 /// joins it to the work, `part-of` with basis `recorded`, so the commit and
 /// its lines answer through the work; a malformed value joins nothing.
