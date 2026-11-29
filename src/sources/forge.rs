@@ -55,6 +55,51 @@ pub fn fetch(host: &str, owner: &str, repo: &str, number: u64) -> Result<Vec<u8>
     Ok(out.stdout)
 }
 
+/// Refuses an object that describes another pull request than the target:
+/// its `number`, where present, must be `number`, and its `url`, where present,
+/// `https://HOST/OWNER/REPO/pull/N` with `HOST/OWNER/REPO` one of `aliases`,
+/// without regard to case. Invalid JSON is left to [`part`].
+/// §FS-sources.6 item 3 §DF-pr-json-names-its-target
+pub fn check_identity(
+    target: &str,
+    bytes: &[u8],
+    number: u64,
+    aliases: &[String],
+) -> Result<(), Error> {
+    let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
+        return Ok(());
+    };
+    let conflict = |what: String| {
+        Error::new(
+            "identity_conflict",
+            format!("the pull-request object describes {what}, not {target}"),
+        )
+    };
+    match &v["number"] {
+        Value::Null => {}
+        n if n.as_u64() == Some(number) => {}
+        n => return Err(conflict(format!("#{n}"))),
+    }
+    match &v["url"] {
+        Value::Null => Ok(()),
+        Value::String(url) if url_names(url, number, aliases) => Ok(()),
+        url => Err(conflict(url.to_string())),
+    }
+}
+
+/// Whether `url` is `https://HOST/OWNER/REPO/pull/N` for one of `aliases`.
+fn url_names(url: &str, number: u64, aliases: &[String]) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [host, owner, repo, "pull", n] = parts[..] else {
+        return false;
+    };
+    let full = format!("{host}/{owner}/{repo}");
+    n.parse::<u64>() == Ok(number) && aliases.iter().any(|a| a.eq_ignore_ascii_case(&full))
+}
+
 fn text(v: &Value, path: &[&str]) -> Value {
     let mut cur = v;
     for k in path {
