@@ -3,16 +3,24 @@
 //! §FS-objects.1 §AR-store
 
 use std::fs;
+use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
 use super::vault::Vault;
-use super::{publish_file, Error};
+use super::{ensure_dir, fsync_dir, publish_file, staging_name, Error};
 use crate::model::ids::{hex, ObjectId};
 
 /// The zstd level histor writes; compression parameters are not hashed.
 const LEVEL: i32 = 3;
+
+/// The one buffer staging and checking stream through, whatever an object's
+/// size. §FS-append.1 step 4
+const BUFFER: usize = 64 * 1024;
+
+/// The magic number every zstd frame opens with, little-endian.
+const MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 
 /// The id of `bytes`. §FS-objects.1 item 1
 pub fn hash(bytes: &[u8]) -> ObjectId {
@@ -34,7 +42,7 @@ pub fn path(vault: &Vault, id: &ObjectId) -> PathBuf {
 /// §FS-append.1 steps 4-5
 pub fn put(vault: &Vault, bytes: &[u8]) -> Result<ObjectId, Error> {
     let id = hash(bytes);
-    if read(vault, &id).is_ok() {
+    if check(vault, &id).is_ok() {
         return Ok(id);
     }
     let frame = zstd::stream::encode_all(bytes, LEVEL).map_err(|e| Error::io("compress", e))?;
@@ -60,6 +68,112 @@ pub fn read(vault: &Vault, id: &ObjectId) -> Result<Vec<u8>, (&'static str, Stri
         return Err(mismatch("bytes do not hash to the id"));
     }
     Ok(bytes)
+}
+
+/// One object's frame staged in `tmp/` while its bytes were hashed, not yet
+/// published. Dropping it unpublished removes the staged file.
+#[derive(Debug)]
+pub struct Staged {
+    pub id: ObjectId,
+    pub len: u64,
+    tmp: PathBuf,
+    published: bool,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if !self.published {
+            let _ = fs::remove_file(&self.tmp);
+        }
+    }
+}
+
+/// Reads `src` once through one fixed buffer, hashing the bytes as it
+/// compresses them into a frame in `tmp/`, so the id names exactly the bytes
+/// staged and no object is ever held whole in memory. §FS-append.1 step 4
+pub fn stage(vault: &Vault, mut src: impl Read) -> Result<Staged, Error> {
+    let tmp = staging_name(vault);
+    let mut staged = Staged {
+        id: hash(b""),
+        len: 0,
+        tmp,
+        published: false,
+    };
+    let mut enc = fs::File::create(&staged.tmp)
+        .and_then(|f| zstd::stream::write::Encoder::new(f, LEVEL))
+        .map_err(|e| Error::io("stage", e))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; BUFFER];
+    loop {
+        let n = match src.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Error::io("read", e)),
+        };
+        hasher.update(&buf[..n]);
+        enc.write_all(&buf[..n])
+            .map_err(|e| Error::io("stage", e))?;
+        staged.len += n as u64;
+    }
+    enc.finish().map_err(|e| Error::io("stage", e))?;
+    staged.id = ObjectId::from_hex(&hex(&hasher.finalize())).expect("a digest is 64 hex digits");
+    Ok(staged)
+}
+
+/// Publishes a staged object durably and returns its id. An object already
+/// present and sound is left alone and the staged copy discarded; a missing
+/// or corrupt one is replaced. §FS-append.1 steps 4-5
+pub fn publish(vault: &Vault, mut s: Staged) -> Result<ObjectId, Error> {
+    let id = s.id.clone();
+    if check(vault, &id).is_ok() {
+        return Ok(id);
+    }
+    let target = path(vault, &id);
+    let dir = target.parent().unwrap_or(vault.root());
+    fs::File::open(&s.tmp)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| Error::io("fsync", e))?;
+    ensure_dir(dir)?;
+    fs::rename(&s.tmp, &target).map_err(|e| Error::io("publish", e))?;
+    s.published = true;
+    fsync_dir(dir)?;
+    Ok(id)
+}
+
+/// [`read`]'s checks, streamed through one fixed buffer so an object of any
+/// size is checked without holding it: exactly one zstd frame, no
+/// dictionary, and bytes that hash to the id. §FS-append.1 step 4
+pub fn check(vault: &Vault, id: &ObjectId) -> Result<(), (&'static str, String)> {
+    let p = path(vault, id);
+    let file =
+        fs::File::open(&p).map_err(|e| ("object_missing", format!("{}: {e}", p.display())))?;
+    let mismatch = |d: &str| ("object_mismatch", format!("{id}: {d}"));
+    let mut r = io::BufReader::with_capacity(BUFFER, file);
+    let head = r.fill_buf().map_err(|e| mismatch(&e.to_string()))?;
+    if !head.starts_with(&MAGIC) {
+        return Err(mismatch("not exactly one zstd frame"));
+    }
+    if zstd::zstd_safe::get_dict_id_from_frame(head).is_some() {
+        return Err(mismatch("the frame names a dictionary"));
+    }
+    let mut dec = zstd::stream::read::Decoder::with_buffer(r)
+        .map_err(|e| mismatch(&e.to_string()))?
+        .single_frame();
+    let mut hasher = Sha256::new();
+    io::copy(&mut dec, &mut hasher).map_err(|e| mismatch(&e.to_string()))?;
+    let mut rest = dec.finish();
+    if !rest
+        .fill_buf()
+        .map_err(|e| mismatch(&e.to_string()))?
+        .is_empty()
+    {
+        return Err(mismatch("not exactly one zstd frame"));
+    }
+    if hex(&hasher.finalize()) != id.hex() {
+        return Err(mismatch("bytes do not hash to the id"));
+    }
+    Ok(())
 }
 
 /// Every object file name in the store, as ids, sorted.
@@ -105,6 +219,7 @@ mod tests {
         let id = put(&v, b"hello\x7f").unwrap();
         assert_eq!(id, hash(b"hello\x7f"));
         assert_eq!(read(&v, &id).unwrap(), b"hello\x7f");
+        assert!(check(&v, &id).is_ok());
         assert_eq!(list(&v), vec![id.clone()]);
         assert_eq!(
             put(&v, b"hello\x7f").unwrap(),
@@ -116,6 +231,7 @@ mod tests {
         let other = zstd::stream::encode_all(&b"other"[..], 3).unwrap();
         fs::write(&p, &other).unwrap();
         assert_eq!(read(&v, &id).unwrap_err().0, "object_mismatch");
+        assert_eq!(check(&v, &id).unwrap_err().0, "object_mismatch");
         let mut two = zstd::stream::encode_all(&b"hel"[..], 3).unwrap();
         two.extend(zstd::stream::encode_all(&b"lo\x7f"[..], 3).unwrap());
         fs::write(&p, &two).unwrap();
@@ -124,9 +240,33 @@ mod tests {
             "object_mismatch",
             "two frames refuse"
         );
+        assert_eq!(check(&v, &id).unwrap_err().0, "object_mismatch");
+        fs::write(&p, b"").unwrap();
+        assert_eq!(check(&v, &id).unwrap_err().0, "object_mismatch");
         put(&v, b"hello\x7f").unwrap();
         assert!(read(&v, &id).is_ok(), "put heals a corrupt copy");
         fs::remove_file(&p).unwrap();
         assert_eq!(read(&v, &id).unwrap_err().0, "object_missing");
+        assert_eq!(check(&v, &id).unwrap_err().0, "object_missing");
+    }
+
+    /// §FS-append.1 step 4: staging hashes the bytes it compresses; publish
+    /// lands them once, a second staging of the same bytes is discarded, and
+    /// an unpublished stage leaves nothing in `tmp/`.
+    #[test]
+    fn stage_publish_and_discard() {
+        let t = TempDir::new("objects-stage");
+        let v = Vault::create(&t.0.join("v")).unwrap();
+        let s = stage(&v, &b"streamed\n"[..]).unwrap();
+        assert_eq!((s.id.clone(), s.len), (hash(b"streamed\n"), 9));
+        let id = publish(&v, s).unwrap();
+        assert_eq!(read(&v, &id).unwrap(), b"streamed\n");
+        assert_eq!(
+            publish(&v, stage(&v, &b"streamed\n"[..]).unwrap()).unwrap(),
+            id
+        );
+        drop(stage(&v, &b"dropped"[..]).unwrap());
+        assert_eq!(fs::read_dir(v.tmp()).unwrap().count(), 0);
+        assert_eq!(list(&v), vec![id]);
     }
 }

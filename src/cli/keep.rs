@@ -21,7 +21,7 @@ use crate::git;
 use crate::model::ids::{encode_component, ObjectId};
 use crate::model::selectors::{ForgeKind, Selector};
 use crate::model::trees::{path_field, Mode};
-use crate::sources::capture::{coverage, evidence, relation, File, Hold, Part};
+use crate::sources::capture::{coverage, evidence, relation, Body, File, Hold, Part};
 use crate::sources::revisions::{self, Ask, Revision};
 use crate::sources::rhei::{self, Native, Root, Session};
 use crate::sources::scope::Declarations;
@@ -675,7 +675,7 @@ fn archive(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
         path: name,
         kind: "archive",
         mode: Mode::File,
-        bytes,
+        body: Body::Bytes(bytes),
     });
     let origin = w.decl.origins.first().map(|o| o.name.clone());
     let mut b = Batch::new(origin.unwrap_or_else(|| w.decl.name.clone()));
@@ -946,7 +946,11 @@ fn dispose_parts(d: &Declarations, dir: &Path) -> Result<(Vec<Part>, Vec<Failure
             print.push((
                 p.target.clone(),
                 f.path.clone(),
-                format!("{} {}", f.mode.as_str(), objects::hash(&f.bytes)),
+                format!(
+                    "{} {}",
+                    f.mode.as_str(),
+                    f.body.sha256().unwrap_or_else(|e| e.detail)
+                ),
             ));
         }
     }

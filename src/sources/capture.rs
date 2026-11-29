@@ -1,11 +1,14 @@
 //! The one append of a keep or a begin. A call's targets become parts; the
 //! parts become one tree, each under a top-level directory named by its
 //! target, and one event body whose `details.identity` is the time-free
-//! observation identity. A repeat of the same observation reuses the earlier
-//! record and stages nothing. §FS-keep.4 §FS-keep.9 §FS-append.3
+//! observation identity. Each file is read once, under the lock, hashed as it
+//! is staged; a repeat of the same observation reuses the earlier record and
+//! discards what it staged. §FS-keep.4 §FS-keep.9 §FS-append.1 §FS-append.3
 //! §DF-capture-identity
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -16,6 +19,7 @@ use crate::git;
 use crate::model::ids::{hex, ObjectId, RecordId, WorkId};
 use crate::model::trees::{check_omissions, omission, path_field, Entry, Mode, Tree};
 use crate::store::chain::{self, Draft, Plan, Txn};
+use crate::store::objects::Staged;
 use crate::store::records::Kind;
 use crate::store::{canonical, objects, random_hex, Error, Store};
 
@@ -48,7 +52,71 @@ pub struct File {
     pub path: Vec<u8>,
     pub kind: &'static str,
     pub mode: Mode,
-    pub bytes: Vec<u8>,
+    pub body: Body,
+}
+
+/// Where a file's bytes are: in memory, or in a source file that is read
+/// once, under the lock, as it is staged, so its size never sets the memory a
+/// keep needs. §FS-append.1 step 4
+#[derive(Clone, Debug)]
+pub enum Body {
+    Bytes(Vec<u8>),
+    Path(PathBuf),
+}
+
+impl Body {
+    /// The bytes' SHA-256 in hex, streamed from a source file.
+    pub fn sha256(&self) -> Result<String, Error> {
+        match self {
+            Body::Bytes(b) => Ok(sha(b)),
+            Body::Path(p) => {
+                let mut h = Sha256::new();
+                std::io::copy(&mut open(p)?, &mut h)
+                    .map_err(|e| Error::io(&p.display().to_string(), e))?;
+                Ok(hex(&h.finalize()))
+            }
+        }
+    }
+
+    /// The bytes themselves, for the small files a source parses.
+    pub fn read(&self) -> Result<Vec<u8>, Error> {
+        match self {
+            Body::Bytes(b) => Ok(b.clone()),
+            Body::Path(p) => fs::read(p).map_err(|e| Error::io(&p.display().to_string(), e)),
+        }
+    }
+}
+
+/// Opens a source file the inventory found, never through a symlink put in
+/// its place. One that vanished or was replaced since refuses with
+/// `inventory_changed`. §FS-append.1 step 4
+fn open(p: &std::path::Path) -> Result<fs::File, Error> {
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(p)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) {
+                Error::new(
+                    "inventory_changed",
+                    format!("{} changed after the inventory", p.display()),
+                )
+            } else {
+                Error::io(&p.display().to_string(), e)
+            }
+        })
+}
+
+/// Stages one file under the lock; a directory names no object.
+/// §FS-append.1 step 4 §FS-objects.2 item 3
+fn stage(txn: &Txn<'_>, f: &File) -> Result<Option<Staged>, Error> {
+    if f.mode == Mode::Directory {
+        return Ok(None);
+    }
+    match &f.body {
+        Body::Bytes(b) => txn.stage(&b[..]).map(Some),
+        Body::Path(p) => txn.stage(open(p)?).map(Some),
+    }
 }
 
 impl File {
@@ -58,13 +126,8 @@ impl File {
             path,
             kind: "directory",
             mode: Mode::Directory,
-            bytes: Vec::new(),
+            body: Body::Bytes(Vec::new()),
         }
-    }
-
-    /// The object the entry names: none for a directory.
-    fn object(&self) -> Option<&[u8]> {
-        (self.mode != Mode::Directory).then_some(&self.bytes)
     }
 }
 
@@ -246,14 +309,16 @@ fn full_path(part: &Part, rel: &[u8]) -> Vec<u8> {
     p
 }
 
-/// A part as its identity sees it: everything but time and bundle bytes.
-fn part_identity(p: &Part) -> Value {
+/// A part as its identity sees it: everything but time and bundle bytes,
+/// with each file named by the object it was staged as.
+fn part_identity(p: &Part, staged: &[Option<Staged>]) -> Value {
     let files: Vec<Value> = p
         .files
         .iter()
-        .map(|f| {
+        .zip(staged)
+        .map(|(f, s)| {
             let (k, v) = path_field(&f.path);
-            json!({k: v, "kind": f.kind, "mode": f.mode.as_str(), "object": f.object().map(sha)})
+            json!({k: v, "kind": f.kind, "mode": f.mode.as_str(), "object": s.as_ref().map(|s| s.id.hex())})
         })
         .collect();
     let omitted: Vec<Value> = p.omitted.iter().map(|(o, r)| omission(o, r)).collect();
@@ -358,7 +423,7 @@ fn build_bundles(store: &Store, parts: &mut [Part]) -> Result<(), Error> {
             path: format!("{}/bundle", job.key).into_bytes(),
             kind: "bundle",
             mode: Mode::File,
-            bytes: built.bytes,
+            body: Body::Bytes(built.bytes),
         });
     }
     Ok(())
@@ -383,14 +448,6 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         }
     }
     let policy = objects::hash(&canonical_bytes(&req.policy)?);
-    let parts: Vec<Value> = req.parts.iter().map(part_identity).collect();
-    // Each item's identity is the one a call keeping it alone would carry.
-    let item_ids: Vec<String> = parts
-        .iter()
-        .map(|p| identity(store, &req, &policy, vec![p.clone()], &Map::new()))
-        .collect::<Result<_, _>>()?;
-    let identity = identity(store, &req, &policy, parts, &req.details)?;
-    let alone = (req.details.is_empty() && !item_ids.is_empty()).then_some(item_ids.as_slice());
     let items: Vec<(String, Hold, Vec<Dep>)> = req
         .parts
         .iter()
@@ -405,6 +462,26 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         .collect();
     let omitted_rows = sorted(omitted.iter().map(|(p, r)| omission(p, r)).collect());
     let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
+        // Each file is read once, here, and hashed as it is staged: the
+        // identity names exactly the bytes held. §FS-append.1 step 4
+        let staged = req
+            .parts
+            .iter()
+            .map(|p| p.files.iter().map(|f| stage(txn, f)).collect())
+            .collect::<Result<Vec<Vec<Option<Staged>>>, Error>>()?;
+        let parts: Vec<Value> = req
+            .parts
+            .iter()
+            .zip(&staged)
+            .map(|(p, s)| part_identity(p, s))
+            .collect();
+        // Each item's identity is the one a call keeping it alone would carry.
+        let item_ids: Vec<String> = parts
+            .iter()
+            .map(|p| identity(store, &req, &policy, vec![p.clone()], &Map::new()))
+            .collect::<Result<_, _>>()?;
+        let identity = identity(store, &req, &policy, parts, &req.details)?;
+        let alone = (req.details.is_empty() && !item_ids.is_empty()).then_some(item_ids.as_slice());
         if req.reuse {
             if let Some(id) = repeat(txn, req.kind, &identity, alone)? {
                 // A repeat's receipt answers the same inventory, so it is
@@ -417,15 +494,22 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         }
         build_bundles(store, &mut req.parts)?;
         let mut entries = Vec::new();
-        for p in &req.parts {
+        for (p, staged) in req.parts.iter().zip(staged) {
+            let mut staged = staged.into_iter();
             for f in &p.files {
-                let object = f.object().map(|b| txn.put_object(b)).transpose()?;
+                // A bundle built above was not staged with the inventory.
+                let s = match staged.next() {
+                    Some(s) => s,
+                    None => stage(txn, f)?,
+                };
+                let bytes = s.as_ref().map_or(0, |s| s.len);
+                let object = s.map(|s| txn.publish(s)).transpose()?;
                 entries.push(Entry {
                     path: full_path(p, &f.path),
                     kind: f.kind.to_string(),
                     mode: f.mode,
                     object,
-                    bytes: f.bytes.len() as u64,
+                    bytes,
                 });
             }
         }

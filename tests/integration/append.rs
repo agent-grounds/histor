@@ -2,9 +2,11 @@
 //! changed store, and says so (§FS-cli.5).
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::common::{head, Env};
 use crate::fixture::{has_git, repo};
@@ -63,4 +65,96 @@ fn a_failed_head_fsync_reports_the_moved_head_without_a_receipt() {
     assert_eq!(v["status"], "noop");
     assert_eq!(v["record"], json!(moved));
     assert_eq!(v["receipt"], json!(moved));
+}
+
+/// Runs histor once, waiting with `wait4` so the peak resident set of that one
+/// child is read, and returns its exit code and peak RSS in KiB.
+#[allow(clippy::zombie_processes)] // wait4 reaps the child
+fn peak_rss(env: &Env, args: &[&str]) -> (i32, i64) {
+    use std::process::{Command, Stdio};
+    let child = Command::new(env!("CARGO_BIN_EXE_histor"))
+        .args(args)
+        .current_dir(&env.dir)
+        .env("HOME", env.dir.join("home"))
+        .env("XDG_DATA_HOME", env.dir.join("data"))
+        .env("XDG_CONFIG_HOME", env.dir.join("config"))
+        .env_remove("HISTOR_SCOPES")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut status = 0;
+    // SAFETY: an all-zero rusage is valid, and wait4 only writes through the
+    // two pointers, which outlive the call.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    let pid = unsafe { libc::wait4(child.id() as libc::pid_t, &mut status, 0, &mut usage) };
+    assert_eq!(pid, child.id() as libc::pid_t);
+    assert!(libc::WIFEXITED(status));
+    (libc::WEXITSTATUS(status), usage.ru_maxrss)
+}
+
+/// §FS-append.1 step 4: a file is read once, under the lock, hashed as it is
+/// staged through one fixed buffer, so keeping a 64 MiB file needs memory
+/// nowhere near its size. The object is held exactly, a repeat answers noop
+/// and discards what it staged, and nothing is left in `tmp/`.
+#[test]
+fn keeping_a_large_file_streams_it_in_bounded_memory() {
+    const SIZE: usize = 64 << 20;
+    let env = Env::new("append-large");
+    let plans = env.dir.join("plans");
+    let root = plans.join("p1");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("p.rhei.md"), "# Plan\n").unwrap();
+    // Incompressible, so a whole-file buffer or frame would show in the RSS.
+    // Written in chunks: the test's own peak is inherited by the child's
+    // `ru_maxrss` through exec.
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut out = fs::File::create(root.join("big.bin")).unwrap();
+    let mut hasher = Sha256::new();
+    let mut chunk = Vec::with_capacity(1 << 20);
+    for _ in 0..SIZE >> 20 {
+        chunk.clear();
+        while chunk.len() < 1 << 20 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            chunk.extend_from_slice(&x.to_le_bytes());
+        }
+        hasher.update(&chunk);
+        out.write_all(&chunk).unwrap();
+    }
+    drop(out);
+    let want: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    env.scope("demo", &[&plans], &[], &[]);
+
+    let r = root.to_str().unwrap();
+    let (code, kib) = peak_rss(&env, &["--offline", "keep", "--scope", "demo", r]);
+    assert_eq!(code, 0);
+    assert!(
+        kib < (SIZE as i64 / 1024) / 2,
+        "peak RSS {kib} KiB for a {} KiB file",
+        SIZE / 1024
+    );
+    let rec = head(&env.vault("demo"));
+    let t = crate::fixture::tree(&env, "demo", &rec);
+    let held = t.iter().find(|e| e.0.ends_with("/big.bin")).unwrap();
+    assert_eq!(held.2.as_deref(), Some(format!("object:{want}").as_str()));
+
+    let (code, kib) = peak_rss(&env, &["--offline", "keep", "--scope", "demo", r]);
+    assert_eq!(code, 0);
+    assert!(
+        kib < (SIZE as i64 / 1024) / 2,
+        "a repeat peaked at {kib} KiB"
+    );
+    assert_eq!(head(&env.vault("demo")), rec, "a repeat appends nothing");
+    let tmp: Vec<_> = fs::read_dir(env.vault("demo").join("tmp"))
+        .unwrap()
+        .collect();
+    assert!(tmp.is_empty(), "{tmp:?}");
+    let v = env.histor(&["--json", "verify", "--scope", "demo"]);
+    assert_eq!(v.json()["status"], "ok", "{}", v.out());
 }
