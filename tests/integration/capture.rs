@@ -991,6 +991,96 @@ fn a_shallow_code_base_supplies_the_base_it_holds() {
     assert_eq!(git(&restored, &["rev-parse", &format!("{x}^")]), b);
 }
 
+/// §FS-verify.2 item 3 §FS-verify.3 §FS-restore.5 §FS-revisions.5: a commit
+/// held at zero distance has no bundle, so its own oid is a prerequisite that
+/// verify checks as restore reads it: unchecked without a code base,
+/// `dependency_missing` against an inadequate one, `ok` against one holding
+/// it. A selector that verifies `ok` never restores into a missing commit.
+#[test]
+fn verify_checks_a_zero_distance_commit_against_the_code_base() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-zero-verify");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let m = git(&app, &["rev-parse", "HEAD"]);
+    let cust = env.dir.join("cust.git");
+    let app_dir = app.to_str().unwrap();
+    git(&env.dir, &["clone", "-q", "--bare", app_dir, "cust.git"]);
+    git(&env.dir, &["init", "-q", "--bare", "empty.git"]);
+    env.scope("demo", &[], &[&app], &[]);
+    let id = env.repo_id("demo");
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file)
+        .unwrap()
+        .replace("bundle     = \"self-contained\"", "bundle     = \"thin\"")
+        .replace("custodians = []", "custodians = [\"m\"]");
+    let text = format!(
+        "{text}\n[custodians.m]\nrepository = \"{id}\"\nrefs = [\"refs/heads/main\"]\nretains = \"observed-ancestors\"\nlocator = \"{}\"\n",
+        cust.display()
+    );
+    fs::write(&file, text).unwrap();
+    let k = keep(&env, &["--repo", app_dir, "main"]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    assert_eq!(k.json()["status"], "held_dependent");
+    assert_eq!(k.json()["items"][0]["tree"], serde_json::Value::Null);
+
+    let target = format!("git:sha1:{m}");
+    let empty = env.dir.join("empty.git");
+    let verify = |selector: Option<&str>, code_base: Option<&Path>| {
+        let mut a = vec!["--json", "verify", "--scope", "demo"];
+        a.extend(selector);
+        if let Some(cb) = code_base {
+            a.extend(["--code-base", cb.to_str().unwrap()]);
+        }
+        let r = env.histor(&a);
+        let doc = r.json();
+        let found: Vec<(String, String)> = doc["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                (
+                    f["code"].as_str().unwrap().to_string(),
+                    f["detail"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        (r.code, doc["status"].as_str().unwrap().to_string(), found)
+    };
+    let names = |found: &[(String, String)], code: &str| {
+        found
+            .iter()
+            .any(|(c, d)| c == code && d.starts_with(target.as_str()))
+    };
+
+    let (code, status, found) = verify(Some(&target), None);
+    assert_eq!((code, status.as_str()), (0, "ok"), "{found:?}");
+    assert!(names(&found, "external_dependency_unchecked"), "{found:?}");
+
+    for selector in [Some(target.as_str()), None] {
+        let (code, status, found) = verify(selector, Some(&empty));
+        assert_eq!((code, status.as_str()), (1, "failed"), "{found:?}");
+        assert!(names(&found, "dependency_missing"), "{found:?}");
+    }
+    let refused = env.histor(&[
+        "--json",
+        "restore",
+        "--scope",
+        "demo",
+        &target,
+        "--to",
+        "r1",
+        "--code-base",
+        empty.to_str().unwrap(),
+    ]);
+    assert_eq!(refused.code, 1, "verify and restore agree");
+
+    let (code, status, found) = verify(Some(&target), Some(&cust));
+    assert_eq!((code, status.as_str()), (0, "ok"), "{found:?}");
+    assert!(found.is_empty(), "{found:?}");
+}
+
 /// §FS-trace.9 item 2 §FS-log.1 §FS-restore.7 §DF-zero-distance-is-reached:
 /// the documented `keep --repo CHECKOUT main` after the merge, with no
 /// work, holds the landed commit at zero distance, so its record has no tree
