@@ -447,7 +447,10 @@ worktree. [§DF-explicit-binding](docs/decisions/functional/explicit-binding.md#
    bound scope does not, begin refuses with `scope_forbidden`, exit 2, names
    that scope in its detail with candidates empty, and binds nothing
    ([§FS-scope-file.5](requirements.md#5-ownership), [§FS-output.5](requirements.md#5-historerrorv1)). A
-   worktree no scope enrolls still binds.
+   worktree no scope enrolls still binds, in the scope that declares the
+   `--rhei` root or, without `--rhei`, in the scope `--scope` names, with
+   repository `null`. With neither, nothing declares the launch: begin
+   refuses with `ownership_unknown`, exit 1, and binds nothing.
 
 ### 2. Which work
 

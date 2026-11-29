@@ -216,6 +216,48 @@ fn begin_refuses_a_worktree_another_scope_owns() {
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
 }
 
+/// §FS-begin.1 item 4 §FS-scope-file.5 item 2: a worktree no scope enrolls
+/// binds in the scope `--scope` names, root or no root, and its bind record
+/// names no repository. With neither `--scope` nor `--rhei` nothing declares
+/// the launch: `ownership_unknown`, exit 1, and nothing is bound.
+#[test]
+fn begin_binds_an_unenrolled_worktree_in_the_named_scope() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-unenrolled-worktree");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let scratch = repo(&env.dir.join("scratch"), "sha1");
+    env.scope("logs", &[], &[&app], &[]);
+    let sp = scratch.to_str().unwrap();
+    let before = head(&env.vault("logs"));
+    let r = env.histor_in(&scratch, &["begin", "--repo", sp], &[], b"");
+    assert_eq!(r.code, 1);
+    assert!(r.stdout.is_empty());
+    assert_eq!(r.error()["code"], "ownership_unknown");
+    assert_eq!(head(&env.vault("logs")), before, "nothing is bound");
+
+    let r = env.histor_in(
+        &scratch,
+        &["--scope", "logs", "begin", "--repo", sp],
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(r.out().starts_with("histor:v1:"), "{}", r.out());
+    let at = head(&env.vault("logs"));
+    assert_eq!(read_record(&env.vault("logs"), &at)["kind"], "bind");
+    let b = body(&env, "logs", &at);
+    assert_eq!(b["details"]["repository"], serde_json::Value::Null);
+    let r = env.histor_in(
+        &scratch,
+        &["--scope", "logs", "begin", "--", "true"],
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+}
+
 /// §FS-begin.2 §FS-workspace.1 §FS-cli.4: `--rhei` names a rhei root; a
 /// directory holding no `*.rhei.md` plan is a usage error, exit 2, as keep
 /// says of the same directory, and nothing is bound.

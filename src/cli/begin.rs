@@ -247,13 +247,21 @@ fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         Some(p) => rhei::at_path(d, p).is_some(),
         None => revisions::enrolled(d, &top).is_some(),
     };
-    let w = resolve(g, OP, Some(&probe))?.ok_or_else(|| {
-        ErrorEnv::new(
-            OP,
-            "ownership_unknown",
-            "no authorized scope declares the launch",
-        )
-    })?;
+    let w = match resolve(g, OP, Some(&probe))? {
+        Some(w) => w,
+        // No scope enrolls the worktree, or resolve would have refused: it
+        // binds in the scope `--scope` names. §FS-begin.1 item 4
+        None if rhei_path.is_none() && g.scope.is_some() => {
+            resolve(g, OP, None)?.expect("a named scope opens")
+        }
+        None => {
+            return Err(ErrorEnv::new(
+                OP,
+                "ownership_unknown",
+                "no authorized scope declares the launch",
+            ))
+        }
+    };
     if revisions::enrolled(&w.decl, &top).is_none() {
         // A root's scope never binds a worktree another scope owns; the
         // detail names the owners, candidates stay empty. §FS-begin.1 item 4
