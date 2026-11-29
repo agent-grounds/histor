@@ -127,5 +127,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-no-vault](no-vault.md#df-no-vault-a-directory-without-vault_format-or-head-is-no-vault) | E2E r2: a directory without `VAULT_FORMAT` or `HEAD` is no vault |
 | [§DF-zero-distance-is-reached](zero-distance-is-reached.md#df-zero-distance-is-reached-a-commit-held-at-zero-distance-is-reached-through-its-item) | E2E r2: a commit held at zero distance is reached through its item |
 | [§DF-works-are-not-crossed](works-are-not-crossed.md#df-works-are-not-crossed-the-walk-never-passes-through-a-work-into-another-work) | E2E r2: the walk never passes through a work into another work |
+| [§DF-any-checkout](any-checkout.md#df-any-checkout-a-line-query-blames-in-any-readable-checkout) | E2E r2: a line query blames in any readable checkout |
 
 This index is navigational — citations should target the decision ID directly, never this file.

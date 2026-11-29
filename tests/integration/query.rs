@@ -1986,6 +1986,45 @@ fn an_unblamed_held_revision_still_answers() {
     assert!(ids.contains(&&json!(w)), "{v}");
 }
 
+/// `--repo DIR` may be any readable checkout, enrolled or not: a checkout the
+/// scope does not enroll is blamed, never refused, and its revisions, which
+/// nothing held matches, answer `no_record`, exit 0.
+/// §FS-identifiers.5 item 1 §FS-trace.10 item 3 §FS-trace.2 item 2
+/// §DF-any-checkout
+#[test]
+fn a_line_query_blames_a_checkout_the_scope_does_not_enroll() {
+    use crate::fixture::{commit, git};
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("line-unenrolled");
+    let enrolled = repo(&env.dir.join("enrolled"), "sha1");
+    let r = env.histor(&["init", "demo", "--repo", enrolled.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let other = env.dir.join("other");
+    fs::create_dir_all(&other).unwrap();
+    git(&other, &["init", "-q", "-b", "main"]);
+    let oid = commit(&other, "g", "x\n", "unrelated");
+    let r = env.histor(&[
+        "trace",
+        "--scope",
+        "demo",
+        "--repo",
+        other.to_str().unwrap(),
+        "line:g:1",
+        "--json",
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "no_record", "{v}");
+    assert_eq!(v["query"]["repository"], Value::Null, "{v}");
+    assert_eq!(
+        v["query"]["lines"]["blame"],
+        json!([{"start": 1, "end": 1, "revision": format!("git:sha1:{oid}")}]),
+        "{v}"
+    );
+}
+
 /// A thin bundle's prerequisite that a self-contained bundle of the same
 /// revision carries resolves from that bundle: restore needs no code base,
 /// applies both bundles and reports no gap. §FS-restore.5 §FS-restore.1
