@@ -830,6 +830,72 @@ fn a_zero_distance_revision_restores_from_its_code_base() {
     assert_eq!(git(&restored, &["rev-parse", &named]), m);
 }
 
+/// §FS-restore.5 §FS-restore.1 item 3 §FS-output.3 items 2 and 4
+/// §DF-unheld-revision-restore: a revision that was only linked is reached,
+/// but no record holds its bytes. Restore refuses `bytes_missing`;
+/// `--allow-partial` reports a gap with the revision as subject, an `unheld`
+/// item and a `null` receipt, never `held`.
+#[test]
+fn a_linked_but_unheld_revision_is_a_gap_not_a_receipt() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-linked");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let s = git(&app, &["rev-parse", "HEAD"]);
+    env.scope("demo", &[], &[&app], &[]);
+    let app_dir = app.to_str().unwrap();
+    let b = env.histor_in(&app, &["begin", "--scope", "demo"], &[], b"");
+    assert_eq!(b.code, 0, "{}", String::from_utf8_lossy(&b.stderr));
+    let w = String::from_utf8(b.stdout).unwrap().trim().to_string();
+    let target = format!("git:sha1:{s}");
+    let link = env.histor(&[
+        "--json", "link", "--scope", "demo", "--repo", app_dir, &target, &w, "--as", "lands",
+    ]);
+    assert_eq!(link.code, 0, "{}", String::from_utf8_lossy(&link.stderr));
+    assert_eq!(link.json()["receipt"], serde_json::Value::Null);
+
+    let restore = |to: &str, extra: &[&str]| {
+        let mut a = vec!["--json", "restore", "--scope", "demo", &target, "--to", to];
+        a.extend_from_slice(extra);
+        env.histor(&a)
+    };
+    let refused = restore("r1", &[]);
+    assert_eq!(
+        refused.code,
+        1,
+        "{}",
+        String::from_utf8_lossy(&refused.stdout)
+    );
+    assert_eq!(refused.error()["code"], "bytes_missing");
+    assert!(!env.dir.join("r1").exists(), "nothing is published");
+
+    let partial = restore("r2", &["--allow-partial"]);
+    assert_eq!(
+        partial.code,
+        0,
+        "{}",
+        String::from_utf8_lossy(&partial.stderr)
+    );
+    let v = partial.json();
+    assert_eq!(v["items"][0]["target"], target.as_str());
+    assert_eq!(v["items"][0]["status"], "unheld", "{v}");
+    assert_eq!(v["receipt"], serde_json::Value::Null, "{v}");
+    let mf: serde_json::Value =
+        serde_json::from_slice(&fs::read(env.dir.join("r2/manifest.json")).unwrap()).unwrap();
+    assert_eq!(mf["gaps"][0]["subject"], target.as_str(), "{mf}");
+    assert_eq!(mf["gaps"][0]["code"], "missing_required");
+    assert_eq!(mf["files"], serde_json::json!([]));
+
+    // Once kept, the same question is held and the item names its bytes.
+    let k = keep(&env, &["--repo", app_dir, &s]);
+    assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+    let held = restore("r3", &[]);
+    assert_eq!(held.code, 0, "{}", String::from_utf8_lossy(&held.stderr));
+    assert_eq!(held.json()["items"][0]["status"], "held");
+    assert_eq!(held.json()["receipt"], held.json()["record"]);
+}
+
 /// §FS-keep.2 item 4 §FS-revisions.7: a pull request's JSON is held as
 /// `pull.json`; `--offline` without `--from-json` is `source_unavailable`.
 #[test]

@@ -1432,9 +1432,18 @@ fn a_retained_git_id_ignores_an_unrelated_checkout_as_the_cwd() {
         );
         assert_eq!(inside.stdout, outside.stdout, "{sel}");
     }
+    // REV is only related, never held, so its export is partial. §FS-restore.5
     let r = fx.env.histor_in(
         &other,
-        &["restore", "--scope", "demo", REV, "--to", "../out"],
+        &[
+            "restore",
+            "--scope",
+            "demo",
+            REV,
+            "--to",
+            "../out",
+            "--allow-partial",
+        ],
         &[],
         b"",
     );
