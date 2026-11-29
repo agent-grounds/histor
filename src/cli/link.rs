@@ -74,9 +74,11 @@ fn invalid(detail: impl Into<String>) -> ErrorEnv {
 }
 
 /// One endpoint, resolved to exactly one entity's canonical selector. A git
-/// id is full or resolves in `--repo`; a work is one the scope recorded; an
-/// abbreviation or a host-less forge id resolves among the retained ids.
-/// §FS-link item 2
+/// id is full or resolves in `--repo`; a work, or a rhei root, run or review,
+/// is one a record of the scope names (a run or review also through its
+/// root); an abbreviation or a host-less forge id resolves among the retained
+/// ids; any other id is its producer's name. §FS-link item 2
+/// §DF-link-endpoints
 fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, ErrorEnv> {
     let sel = parse_selector(OP, s)?;
     let ns = w.namespace();
@@ -102,6 +104,22 @@ fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, Err
                 Ok(work.to_string())
             } else {
                 Err(invalid(format!("{s}: the scope has recorded no such work")))
+            }
+        }
+        Selector::Rhei { origin, root, sub } => {
+            let id = sel.to_string();
+            let root_id = Selector::Rhei {
+                origin: origin.clone(),
+                root: root.clone(),
+                sub: None,
+            }
+            .to_string();
+            if ns.contains(&id) || (sub.is_some() && ns.contains(&root_id)) {
+                Ok(id)
+            } else {
+                Err(invalid(format!(
+                    "{s}: the scope has recorded no such rhei root"
+                )))
             }
         }
         Selector::Git { .. } | Selector::BareHex(_) => {
@@ -186,6 +204,12 @@ fn link(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let w = Walk::new(Some(&store), &chain);
     let from = endpoint(&a.from, a.repo.as_ref(), &w)?;
     let to = endpoint(&a.to, a.repo.as_ref(), &w)?;
+    if from == to {
+        // No relation joins an entity to itself. §FS-link item 2
+        return Err(invalid(format!(
+            "{from}: a relation joins two different entities"
+        )));
+    }
     let ty = a.relation.as_str();
     let evidence = evidence_of(a.evidence.as_deref(), &store)?;
     let id = relation_id(&from, ty, &to, "declared", &evidence);

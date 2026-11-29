@@ -717,6 +717,58 @@ fn show_of_an_entity_prints_its_node_and_the_relations_that_touch_it() {
     }
 }
 
+/// A minted id the scope never recorded and a self-relation resolve to no
+/// relation; a run or review resolves through its recorded root.
+/// §FS-link §DF-link-endpoints
+#[test]
+fn link_refuses_unrecorded_minted_ids_and_self_relations() {
+    let fx = fixture("link-endpoints");
+    let none = json!({"record": null, "object": null, "locator": null});
+    let body = event(
+        json!([{"from": "rhei:o/r/run/1", "type": "part-of", "to": "rhei:o/r",
+                "basis": "observed", "evidence": none}]),
+        json!({}),
+    );
+    let body = put_object(&fx.vault, &canonical(&body));
+    append_record(
+        &fx.vault,
+        "capture",
+        &[WORK_A],
+        None,
+        Some(&body),
+        &[],
+        Value::Null,
+    );
+    let before = head(&fx.vault);
+    let short = REV.replacen("git:sha1:", "git:", 1);
+    for (from, to, ty) in [
+        ("rhei:o/nosuch/review/t/1", REV, "reviews"),
+        ("rhei:o/nosuch", WORK_A, "part-of"),
+        (REV, REV, "lands"),
+        (short.as_str(), REV, "lands"),
+        (WORK_A, WORK_A, "part-of"),
+    ] {
+        let r = fx
+            .env
+            .histor(&["link", "--scope", "demo", from, to, "--as", ty]);
+        assert_eq!(
+            (r.code, r.error()["code"].clone()),
+            (2, json!("selector_invalid")),
+            "{from} {ty} {to}"
+        );
+        assert_eq!(head(&fx.vault), before, "nothing written: {from} {ty} {to}");
+    }
+    for (from, to, ty) in [
+        ("rhei:o/r/review/t/1", REV, "reviews"),
+        ("rhei:o/r", WORK_A, "part-of"),
+    ] {
+        let r = fx
+            .env
+            .histor(&["link", "--scope", "demo", from, to, "--as", ty]);
+        assert_eq!(r.code, 0, "{from} {ty} {to}: {}", r.out());
+    }
+}
+
 /// §FS-restore.2 §FS-restore.3 §FS-restore.5
 #[test]
 fn restore_lays_out_a_recovery_tree_and_refuses_an_existing_destination() {

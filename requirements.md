@@ -592,9 +592,13 @@ binding reaches answers `partial` with the gap `work_unknown`
 1. TYPE is one of the seven relation types ([§FS-model.4](requirements.md#4-relations)); anything else is
    exit 2.
 2. Both endpoints are validated before anything is written: each must be a
-   well-formed selector that resolves to exactly one entity. A git id must be
-   a full oid or resolve uniquely in `--repo`; a work must be one the scope
-   has recorded. An invalid endpoint is exit 2.
+   well-formed selector that resolves to exactly one entity, and the two must
+   be different entities. A git id must be a full oid or resolve uniquely in
+   `--repo`. An id histor mints resolves only once a record of the scope
+   names it: a work, or a rhei root, run or review (a run or review also
+   through its root). A forge, session, matter or mail id is its producer's
+   own name and resolves as written. An invalid endpoint is exit 2.
+   [§DF-link-endpoints](docs/decisions/functional/link-endpoints.md#df-link-endpoints-a-link-joins-two-different-entities-histor-can-name)
 3. Link appends one `declare` record holding the assertion with basis
    `declared` and the optional evidence. An identical assertion is `noop`.
 4. A declaration is never retroactive producer evidence, and it rewrites no
