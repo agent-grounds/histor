@@ -26,18 +26,24 @@ pub fn common_dir(dir: &Path) -> Result<PathBuf, String> {
     std::fs::canonicalize(&d).map_err(|e| format!("{d}: {e}"))
 }
 
-/// Resolves a revision or local ref to the full oid of its commit, or `None`
-/// when the repository does not have it. A spec starting with `-` is never
-/// passed to git as an option.
+/// Resolves a revision or local ref to the full oid of the object it names,
+/// which must peel to a commit, or `None` when the repository does not have
+/// one. An annotated tag stays the tag, never peeled. A spec starting with
+/// `-` is never passed to git as an option. §FS-revisions.4 item 4
 pub fn resolve(dir: &Path, spec: &str) -> Result<Option<String>, String> {
     if spec.is_empty() || spec.starts_with('-') {
         return Err(format!("{spec:?} is not a revision"));
     }
-    let peeled = format!("{spec}^{{commit}}");
-    match cli::text(dir, &["rev-parse", "--verify", "--quiet", &peeled]) {
-        Ok(oid) if !oid.is_empty() => Ok(Some(oid)),
-        _ => Ok(None),
-    }
+    let verify = |s: &str| match cli::text(dir, &["rev-parse", "--verify", "--quiet", s]) {
+        Ok(oid) if !oid.is_empty() => Some(oid),
+        _ => None,
+    };
+    Ok(verify(&format!("{spec}^{{commit}}")).and_then(|_| verify(spec)))
+}
+
+/// Whether `oid` is a commit rather than a tag object.
+pub fn is_commit(dir: &Path, oid: &str) -> bool {
+    cli::text(dir, &["cat-file", "-t", oid]).is_ok_and(|t| t == "commit")
 }
 
 /// Whether every object reachable from `oid`, down to `base` when given, is

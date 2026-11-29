@@ -279,12 +279,21 @@ pub(super) fn resolve(pre: &Pre, w: &Walk<'_>) -> Result<Query, ErrorEnv> {
         }
         sel if git_parts(sel).is_some() => {
             let (format, hex) = git_parts(sel).unwrap_or_default();
+            // The object the selector names, a tag unpeeled. §FS-trace.10 item 1
             let resolved = match &pre.checkout {
-                Some(dir) => blame::resolve(dir, &hex)
-                    .map(|(oid, f)| Some(format!("git:{f}:{oid}")))
-                    .map_err(|_| {
-                        ErrorEnv::new(OP, "selector_invalid", "--repo names no such revision")
-                    })?,
+                Some(dir) => match (
+                    crate::git::revision::resolve(dir, &hex),
+                    crate::git::cli::object_format(dir),
+                ) {
+                    (Ok(Some(oid)), Ok(f)) => Some(format!("git:{f}:{oid}")),
+                    _ => {
+                        return Err(ErrorEnv::new(
+                            OP,
+                            "selector_invalid",
+                            "--repo names no such revision",
+                        ))
+                    }
+                },
                 None => {
                     if let Selector::BareHex(_) = sel {
                         return Err(ErrorEnv::new(

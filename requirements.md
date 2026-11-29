@@ -433,7 +433,9 @@ both works' trailers once each.
 pushes.
 
 1. It keeps every replaced or deleted remote head, that is every tuple whose
-   remote oid is not all zeros, as a `superseded` revision ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)).
+   remote oid is not all zeros, as a `superseded` revision ([§FS-revisions](requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held)):
+   the object the remote named, so a replaced annotated tag is kept as the
+   tag object ([§FS-revisions.4](requirements.md#4-bundles) item 4).
    Both object formats are handled: 40 or 64 zeros. With a bound work W, the
    record's `work` array names W and each kept head H is related as
    `W rewrites H` with basis `declared`, never `part-of`: a push asserts
@@ -743,7 +745,8 @@ Histor-Work: histor:v1:<32hex>
 ### 10. Resolving the query
 
 1. A git id resolves within the retained revisions, or with a readable
-   `--repo` checkout through `git rev-parse`; the query names the full oid.
+   `--repo` checkout through `git rev-parse`; the query names the full oid
+   of the object named, an annotated tag unpeeled ([§FS-revisions.4](requirements.md#4-bundles) item 4).
 2. A forge id without a host, and `pr:#N`, resolve among the retained forge
    ids; several matches are `selector_ambiguous` with the candidates.
 3. A line query blames in a readable checkout, `--repo DIR` or the current
@@ -1334,6 +1337,10 @@ git -C "$WT" push --no-verify --force-with-lease="$BRANCH:$OLD" "$REMOTE" "HEAD:
    pull-request target alone is not that commitment.
 3. A self-contained bundle is `held`; a thin one is `held_dependent`, with its
    custodian dependency in the item's `dependencies`.
+4. A revision is the object its target names, which must peel to a commit.
+   An annotated tag is held as itself, never peeled: the bundle's head is the
+   tag object, with its commit's closure, and the item's target is the tag's
+   oid. [§DF-tags-held-as-themselves](docs/decisions/functional/tags-held-as-themselves.md#df-tags-held-as-themselves-an-annotated-tag-is-held-as-the-object-it-is)
 
 ### 5. Choosing a base
 
@@ -1344,7 +1351,9 @@ git -C "$WT" push --no-verify --force-with-lease="$BRANCH:$OLD" "$REMOTE" "HEAD:
 5. Break ties by declaration order, then full ref bytes, then full base oid.
 
 With no common base the bundle is self-contained. With zero distance the delta
-is omitted, and the status is still `held_dependent`.
+is omitted, and the status is still `held_dependent`. An annotated tag is the
+exception: its own object is the delta, and git writes no prerequisite for a
+delta without commits, so its bundle is cut at the base's parents instead.
 
 ### 6. Constructing a bundle
 
