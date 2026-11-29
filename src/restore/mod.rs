@@ -329,6 +329,7 @@ pub fn tree(
         _ => omitted.push(json!({"path": "workspace/latest",
                                  "reason": "the latest is ambiguous across roots"})),
     }
+    gaps.extend(unheld_query(w, answer));
 
     // Bundle prerequisites, and commits held at zero distance: in a supplied
     // code base, or a tip of another bundle of the same repository. §FS-restore.5
@@ -431,6 +432,28 @@ pub fn tree(
     write_doc(staged, "manifest.json", &manifest)?;
     write_doc(staged, "BUILD.json", &build(w, answer))?;
     Ok(Exported { gaps, dependent })
+}
+
+/// The gap for a revision the query names that no reached record holds as
+/// a `held` or `held_dependent` item, such as one that was only linked: its
+/// bytes are missing. §FS-restore.5 §DF-unheld-revision-restore
+fn unheld_query(w: &Walk<'_>, answer: &Answer) -> Option<Value> {
+    let target = answer.value["query"]["id"].as_str()?;
+    if node_kind(target) != Some("revision") {
+        return None;
+    }
+    let holds = |i: &&Value| {
+        i["target"] == target && matches!(i["status"].as_str(), Some("held" | "held_dependent"))
+    };
+    let held = w.reached().any(|l| l.details("items").iter().any(holds));
+    (!held).then(|| {
+        gap(
+            target,
+            "missing_required",
+            "no record holds its bytes",
+            Value::Null,
+        )
+    })
 }
 
 /// A git item of the answer held at zero distance, whose base is its own

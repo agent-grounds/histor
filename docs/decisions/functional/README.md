@@ -92,5 +92,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-unreadable-invocation-is-reported](unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped) | D41: an invocation record histor cannot read is reported, never skipped |
 | [§DF-uncovered-agent-task-is-a-gap](uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap) | an agent task no invocation record covers is a named accounting gap |
 | [§DF-empty-id-names-none](empty-id-names-none.md#df-empty-id-names-none-an-empty-id-in-a-rhei-record-names-nothing) | an empty id in a rhei record names nothing |
+| [§DF-unheld-revision-restore](unheld-revision-restore.md#df-unheld-revision-restore-a-revision-no-record-holds-is-a-gap-not-a-receipt) | A revision no record holds is a gap, not a receipt |
 
 This index is navigational — citations should target the decision ID directly, never this file.

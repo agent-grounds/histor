@@ -1102,8 +1102,10 @@ JSON is `{schema: "histor.log.v1", scope, head, records}`, with one row
 3. **Anything held is an answer.** The recovery tree holds the bytes of every
    record the walk reaches ([§FS-trace.9](requirements.md#9-what-the-walk-reads)), whether or not it reaches a
    work: a held revision, root or receipt record without a work exports its
-   bytes, and a commit a held bundle carries exports that bundle. Restore refuses with `bytes_missing`, exit 1, only when the walk
-   reaches no record. [§DF-restore-held-bytes](docs/decisions/functional/restore-held-bytes.md#df-restore-held-bytes-restore-exports-what-is-held-with-or-without-a-work)
+   bytes, and a commit a held bundle carries exports that bundle. A missing
+   work never refuses: restore refuses with `bytes_missing`, exit 1, when the
+   walk reaches no record, and otherwise only over missing bytes
+   ([§FS-restore.5](requirements.md#5-missing-bytes)). [§DF-restore-held-bytes](docs/decisions/functional/restore-held-bytes.md#df-restore-held-bytes-restore-exports-what-is-held-with-or-without-a-work)
 
 ### 2. Layout
 
@@ -1195,6 +1197,13 @@ repo-key like a bundle base, its gap subject is its target, and its repository
 row lists no bundle for it. Each commit fetched from a code base is named
 `refs/bases/<oid>` in `repo/<repo-key>/`.
 [§DF-thin-bundles](docs/decisions/functional/thin-bundles.md#df-thin-bundles-bundles-are-self-contained-unless-a-custodian-retains-the-base)
+A revision the query names is held only as an item of a reached record whose
+status is `held` or `held_dependent`. When no reached record holds it, as for a
+revision that was only linked or observed under `warn`, its bytes are missing:
+its gap is `missing_required` with its target as subject, and the result's
+item is `unheld`, so its receipt is `null`
+([§FS-output.3](requirements.md#3-historresultv1) items 2 and 4).
+[§DF-unheld-revision-restore](docs/decisions/functional/unheld-revision-restore.md#df-unheld-revision-restore-a-revision-no-record-holds-is-a-gap-not-a-receipt)
 
 ### 6. Scope images
 
