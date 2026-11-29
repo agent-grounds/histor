@@ -280,6 +280,50 @@ fn archives_are_held_byte_for_byte_and_natively_verified() {
         .any(|c| c["source"] == "native-verify" && c["state"] == "unsupported"));
 }
 
+/// §FS-keep.6 item 2 §FS-append.1: the native verifier checks the bytes
+/// histor holds, never the live path. A verifier that swaps the tar on disk
+/// before reading its argument still sees the held bytes, the swapped file is
+/// not what lands, and the staged copy leaves nothing in `tmp/`.
+#[test]
+fn the_native_verifier_sees_exactly_the_held_bytes() {
+    let (env, _plans, _root) = setup("archive-swap");
+    let tar = env.dir.join("run-1.tar");
+    let bytes = b"synthetic tar bytes, first\n".repeat(4);
+    fs::write(&tar, &bytes).unwrap();
+    let seen = env.dir.join("seen");
+    let bin = env.dir.join("swap-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\nprintf 'synthetic tar bytes, swapped\\n' > '{live}'\nsha256sum \"$2\" | cut -c1-64 > '{seen}'\nexit 0\n",
+        live = tar.display(),
+        seen = seen.display(),
+    );
+    let p = bin.join("rhei");
+    fs::write(&p, script).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    let r = env.histor_with(
+        &[
+            "--json",
+            "keep",
+            "--archive",
+            tar.to_str().unwrap(),
+            "--run",
+            "run-1",
+            "--digest",
+            &"c".repeat(64),
+        ],
+        &[("PATH", &format!("{}:/usr/bin:/bin", bin.display()))],
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let held = sha256(&bytes);
+    assert_eq!(r.json()["items"][0]["target"], format!("object:{held}"));
+    assert_eq!(fs::read_to_string(&seen).unwrap().trim(), held);
+    assert_ne!(fs::read(&tar).unwrap(), bytes, "the verifier swapped it");
+    let tmp = env.vault("demo").join("tmp");
+    let left: Vec<_> = fs::read_dir(&tmp).unwrap().flatten().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// §FS-workspace.2 §FS-keep.9 item 4: a disposal holds the contained root
 /// and the uncommitted files with path, mode and bytes, omits caches, deletes
 /// nothing, and refuses an unowned boundary without copying.
