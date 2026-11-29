@@ -80,7 +80,8 @@ fn trailer(g: &Global) -> Option<(PathBuf, WorkId)> {
 /// Prints the whole proposed message, with `Histor-Work: W` added by
 /// `git interpret-trailers --if-exists addIfDifferent` when bound. A message
 /// without a final newline gets one first, or git would join the trailer to
-/// the last paragraph. Writes nothing. §FS-hook.1
+/// the last paragraph; an empty or comment-only message stays as it is, so
+/// git still aborts. Writes nothing. §FS-hook.1
 fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     let mut msg = match std::fs::read(msgfile) {
         Ok(m) => m,
@@ -95,6 +96,9 @@ fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     let Some((top, wk)) = trailer(g) else {
         return Outcome::answer(msg);
     };
+    if empty(&top, &msg) {
+        return Outcome::answer(msg);
+    }
     if msg.last().is_some_and(|&b| b != b'\n') {
         msg.push(b'\n');
     }
@@ -110,6 +114,25 @@ fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
         Ok(out) => Outcome::answer(out),
         Err(d) => Outcome::refuse(ErrorEnv::new(OP, "io_failed", d)),
     }
+}
+
+/// The line `git commit -v` puts above its diff, after the comment string;
+/// git reads no message below it.
+const SCISSORS: &[u8] = b" ------------------------ >8 ------------------------";
+
+/// True when git would abort on `msg` as empty: `git stripspace
+/// --strip-comments` leaves nothing above the first scissors line.
+/// §FS-hook.1 item 2 §DF-empty-message
+fn empty(top: &Path, msg: &[u8]) -> bool {
+    let mut end = 0;
+    for line in msg.split_inclusive(|&b| b == b'\n') {
+        if line.trim_ascii_end().ends_with(SCISSORS) {
+            break;
+        }
+        end += line.len();
+    }
+    let args = ["stripspace", "--strip-comments"];
+    git::cli::run_input(top, &args, &msg[..end]).is_ok_and(|out| out.is_empty())
 }
 
 /// Keeps every replaced or deleted remote head as `superseded` in one record
