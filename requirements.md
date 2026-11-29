@@ -920,6 +920,11 @@ Histor-Work: histor:v1:<32hex>
    one `warn` records for a pushed-over head whose objects are missing
    ([§FS-hook.2](requirements.md#2-pre-push) item 3), answers for the target it could not hold.
    [§DF-unheld-is-reached](docs/decisions/functional/unheld-is-reached.md#df-unheld-is-reached-an-unheld-observation-is-reached-through-its-target)
+   A record is also reached when a held item's `carries` ([§FS-revisions.4](requirements.md#4-bundles)
+   item 5) names a seed of the walk, a git id the query names or a blamed
+   revision: the bundle holds that commit's bytes. Carrying relates the
+   commit to nothing, so it is matched against the seeds only and never
+   spreads through the component. [§DF-bundle-carries](docs/decisions/functional/bundle-carries.md#df-bundle-carries-a-bundle-holds-every-commit-it-carries)
 3. **Bodies.** From each reached body the walk reads `relations`, the
    `coverage` rows, and in `details`: `attributes` (`{<selector>: {...}}`,
    merged oldest first; `observed_on` lists accumulate), `models`, `reviews`, `candidates`, `retired`
@@ -932,7 +937,8 @@ Histor-Work: histor:v1:<32hex>
    record for a `(subject, source)` replace an older record's, so the newest
    observation is the one the answer shows and grades. [§DF-newest-coverage](docs/decisions/functional/newest-coverage.md#df-newest-coverage-the-newest-observation-is-the-coverage) A row that names a `subject`
    outside the component is left out, as is a tree entry whose top-level
-   directory names an entity outside it. A row without `evidence` gets
+   directory names an entity outside it, unless that entity's item carries a
+   seed. A row without `evidence` gets
    `{record, object, locator}` naming its record and body.
 4. **Relation ids.** A relation's id is the SHA-256, in 64 hex digits, of the
    canonical `{basis, evidence, from, to, type}` its body holds. The same
@@ -991,7 +997,8 @@ Histor-Work: histor:v1:<32hex>
 
 ### 10. Resolving the query
 
-1. A git id resolves within the retained revisions, or with a readable
+1. A git id resolves within the retained revisions, the commits a held
+   bundle carries among them ([§FS-revisions.4](requirements.md#4-bundles) item 5), or with a readable
    `--repo` checkout through `git rev-parse`; the query names the full oid
    of the object named, an annotated tag unpeeled ([§FS-revisions.4](requirements.md#4-bundles) item 4).
    The current directory never resolves a git id, so the same selector
@@ -1074,7 +1081,7 @@ JSON is `{schema: "histor.log.v1", scope, head, records}`, with one row
 3. **Anything held is an answer.** The recovery tree holds the bytes of every
    record the walk reaches ([§FS-trace.9](requirements.md#9-what-the-walk-reads)), whether or not it reaches a
    work: a held revision, root or receipt record without a work exports its
-   bytes. Restore refuses with `bytes_missing`, exit 1, only when the walk
+   bytes, and a commit a held bundle carries exports that bundle. Restore refuses with `bytes_missing`, exit 1, only when the walk
    reaches no record. [§DF-restore-held-bytes](docs/decisions/functional/restore-held-bytes.md#df-restore-held-bytes-restore-exports-what-is-held-with-or-without-a-work)
 
 ### 2. Layout
@@ -1592,9 +1599,9 @@ Updates to `refs/` and `index/` follow, and they cannot retract anything.
 A call that publishes no record at step 6 (a refusal such as
 `inventory_changed`, a failure, a reused receipt) removes every object file
 its step 4 created before it releases the lock, so the store is as it was and
-stdout stays empty (§FS-cli.5 item 2). An object file that was already there
+stdout stays empty ([§FS-cli.5](requirements.md#5-the-store-is-never-silent-about-a-change) item 2). An object file that was already there
 stays. Only a crash leaves staged objects behind, as informational
-`unreferenced_object` findings. §DF-refusal-leaves-no-objects
+`unreferenced_object` findings. [§DF-refusal-leaves-no-objects](docs/decisions/functional/refusal-leaves-no-objects.md#df-refusal-leaves-no-objects-a-call-that-appends-no-record-leaves-no-object)
 
 Step 4 streams. Each source file is read once, under the lock, and hashed as
 it is staged in `tmp/` through one fixed buffer, so the bytes an id names are
@@ -1707,6 +1714,11 @@ git -C "$WT" push --no-verify --force-with-lease="$BRANCH:$OLD" "$REMOTE" "HEAD:
    An annotated tag is held as itself, never peeled: the bundle's head is the
    tag object, with its commit's closure, and the item's target is the tag's
    oid. [§DF-tags-held-as-themselves](docs/decisions/functional/tags-held-as-themselves.md#df-tags-held-as-themselves-an-annotated-tag-is-held-as-the-object-it-is)
+5. A bundle holds every commit it carries, not only its head: the item's
+   `carries` lists, sorted, the canonical selectors of the commits reachable
+   from the target and not from the bundle's prerequisites, other than the
+   target itself, and is absent when there are none. A commit below a thin
+   bundle's base stays the custodian's. [§DF-bundle-carries](docs/decisions/functional/bundle-carries.md#df-bundle-carries-a-bundle-holds-every-commit-it-carries)
 
 ### 5. Choosing a base
 
@@ -1799,7 +1811,9 @@ delta without commits, so its bundle is cut at the base's parents instead.
 4. Keeping a revision reads its commit's `Histor-Work:` trailers, as
    `git log -1 --format=%(trailers:key=Histor-Work,valueonly)` prints them,
    and records the revision `part-of` each well-formed work with basis
-   `recorded` and locator `Histor-Work`; a malformed value joins nothing. Only
+   `recorded` and locator `Histor-Work`; a malformed value joins nothing. Each
+   commit its bundle carries ([§FS-revisions.4](requirements.md#4-bundles) item 5) is read and joined the
+   same way, so a rebased branch's commits each reach their work. Only
    a commit the keep holds is read, so trace never reads the source
    repository for a join. [§DF-trailer-joins](docs/decisions/functional/trailer-joins.md#df-trailer-joins-a-held-commits-trailer-joins-it-to-its-work)
 5. Keeping a pull request reads the `Histor-Work:` lines of its description's

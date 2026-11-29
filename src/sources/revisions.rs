@@ -146,6 +146,10 @@ pub fn revision(decl: &Declarations, ask: &Ask, spec: &str) -> Result<Revision, 
     observe(&mut p, revision::full_ref(&ask.repo, spec));
     describe(&mut p, ask, Some(&oid));
     join_trailers(&mut p, ask, &oid)?;
+    if let Some(job) = &p.bundle {
+        let not = job.base.clone();
+        carry(&mut p, ask, &oid, not.as_deref())?;
+    }
     p.details.insert("base".into(), json!(base_sel));
     p.details.insert(
         "distance".into(),
@@ -216,6 +220,34 @@ fn join_trailers(p: &mut Part, ask: &Ask, oid: &str) -> Result<(), Error> {
         let ev = evidence(None, Some(TRAILER));
         p.relations
             .push(relation(&p.target, "part-of", &w, "recorded", ev));
+    }
+    Ok(())
+}
+
+/// The commits the bundle carries besides its target, as the item's sorted
+/// `carries`, absent when none; each is `part-of` the well-formed works its
+/// own trailers name, basis `recorded`. §FS-revisions.4 item 5
+/// §FS-revisions.8 item 4 §DF-bundle-carries
+fn carry(p: &mut Part, ask: &Ask, oid: &str, not: Option<&str>) -> Result<(), Error> {
+    let commits =
+        revision::carried(&ask.repo, oid, not, TRAILER).map_err(|d| Error::new("io_failed", d))?;
+    let mut carries = BTreeSet::new();
+    for (c, values) in commits.into_iter().filter(|(c, _)| c != oid) {
+        let sel = selector(&ask.format, &c);
+        let works: BTreeSet<String> = values
+            .iter()
+            .filter_map(|v| WorkId::parse(v))
+            .map(|w| w.to_string())
+            .collect();
+        for w in works {
+            let ev = evidence(None, Some(TRAILER));
+            p.relations
+                .push(relation(&sel, "part-of", &w, "recorded", ev));
+        }
+        carries.insert(sel);
+    }
+    if !carries.is_empty() {
+        p.details.insert("carries".into(), json!(carries));
     }
     Ok(())
 }

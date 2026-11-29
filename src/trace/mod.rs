@@ -232,6 +232,9 @@ pub struct Loaded<'a> {
     /// The targets of its unheld items: a durable unheld observation answers
     /// for what it could not hold. §FS-trace.9 item 2 §DF-unheld-is-reached
     pub unheld: BTreeSet<String>,
+    /// Each held item's target and the commits its bundle carries besides it.
+    /// §FS-revisions.4 item 5
+    pub carried: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Loaded<'_> {
@@ -287,6 +290,22 @@ pub fn top_level(path: &[u8]) -> Option<String> {
     crate::sources::capture::untop(std::str::from_utf8(first).ok()?)
 }
 
+/// Each item's target and its `carries`, for the items that have one.
+/// §FS-revisions.4 item 5
+fn item_carries(body: &Value) -> BTreeMap<String, BTreeSet<String>> {
+    body["details"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let t = i["target"].as_str()?;
+            let cs = i["carries"].as_array()?;
+            let cs = cs.iter().filter_map(|c| c.as_str().map(str::to_string));
+            Some((t.to_string(), cs.collect()))
+        })
+        .collect()
+}
+
 /// The targets of a body's items in `status`: a loss record's `loss` items
 /// (§FS-workspace.3) or any record's `unheld` ones (§FS-trace.9 item 2).
 fn item_targets(body: &Value, status: &str) -> BTreeSet<String> {
@@ -306,6 +325,9 @@ pub struct Walk<'a> {
     /// The cut, oldest first.
     pub records: Vec<Loaded<'a>>,
     pub component: BTreeSet<String>,
+    /// The entities the query names, the only ones carriage answers for.
+    /// §FS-trace.9 item 2
+    seeds: BTreeSet<String>,
     pub reached: Vec<bool>,
     states: RefCell<BTreeMap<ObjectId, &'static str>>,
 }
@@ -366,6 +388,10 @@ impl<'a> Walk<'a> {
                 Body::Ok(v) => item_targets(v, "unheld"),
                 _ => BTreeSet::new(),
             };
+            let carried = match &body {
+                Body::Ok(v) => item_carries(v),
+                _ => BTreeMap::new(),
+            };
             records.push(Loaded {
                 id,
                 rec,
@@ -375,6 +401,7 @@ impl<'a> Walk<'a> {
                 targets,
                 lost,
                 unheld,
+                carried,
             });
         }
         Walk {
@@ -382,6 +409,7 @@ impl<'a> Walk<'a> {
             reached: vec![false; records.len()],
             records,
             component: BTreeSet::new(),
+            seeds: BTreeSet::new(),
             states: RefCell::new(BTreeMap::new()),
         }
     }
@@ -389,6 +417,7 @@ impl<'a> Walk<'a> {
     /// Walks from the seeds to the fixed point. §FS-trace.9 items 1-2
     pub fn start(&mut self, seeds: &[String]) {
         self.component = seeds.iter().cloned().collect();
+        self.seeds = self.component.clone();
         self.reached = vec![false; self.records.len()];
         self.close();
     }
@@ -403,6 +432,7 @@ impl<'a> Walk<'a> {
                 out.insert(r.to.clone());
             }
             out.extend(l.targets.iter().cloned());
+            out.extend(l.carried.values().flatten().cloned());
             out.extend(l.rec.work.iter().map(ToString::to_string));
         }
         out
@@ -428,10 +458,16 @@ impl<'a> Walk<'a> {
     }
 
     /// The component and reached records of a walk from `seeds`, leaving
-    /// this walk's own unchanged. §FS-trace.9 items 1-2
+    /// this walk's own unchanged. A record whose bundle carries a seed is
+    /// reached, but carriage never grows the component. §FS-trace.9 items 1-2
+    /// §DF-bundle-carries
     pub fn reach(&self, seeds: &[String]) -> (BTreeSet<String>, Vec<bool>) {
         let mut component: BTreeSet<String> = seeds.iter().cloned().collect();
-        let mut reached = vec![false; self.records.len()];
+        let mut reached: Vec<bool> = self
+            .records
+            .iter()
+            .map(|l| l.carried.values().flatten().any(|c| seeds.contains(c)))
+            .collect();
         loop {
             let mut changed = false;
             for (i, l) in self.records.iter().enumerate() {
@@ -494,13 +530,19 @@ impl<'a> Walk<'a> {
     }
 
     /// The tree entries of a reached record that belong to the answer: those
-    /// whose target is in the component or that name no entity.
+    /// whose target is in the component or carries a seed, or that name no
+    /// entity. §FS-trace.9 item 3 §DF-bundle-carries
     pub fn entries<'b>(&self, l: &'b Loaded<'_>) -> Vec<&'b Entry> {
+        let carries_seed = |t: &str| {
+            l.carried
+                .get(t)
+                .is_some_and(|cs| cs.iter().any(|c| self.seeds.contains(c)))
+        };
         l.tree
             .iter()
             .flat_map(|t| t.entries.iter())
             .filter(|e| match top_level(&e.path) {
-                Some(t) if names_entity(&t) => self.component.contains(&t),
+                Some(t) if names_entity(&t) => self.component.contains(&t) || carries_seed(&t),
                 _ => true,
             })
             .collect()

@@ -1504,6 +1504,84 @@ fn a_line_query_by_repository_id_blames_the_held_revision() {
     );
 }
 
+/// A commit a held bundle carries is held: its own trailer joins it to its
+/// work, a carried commit without one answers `partial` with `work_unknown`
+/// and the bundle, a line it last changed reaches what it reaches, restore
+/// exports the bundle, and carriage never spreads to a later bundle.
+/// §FS-revisions.4 item 5 §FS-revisions.8 item 4 §FS-trace.9 item 2
+/// §FS-trace.2 item 2 §FS-restore.1 item 3 §DF-bundle-carries
+#[test]
+fn a_commit_a_held_bundle_carries_is_held() {
+    use crate::fixture::{commit, git};
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("carried");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let first = git(&app, &["rev-parse", "HEAD"]);
+    let w = format!("histor:v1:{}", "c".repeat(32));
+    let w2 = format!("histor:v1:{}", "d".repeat(32));
+    let a = commit(
+        &app,
+        "a.txt",
+        "one\ntwo\n",
+        &format!("A\n\nHistor-Work: {w}"),
+    );
+    let b = commit(
+        &app,
+        "a.txt",
+        "one\ntwo\n3\n",
+        &format!("B\n\nHistor-Work: {w}"),
+    );
+    env.scope("demo", &[], &[&app], &[]);
+    let dir = app.to_str().unwrap();
+    let r = env.histor(&["keep", "--scope", "demo", "--repo", dir, &b, "--work", &w]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let ask = |args: &[&str]| -> Value {
+        let r = env.histor(&[&["--json", "trace", "--scope", "demo"][..], args].concat());
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        r.json()
+    };
+    let has = |v: &Value, key: &str, field: &str, want: &str| {
+        v[key].as_array().unwrap().iter().any(|n| n[field] == want)
+    };
+    let (sa, sb, sf) = (
+        format!("git:sha1:{a}"),
+        format!("git:sha1:{b}"),
+        format!("git:sha1:{first}"),
+    );
+
+    let t = ask(&[&sa]);
+    assert_eq!(t["status"], "partial", "{t}");
+    assert!(has(&t, "nodes", "id", &w), "{t}");
+    assert!(!has(&t, "gaps", "code", "cause_unknown"), "{t}");
+    assert!(has(&t, "artifacts", "kind", "bundle"), "{t}");
+
+    let t = ask(&[&sf]);
+    assert_eq!(t["status"], "partial", "{t}");
+    assert!(has(&t, "gaps", "code", "work_unknown"), "{t}");
+    assert!(!has(&t, "nodes", "id", &w), "{t}");
+    assert_eq!(t["artifacts"].as_array().unwrap().len(), 1, "{t}");
+
+    let rev = ["--repo", dir, "--rev", &sb];
+    let t = ask(&[&rev[..], &["line:a.txt:2"]].concat());
+    assert_eq!(t["status"], "partial", "{t}");
+    assert!(has(&t, "nodes", "id", &w), "{t}");
+
+    let out = env.histor(&["restore", "--scope", "demo", &sa, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let key = env.repo_id("demo").replace(':', "-");
+    assert!(env.dir.join(format!("out/bundles/{key}")).is_dir());
+
+    let c = commit(&app, "a.txt", "one\ntwo\n3\n4\n", "C");
+    let r = env.histor(&["keep", "--scope", "demo", "--repo", dir, &c, "--work", &w2]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let t = ask(&[&w]);
+    assert!(has(&t, "nodes", "id", &sa), "{t}");
+    assert_eq!(t["artifacts"].as_array().unwrap().len(), 1, "{t}");
+    assert!(!has(&t, "nodes", "id", &w2), "{t}");
+}
+
 /// Equivalent spellings resolve to one full-id query and so to the same bytes:
 /// an encoded `/` in a line path is the path separator, and an alias in
 /// `--repo` is the logical id it names; an alias the scope file does not
