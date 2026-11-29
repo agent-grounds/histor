@@ -137,7 +137,8 @@ fn fields(name: &str, r: &Value) -> String {
 
 /// Text in the section order selector, status, coverage, provenance,
 /// reviews, models, artifacts, candidates, gaps. The selector section prints
-/// the resolved full revision; `--models` expands the model rows. Each row
+/// the resolved full revision and each blame run; `--models` expands the
+/// model rows. Each row
 /// is one readable line in JSON order; JSON stays the byte-stable
 /// projection. No ANSI, no wrapping. §FS-trace.4 §FS-output.1
 /// §DF-readable-trace-text
@@ -160,6 +161,11 @@ pub fn text(a: &Answer, models: bool) -> Vec<u8> {
     }
     if let (Some(s), Some(e)) = (q["lines"]["start"].as_u64(), q["lines"]["end"].as_u64()) {
         put("lines", format!("{s}-{e}"));
+    }
+    // Each run of the blame, its revision abbreviated as a row's. §FS-trace.4
+    for r in rows(&q["lines"], "blame") {
+        let (s, e) = (&r["start"], &r["end"]);
+        put("blame", format!("{s}-{e} {}", word(&r["revision"])));
     }
     put("projection", PROJECTION.to_string());
     put("scope", line(&v["scope"]));

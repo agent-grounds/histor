@@ -101,19 +101,45 @@ pub struct Query {
     pub repository: Option<String>,
     pub revision: Option<String>,
     pub seeds: Vec<String>,
-    /// The revisions a line query resolved to. §FS-coverage.5
-    pub blamed: Vec<String>,
+    /// A line query's blame: `(start, end, revision)` runs in line order,
+    /// empty when no resolver answered. §FS-trace.5 §DF-line-blame-runs
+    pub blame: Vec<(u32, u32, String)>,
     /// Coverage rows and gaps the resolution itself contributes.
     pub coverage: Vec<Value>,
     pub gaps: Vec<Value>,
 }
 
 impl Query {
+    /// The distinct revisions a line query resolved to, first line first.
+    /// §FS-coverage.5
+    pub fn blamed(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (_, _, r) in &self.blame {
+            if !out.contains(r) {
+                out.push(r.clone());
+            }
+        }
+        out
+    }
+
+    /// Sets the blame runs and seeds the walk with their revisions.
+    /// §FS-trace.10 item 3
+    pub fn set_blame(&mut self, blame: Vec<(u32, u32, String)>) {
+        self.blame = blame;
+        self.seeds = self.blamed();
+    }
+
     pub fn to_value(&self) -> Value {
+        let blame: Option<Vec<Value>> = (!self.blame.is_empty()).then(|| {
+            self.blame
+                .iter()
+                .map(|(s, e, r)| json!({"end": e, "revision": r, "start": s}))
+                .collect()
+        });
         json!({
             "id": self.id,
             "kind": self.kind,
-            "lines": self.lines.map(|(s, e)| json!({"end": e, "start": s})),
+            "lines": self.lines.map(|(s, e)| json!({"blame": blame, "end": e, "start": s})),
             "path": self.path,
             "repository": self.repository,
             "revision": self.revision,
@@ -397,33 +423,39 @@ impl<'a> Walk<'a> {
     }
 
     fn close(&mut self) {
+        let seeds: Vec<String> = self.component.iter().cloned().collect();
+        (self.component, self.reached) = self.reach(&seeds);
+    }
+
+    /// The component and reached records of a walk from `seeds`, leaving
+    /// this walk's own unchanged. §FS-trace.9 items 1-2
+    pub fn reach(&self, seeds: &[String]) -> (BTreeSet<String>, Vec<bool>) {
+        let mut component: BTreeSet<String> = seeds.iter().cloned().collect();
+        let mut reached = vec![false; self.records.len()];
         loop {
             let mut changed = false;
             for (i, l) in self.records.iter().enumerate() {
                 let touches = l
                     .relations
                     .iter()
-                    .any(|r| self.component.contains(&r.from) || self.component.contains(&r.to));
+                    .any(|r| component.contains(&r.from) || component.contains(&r.to));
                 let named = l
                     .rec
                     .work
                     .iter()
-                    .any(|w| self.component.contains(&w.to_string()))
-                    || l.targets.iter().any(|t| self.component.contains(t))
-                    || l.lost.iter().any(|t| self.component.contains(t))
-                    || l.unheld.iter().any(|t| self.component.contains(t));
-                if !self.reached[i] && (touches || named) {
-                    self.reached[i] = true;
+                    .any(|w| component.contains(&w.to_string()))
+                    || l.targets.iter().any(|t| component.contains(t))
+                    || l.lost.iter().any(|t| component.contains(t))
+                    || l.unheld.iter().any(|t| component.contains(t));
+                if !reached[i] && (touches || named) {
+                    reached[i] = true;
                     changed = true;
                 }
             }
             let mut add = Vec::new();
             for l in self.records.iter() {
                 for r in &l.relations {
-                    let (f, t) = (
-                        self.component.contains(&r.from),
-                        self.component.contains(&r.to),
-                    );
+                    let (f, t) = (component.contains(&r.from), component.contains(&r.to));
                     if f && !t {
                         add.push(r.to.clone());
                     } else if t && !f {
@@ -432,10 +464,10 @@ impl<'a> Walk<'a> {
                 }
             }
             for a in add {
-                changed |= self.component.insert(a);
+                changed |= component.insert(a);
             }
             if !changed {
-                return;
+                return (component, reached);
             }
         }
     }
@@ -500,8 +532,19 @@ impl<'a> Walk<'a> {
     /// The works the answer reaches: works of the component that a reached
     /// record names, sorted. A queried work nothing retains is not one.
     pub fn works(&self) -> Vec<String> {
-        let named: BTreeSet<String> = self.reached().flat_map(|l| self.named_by(l)).collect();
-        self.component
+        self.works_in(&self.component, &self.reached)
+    }
+
+    /// The works of `component` that a record in `reached` names, sorted.
+    pub fn works_in(&self, component: &BTreeSet<String>, reached: &[bool]) -> Vec<String> {
+        let named: BTreeSet<String> = self
+            .records
+            .iter()
+            .zip(reached)
+            .filter(|(_, r)| **r)
+            .flat_map(|(l, _)| self.named_by(l))
+            .collect();
+        component
             .iter()
             .filter(|c| node_kind(c) == Some("work") && named.contains(*c))
             .cloned()
@@ -924,7 +967,8 @@ pub fn answer(
 
     // A line's editor needs a recorded or observed authored relation.
     // §FS-coverage.5
-    for rev in &q.blamed {
+    let blamed = q.blamed();
+    for rev in &blamed {
         let known = relations.iter().any(|r| {
             rel(r, "type") == "authored"
                 && &rel(r, "to") == rev
@@ -954,12 +998,28 @@ pub fn answer(
     // partial, and only a query nothing held matches is no_record.
     // §FS-trace.9 item 7 §FS-trace.9 item 8 §DF-held-is-an-answer
     let reached_any = w.reached_any();
-    if !reached_any {
-        let d = "no retained record is reached";
-        push_gap(&mut gaps, gap(&q.id, "cause_unknown", d, Value::Null));
-    } else if works.is_empty() {
-        let d = "the held records reach no work";
-        push_gap(&mut gaps, gap(&q.id, "work_unknown", d, Value::Null));
+    // A line query grades each blamed revision by its own walk. §DF-line-blame-runs
+    let graded: Vec<(String, bool, bool)> = match blamed.as_slice() {
+        [] => vec![(q.id.clone(), reached_any, !works.is_empty())],
+        [one] => vec![(one.clone(), reached_any, !works.is_empty())],
+        many => many
+            .iter()
+            .map(|rev| {
+                let (component, reached) = w.reach(std::slice::from_ref(rev));
+                let any = reached.iter().any(|r| *r);
+                let work = !w.works_in(&component, &reached).is_empty();
+                (rev.clone(), any, work)
+            })
+            .collect(),
+    };
+    for (subject, any, work) in graded {
+        if !any {
+            let d = "no retained record is reached";
+            push_gap(&mut gaps, gap(&subject, "cause_unknown", d, Value::Null));
+        } else if !work {
+            let d = "the held records reach no work";
+            push_gap(&mut gaps, gap(&subject, "work_unknown", d, Value::Null));
+        }
     }
     let status = if !reached_any {
         "no_record"

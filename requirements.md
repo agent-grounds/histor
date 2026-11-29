@@ -794,8 +794,9 @@ erasure recorded up to `HEAD`: an older cut never resurrects erased bytes.
 
 Sections come in this order: selector, status, coverage, provenance, reviews,
 models, artifacts, candidates, gaps. The resolved full oid of an implicit
-revision is printed in the selector section. `--models` expands the models
-section; JSON always carries the model rows.
+revision is printed in the selector section, and so is each run of a line
+query's blame, as `blame <start>-<end> <revision>`. `--models` expands the
+models section; JSON always carries the model rows.
 
 Each row prints on one readable line, in JSON order: the row's name, then
 its fields separated by single spaces. Record, object and git ids abbreviate
@@ -831,7 +832,9 @@ stays the byte-stable projection. [§DF-text-string-lists](docs/decisions/functi
 
 `head` is the cut, `erasure_head` the latest erasure record in force or
 `null`, `scope` the answering scope id or `null`, and `query.lines` is
-`{end, start}` or `null`.
+`{blame, end, start}` or `null`. `blame` lists the runs of consecutive lines
+blamed to one revision, `{end, revision, start}` in line order, or is `null`
+when no resolver answered ([§FS-trace.10](requirements.md#10-resolving-the-query) item 3).
 
 | Collection | Row shape | Sort key |
 |---|---|---|
@@ -974,7 +977,11 @@ Histor-Work: histor:v1:<32hex>
    evidence ([§FS-workspace.3](requirements.md#3-loss)); `cause_unknown`: the answer reaches no retained record;
    `work_unknown`: the answer reaches a retained record, such as a held root,
    archive, revision or session or an unheld observation, but no work, with
-   the query as subject.
+   the query as subject. A line query that blamed grades each blamed revision
+   instead, by the walk from that revision alone and with the revision as
+   subject, so a range names the lines that reach no work and gives them the
+   row the lines alone would give.
+   [§DF-line-blame-runs](docs/decisions/functional/line-blame-runs.md#df-line-blame-runs-a-line-answer-maps-each-run-of-lines-to-its-revision)
 8. **Status.** `no_record` when the answer reaches no retained record,
    whatever facts it lists; otherwise `partial` when any gap exists, else
    `complete`. A held entity that reaches no work is therefore `partial`,
@@ -993,7 +1000,8 @@ Histor-Work: histor:v1:<32hex>
    ids; several matches are `selector_ambiguous` with the candidates.
 3. A line query blames in a readable checkout, `--repo DIR` or the current
    directory, at `--rev` or the checkout's `HEAD`; its seeds are the blamed
-   revisions. A path missing at the revision is `path_missing` and a range
+   revisions, and `query.lines.blame` names the revision of each run of lines
+   ([§FS-trace.5](requirements.md#5-json)). A path missing at the revision is `path_missing` and a range
    beyond the file is `selector_invalid`, both exit 2. A logical repository id
    never invents a `HEAD`: with `--rev` it blames the held revision instead.
    Every bundle of that repository the cut holds is unbundled into a scratch
