@@ -131,9 +131,16 @@ pub fn is_root(dir: &Path) -> bool {
 
 const SKIP: [&[u8]; 4] = [b"runtime", b"target", b"node_modules", b".git"];
 
-/// The roots under `dir`, not entering a root. Depth-limited.
-pub fn find_roots(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    if is_root(dir) {
+/// The roots under `dir`, not entering a root. Depth-limited. A directory
+/// holding a plan is a root only where `within` holds (under a plan root);
+/// elsewhere it is no root and the search enters it. §FS-workspace.1
+pub fn find_roots(
+    dir: &Path,
+    depth: usize,
+    within: &dyn Fn(&Path) -> bool,
+    out: &mut Vec<PathBuf>,
+) {
+    if is_root(dir) && within(dir) {
         out.push(dir.to_path_buf());
         return;
     }
@@ -144,7 +151,7 @@ pub fn find_roots(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let name = e.file_name();
         let skip = name.as_bytes().starts_with(b".") || SKIP.contains(&name.as_bytes());
         if !skip && e.file_type().is_ok_and(|t| t.is_dir()) {
-            find_roots(&e.path(), depth - 1, out);
+            find_roots(&e.path(), depth - 1, within, out);
         }
     }
 }
@@ -175,7 +182,7 @@ pub fn roots(decl: &Declarations) -> Vec<Root> {
         for pattern in &o.plan_roots {
             for plan_root in expand(pattern) {
                 let mut found = Vec::new();
-                find_roots(&plan_root, 4, &mut found);
+                find_roots(&plan_root, 4, &|_| true, &mut found);
                 for path in found.into_iter().filter(|p| !excluded(o, p)) {
                     if let Ok(id) = root_id(&o.id, &path) {
                         out.push(Root {

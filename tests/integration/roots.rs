@@ -1507,3 +1507,53 @@ fn dispose_holds_head_and_commits_no_remote_keeps() {
     }
     assert!(!items.iter().any(|i| i["oid"] == pushed.as_str()));
 }
+
+/// §FS-workspace.1 §FS-workspace.2: a root is found under an origin's plan
+/// roots. Committed plans outside every plan root are no roots: the disposal
+/// holds without refusing, and the search enters their directory, so an
+/// enrolled root below one is still held.
+#[test]
+fn dispose_ignores_plans_outside_every_plan_root() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-stray-plans");
+    let app = repo(&env.dir.join("app"), "sha1");
+    fs::create_dir_all(app.join("fixtures/plans/x")).unwrap();
+    fs::create_dir_all(app.join("docs")).unwrap();
+    commit(
+        &app,
+        "fixtures/plans/x/p.rhei.md",
+        "# synthetic\n",
+        "fixture",
+    );
+    let tip = commit(&app, "docs/notes.rhei.md", "# synthetic\n", "notes");
+    git(&app, &["update-ref", "refs/remotes/origin/main", &tip]);
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    rhei_root(
+        &wt.join("docs/panta/p"),
+        "s-5",
+        &env.dir.join("sessions/s-5.jsonl"),
+    );
+    env.scope("demo", &[&wt.join("docs/panta")], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held");
+    let targets: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap())
+        .collect();
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    assert_eq!(targets.len(), 2, "{targets:?}");
+    assert!(targets.contains(&ws.as_str()), "{targets:?}");
+    assert!(targets.iter().any(|t| t.starts_with("rhei:local/")));
+}
