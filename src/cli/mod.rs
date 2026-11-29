@@ -812,6 +812,16 @@ pub fn parse_selector(op: &str, s: &str) -> Result<Selector, ErrorEnv> {
         .map_err(|r| ErrorEnv::new(op, "selector_invalid", r.detail).with_candidates(r.candidates))
 }
 
+/// Bare hex refused by a command that takes no `--repo`, so the hint is the
+/// typed form alone. §FS-identifiers.3 item 3 §DF-selector-hints
+pub fn bare_hex_refused(op: &str, hex: &str) -> ErrorEnv {
+    ErrorEnv::new(
+        op,
+        "selector_invalid",
+        format!("bare hex is no {op} selector; write git:{hex}"),
+    )
+}
+
 /// Parses the value of an option that takes one selector form, `form` as a
 /// refusal names it. Any other value is refused naming that form, never with
 /// the positional selector's hints; a value `typed` as the form keeps its own

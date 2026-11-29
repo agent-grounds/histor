@@ -358,9 +358,27 @@ pub fn parse(s: &str) -> Result<Selector, Refusal> {
         let digits = hex_ref(s, 64, "git")?;
         return Ok(Selector::BareHex(digits.digits().to_string()));
     }
+    if rev_expression(s) {
+        return Err(not_a_revision_id(s));
+    }
     refuse(format!(
         "not a selector: {s:?}; lines are line:{s}:<start>[-<end>]"
     ))
+}
+
+/// Whether colon-less text names a revision the way git does: `HEAD`, `@`, or
+/// text holding `~`, `^` or `@{`, which no ref name holds. §FS-identifiers.2 item 3
+fn rev_expression(s: &str) -> bool {
+    s == "HEAD" || s == "@" || s.contains(['~', '^']) || s.contains("@{")
+}
+
+/// The refusal of colon-less text that names a revision by a name or an
+/// expression rather than by its id. §FS-identifiers.2 item 3 §DF-selector-hints
+pub fn not_a_revision_id(s: &str) -> Refusal {
+    Refusal {
+        detail: format!("a revision is git:<12-64 lowercase hex>, not {s:?}"),
+        candidates: Vec::new(),
+    }
 }
 
 /// The shortest abbreviation git itself accepts.
@@ -527,6 +545,12 @@ mod tests {
             hint("abc"),
             "not a selector: \"abc\"; lines are line:abc:<start>[-<end>]"
         );
+        for rev in ["HEAD", "@", "HEAD~1", "main^2", "main@{1}"] {
+            assert_eq!(
+                hint(rev),
+                format!("a revision is git:<12-64 lowercase hex>, not {rev:?}")
+            );
+        }
         assert!(
             hint("commit:abc").starts_with("unknown selector type \"commit:\"; types are histor,")
         );

@@ -51,6 +51,9 @@ fn show(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         ));
     }
     let sel = parse_selector(OP, &a.selector)?;
+    if let Selector::BareHex(h) = &sel {
+        return Err(super::bare_hex_refused(OP, h));
+    }
     let probe = |_: &Target, s: &Store| {
         let Ok((_, chain)) = cut(OP, s, None) else {
             return false;

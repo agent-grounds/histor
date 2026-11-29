@@ -137,7 +137,9 @@ fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, Err
                 return Ok(format!("git:{f}:{oid}"));
             }
             if let Selector::BareHex(_) = sel {
-                return Err(invalid("bare hex names a git revision only with --repo"));
+                return Err(invalid(format!(
+                    "bare hex names a git revision only with --repo; write git:{hex}"
+                )));
             }
             match (format, hex.len()) {
                 (Some("sha1"), 40) | (None, 40) => Ok(format!("git:sha1:{hex}")),
