@@ -36,16 +36,20 @@ use crate::store::{canonical, Error, Finding, Store};
 #[command(name = "histor", version, color = ColorChoice::Never)]
 #[command(about = "The witness of how each change was made")]
 pub struct Cli {
-    /// The scope, by name. §FS-cli.2 item 1
+    /// The scope, by name.
+    // §FS-cli.2 item 1, its help free of spec points: §FS-cli.8 item 3
     #[arg(long, global = true, value_name = "S")]
     pub scope: Option<String>,
-    /// A vault directory, such as a replica. §FS-cli.2 item 2
+    /// A vault directory, such as a replica.
+    // §FS-cli.2 item 2
     #[arg(long, global = true, value_name = "DIR")]
     pub store: Option<PathBuf>,
-    /// Forbid every network access. §FS-cli.2 item 3
+    /// Forbid every network access.
+    // §FS-cli.2 item 3
     #[arg(long, global = true)]
     pub offline: bool,
-    /// The output form; `pr` is accepted only by `trace`. §FS-cli.2 item 4
+    /// The output form; `pr` is accepted only by `trace`.
+    // §FS-cli.2 item 4
     #[arg(long, global = true, value_enum)]
     pub format: Option<Format>,
     /// The same as `--format json`; giving both is exit 2.
@@ -63,20 +67,32 @@ pub enum Format {
     Pr,
 }
 
-/// The twelve verbs. §FS-cli.1
+/// The twelve verbs, each with the line `histor --help` gives it. §FS-cli.1 §FS-cli.8 item 1
 #[derive(Subcommand, Debug)]
 pub enum Verb {
+    /// Create a scope and its vault.
     Init(init::Args),
+    /// Bind a work to a launch, optionally running a command under it.
     Begin(begin::Args),
+    /// Hold rhei roots, sessions, pull requests and git revisions durably.
     Keep(keep::Args),
+    /// Declare an association the record is missing.
     Link(link::Args),
+    /// Walk back from a revision, lines, a work or a pull request to how it was made.
     Trace(trace::Args),
+    /// List the records, newest first.
     Log(log::Args),
+    /// Print one record, object or entity.
     Show(show::Args),
+    /// Export a recovery tree, or a replica of the vault.
     Restore(restore::Args),
+    /// Check a vault locally.
     Verify(verify::Args),
+    /// Erase an object's bytes everywhere they are held, leaving a tombstone.
     Erase(erase::Args),
+    /// Rebuild what is derived from the record chain.
     Reindex(reindex::Args),
+    /// The git hooks: the commit trailer and pre-push custody.
     Hook(hook::Args),
 }
 

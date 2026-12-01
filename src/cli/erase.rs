@@ -39,6 +39,8 @@ pub struct Args {
     /// One full 64-digit object id.
     #[arg(value_name = "object:<64hex>")]
     pub target: String,
+    /// Why the bytes are erased, kept as an object the erasure records.
+    // §FS-cli.8 item 2
     #[arg(long, value_name = "TEXT")]
     pub reason: String,
     #[arg(long, value_enum, value_name = "CODE", default_value = "owner_request")]

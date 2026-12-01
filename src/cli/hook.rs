@@ -27,13 +27,17 @@ pub struct Args {
 pub enum Hook {
     /// Print the whole proposed message, with the trailer when bound.
     CommitMsg {
+        /// The file git wrote the proposed message to; it is only read.
+        // §FS-cli.8 item 2
         #[arg(value_name = "MSGFILE")]
         msgfile: PathBuf,
     },
     /// Keep every replaced or deleted remote head; never push.
     PrePush {
+        /// The remote's name, as git passes it.
         #[arg(value_name = "REMOTE")]
         remote: String,
+        /// The remote's URL, as git passes it.
         #[arg(value_name = "URL")]
         url: String,
     },

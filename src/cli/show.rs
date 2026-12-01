@@ -17,6 +17,8 @@ const OP: &str = "show";
 
 #[derive(clap::Args, Debug)]
 pub struct Args {
+    /// The record, object or entity to print.
+    // §FS-cli.8 item 2
     #[arg(value_name = "SELECTOR")]
     pub selector: String,
     /// Answer from the chain prefix through this record.

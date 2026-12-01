@@ -337,6 +337,16 @@ These options do not exist, and passing one is exit 2: `init --root`;
 and `--strict-index`. Every one is expressible with what remains, or had one
 legal value. [§DF-small-surface](docs/decisions/functional/small-surface.md#df-small-surface-the-smallest-option-set-plus-one)
 
+### 8. Help
+
+1. `histor --help` lists the twelve verbs, each with one line saying what it
+   does, and `histor hook --help` does the same for its two hooks.
+2. Each verb's `--help` gives every argument and option a line of help,
+   including what an option needs beside it, such as `begin --keep-on-exit`
+   needing a command and `--rhei`.
+3. Help is written for the person running histor: no line of it names a spec
+   point.
+
 ## FS-output: one text form and four JSON envelopes
 
 ### 1. Text

@@ -32,6 +32,8 @@ const OP: &str = "trace";
 #[command(group = clap::ArgGroup::new("entity").required(true).multiple(false)
     .args(["selector", "line", "work", "pr", "message"]))]
 pub struct Args {
+    /// What to trace: a git id, work, pull request, rhei root, session or other selector.
+    // §FS-cli.8 item 2
     #[arg(value_name = "SELECTOR")]
     pub selector: Option<String>,
     /// A readable checkout or a logical repository id.
@@ -52,12 +54,16 @@ pub struct Args {
     /// Exit 3 for a partial answer and 4 for no record.
     #[arg(long)]
     pub require_complete: bool,
+    /// Lines to blame in the checkout and trace, as `line:` names them.
     #[arg(long, value_name = "PATH:START[-END]")]
     pub line: Option<String>,
+    /// A work to trace, `histor:v1:<32 hex>`.
     #[arg(long, value_name = "W")]
     pub work: Option<String>,
+    /// A pull request to trace, as `pr:` names it, with or without the prefix.
     #[arg(long, value_name = "PR")]
     pub pr: Option<String>,
+    /// A sent message to trace, `mail:<account>/<message-id>`.
     #[arg(long, value_name = "MESSAGE-ID")]
     pub message: Option<String>,
 }

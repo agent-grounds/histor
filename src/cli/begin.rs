@@ -38,7 +38,8 @@ pub struct Args {
     /// An existing work to bind instead of minting one.
     #[arg(long, value_name = "W")]
     pub work: Option<String>,
-    /// Capture custody when the command exits; refused without a command.
+    /// Keep the bound rhei root when the command exits; needs a command and `--rhei`.
+    // §FS-cli.8 item 2
     #[arg(long)]
     pub keep_on_exit: bool,
     /// A new file for the JSON begin report, outside any source workspace.

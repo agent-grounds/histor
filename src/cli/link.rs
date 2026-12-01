@@ -49,15 +49,20 @@ impl RelationType {
 
 #[derive(clap::Args, Debug)]
 pub struct Args {
+    /// The entity the relation goes from, as a selector.
+    // §FS-cli.8 item 2
     #[arg(value_name = "FROM")]
     pub from: String,
+    /// The entity the relation goes to, as a selector.
     #[arg(value_name = "TO")]
     pub to: String,
+    /// The relation type.
     #[arg(long = "as", value_enum, value_name = "TYPE")]
     pub relation: RelationType,
     /// A readable checkout that resolves an abbreviated git id.
     #[arg(long, value_name = "DIR")]
     pub repo: Option<PathBuf>,
+    /// A record, object or other selector that supports the declaration.
     #[arg(long, value_name = "SELECTOR")]
     pub evidence: Option<String>,
 }

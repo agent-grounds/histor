@@ -21,6 +21,8 @@ const OP: &str = "restore";
 #[command(group = clap::ArgGroup::new("form").required(true).multiple(false)
     .args(["selector", "scope_image"]))]
 pub struct Args {
+    /// The entity whose recovery tree to export.
+    // §FS-cli.8 item 2
     #[arg(value_name = "SELECTOR")]
     pub selector: Option<String>,
     /// Write a same-owner replica of the vault.
@@ -29,11 +31,13 @@ pub struct Args {
     /// A directory that must not exist yet.
     #[arg(long, value_name = "NEW-DIR")]
     pub to: PathBuf,
+    /// Answer from the chain prefix through this record.
     #[arg(long, value_name = "RECORD")]
     pub at: Option<String>,
     /// A repository holding the base of a thin bundle.
     #[arg(long, value_name = "REPO")]
     pub code_base: Vec<PathBuf>,
+    /// Export what is held and list what is missing, instead of refusing.
     #[arg(long)]
     pub allow_partial: bool,
 }

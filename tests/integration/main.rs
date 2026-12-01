@@ -5,6 +5,7 @@ mod append;
 mod capture;
 mod common;
 mod fixture;
+mod help;
 mod init;
 mod launch;
 mod query;
