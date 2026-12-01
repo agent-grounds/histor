@@ -16,7 +16,8 @@ memorizes them and ties them to the change they produced. [§GRUND-histor.1](doc
 
 ## Status
 
-The design is decided, and phase 1 is being built. The behavior is specified
+The design is decided, and phase 1 is built: the twelve verbs, and the offline
+acceptance proof that CI runs isolated on every change. The behavior is specified
 first, in [`requirements.md`](requirements.md): the model and its
 identifiers, the twelve verbs with their options, outputs and exit codes, the
 vault format, custody of revisions and workspaces, trace, restore, verify and
@@ -24,7 +25,9 @@ erasure, privacy, and the offline acceptance proof [§FS-acceptance](requirement
 layout is in [`docs/architecture`](docs/architecture) [§AR-crate](docs/architecture/crate.md#ar-crate-one-binary-crate-laid-out-so-each-build-task-owns-its-files), the rulings
 behind the behavior in [`docs/decisions/functional`](docs/decisions/functional),
 and the order of the work in [`docs/roadmap.md`](docs/roadmap.md):
-[§RM-phase-1](docs/roadmap.md#rm-phase-1-the-smallest-record-that-answers-how-a-pull-request-was-made), then [§RM-phase-2](docs/roadmap.md#rm-phase-2-after-phase-1-in-this-order). There is no code yet, and nothing to install.
+[§RM-phase-1](docs/roadmap.md#rm-phase-1-the-smallest-record-that-answers-how-a-pull-request-was-made), then [§RM-phase-2](docs/roadmap.md#rm-phase-2-after-phase-1-in-this-order), which waits until phase 1's record has
+been useful to a person. Nothing is released: `cargo build` builds the one
+binary from source, and `histor --help` lists what each verb does.
 
 What histor memorizes is private to whoever runs it. This repository holds the
 server, never the record. [§GRUND-histor.2](docs/grund.md#2-what-histor-does-about-it)

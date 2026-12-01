@@ -1,15 +1,17 @@
 # histor — agent instructions
 
 Histor is **experimental**: the server that memorizes how each pull request was
-made — sessions, rheis, exact prompts. Only the ground is written. Start at
-`README.md` and `docs/grund.md`, and keep new scope inside what [§GRUND-histor.4](docs/grund.md#4-experimental)
-allows.
+made — sessions, rheis, exact prompts. Phase 1 is built: `requirements.md`
+specifies it and `docs/architecture` lays out the crate. Start at `README.md`
+and `docs/grund.md`, and keep new scope inside what [§GRUND-histor.4](docs/grund.md#4-experimental) allows.
 
 Spec first: a behavior is a point in `requirements.md` before it is code. What
 histor memorizes never enters this repository ([§GRUND-histor.2](docs/grund.md#2-what-histor-does-about-it)) — no
 transcript, prompt capture or fixture taken from a real session is committed.
 
-Work in a branch worktree, never in `main`. Validation: `grund check`.
+Work in a branch worktree, never in `main`. Validation is what CI runs:
+`grund check`, `cargo fmt --check`,
+`cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`.
 
 <!-- BEGIN GRUND MANAGED BLOCK -->
 ## Grounding with grund (v8)
