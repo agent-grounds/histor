@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::rhei::{read_file, sorted_dir, Inventory};
+use super::rhei::{sorted_dir, take, Inventory};
 
 /// The tree prefix a member's project records are held under.
 pub const PREFIX: &[u8] = b".panta/";
@@ -81,16 +81,16 @@ fn stored(v: &Value) -> impl Iterator<Item = String> + '_ {
     })
 }
 
-/// Holds one project file at `.panta/<rel>`: a file whose bytes cannot be
-/// read is lost alone, as a root's own is. §FS-workspace.3
+/// Holds one project file at `.panta/<rel>` as a root's own is taken: one
+/// gone since it was listed is omitted as `vanished`, one whose bytes cannot
+/// be read is lost alone. §FS-workspace.3 §DF-vanished-root-file-is-omitted
 fn hold(inv: &mut Inventory, path: &Path, rel: &str) {
     let r = [PREFIX, rel.as_bytes()].concat();
     if let Ok(m) = fs::metadata(path).and_then(|m| m.modified()) {
         inv.latest = inv.latest.max(Some(m));
     }
-    match read_file(path, r.clone()) {
-        Ok(f) => inv.files.push(f),
-        Err(e) => inv.lost.push((r, e)),
+    if let Err(e) = take(inv, path, r.clone()) {
+        inv.lost.push((r, e));
     }
 }
 

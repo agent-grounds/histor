@@ -2194,7 +2194,8 @@ Step 4 streams. Each source file is read once, under the lock, and hashed as
 it is staged in `tmp/` through one fixed buffer, so the bytes an id names are
 the bytes held and a keep's memory does not grow with a file's size. A file
 that vanished or became a symlink since the walk refuses with
-`inventory_changed`. A repeat of the same observation discards what it staged,
+`inventory_changed`, except that a rhei root's file that vanished is
+omitted as `vanished` ([§FS-workspace.3](requirements.md#3-loss)). A repeat of the same observation discards what it staged,
 except what repairs a missing or corrupt object
 ([§FS-append.3](requirements.md#3-idempotency) item 4). Checking an object, before a
 record names it, before a receipt is reused, or in verify, streams it too, and
@@ -2676,6 +2677,16 @@ same file refuses the call, exit 1. A directory whose entries cannot be
 listed is lost the same way, as its own path, since its files cannot be
 named: it is never a `directory` entry, and a tracked path under it is no
 deletion ([§FS-workspace.2](requirements.md#2-disposal) item 1). [§DF-unlisted-directory-is-lost](docs/decisions/functional/unlisted-directory-is-lost.md#df-unlisted-directory-is-lost-a-directory-whose-entries-cannot-be-listed-is-lost-never-held-empty)
+
+A keep of a rhei root is the exception for what is gone. A file or
+directory of the root that its directory listed but that is no longer there
+when histor reads it, at the walk or when it is staged under the lock, as a
+live run's renamed or removed temporary file is, is no loss and refuses
+nothing: it is held nowhere, named in `omitted` with reason `vanished`, and
+the call holds the rest. A file of the root that is there but cannot be read
+is still lost, and a disposal's boundary, a session and an archive stay
+strict: what vanishes from them refuses as above.
+[§DF-vanished-root-file-is-omitted](docs/decisions/functional/vanished-root-file-is-omitted.md#df-vanished-root-file-is-omitted-a-rhei-roots-file-gone-before-it-is-read-is-omitted-not-lost)
 
 ### 4. Strict custody
 

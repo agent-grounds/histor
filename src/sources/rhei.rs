@@ -601,11 +601,30 @@ pub fn is_secret(name: &[u8]) -> bool {
         || name.ends_with(b"credentials.json")
 }
 
-/// Reads one file or symlink as a tree file. §FS-objects.2 item 3
+/// The omission reason of a live root's path that was listed but gone when
+/// read. §FS-workspace.3 §DF-vanished-root-file-is-omitted
+pub const VANISHED: &str = "vanished";
+
+/// `bytes_missing` for a path gone since its directory listed it.
+fn vanished(path: &Path) -> Error {
+    Error::new("bytes_missing", format!("{} vanished", path.display()))
+}
+
+/// The error of reading `path`: `bytes_missing` when it is gone, and only
+/// then. §FS-workspace.3
+fn unread(path: &Path, e: std::io::Error) -> Error {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => vanished(path),
+        _ => Error::io(&path.display().to_string(), e),
+    }
+}
+
+/// Reads one file or symlink as a tree file; one gone since it was listed
+/// is `bytes_missing`. §FS-objects.2 item 3
 pub fn read_file(path: &Path, rel: Vec<u8>) -> Result<File, Error> {
-    let m = fs::symlink_metadata(path).map_err(|e| Error::io(&path.display().to_string(), e))?;
+    let m = fs::symlink_metadata(path).map_err(|e| unread(path, e))?;
     if m.file_type().is_symlink() {
-        let target = fs::read_link(path).map_err(|e| Error::io("readlink", e))?;
+        let target = fs::read_link(path).map_err(|e| unread(path, e))?;
         return Ok(File {
             path: rel,
             kind: "symlink",
@@ -615,13 +634,7 @@ pub fn read_file(path: &Path, rel: Vec<u8>) -> Result<File, Error> {
     }
     // Only readability is checked here: the bytes are read once, under the
     // lock, as they are staged. §FS-append.1 step 4
-    fs::File::open(path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            Error::new("bytes_missing", format!("{} vanished", path.display()))
-        } else {
-            Error::io(&path.display().to_string(), e)
-        }
-    })?;
+    fs::File::open(path).map_err(|e| unread(path, e))?;
     let exec = m.permissions().mode() & 0o100 != 0; // git's rule: the owner's execute bit
     Ok(File {
         path: rel,
@@ -631,13 +644,32 @@ pub fn read_file(path: &Path, rel: Vec<u8>) -> Result<File, Error> {
     })
 }
 
+/// Takes one listed file of a root: held, omitted as `vanished` when it is
+/// gone by the time it is read, or lost alone when it cannot be read.
+/// §FS-workspace.3 §DF-vanished-root-file-is-omitted
+pub fn take(inv: &mut Inventory, path: &Path, rel: Vec<u8>) -> Result<(), Error> {
+    match read_file(path, rel.clone()) {
+        Ok(f) => inv.files.push(f),
+        Err(err) if err.code == "disk_full" => return Err(err),
+        Err(err) if err.code == "bytes_missing" => inv.omitted.push((rel, VANISHED.into())),
+        Err(err) => inv.lost.push((rel, err)), // §FS-workspace.3: lost alone
+    }
+    Ok(())
+}
+
 /// Walks a root; a directory found empty is kept as a `directory` entry, and
 /// one whose entries cannot be listed is lost as its own path, never held
-/// empty. §FS-workspace.1 §DF-git-modes §FS-workspace.3 §DF-unlisted-directory-is-lost
+/// empty, unless it is gone: then it is omitted as `vanished`.
+/// §FS-workspace.1 §DF-git-modes §FS-workspace.3 §DF-unlisted-directory-is-lost
+/// §DF-vanished-root-file-is-omitted
 fn walk(dir: &Path, rel: &[u8], inv: &mut Inventory) -> Result<(), Error> {
     let listed = fs::read_dir(dir).and_then(|d| d.collect::<std::io::Result<Vec<_>>>());
     let mut entries = match listed {
         Ok(v) => v,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !rel.is_empty() => {
+            inv.omitted.push((rel.to_vec(), VANISHED.into()));
+            return Ok(());
+        }
         Err(e) => {
             let err = Error::io(&dir.display().to_string(), e);
             if rel.is_empty() {
@@ -657,7 +689,14 @@ fn walk(dir: &Path, rel: &[u8], inv: &mut Inventory) -> Result<(), Error> {
             r.push(b'/');
         }
         r.extend_from_slice(e.file_name().as_bytes());
-        let ft = e.file_type().map_err(|e| Error::io("file type", e))?;
+        let ft = match e.file_type() {
+            Ok(ft) => ft,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                inv.omitted.push((r, VANISHED.into()));
+                continue;
+            }
+            Err(err) => return Err(Error::io("file type", err)),
+        };
         if let Some(reason) = omit_reason(&r, ft.is_dir()) {
             inv.omitted.push((r, reason.into()));
         } else if ft.is_dir() {
@@ -666,11 +705,7 @@ fn walk(dir: &Path, rel: &[u8], inv: &mut Inventory) -> Result<(), Error> {
             if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
                 inv.latest = inv.latest.max(Some(m));
             }
-            match read_file(&e.path(), r.clone()) {
-                Ok(f) => inv.files.push(f),
-                Err(err) if err.code == "disk_full" => return Err(err),
-                Err(err) => inv.lost.push((r, err)), // §FS-workspace.3: lost alone
-            }
+            take(inv, &e.path(), r)?;
         } else {
             inv.omitted.push((r, "special-file".into()));
         }
@@ -984,6 +1019,39 @@ mod tests {
             pax_records(b"18 GNU.sparse.x=1\n10 size=7\n9 bad\n"),
             vec![(&b"GNU.sparse.x"[..], &b"1"[..]), (&b"size"[..], &b"7"[..])]
         );
+    }
+
+    /// §FS-workspace.3 §DF-vanished-root-file-is-omitted: a listed file or
+    /// directory gone by the time the walk reads it is omitted as
+    /// `vanished`; one that is there but unreadable is lost alone.
+    #[test]
+    fn a_path_gone_before_the_walk_reads_it_is_omitted_as_vanished() {
+        let dir = std::env::temp_dir().join(format!("histor-vanish-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut inv = Inventory::default();
+        take(
+            &mut inv,
+            &dir.join("gone.json.tmp"),
+            b"gone.json.tmp".to_vec(),
+        )
+        .unwrap();
+        walk(&dir.join("gone-dir"), b"gone-dir", &mut inv).unwrap();
+        let unreadable = dir.join("sealed");
+        fs::write(&unreadable, "x").unwrap();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+        let sealed = fs::File::open(&unreadable).is_err();
+        take(&mut inv, &unreadable, b"sealed".to_vec()).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        let want = [
+            (b"gone.json.tmp".to_vec(), VANISHED.to_string()),
+            (b"gone-dir".to_vec(), VANISHED.into()),
+        ];
+        assert_eq!(inv.omitted, want);
+        // A process that reads every file, as root does, holds it instead.
+        if sealed {
+            assert_eq!(inv.lost.len(), 1);
+            assert_eq!(inv.lost[0].1.code, "io_failed");
+        }
     }
 
     #[test]

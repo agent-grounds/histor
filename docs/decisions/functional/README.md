@@ -134,6 +134,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-member-evidence-from-the-project](member-evidence-from-the-project.md#df-member-evidence-from-the-project-a-panta-member-holds-its-own-records-from-its-projects-runtime) | H1': a Panta member holds its own records from its project's runtime |
 | [§DF-pr-head-is-a-head](pr-head-is-a-head.md#df-pr-head-is-a-head-a-pull-requests-head-is-a-head-of-every-work-it-is-part-of) | H2: a pull request's head is a head of every work it is part of |
 | [§DF-unnamed-session-is-a-gap](unnamed-session-is-a-gap.md#df-unnamed-session-is-a-gap-an-agent-invocation-that-names-no-session-is-a-gap) | H3: an agent invocation that names no session is a gap |
+| [§DF-vanished-root-file-is-omitted](vanished-root-file-is-omitted.md#df-vanished-root-file-is-omitted-a-rhei-roots-file-gone-before-it-is-read-is-omitted-not-lost) | H4: a rhei root's file gone before it is read is omitted, not lost |
 | [§DF-empty-id-names-none](empty-id-names-none.md#df-empty-id-names-none-an-empty-id-in-a-rhei-record-names-nothing) | an empty id in a rhei record names nothing |
 | [§DF-unheld-revision-restore](unheld-revision-restore.md#df-unheld-revision-restore-a-revision-no-record-holds-is-a-gap-not-a-receipt) | A revision no record holds is a gap, not a receipt |
 | [§DF-restore-forge](restore-forge.md#df-restore-forge-a-held-forge-observation-restores-under-forge) | A held forge observation restores under `forge/` |

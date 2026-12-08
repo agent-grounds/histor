@@ -15,6 +15,7 @@ use std::time::SystemTime;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use super::rhei::VANISHED;
 use crate::git;
 use crate::model::ids::{hex, ObjectId, RecordId, WorkId};
 use crate::model::trees::{check_omissions, omission, path_field, Entry, Mode, Tree};
@@ -71,7 +72,7 @@ impl Body {
             Body::Bytes(b) => Ok(sha(b)),
             Body::Path(p) => {
                 let mut h = Sha256::new();
-                std::io::copy(&mut open(p)?, &mut h)
+                std::io::copy(&mut open(p).map_err(|e| unopened(p, e))?, &mut h)
                     .map_err(|e| Error::io(&p.display().to_string(), e))?;
                 Ok(hex(&h.finalize()))
             }
@@ -88,23 +89,25 @@ impl Body {
 }
 
 /// Opens a source file the inventory found, never through a symlink put in
-/// its place. One that vanished or was replaced since refuses with
-/// `inventory_changed`. §FS-append.1 step 4
-fn open(p: &std::path::Path) -> Result<fs::File, Error> {
+/// its place.
+fn open(p: &std::path::Path) -> std::io::Result<fs::File> {
     fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(p)
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) {
-                Error::new(
-                    "inventory_changed",
-                    format!("{} changed after the inventory", p.display()),
-                )
-            } else {
-                Error::io(&p.display().to_string(), e)
-            }
-        })
+}
+
+/// Why a source file cannot be opened: one that vanished or was replaced
+/// since the inventory refuses with `inventory_changed`. §FS-append.1 step 4
+fn unopened(p: &std::path::Path, e: std::io::Error) -> Error {
+    if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) {
+        Error::new(
+            "inventory_changed",
+            format!("{} changed after the inventory", p.display()),
+        )
+    } else {
+        Error::io(&p.display().to_string(), e)
+    }
 }
 
 /// Stages one file under the lock; a directory names no object.
@@ -115,8 +118,33 @@ fn stage(txn: &Txn<'_>, f: &File) -> Result<Option<Staged>, Error> {
     }
     match &f.body {
         Body::Bytes(b) => txn.stage(&b[..]).map(Some),
-        Body::Path(p) => txn.stage(open(p)?).map(Some),
+        Body::Path(p) => txn.stage(open(p).map_err(|e| unopened(p, e))?).map(Some),
     }
+}
+
+/// Stages a part's files under the lock. A live root's file gone since the
+/// inventory leaves the part, omitted as `vanished`, and refuses nothing.
+/// §FS-append.1 step 4 §FS-workspace.3 §DF-vanished-root-file-is-omitted
+fn stage_part(txn: &Txn<'_>, p: &mut Part) -> Result<Vec<Option<Staged>>, Error> {
+    let mut staged = Vec::with_capacity(p.files.len());
+    let mut held = Vec::with_capacity(p.files.len());
+    for f in std::mem::take(&mut p.files) {
+        let s = match &f.body {
+            Body::Path(path) if p.live => match open(path) {
+                Ok(file) => Some(txn.stage(file)?),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    p.omitted.push((f.path, VANISHED.into()));
+                    continue;
+                }
+                Err(e) => return Err(unopened(path, e)),
+            },
+            _ => stage(txn, &f)?,
+        };
+        staged.push(s);
+        held.push(f);
+    }
+    p.files = held;
+    Ok(staged)
 }
 
 impl File {
@@ -186,6 +214,10 @@ pub struct Part {
     /// Review rows the part establishes, written to `details.reviews`.
     /// §FS-trace.5 §DF-role-is-not-a-verdict
     pub reviews: Vec<Value>,
+    /// A live rhei root's: a file gone when it is staged is omitted as
+    /// `vanished` rather than refusing. §FS-workspace.3
+    /// §DF-vanished-root-file-is-omitted
+    pub live: bool,
 }
 
 impl Part {
@@ -206,6 +238,7 @@ impl Part {
             models: Vec::new(),
             findings: Vec::new(),
             reviews: Vec::new(),
+            live: false,
         }
     }
 }
@@ -491,14 +524,7 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         .iter()
         .map(|p| (p.target.clone(), p.hold, p.dependencies.clone()))
         .collect();
-    // The identity covers every part's omissions, so a matched record's body
-    // lists these same rows. §FS-objects.3 §DF-capture-identity
-    let omitted: Vec<(Vec<u8>, String)> = req
-        .parts
-        .iter()
-        .flat_map(|p| p.omitted.iter().map(|(o, r)| (full_path(p, o), r.clone())))
-        .collect();
-    let omitted_rows = sorted(omitted.iter().map(|(p, r)| omission(p, r)).collect());
+    let mut omitted_rows = Vec::new();
     let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
         let contains = req.details.get("contains").and_then(Value::as_array);
         refuse_erased_members(txn, contains.map_or(&[], Vec::as_slice))?;
@@ -506,9 +532,18 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         // identity names exactly the bytes held. §FS-append.1 step 4
         let staged = req
             .parts
-            .iter()
-            .map(|p| p.files.iter().map(|f| stage(txn, f)).collect())
+            .iter_mut()
+            .map(|p| stage_part(txn, p))
             .collect::<Result<Vec<Vec<Option<Staged>>>, Error>>()?;
+        // The identity covers every part's omissions, a file staging found
+        // gone among them, so a matched record's body lists these same rows.
+        // §FS-objects.3 §DF-capture-identity
+        let omitted: Vec<(Vec<u8>, String)> = req
+            .parts
+            .iter()
+            .flat_map(|p| p.omitted.iter().map(|(o, r)| (full_path(p, o), r.clone())))
+            .collect();
+        omitted_rows = sorted(omitted.iter().map(|(p, r)| omission(p, r)).collect());
         let parts: Vec<Value> = req
             .parts
             .iter()
