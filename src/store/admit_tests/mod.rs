@@ -236,6 +236,8 @@ fn under_umask_022(name: &str) -> bool {
     false
 }
 
+#[cfg(feature = "failpoints")]
+mod armed;
 mod checks;
 mod cleanup;
 mod commit;

@@ -108,8 +108,21 @@ mod armed {
         pub timers: u32,
     }
 
-    /// Parses the directives; a malformed one panics, so a proof that names
-    /// a point wrongly fails instead of passing without it.
+    /// Every point the code declares: a directive naming another panics.
+    pub(super) const POINTS: [&str; 8] = [
+        "admit.after_lock",
+        "admit.after_restage",
+        "admit.after_object_publish",
+        "admit.after_records_publish",
+        "admit.after_head_rename",
+        "admit.after_head",
+        "epoch.after_vault_create",
+        "epoch.after_genesis_record",
+    ];
+
+    /// Parses the directives; a malformed one, or one naming no declared
+    /// point, panics, so a proof that names a point wrongly fails instead of
+    /// passing without it.
     pub(super) fn parse(text: &str) -> Directives {
         let mut out = Directives {
             points: Vec::new(),
@@ -130,6 +143,9 @@ mod armed {
                 Some((name, "edquot")) => (name, Action::Fail(libc::EDQUOT)),
                 Some(_) => panic!("HISTOR_FAILPOINT: bad directive {d:?}"),
             };
+            if !POINTS.contains(&name) {
+                panic!("HISTOR_FAILPOINT: no point is named {name:?}");
+            }
             out.points.push((name.to_string(), action));
         }
         out
@@ -175,7 +191,9 @@ mod armed {
 
         #[test]
         fn directives_name_points_injections_and_a_timer_scale() {
-            let d = parse("admit.after_lock, admit.after_restage=edquot,timers=100,x=enospc");
+            let d = parse(
+                "admit.after_lock, admit.after_restage=edquot,timers=100,admit.after_head=enospc",
+            );
             assert_eq!(
                 d.points,
                 vec![
@@ -184,7 +202,7 @@ mod armed {
                         "admit.after_restage".to_string(),
                         Action::Fail(libc::EDQUOT)
                     ),
-                    ("x".to_string(), Action::Fail(libc::ENOSPC)),
+                    ("admit.after_head".to_string(), Action::Fail(libc::ENOSPC)),
                 ]
             );
             assert_eq!(d.timers, 100);
@@ -195,8 +213,41 @@ mod armed {
                     timers: 1
                 }
             );
-            assert!(std::panic::catch_unwind(|| parse("x=later")).is_err());
+            assert!(std::panic::catch_unwind(|| parse("admit.after_head=later")).is_err());
             assert!(std::panic::catch_unwind(|| parse("timers=0")).is_err());
+            assert!(std::panic::catch_unwind(|| parse("admit.after_head_renamed")).is_err());
+        }
+
+        /// Every point the code reaches is declared, and every declared
+        /// point is reached somewhere; this file only defines and tests them.
+        #[test]
+        fn the_declared_points_are_the_points_in_the_code() {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+            let mut found = std::collections::BTreeSet::new();
+            let mut todo = vec![root];
+            while let Some(dir) = todo.pop() {
+                for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        todo.push(p);
+                        continue;
+                    }
+                    if p.ends_with("failpoint.rs") {
+                        continue;
+                    }
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    for call in [
+                        concat!("failpoint", "!(\""),
+                        concat!("failpoint", "_io!(\""),
+                    ] {
+                        for rest in text.split(call).skip(1) {
+                            found.insert(rest.split('"').next().unwrap().to_string());
+                        }
+                    }
+                }
+            }
+            let declared = POINTS.iter().map(|p| p.to_string()).collect();
+            assert_eq!(found, declared);
         }
     }
 }
