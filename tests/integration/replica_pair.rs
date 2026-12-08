@@ -172,24 +172,39 @@ impl Pair {
     /// origin's observations aged first, so its records have passed the hold.
     pub fn command(&self, env: &[(&str, &str)]) -> std::process::Command {
         self.o.age();
-        let mut cmd = self
-            .o
-            .env
-            .command(&["--json", "replica", "send", "--config"]);
-        cmd.arg(&self.o.config)
-            .args(["--via", env!("CARGO_BIN_EXE_histor"), "replica", "receive"])
-            .arg("--enrollment")
-            .arg(&self.home.enrollment);
+        let mut cmd = self.unaged(&[]);
         for (k, v) in env {
             cmd.env(k, v);
         }
         cmd
     }
 
+    /// As [`Pair::command`], `args` before `--via`, with the observations
+    /// left as the sender wrote them: a record waits the hold from the
+    /// sender's first sight of it.
+    pub fn unaged(&self, args: &[&str]) -> std::process::Command {
+        let mut cmd = self
+            .o
+            .env
+            .command(&["--json", "replica", "send", "--config"]);
+        cmd.arg(&self.o.config)
+            .args(args)
+            .args(["--via", env!("CARGO_BIN_EXE_histor"), "replica", "receive"])
+            .arg("--enrollment")
+            .arg(&self.home.enrollment);
+        cmd
+    }
+
     /// One send over the real receive: its exit and its one result, which
     /// is also the run's one log line.
     pub fn send(&self) -> (i32, Value) {
-        let out = self.command(&[]).output().unwrap();
+        self.outcome(self.command(&[]))
+    }
+
+    /// Runs `cmd`, a send over the real receive: its exit and its one
+    /// result, which is also the run's one log line.
+    pub fn outcome(&self, mut cmd: std::process::Command) -> (i32, Value) {
+        let out = cmd.output().unwrap();
         let r = Run {
             code: out.status.code().unwrap_or(-1),
             stdout: out.stdout,
