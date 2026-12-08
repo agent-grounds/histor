@@ -26,7 +26,7 @@ ok   a corrupt object fails verify with object_mismatch
 # damage: a corrupt record
 $ [.] histor --json --store $W/damaged-record_hash_mismatch verify
 -> exit 1
-# finding codes: record_hash_mismatch
+# finding codes: record_hash_mismatch, record_invalid
 ok   a corrupt record fails verify with record_hash_mismatch
 # damage: a missing parent
 $ [.] histor --json --store $W/damaged-parent_missing verify
