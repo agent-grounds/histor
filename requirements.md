@@ -3616,7 +3616,8 @@ nothing in an origin vault. Every example here is synthetic.
    lowest retained observation. Every retained observation and the receipt
    must still be on the chain; otherwise the scope refuses with
    `origin_rewritten`, before the transport starts, and the code sticks to
-   the scope ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6). Its detail is `truncated` when every
+   the scope ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), in place of a `replica_home_regressed` it
+   holds, so the rewrite is said. Its detail is `truncated` when every
    head the chain lost lies past the cut's `seq`, so the chain was only cut
    short, and null when one lies at or below it: a fork, of equal length or
    longer. A `HEAD` read again during the session that left the cut's chain
@@ -3682,10 +3683,11 @@ nothing in an origin vault. Every example here is synthetic.
    the target of an erasure in that range, nor carried is answered `gone` and
    is no fault, since home's own chain may name it. A scope whose chain at
    the cut the sender cannot read, whose genesis is not its configured id,
-   or whose origin it holds `origin_rewritten` (item 4), is judged by its
-   carried set alone: a rewritten chain says nothing of what home holds, and
-   whoever rewrote it could otherwise make home's honest request look
-   forbidden.
+   or whose origin it holds rewritten (item 4), whether this run found it so
+   or its stored code says so, and whatever code the scope ends with, is
+   judged by its carried set alone: a rewritten chain says nothing of what
+   home holds, and whoever rewrote it could otherwise make home's honest
+   request look forbidden.
 6. **State.** The state directory lies outside any home directory, is owned
    by the sender's uid with mode 0755 and files 0644, and is refused when
    group- or world-writable; no key is ever in it. It holds:
@@ -4023,7 +4025,11 @@ remains off.
    otherwise is passed over. The host writes and removes the entries.
 6. The sender suspends what it can observe. `origin_rewritten` and
    `replica_home_regressed` stick to their scope until an accepted epoch
-   ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 4). An acknowledgement whose signature its verifier
+   ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 4). A scope holds one: `origin_rewritten` found on a scope
+   that holds `replica_home_regressed` takes its place, and the scope stays
+   sticky, since the same epoch clears either and the stored receipt stays
+   the regression's evidence; a regression found on a rewritten scope
+   changes nothing. An acknowledgement whose signature its verifier
    rejects ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6), a control record whose signature its
    verifier rejects or that fails its bindings ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 3), or a
    request from home that [§FS-replica.9](requirements.md#9-the-sender) item 5 forbids, held, erased, carried
