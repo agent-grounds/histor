@@ -1,15 +1,16 @@
 //! A home that answers outside the protocol (§FS-replica.4 items 1 and
 //! 3-5, §FS-replica.9 item 5): an unknown frame type, a frame home may not
-//! send, a frame out of sequence, a served id asked again, a state frame of
-//! another scope or epoch, a repair beside a verdict that allows none, and
-//! a receipt that is not the unit's each end the session as a violation,
-//! with no receipt stored. A refusal of the whole session ends every scope
-//! with its code; a code home does not know, or one only the sender
-//! judges, is `replica_refused`, and home's bytes are never echoed.
+//! send, a frame out of sequence, a served id asked again, by its record or
+//! a later one of its unit, a state frame of another scope or epoch, a
+//! repair beside a verdict that allows none, and a receipt that is not the
+//! unit's each end the session as a violation, with no receipt stored. A
+//! refusal of the whole session ends every scope with its code; a code home
+//! does not know, or one only the sender judges, is `replica_refused`
+//! wherever home sends it, and home's bytes are never echoed.
 
 use serde_json::{json, Value};
 
-use crate::common::{append, read_record, WORK_A};
+use crate::common::{append, append_record, read_record, sha256, WORK_A};
 use crate::replica_hostile::violated;
 use crate::replica_peer::frame;
 use crate::replica_sender::*;
@@ -77,6 +78,38 @@ fn a_frame_outside_the_protocol_ends_the_session() {
         violated(&o, p, marker);
         no_receipt(&o);
     }
+}
+
+/// A unit of two captures of one body and the intent that erases it: home,
+/// which stages nothing for a `gone`, may ask again for the body, but never
+/// for the policy object the first record's pages served.
+#[test]
+fn a_later_record_asking_again_for_a_served_id_ends_the_session() {
+    let o = Origin::new("frames-served-later");
+    let body = b"TOKEN=SYNTHETIC-SERVED\n";
+    let x = format!("object:{}", sha256(body));
+    let r1 = append(&o.vault, &[WORK_A], Some(body));
+    append(&o.vault, &[WORK_A], Some(body));
+    let header = json!({"targets": [x], "reason_code": "owner_request",
+                        "authority_ref": null, "intent": null});
+    append_record(&o.vault, "erase-intent", &[WORK_A], None, None, &[], header);
+    let ids = read_record(&o.vault, &r1)["objects"].clone();
+    let policy = ids.as_array().unwrap().iter().find(|i| **i != json!(x));
+    let policy = policy.unwrap().as_str().unwrap().to_string();
+    let mut p = started(&o);
+    p.send(STATE, &state(&o.scope, "send", Value::Null));
+    p.record();
+    p.send(NEED, &json!({ "ids": ids }));
+    let answers = [p.answer(), p.answer()];
+    assert!(answers.contains(&Sent::Gone(x)), "{answers:?}");
+    assert!(answers
+        .iter()
+        .any(|a| matches!(a, Sent::Object(id, _) if *id == policy)));
+    p.send(NEED, &json!({"ids": []}));
+    p.record();
+    p.send(NEED, &json!({ "ids": [policy] }));
+    violated(&o, p, "no marker");
+    no_receipt(&o);
 }
 
 /// A state frame of another scope or epoch, and `repair` beside a
@@ -191,6 +224,80 @@ fn home_s_refusals_carry_only_codes_home_may_send() {
             (&r["status"], &r["code"]),
             (&json!(status), &json!("replica_refused")),
             "{code}"
+        );
+    }
+}
+
+/// A code only the sender judges, in a refusal that names the scope in
+/// place of a need page or of the receipt, ends that scope `replica_refused`
+/// and never `rewritten`.
+#[test]
+fn a_sender_only_code_in_a_unit_is_replica_refused() {
+    let o = Origin::new("frames-codes-unit");
+    append(&o.vault, &[WORK_A], Some(b"codes body\n"));
+    let refusal = json!({"scope": o.scope, "code": "origin_rewritten", "detail": null});
+    for at_commit in [false, true] {
+        let (mut p, ids) = at_record(&o);
+        if at_commit {
+            p.send(NEED, &json!({ "ids": ids }));
+            for _ in &ids {
+                p.answer();
+            }
+            p.send(NEED, &json!({"ids": []}));
+            p.expect(COMMIT);
+        }
+        p.send(REFUSED, &refusal);
+        p.expect(NEXT);
+        p.expect(BYE);
+        assert_eq!(p.finish().0, 1);
+        let r = o.logged().remove(0);
+        assert_eq!(
+            (&r["status"], &r["code"], &r["detail"]),
+            (&json!("refused"), &json!("replica_refused"), &Value::Null),
+            "at commit: {at_commit}"
+        );
+        no_receipt(&o);
+    }
+}
+
+/// A refusal of the whole session inside a unit with a code only the sender
+/// judges ends every scope `replica_refused`, the one not yet reached too.
+#[test]
+fn a_sender_only_code_refusing_the_session_is_replica_refused() {
+    let o = Origin::new("frames-codes-session");
+    append(&o.vault, &[WORK_A], Some(b"first scope\n"));
+    let second = o.env.init("second");
+    append(&second, &[WORK_A], Some(b"second scope\n"));
+    let id2 = read_record(&second, &crate::common::head(&second))["scope"].clone();
+    o.configure(
+        &[
+            ("work", &o.scope, &o.vault),
+            ("second", id2.as_str().unwrap(), &second),
+        ],
+        "",
+    );
+    let mut p = o.stdio(&[]);
+    let hello = p.expect(HELLO);
+    for offered in hello["scopes"].as_array().unwrap() {
+        let scope = offered["scope"].as_str().unwrap();
+        p.send(STATE, &state(scope, "send", Value::Null));
+    }
+    p.record();
+    p.send(
+        REFUSED,
+        &json!({"scope": null, "code": "replica_home_regressed", "detail": null}),
+    );
+    assert!(p.next().is_none());
+    let (code, err) = p.finish();
+    assert_eq!(code, 1);
+    let e: Value = serde_json::from_slice(&err).unwrap();
+    assert_eq!(e["code"], "replica_refused");
+    let logged = o.logged();
+    assert_eq!(logged.len(), 2);
+    for r in logged {
+        assert_eq!(
+            (&r["status"], &r["code"]),
+            (&json!("refused"), &json!("replica_refused"))
         );
     }
 }

@@ -256,10 +256,15 @@ fn the_state_directory_refuses_what_is_not_its_own_and_sets_its_modes() {
 #[test]
 fn home_cannot_name_a_code_only_the_sender_judges() {
     for code in [
-        "origin_rewritten",
+        "replica_behind",
+        "replica_diverged",
         "replica_home_regressed",
-        "transport_failed",
+        "origin_rewritten",
         "origin_file_refused",
+        "transport_failed",
+        "usage",
+        "scope_unknown",
+        "selector_invalid",
     ] {
         let e = Ended::home(code, Some(Detail::Limit(Limit::Unit)));
         assert_eq!(

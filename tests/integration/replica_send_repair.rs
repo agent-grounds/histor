@@ -4,15 +4,22 @@
 //! included, is `gone`, also when the intent lands between two pages; one
 //! named only past the receipt is a violation; a scope the sender refuses
 //! answers `gone`; an object it cannot read is `gone` and ends the scope
-//! with its fault; and a scope's pages name at most 4096 ids.
+//! with its fault, and one whose read fails after its header ends the
+//! session; and a scope's pages name at most 4096 ids.
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt;
+use std::process::Stdio;
+use std::time::Duration;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
-use crate::common::{append, append_record, object_path, sha256, WORK_A};
+use crate::common::{append, append_record, object_path, read_record, sha256, WORK_A};
 use crate::replica_hostile::violated;
+use crate::replica_peer::{exits_within, json as frame};
 use crate::replica_sender::*;
 
 /// An origin whose captures of `bodies` were all sent and receipted. Their
@@ -173,4 +180,179 @@ fn more_repair_ids_than_a_list_holds_is_a_violation() {
     }
     p.send(NEED, &json!({ "ids": [last] }));
     violated(&o, p, "no marker");
+}
+
+/// Incompressible bytes of a seed, read in pieces, so a large object costs
+/// the test process no buffer of its size.
+struct Noise {
+    x: u64,
+    left: usize,
+}
+
+impl Read for Noise {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = buf.len().min(self.left);
+        for b in &mut buf[..n] {
+            self.x ^= self.x << 13;
+            self.x ^= self.x >> 7;
+            self.x ^= self.x << 17;
+            *b = (self.x >> 32) as u8;
+        }
+        self.left -= n;
+        Ok(n)
+    }
+}
+
+/// The next frame of `out`, a data frame's payload read and dropped: its
+/// type, a control payload and the payload's length.
+fn next_frame(out: &mut impl Read) -> Option<(u8, Vec<u8>, u64)> {
+    let mut h = [0u8; 5];
+    out.read_exact(&mut h).ok()?;
+    let len = u64::from(u32::from_be_bytes(h[..4].try_into().unwrap()));
+    let mut payload = Vec::new();
+    let mut piece = out.take(len);
+    match h[4] {
+        DATA => io::copy(&mut piece, &mut io::sink()).ok()?,
+        _ => piece.read_to_end(&mut payload).ok()? as u64,
+    };
+    Some((h[4], payload, len))
+}
+
+/// One session in which home asks to repair a receipted 3 MiB object whose
+/// last bytes change in place once its header is out, and, with `erase`,
+/// an intent then erases it; home has written every frame ahead, its empty
+/// repair page and the other scope's state among them, and holds the
+/// sender's output, so the sender has read no byte past the first data
+/// frame and its buffer when the file changes. The error's code, and each
+/// scope's `(status, code)`.
+fn torn(tag: &str, erase: bool) -> (Value, Vec<(Value, Value)>) {
+    let o = Origin::new(tag);
+    let size = 3usize << 20;
+    let mut h = Sha256::new();
+    io::copy(&mut Noise { x: 7, left: size }, &mut h).unwrap();
+    let x = format!("object:{}", hex(&h.finalize()));
+    let file = object_path(&o.vault, &x);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let out = fs::File::create(&file).unwrap();
+    zstd::stream::copy_encode(Noise { x: 7, left: size }, out, 1).unwrap();
+    let r1 = append_record(
+        &o.vault,
+        "capture",
+        &[WORK_A],
+        None,
+        Some(&x),
+        &[],
+        Value::Null,
+    );
+    let large = |o: &Origin| {
+        let text = fs::read_to_string(&o.config).unwrap();
+        let text = text.replace("max_object_bytes = 1048576", "max_object_bytes = 4194304");
+        fs::write(&o.config, text).unwrap();
+    };
+    let big = |mut v: Value| {
+        v["max_object_bytes"] = json!("4194304");
+        v
+    };
+    large(&o);
+    // Home holds both objects already: the unit commits with no data.
+    let mut have: BTreeSet<String> = read_record(&o.vault, &r1)["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect();
+    let mut p = o.stdio(&[]);
+    p.expect(HELLO);
+    p.send(STATE, &big(state(&o.scope, "send", Value::Null)));
+    p.unit(&o, &[(1, &r1)], &mut have);
+    p.expect(NEXT);
+    p.expect(BYE);
+    assert_eq!(p.finish().0, 0);
+
+    let second = o.env.init("second");
+    append(&second, &[WORK_A], Some(b"second scope\n"));
+    let id2 = read_record(&second, &crate::common::head(&second))["scope"].clone();
+    let id2 = id2.as_str().unwrap();
+    o.configure(
+        &[("work", &o.scope, &o.vault), ("second", id2, &second)],
+        "",
+    );
+    large(&o);
+    let mut cmd = o.command(&["--stdio"]);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    let (kind, hello, _) = next_frame(&mut output).unwrap();
+    assert_eq!(kind, HELLO);
+    let hello: Value = serde_json::from_slice(&hello).unwrap();
+    assert_eq!(hello["scopes"][0]["scope"], json!(o.scope));
+    let mut repair = big(state(&o.scope, "noop", head_of(1, &r1)));
+    repair["repair"] = json!(true);
+    for f in [
+        frame(STATE, &repair),
+        frame(STATE, &big(state(id2, "send", Value::Null))),
+        frame(NEED, &json!({ "ids": [x] })),
+        frame(NEED, &json!({"ids": []})),
+    ] {
+        input.write_all(&f).unwrap();
+    }
+    let (kind, header, _) = next_frame(&mut output).unwrap();
+    assert_eq!(kind, OBJECT);
+    let header: Value = serde_json::from_slice(&header).unwrap();
+    assert_eq!(header["size"], json!(size.to_string()));
+    // The file's last bytes change in place: same inode, same length.
+    let mut f = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&file)
+        .unwrap();
+    let end = f.seek(SeekFrom::End(0)).unwrap() - 4096;
+    let mut tail = vec![0u8; 4096];
+    f.read_exact_at(&mut tail, end).unwrap();
+    tail.iter_mut().for_each(|b| *b ^= 0xff);
+    f.write_all_at(&tail, end).unwrap();
+    drop(f);
+    if erase {
+        let header = json!({"targets": [x], "reason_code": "owner_request",
+                            "authority_ref": null, "intent": null});
+        append_record(&o.vault, "erase-intent", &[WORK_A], None, None, &[], header);
+    }
+    let mut sent = 0;
+    while let Some((kind, _, len)) = next_frame(&mut output) {
+        assert_eq!(kind, DATA, "only data frames follow the header");
+        sent += len;
+    }
+    assert!(sent < size as u64, "{sent}");
+    assert_eq!(exits_within(&mut child, Duration::from_secs(60)), Some(1));
+    let mut err = Vec::new();
+    child.stderr.take().unwrap().read_to_end(&mut err).unwrap();
+    let e: Value = serde_json::from_slice(&err).unwrap();
+    drop(input);
+    let logged = o.logged().into_iter();
+    let results = logged.map(|r| (r["status"].clone(), r["code"].clone()));
+    (e["code"].clone(), results.collect())
+}
+
+/// A repair object whose bytes change after its header has no frame that
+/// withdraws it: the session ends there, with no `next` and no `bye`, the
+/// scope with `object_mismatch`, or `transport_failed` when a new erasure
+/// explains the failure, and the scope not yet reached with
+/// `transport_failed`.
+#[test]
+fn a_repair_read_that_fails_after_its_header_ends_the_session() {
+    let failed = (json!("failed"), json!("transport_failed"));
+    let (code, results) = torn("repair-torn", false);
+    assert_eq!(code, "object_mismatch");
+    let mismatch = (json!("refused"), json!("object_mismatch"));
+    assert_eq!(results, [mismatch, failed.clone()]);
+    let (code, results) = torn("repair-torn-erased", true);
+    assert_eq!(code, "transport_failed");
+    assert_eq!(results, [failed.clone(), failed]);
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
