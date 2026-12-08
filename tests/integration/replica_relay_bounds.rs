@@ -44,12 +44,14 @@ fn a_frozen_epochs_acknowledgement_is_relayed_but_never_beside_a_control() {
     let text = h.enrollment_text(&[A], &verifier());
     let text = text.replace("epoch = 1\nfrozen = []", "epoch = 2\nfrozen = [1]");
     read_only(&h.enrollment, text.as_bytes());
-    let live = h.control.join("epochs").join(format!("{A}.e2.json"));
-    read_only(&live, &epoch_control(A, 2));
-    read_only(
-        &live.with_extension("json.sig"),
-        sha256(&epoch_control(A, 2)).as_bytes(),
-    );
+    // Epoch 1's control too: the live one's carried set is held to it
+    // while epoch 2 holds no record. §FS-replica.11 item 2
+    for n in [1, 2] {
+        let control = h.control.join("epochs").join(format!("{A}.e{n}.json"));
+        read_only(&control, &epoch_control(A, n));
+        let sig = sha256(&epoch_control(A, n));
+        read_only(&control.with_extension("json.sig"), sig.as_bytes());
+    }
     place(&h, A, 1, &id('1'), b"frozen\n", b"sig");
 
     let s = session_at(&h, &[(A, "1")], json!([]));

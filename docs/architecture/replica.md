@@ -20,7 +20,7 @@ is an SSH forced command with plaintext objects is [§DA-replica-transport](../d
 | `state_frame.rs` | The state frame and the relayed statements it carries. | [§FS-replica.4](../../requirements.md#4-protocol) |
 | `enroll.rs` | `histor.home.v1` and the enrollment file guard. | [§FS-replica.2](../../requirements.md#2-enrollment) |
 | `layout.rs` | A full scope id and epoch to their paths. | [§FS-replica.3](../../requirements.md#3-layout-and-staging) |
-| `epoch.rs` | The epoch control record: parse, verify, bindings. | [§FS-replica.11](../../requirements.md#11-recovery-epochs-and-control-records) |
+| `epoch.rs` | The epoch control record: parse, verify, bindings, and at home a new epoch's carried set held to the previous control and every earlier epoch vault. | [§FS-replica.11](../../requirements.md#11-recovery-epochs-and-control-records) |
 | `guard.rs` | The file guard for the enrollment, the control directory and the session lock, and the process's ids, capabilities and umask from `/proc/self/status`. | [§FS-replica.2](../../requirements.md#2-enrollment) [§FS-replica.3](../../requirements.md#3-layout-and-staging) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
 | `receive.rs` | The receiver's session: start-up checks, the session lock, the frame loop. | [§FS-replica.1](../../requirements.md#1-roles-and-forms) [§FS-replica.4](../../requirements.md#4-protocol) |
 | `verdict.rs` | Each offered scope's state frame: enrollment, kinds, control, epoch, then the verdict from the vault read-only. | [§FS-replica.4](../../requirements.md#4-protocol) |

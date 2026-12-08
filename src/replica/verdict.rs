@@ -90,7 +90,9 @@ pub fn state(
     if suspended.holds(&row.id) {
         return (refuse(s, "home_suspended"), None);
     }
-    let (control, relayed) = match epoch::check(&entry.control, row, p) {
+    let checked = epoch::check(&entry.control, row, p)
+        .and_then(|c| epoch::covers(entry, row, &c.0, p).map(|()| c));
+    let (control, relayed) = match checked {
         Ok(c) => c,
         Err(_) => return (refuse(s, "epoch_control_invalid"), None),
     };

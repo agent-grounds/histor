@@ -1,17 +1,18 @@
 //! The epoch control record, `histor.epoch.v1`, and home's check of the
 //! live epoch's before any state frame: read through the file guard,
 //! verified with the pinned `control_verifier`, read again unchanged, and
-//! bound to the enrolled scope and epoch. A missing or invalid control is
-//! `epoch_control_invalid`, never a fall back to the chain alone. The
-//! carried set and the rejected suffix are checked with the recovery
-//! epochs. §FS-replica.11 items 1-2
+//! bound to the enrolled scope and epoch, and, while the live epoch's vault
+//! holds no record past genesis, its carried set held against the previous
+//! control and every earlier epoch vault of the scope. A missing or invalid
+//! control is `epoch_control_invalid`, never a fall back to the chain alone.
+//! §FS-replica.11 items 1-2
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::enroll::Row;
+use super::enroll::{Receiver, Row};
 use super::guard::{self, Of, Process};
 use super::layout;
 use super::proto::{
@@ -19,7 +20,9 @@ use super::proto::{
 };
 use super::state_frame::{Relayed, SIG_CAP, STATEMENT_CAP};
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
-use crate::store::canonical;
+use crate::store::vault::Vault;
+use crate::store::withheld::Withheld;
+use crate::store::{canonical, chain, Store};
 use crate::witness::verifier::{self, Auth, Env};
 
 pub const SCHEMA: &str = "histor.epoch.v1";
@@ -61,7 +64,8 @@ impl Control {
     }
 
     /// Decodes a control record's canonical bytes: exactly its fields,
-    /// sorted sets, and epoch 1's with nothing before it. §FS-replica.11 item 1
+    /// sorted sets, and epoch 1's with no epoch before it, whose carried set
+    /// a re-enrolled package may still name. §FS-replica.11 item 1
     pub fn from_bytes(bytes: &[u8]) -> Decoded<Control> {
         let v = parse(bytes)?;
         let keys = [
@@ -109,8 +113,7 @@ impl Control {
             && c.old_head.is_none()
             && c.receipted.is_none()
             && c.corrected.is_none()
-            && c.rejected.is_empty()
-            && c.carried.is_empty();
+            && c.rejected.is_empty();
         match c.epoch != 1 || first {
             true => Ok(c),
             false => Err(Malformed("epoch 1's control names an earlier epoch")),
@@ -129,7 +132,17 @@ pub struct Invalid(pub &'static str);
 /// returns the record and the bytes to relay. §FS-replica.11 item 2
 /// §FS-replica.3 item 6 §FS-replica.2 item 4
 pub fn check(control: &Path, row: &Row, p: &Process) -> Result<(Control, Relayed), Invalid> {
-    let path = layout::control_epoch(control, &row.id, row.epoch);
+    check_at(control, row, row.epoch, p)
+}
+
+/// [`check`] of `row`'s control of `epoch`.
+fn check_at(
+    control: &Path,
+    row: &Row,
+    epoch: u64,
+    p: &Process,
+) -> Result<(Control, Relayed), Invalid> {
+    let path = layout::control_epoch(control, &row.id, epoch);
     let read = || -> Result<Relayed, Invalid> {
         let file = |f: &Path, cap: usize| {
             guard::read(f, cap as u64, Of::Control, p).map_err(|r| Invalid(r.0))
@@ -149,8 +162,50 @@ pub fn check(control: &Path, row: &Row, p: &Process) -> Result<(Control, Relayed
         return Err(Invalid("it changed while it was verified"));
     }
     let c = Control::from_bytes(&before.statement).map_err(|m| Invalid(m.0))?;
-    if c.scope != row.id || c.epoch != row.epoch {
+    if c.scope != row.id || c.epoch != epoch {
         return Err(Invalid("it names another scope or epoch"));
     }
     Ok((c, before))
+}
+
+/// Holds the live control `c` of `row`'s epoch N to its carried set, while
+/// the epoch's vault holds no record past genesis: it must hold the carried
+/// set of epoch N-1's control, checked as the live one is, and every
+/// erase-intent target of every epoch vault of the scope in the tree below
+/// N, the suspect home-only suffix included, each read without its lock.
+/// A previous control home cannot check, or an earlier chain it cannot
+/// read, fails closed. §FS-replica.11 item 2
+pub fn covers(entry: &Receiver, row: &Row, c: &Control, p: &Process) -> Result<(), Invalid> {
+    let live = layout::vault(&entry.tree, &row.id, row.epoch);
+    let past_genesis = || -> Option<bool> {
+        let store = Store::open(&live).ok()?;
+        Some(store.record(&store.head().ok()?).ok()?.seq > 0)
+    };
+    if row.epoch == 1 || (Vault::exists(&live) && past_genesis() == Some(true)) {
+        return Ok(());
+    }
+    let (previous, _) = check_at(&entry.control, row, row.epoch - 1, p)?;
+    let lacks = || Invalid("its carried set lacks a target an earlier epoch erased");
+    if !previous.carried.is_subset(&c.carried) {
+        return Err(lacks());
+    }
+    let unreadable = || Invalid("an earlier epoch's chain could not be read");
+    for e in std::fs::read_dir(&entry.tree).map_err(|_| unreadable())? {
+        let name = e.map_err(|_| unreadable())?.file_name();
+        let earlier = name.to_str().and_then(layout::parse_epoch_name);
+        let Some((_, k)) = earlier.filter(|(id, k)| *id == row.id && *k < row.epoch) else {
+            continue;
+        };
+        let vault = layout::vault(&entry.tree, &row.id, k);
+        if !vault.join("HEAD").exists() {
+            continue;
+        }
+        let store = Store::open(&vault).map_err(|_| unreadable())?;
+        let head = store.head().map_err(|_| unreadable())?;
+        let e = chain::erasures(&store.vault, &head, &Withheld::default());
+        if !e.map_err(|_| unreadable())?.targets.is_subset(&c.carried) {
+            return Err(lacks());
+        }
+    }
+    Ok(())
 }

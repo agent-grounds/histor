@@ -189,3 +189,57 @@ fn no_store_sources_or_restore_file_imports_the_replica() {
         }
     }
 }
+
+/// §FS-replica.11 item 1 §FS-restore.6: a home re-enrolled from the
+/// package carries its carried set forward in its first epoch's control:
+/// a sender offering the restored chain, whose first record names X, is
+/// never asked for X.
+#[cfg(feature = "failpoints")]
+#[test]
+fn a_home_re_enrolled_from_a_package_keeps_its_carried_set() {
+    use crate::common::{canonical, read_record, record_path, sha256};
+    use crate::replica_chain::objects;
+    use crate::replica_peer::{offered, read_only, verifier, Home};
+    use crate::replica_wire::{bye, receipt, Peer};
+    use serde_json::{json, Value};
+
+    let e = Epoch::new("epoch-re-enrolled");
+    let (_, vault) = restored(&e, "epoch-re-enrolled-origin");
+    let package: Value =
+        serde_json::from_slice(&fs::read(vault.with_file_name("epoch/epoch.json")).unwrap())
+            .unwrap();
+    let h = Home::new("epoch-re-enrolled-home");
+    let policy = canonical(&json!({"schema": "histor.policy.v1",
+                                   "scope": {"name": "synthetic", "sources": {"rhei": true}}}));
+    let pinned = format!("policies = [\"{}\"]", sha256(&policy));
+    let text = h
+        .enrollment_text(&[&e.scope], &verifier())
+        .replace("policies = []", &pinned);
+    read_only(&h.enrollment, text.as_bytes());
+    h.control(
+        &e.scope,
+        &canonical(&json!({
+            "schema": "histor.epoch.v1", "scope": e.scope, "old_epoch": null,
+            "old_head": null, "receipted": null, "corrected": null, "epoch": "1",
+            "endpoint": "demo-m2.e1", "rejected": [], "carried": package["carried"],
+        })),
+    );
+    let tip = head(&vault);
+    let first = read_record(&vault, &tip)["parent"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(first, e.rx);
+    let mut p = Peer::start(&mut h.command(&[]));
+    p.hello(vec![offered(&e.scope, Some((2, &tip)), &["capture"])]);
+    let have = objects(&[&policy, b"kept\n"]);
+    let mut asked = Vec::new();
+    for r in [&first, &tip] {
+        let bytes = fs::read(record_path(&vault, r)).unwrap();
+        asked.extend(p.record(&bytes, &have).unwrap().concat());
+    }
+    assert!(!asked.contains(&oid(X)), "{asked:?}");
+    assert_eq!(receipt(&p.commit()).0, 2);
+    p.next();
+    bye(p);
+}
