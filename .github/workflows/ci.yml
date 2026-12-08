@@ -99,3 +99,25 @@ jobs:
         run: cargo clippy --locked --test phase1 -- -D warnings
       - name: Phase-1 proof
         run: cargo test --locked --test phase1 -- --manifest fixtures/phase1/manifest.json
+
+  # The replica's proof runs only isolated, as phase 1's does, and fails
+  # rather than pass without it (FS-acceptance.7 item 6). It is not part of
+  # --all-targets, so its own Clippy step lints it. The report carries the
+  # measured bound's wall time and peak memory.
+  replica:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.91.1
+          components: clippy
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Clippy
+        run: cargo clippy --locked --features replica-proof --test replica -- -D warnings
+      - name: Replica proof
+        run: cargo test --locked --features replica-proof --test replica -- --manifest fixtures/replica/manifest.json --report "$RUNNER_TEMP/replica-report.json"
+      - name: The measured bound
+        if: always()
+        run: cat "$RUNNER_TEMP/replica-report.json" || true
