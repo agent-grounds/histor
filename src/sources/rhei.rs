@@ -569,6 +569,23 @@ pub fn is_secret(name: &[u8]) -> bool {
 /// read. §FS-workspace.3 §DF-vanished-root-file-is-omitted
 pub const VANISHED: &str = "vanished";
 
+/// Whether the record's rows are read from the root file at `path`: a plan
+/// at the root's top, an invocation record, and a start record, an evidence
+/// object or a spawn record, the root's own or a member's under `.panta/`.
+/// One gone when it is staged refuses rather than leaving the record, so no
+/// row is stated from bytes the record does not hold.
+/// §FS-workspace.3 §DF-vanished-root-file-is-omitted
+pub fn rows_read_from(path: &[u8]) -> bool {
+    let (at, p) = panta::split(path);
+    let top = |n: &[u8]| !n.contains(&b'/');
+    (at.is_empty() && top(p) && p.ends_with(b".rhei.md"))
+        || (at.is_empty() && is_invocation(p))
+        || (p.starts_with(b"runtime/evidence/runs/") && p.ends_with(b".start.json"))
+        || p.starts_with(b"runtime/evidence/objects/sha256/")
+        || p.strip_prefix(b"runtime/spawns/")
+            .is_some_and(|n| top(n) && n.ends_with(b".json"))
+}
+
 /// `bytes_missing` for a path gone since its directory listed it.
 fn vanished(path: &Path) -> Error {
     Error::new("bytes_missing", format!("{} vanished", path.display()))
@@ -1034,6 +1051,30 @@ mod tests {
         if sealed {
             assert_eq!(inv.lost.len(), 1);
             assert_eq!(inv.lost[0].1.code, "io_failed");
+        }
+    }
+
+    #[test]
+    fn rows_are_read_from_records_and_plans_only() {
+        for p in [
+            &b"index.rhei.md"[..],
+            b"runtime/accounting/invocations/i1.json",
+            b"runtime/evidence/runs/r1/k.start.json",
+            b".panta/runtime/evidence/runs/r1/k.start.json",
+            b".panta/runtime/evidence/objects/sha256/ab",
+            b"runtime/spawns/task-t.json",
+            b".panta/runtime/spawns/task-t.json",
+        ] {
+            assert!(rows_read_from(p), "{}", String::from_utf8_lossy(p));
+        }
+        for p in [
+            &b"tasks/a.rhei.md"[..],
+            b"runtime/accounting/invocations/i1.json.tmp",
+            b"runtime/evidence/runs/r1/k.end.json",
+            b"runtime/spawns/.tmpAb12",
+            b"runtime/logs/task.log",
+        ] {
+            assert!(!rows_read_from(p), "{}", String::from_utf8_lossy(p));
         }
     }
 

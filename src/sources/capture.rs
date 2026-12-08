@@ -15,7 +15,7 @@ use std::time::SystemTime;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::rhei::VANISHED;
+use super::rhei::{rows_read_from, VANISHED};
 use crate::git;
 use crate::model::ids::{hex, ObjectId, RecordId, WorkId};
 use crate::model::trees::{check_omissions, omission, path_field, Entry, Mode, Tree};
@@ -123,7 +123,8 @@ fn stage(txn: &Txn<'_>, f: &File) -> Result<Option<Staged>, Error> {
 }
 
 /// Stages a part's files under the lock. A live root's file gone since the
-/// inventory leaves the part, omitted as `vanished`, and refuses nothing.
+/// inventory leaves the part, omitted as `vanished`, and refuses nothing,
+/// unless the part's rows were read from it: that one refuses.
 /// §FS-append.1 step 4 §FS-workspace.3 §DF-vanished-root-file-is-omitted
 fn stage_part(txn: &Txn<'_>, p: &mut Part) -> Result<Vec<Option<Staged>>, Error> {
     let mut staged = Vec::with_capacity(p.files.len());
@@ -132,7 +133,7 @@ fn stage_part(txn: &Txn<'_>, p: &mut Part) -> Result<Vec<Option<Staged>>, Error>
         let s = match &f.body {
             Body::Path(path) if p.live => match open(path) {
                 Ok(file) => Some(txn.stage(file)?),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !rows_read_from(&f.path) => {
                     p.omitted.push((f.path, VANISHED.into()));
                     continue;
                 }

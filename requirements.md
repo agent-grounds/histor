@@ -2200,8 +2200,9 @@ Step 4 streams. Each source file is read once, under the lock, and hashed as
 it is staged in `tmp/` through one fixed buffer, so the bytes an id names are
 the bytes held and a keep's memory does not grow with a file's size. A file
 that vanished or became a symlink since the walk refuses with
-`inventory_changed`, except that a rhei root's file that vanished is
-omitted as `vanished` ([§FS-workspace.3](requirements.md#3-loss)). A repeat of the same observation discards what it staged,
+`inventory_changed`, except that a rhei root's file that vanished, and
+that no row of the record is read from, is omitted as `vanished`
+([§FS-workspace.3](requirements.md#3-loss)). A repeat of the same observation discards what it staged,
 except what repairs a missing or corrupt object
 ([§FS-append.3](requirements.md#3-idempotency) item 4). Checking an object, before a
 record names it, before a receipt is reused, or in verify, streams it too, and
@@ -2696,9 +2697,16 @@ directory of the root that its directory listed but that is no longer there
 when histor reads it, at the walk or when it is staged under the lock, as a
 live run's renamed or removed temporary file is, is no loss and refuses
 nothing: it is held nowhere, named in `omitted` with reason `vanished`, and
-the call holds the rest. A file of the root that is there but cannot be read
-is still lost, and a disposal's boundary, a session and an archive stay
-strict: what vanishes from them refuses as above.
+the call holds the rest. A file the record's rows are read from is the
+exception to that: a `*.rhei.md` plan at the root's top, an invocation
+record, and a start record, an evidence object or a spawn record, the
+root's own or a Panta member's under `.panta/`, that is gone when it is
+staged refuses with `inventory_changed`, so a record never states a row
+from bytes it does not hold and a root removed under the keep is never a
+receipt; one gone at the walk is simply not read, and the rows are read
+from what the walk found. A file of the root that is there but cannot be read
+is still lost, and a disposal, its roots included, a session and an
+archive stay strict: what vanishes from them refuses as above.
 [§DF-vanished-root-file-is-omitted](docs/decisions/functional/vanished-root-file-is-omitted.md#df-vanished-root-file-is-omitted-a-rhei-roots-file-gone-before-it-is-read-is-omitted-not-lost)
 
 ### 4. Strict custody
