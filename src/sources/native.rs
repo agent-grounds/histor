@@ -5,9 +5,9 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
@@ -27,17 +27,23 @@ pub const NOT_INSTALLED: &str = "no native verifier is installed";
 /// The search path `execvp` uses when `PATH` is unset.
 const DEFAULT_PATH: &str = "/bin:/usr/bin";
 
-/// The installed native verifier: the first executable regular file named
-/// `rhei` in `PATH`, searched as `execvp` searches it. Found before any copy
-/// is staged, so with none installed nothing is. §FS-verify.2 item 3
-pub fn installed() -> Option<PathBuf> {
+/// The installed native verifier: every regular file named `rhei` in `PATH`
+/// with an execute bit, in search order. Each is tried in turn as `execvp`
+/// tries them, so one this user cannot run is passed over for the next, and
+/// only these paths are ever run. §FS-verify.2 item 3
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verifier(Vec<PathBuf>);
+
+/// The installed native verifier, found before any copy is staged, so with
+/// none installed nothing is. §FS-verify.2 item 3
+pub fn installed() -> Option<Verifier> {
     find(&std::env::var_os("PATH").unwrap_or_else(|| OsString::from(DEFAULT_PATH)))
 }
 
 /// [`installed`] over a given search path; an empty entry is the current
 /// directory, as `execvp` reads it.
-fn find(path: &OsStr) -> Option<PathBuf> {
-    std::env::split_paths(path)
+fn find(path: &OsStr) -> Option<Verifier> {
+    let found: Vec<PathBuf> = std::env::split_paths(path)
         .map(|d| {
             if d.as_os_str().is_empty() {
                 Path::new(".").join("rhei")
@@ -45,7 +51,11 @@ fn find(path: &OsStr) -> Option<PathBuf> {
                 d.join("rhei")
             }
         })
-        .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+        .filter(|p| {
+            fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+        .collect();
+    (!found.is_empty()).then_some(Verifier(found))
 }
 
 fn reason_codes(v: &Value, out: &mut Vec<String>) {
@@ -63,23 +73,39 @@ fn reason_codes(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// Runs `PROGRAM verify TAR --digest DIGEST --json`. A verifier that is gone,
-/// refuses the invocation or cannot read the archive is `unsupported`, never
-/// verified; any other rejection is a failure. §FS-keep.6 items 2-3
-pub fn verify_archive(program: &Path, tar: &Path, digest: &str) -> Native {
-    let out = Command::new(program)
-        .arg("verify")
-        .arg(tar)
-        .args(["--digest", digest, "--json"])
-        .stdin(Stdio::null())
-        .output();
-    let out = match out {
-        Ok(o) => o,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Native::Unsupported(NOT_INSTALLED.into())
+/// Runs `PROGRAM verify TAR --digest DIGEST --json` with the first of the
+/// verifier's paths that starts, passing over one that is gone or that this
+/// user may not run, as `execvp` does. None started is `unsupported` as no
+/// verifier at all, unless one was refused, which fails as `execvp`'s
+/// EACCES does. A verifier that refuses the invocation or cannot read the
+/// archive is `unsupported`, never verified; any other rejection is a
+/// failure. §FS-keep.6 items 2-3 §FS-verify.2 item 3
+pub fn verify_archive(verifier: &Verifier, tar: &Path, digest: &str) -> Native {
+    let mut denied = None;
+    for program in &verifier.0 {
+        let out = Command::new(program)
+            .arg("verify")
+            .arg(tar)
+            .args(["--digest", digest, "--json"])
+            .stdin(Stdio::null())
+            .output();
+        match out {
+            Ok(o) => return judge(o),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                denied.get_or_insert(e);
+            }
+            Err(e) => return Native::Failed(format!("rhei verify: {e}")),
         }
-        Err(e) => return Native::Failed(format!("rhei verify: {e}")),
-    };
+    }
+    match denied {
+        Some(e) => Native::Failed(format!("rhei verify: {e}")),
+        None => Native::Unsupported(NOT_INSTALLED.into()),
+    }
+}
+
+/// The verdict of a verifier that ran. §FS-keep.6 items 2-3
+fn judge(out: Output) -> Native {
     match out.status.code() {
         Some(0) => Native::Verified,
         Some(2) => Native::Unsupported("the native verifier refused the invocation".into()),
@@ -104,13 +130,16 @@ pub fn verify_archive(program: &Path, tar: &Path, digest: &str) -> Native {
     }
 }
 
-/// Runs `program` on a private copy of what `src` yields, copied through one
-/// fixed buffer as `name` into a fresh directory under `parent` and removed
-/// afterwards. The verdict is about exactly those bytes, never a file swapped
-/// in on a live path, and an archive of any size is staged without being
-/// held. §FS-keep.6 item 2 §FS-verify.2 item 3 §FS-append.1 step 4
+/// Runs the verifier on a private copy of what `src` yields, copied through
+/// one fixed buffer as `name` into a fresh directory under `parent` and
+/// removed afterwards. The directory is new and only its owner's (0700), and
+/// so is the copy (0600), so no other user reads the bytes, nor one left
+/// behind by a killed run. The verdict is about exactly those bytes, never a
+/// file swapped in on a live path, and an archive of any size is staged
+/// without being held. §FS-keep.6 item 2 §FS-verify.2 item 3
+/// §FS-append.1 step 4
 pub fn verify_copy(
-    program: &Path,
+    verifier: &Verifier,
     parent: &Path,
     name: &OsStr,
     src: &mut impl Read,
@@ -124,13 +153,23 @@ pub fn verify_copy(
     }
     let failed = |e| Error::io("stage archive", e);
     let tag = crate::store::random_hex(8)?;
-    let dir = Staged(parent.join(format!("histor-verify-{tag}")));
-    fs::create_dir_all(&dir.0).map_err(failed)?;
+    fs::create_dir_all(parent).map_err(failed)?;
+    let dir = parent.join(format!("histor-verify-{tag}"));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(failed)?;
+    let dir = Staged(dir);
     let copy = dir.0.join(name);
-    let mut f = fs::File::create(&copy).map_err(failed)?;
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&copy)
+        .map_err(failed)?;
     io::copy(src, &mut f).map_err(failed)?;
     drop(f);
-    Ok(verify_archive(program, &copy, digest))
+    Ok(verify_archive(verifier, &copy, digest))
 }
 
 /// [`verify_copy`] of `bytes` by the installed verifier. With none installed
@@ -143,7 +182,7 @@ pub fn verify_staged(
 ) -> Result<Native, Error> {
     match installed() {
         None => Ok(Native::Unsupported(NOT_INSTALLED.into())),
-        Some(program) => verify_copy(&program, parent, name, &mut &bytes[..], digest),
+        Some(v) => verify_copy(&v, parent, name, &mut &bytes[..], digest),
     }
 }
 
@@ -177,13 +216,45 @@ mod tests {
         script(&second, "rhei", "exit 0", 0o755);
         let path =
             std::env::join_paths([&plain, &dir, &t.0.join("absent"), &first, &second]).unwrap();
-        assert_eq!(find(&path), Some(want));
+        let other = second.join("rhei");
+        assert_eq!(find(&path), Some(Verifier(vec![want, other])));
         let none = std::env::join_paths([&plain, &dir]).unwrap();
         assert_eq!(find(&none), None);
     }
 
-    /// The copy the verifier reads is every byte of the stream, and nothing
-    /// of it stays. §FS-keep.6 item 2
+    /// As `execvp` does, a `rhei` this user may not run, or one that is gone
+    /// by the time it is started, is passed over for the next; with none
+    /// started, a refused one fails and a gone one is no verifier at all.
+    /// §FS-verify.2 item 3
+    #[test]
+    fn a_verifier_that_does_not_start_is_passed_over() {
+        let t = TempDir::new("native-start");
+        // Its owner may not run it, though others may.
+        let denied = script(&t.0.join("denied"), "rhei", "exit 1", 0o655);
+        let gone = script(&t.0.join("gone"), "rhei", "exit 1", 0o755);
+        fs::write(&gone, "#!/nonexistent/interpreter\n").unwrap();
+        let works = script(&t.0.join("works"), "rhei", "exit 0", 0o755);
+        let tar = t.0.join("a.tar");
+        let run = |paths: &[&PathBuf]| {
+            let v = Verifier(paths.iter().map(|p| p.to_path_buf()).collect());
+            verify_archive(&v, &tar, "d")
+        };
+        assert_eq!(run(&[&gone, &works]), Native::Verified);
+        assert_eq!(run(&[&gone]), Native::Unsupported(NOT_INSTALLED.into()));
+        // A superuser may run any file with an execute bit.
+        if Command::new(&denied).status().is_err() {
+            assert_eq!(run(&[&denied, &gone, &works]), Native::Verified);
+            let refused = run(&[&denied, &gone]);
+            assert!(
+                matches!(&refused, Native::Failed(d) if d.contains("ermission denied")),
+                "{refused:?}"
+            );
+        }
+    }
+
+    /// The copy the verifier reads is every byte of the stream, in a new
+    /// directory and a file only their owner may read, and nothing of it
+    /// stays. §FS-keep.6 item 2
     #[test]
     fn the_verifier_reads_a_streamed_copy_that_is_then_removed() {
         let t = TempDir::new("native-copy");
@@ -191,21 +262,26 @@ mod tests {
         let program = script(
             &t.0.join("bin"),
             "rhei",
-            &format!("wc -c < \"$2\" > '{}'", seen.display()),
+            &format!(
+                "{{ wc -c < \"$2\"; stat -c %a \"$(dirname \"$2\")\" \"$2\"; }} > '{}'",
+                seen.display()
+            ),
             0o755,
         );
+        let v = Verifier(vec![program]);
         let bytes = vec![7u8; 300 * 1024];
         let parent = t.0.join("stage");
-        let r = verify_copy(&program, &parent, OsStr::new("a.tar"), &mut &bytes[..], "d");
+        let r = verify_copy(&v, &parent, OsStr::new("a.tar"), &mut &bytes[..], "d");
         assert_eq!(r.unwrap(), Native::Verified);
-        let n: usize = fs::read_to_string(&seen).unwrap().trim().parse().unwrap();
-        assert_eq!(n, bytes.len());
+        let seen = fs::read_to_string(&seen).unwrap();
+        let want = format!("{}\n700\n600\n", bytes.len());
+        assert_eq!(seen, want);
         assert_eq!(
             fs::read_dir(&parent).unwrap().count(),
             0,
             "the copy is removed"
         );
-        let gone = verify_archive(&t.0.join("absent"), &parent, "d");
+        let gone = verify_archive(&Verifier(vec![t.0.join("absent")]), &parent, "d");
         assert_eq!(gone, Native::Unsupported(NOT_INSTALLED.into()));
     }
 }
