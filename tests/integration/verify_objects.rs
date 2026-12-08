@@ -1,25 +1,25 @@
 //! What verify does with the objects it reads on (§FS-verify.2 item 3),
-//! which at a home a sender chose: a native verifier looked up before any
-//! copy is staged, and an archive no verifier was shown reported unchecked;
-//! objects read in bounded memory, a bundle header that never ends included;
-//! and an object too large to hold refusing verify rather than passing it.
+//! which at a home a sender chose: objects read in bounded memory, a bundle
+//! header that never ends included, and an object too large to hold
+//! refusing verify rather than passing it. The native verifier's part is in
+//! `verify_native.rs`.
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::common::*;
+use crate::verify_native::counting_rhei;
 
 /// Larger than verify's whole data segment under [`LIMIT_KIB`].
 const BIG: usize = 48 << 20;
 const LIMIT_KIB: usize = 32 << 10;
 
-fn codes(v: &Value) -> Vec<String> {
+pub fn codes(v: &Value) -> Vec<String> {
     v["findings"]
         .as_array()
         .unwrap()
@@ -30,7 +30,7 @@ fn codes(v: &Value) -> Vec<String> {
 
 /// A capture holding `entries` of `(object, kind, name, bytes)`, its body
 /// recording `digest` for every archive.
-fn capture_of(vault: &Path, entries: &[(&str, &str, &str, usize)], digest: &str) -> String {
+pub fn capture_of(vault: &Path, entries: &[(&str, &str, &str, usize)], digest: &str) -> String {
     let rows: Vec<Value> = entries
         .iter()
         .map(|(o, kind, name, n)| {
@@ -57,138 +57,6 @@ fn capture_of(vault: &Path, entries: &[(&str, &str, &str, usize)], digest: &str)
         &objects,
         Value::Null,
     )
-}
-
-/// A `rhei` in `dir/<name>` running `body`, with `mode`.
-fn rhei(dir: &Path, name: &str, body: &str, mode: u32) -> PathBuf {
-    let bin = dir.join(name);
-    fs::create_dir_all(&bin).unwrap();
-    let p = bin.join("rhei");
-    fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
-    bin
-}
-
-/// A `rhei` that records the size of the copy it was given and accepts it.
-fn counting_rhei(dir: &Path, seen: &Path) -> PathBuf {
-    let body = format!("wc -c < \"$2\" > '{}'", seen.display());
-    rhei(dir, "bin", &body, 0o755)
-}
-
-/// A `rhei` that rejects every archive.
-fn rejecting_rhei(dir: &Path) -> PathBuf {
-    let body = "echo '{\"reason_code\":\"digest_mismatch\"}'; exit 1";
-    rhei(dir, "rejecting", body, 0o755)
-}
-
-/// §FS-verify.2 item 3 §FS-verify.3: with no native verifier installed,
-/// each held archive is `external_dependency_unchecked` and no copy is
-/// staged: the staging parent is never even created. With one installed,
-/// it reads the copy and adds no finding.
-#[test]
-fn a_missing_verifier_is_unchecked_and_stages_nothing() {
-    let env = Env::new("no-rhei");
-    let vault = env.init("demo");
-    let tar = b"synthetic archive bytes\n";
-    let a = put_object(&vault, tar);
-    let rec = capture_of(&vault, &[(&a, "archive", "run-1.tar", tar.len())], "c");
-    assert_eq!(env.histor(&["reindex"]).code, 0);
-    let stage = env.dir.join("stage");
-    let empty = env.dir.join("empty-bin");
-    fs::create_dir_all(&empty).unwrap();
-    let verify = |path: &str| {
-        let env_vars = [("PATH", path), ("TMPDIR", stage.to_str().unwrap())];
-        env.histor_with(&["verify", "--json"], &env_vars)
-    };
-
-    let r = verify(empty.to_str().unwrap());
-    let doc = r.json();
-    assert_eq!((r.code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
-    assert_eq!(codes(&doc), vec!["external_dependency_unchecked"]);
-    let f = &doc["findings"][0];
-    assert_eq!((&f["record"], &f["object"]), (&json!(rec), &json!(a)));
-    assert!(!stage.exists(), "nothing was staged");
-
-    let seen = env.dir.join("seen");
-    let bin = counting_rhei(&env.dir, &seen);
-    let r = verify(&format!("{}:/usr/bin:/bin", bin.display()));
-    assert_eq!((r.code, codes(&r.json())), (0, Vec::<String>::new()));
-    assert_eq!(
-        fs::read_to_string(&seen).unwrap().trim(),
-        tar.len().to_string()
-    );
-    assert_eq!(
-        fs::read_dir(&stage).unwrap().count(),
-        0,
-        "the copy is removed"
-    );
-}
-
-/// §FS-verify.2 item 3: an archive no verifier was shown is reported
-/// unchecked, whether its copy could not be staged or no `rhei` found
-/// started; a `rhei` this user may not run is passed over for the next, and
-/// the name a tree entry gives an archive never keeps it from its verifier.
-#[test]
-fn an_archive_no_verifier_was_shown_is_unchecked() {
-    let env = Env::new("unshown");
-    let vault = env.init("demo");
-    let tar = b"synthetic archive bytes\n";
-    let a = put_object(&vault, tar);
-    let long = format!("{}.tar", "a".repeat(300));
-    capture_of(&vault, &[(&a, "archive", &long, tar.len())], "c");
-    assert_eq!(env.histor(&["reindex"]).code, 0);
-    let stage = env.dir.join("stage");
-    let verify = |bins: &[&PathBuf], tmp: &Path| {
-        let mut path: Vec<String> = bins.iter().map(|b| b.display().to_string()).collect();
-        path.push("/usr/bin:/bin".into());
-        let path = path.join(":");
-        let vars = [("PATH", path.as_str()), ("TMPDIR", tmp.to_str().unwrap())];
-        let r = env.histor_with(&["verify", "--json"], &vars);
-        let doc = r.json();
-        let details: Vec<String> = doc["findings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|f| f["detail"].as_str().unwrap().to_string())
-            .collect();
-        (r.code, codes(&doc), details)
-    };
-    let unchecked = |code, detail: &str| {
-        (
-            code,
-            vec!["external_dependency_unchecked".to_string()],
-            vec![detail.to_string()],
-        )
-    };
-
-    // Its interpreter is gone, so it never starts.
-    let gone = rhei(&env.dir, "gone", "exit 0", 0o755);
-    fs::write(gone.join("rhei"), "#!/nonexistent/interpreter\n").unwrap();
-    let want = "native verification: no native verifier is installed";
-    assert_eq!(verify(&[&gone], &stage), unchecked(0, want));
-
-    let rejecting = rejecting_rhei(&env.dir);
-    let rejected = (
-        1,
-        vec!["native_verify_failed".to_string()],
-        vec!["rhei verify rejected the archive: digest_mismatch".to_string()],
-    );
-    assert_eq!(verify(&[&rejecting], &stage), rejected);
-
-    let file = env.dir.join("not-a-directory");
-    fs::write(&file, b"").unwrap();
-    let r = verify(&[&rejecting], &file);
-    assert_eq!(
-        (r.0, &r.1),
-        (0, &vec!["external_dependency_unchecked".to_string()])
-    );
-    assert!(r.2[0].starts_with("native verification: its copy could not be staged: "));
-
-    // Its owner may not run it, though others may; a superuser runs it.
-    let denied = rhei(&env.dir, "denied", "exit 0", 0o655);
-    if Command::new(denied.join("rhei")).status().is_err() {
-        assert_eq!(verify(&[&denied, &gone, &rejecting], &stage), rejected);
-    }
 }
 
 /// `len` bytes of `chunk` repeated, after `head`, stored as one zstd frame,
