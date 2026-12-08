@@ -3031,7 +3031,11 @@ nothing in an origin vault. Every example here is synthetic.
    plus `.sig`. Histor passes no namespace: the pinned program fixes its own,
    `histor-control` for a control verifier and `histor-ack` for an
    acknowledgement verifier. Exit 0 authenticates the statement, and any
-   other end, or a program that cannot be started, does not.
+   other end of a program that ran rejects it: its signature failed. A
+   program that is not an absolute path, whose bytes differ from its pin, or
+   that cannot be started never ran, as for a witness verifier: the
+   statement is not authenticated, and its signature has not failed.
+   [§DF-verifier-not-run](docs/decisions/functional/verifier-not-run.md#df-verifier-not-run-a-verifier-that-cannot-be-started-leaves-the-witness-unavailable)
 5. The connection belongs to the entry whose `uid` is the process's, read
    from the `Uid:` line of `/proc/self/status`, whose real and effective uids
    must be equal. A uid no entry names, or a `retired` one, is a session
@@ -3170,9 +3174,9 @@ nothing in an origin vault. Every example here is synthetic.
      of its eligible head and its stored receipt, or null when it has neither
      ([§FS-replica.9](requirements.md#9-the-sender) item 3);
    - `sticky` is null or `{code, fault}`: `code` is the scope's own sticky
-     code, or the organization fault's when the scope has none, and `fault`
-     the organization's fault id, null when only the scope's code holds
-     ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
+     code, or the organization's when the scope has none, and `fault` the
+     organization's fault id, its last fault entry's, null when only the
+     scope's code holds ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
    - `kinds` is the sorted record kinds of the scope's records past the
      receipt through the offer.
 
@@ -3207,7 +3211,8 @@ nothing in an origin vault. Every example here is synthetic.
    opens the scope with repair pages ([§FS-replica.8](requirements.md#8-repair)). `acks` holds at most 256
    relayed acknowledgements of the scope's live and frozen epochs, as many as
    keep the frame within its cap, and none when `control` is attached; the
-   rest follow in later sessions. `resume` is the relayed resume record, in the
+   rest follow in later sessions, as those relayed are echoed or the host
+   removes them ([§FS-replica.10](requirements.md#10-erasure-at-home) item 5). `resume` is the relayed resume record, in the
    session's first state frame only, or null; and `control` is the live
    epoch's relayed control record when `code` is `epoch_unaccepted`, else
    null.
@@ -3402,11 +3407,12 @@ nothing in an origin vault. Every example here is synthetic.
    for: home leaves one the list names out of its pages, and refuses an
    object frame for one `erased` before any byte is buffered or the store is
    called. A `gone` replaces nothing. The sender has judged every state frame
-   before the first repair page, and it serves a repair id only as
-   [§FS-replica.9](requirements.md#9-the-sender) item 5 allows. For a scope it refuses, one whose state frame
-   it judged a failure there included, or while the scope or its
-   organization is sticky ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), it answers every repair id
-   `gone`, sends no object byte and judges none of those requests.
+   before the first repair page, and it judges every repair id, and serves
+   one only, as [§FS-replica.9](requirements.md#9-the-sender) item 5 says. For a scope it refuses, one whose
+   state frame it judged a failure there included, or while the scope or its
+   organization is sticky ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), it sends no object byte: it
+   answers each repair id `gone` once it has judged it, and a request that
+   item 5 forbids there still ends the session as an organization fault.
 3. Each replacement is hashed, re-staged and published in place of the
    missing or corrupt copy under the bounded lock, through the store's
    repair entry, as soon as its data is complete. It appends no record and
@@ -3480,28 +3486,38 @@ nothing in an origin vault. Every example here is synthetic.
 5. **Home's answers.** The sender judges each state frame against its own
    chain at the cut, in this order. A home `head` below the stored receipt's
    `seq`, or null while there is a receipt, is `replica_home_regressed`. A
-   `diverged` verdict, or a `head` whose record is not the origin's at its
-   `seq`, is `replica_diverged`. A `head` past the offer, or any `head` while
-   the offer is null, is `replica_behind`: home holds records the origin
-   lacks or the hold has not released. A `head` past the receipt, at or below
-   the offer and on the origin's chain, is a lost receipt: the sender stores
-   it as its receipt and sends from it whatever the hold has released past
-   it. So home's word never moves the receipt past the offer.
+   `diverged` verdict, or a `head` at or below the origin's head at the cut
+   whose record is not the origin's at its `seq`, is `replica_diverged`. A
+   `head` past the offer, or past genesis while the offer is null, is
+   `replica_behind`, a `head` past the origin's head among them: home holds
+   records the origin lacks or the hold has not released. A `head` past the
+   receipt, at or below the offer and on the origin's chain, is a lost
+   receipt: the sender stores it as its receipt and sends from it whatever
+   the hold has released past it. So home's word never moves the receipt
+   past the offer.
 
-   The receipted range is the records at or below the receipt. Home may ask,
-   in a unit's need pages, only for objects the unit's records name, and is
-   answered `gone` for one the unit's own erasure withholds; in repair pages,
-   only for objects a record of the receipted range names; and never for held
-   bytes, an object that only records past the offer name, for a target of an
-   erasure in the receipted range, or for a carried id. Any other request, or
-   a frame outside the protocol, is `replica_refused` with detail
-   `protocol_violation`, and the session ends; a code the sender does not
-   know is reported as `replica_refused`. A repair id that an erasure of the
-   sender's chain past the receipt withholds, an intent alone included, is
-   answered `gone`, never with data: home cannot know that erasure yet, and
-   the sender computes the erasures afresh from the cut and re-reads `HEAD`
-   before each repair object, as before a unit's ([§FS-replica.5](requirements.md#5-commit-units) item 2). Home's
-   bytes are never echoed.
+   The receipted range is the records of the chain at the cut at or below the
+   receipt's `seq`. Home may ask, in a unit's need pages, only for objects
+   the unit's records name, and is answered `gone` for one the unit's own
+   erasure withholds; in repair pages, only for objects a record of the
+   receipted range names; and never for held bytes, objects that only records
+   past the offer name, for a target of an erasure in the receipted range, or
+   for a carried id. Any other request, or a frame outside the protocol, is
+   `replica_refused` with detail `protocol_violation`, and the session ends;
+   a code the sender does not know is reported as `replica_refused`. A repair
+   id that an erasure of the sender's chain past the receipt withholds, an
+   intent alone included, is answered `gone`, never with data: home cannot
+   know that erasure yet, and the sender computes the erasures afresh from
+   the cut and re-reads `HEAD` before each repair object, as before a unit's
+   ([§FS-replica.5](requirements.md#5-commit-units) item 2). Home's bytes are never echoed.
+
+   For a scope it refuses or holds sticky, the sender serves no repair id
+   ([§FS-replica.8](requirements.md#8-repair) item 2) but judges each one the same way, with one
+   exception: an id outside the receipted range that is neither held, nor
+   the target of an erasure in that range, nor carried is answered `gone` and
+   is no fault, since home's own chain may name it. A scope whose chain at
+   the cut the sender cannot read, or whose genesis is not its configured id,
+   is judged by its carried set alone.
 6. **State.** The state directory lies outside any home directory, is owned
    by the sender's uid with mode 0755 and files 0644, and is refused when
    group- or world-writable; no key is ever in it. It holds:
@@ -3511,7 +3527,10 @@ nothing in an origin vault. Every example here is synthetic.
      covered, as `{epoch, intent, targets_digest, sent_at, ack}`, with `ack`
      null until a verified acknowledgement and then `{snapshot, verified_at}`;
      `echo`, the `{epoch, intent}` of each verified acknowledgement the next
-     hello echoes ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6); and `capacity`,
+     hello echoes ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6); `rejected`, the `{epoch, intent, why}`
+     of each acknowledgement the last session relayed and did not pass, at
+     most 256, `why` being `signature`, `binding` or `not_run`
+     ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6); and `capacity`,
      `{record_bytes, policy}`, the largest record sent and the policy id home
      last refused as unpinned, or null;
    - `scopes/<id>/observations.json`, the observations of item 3, and
@@ -3519,12 +3538,15 @@ nothing in an origin vault. Every example here is synthetic.
      moved aside ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 3);
    - `scopes/<id>/epoch.json` and its `.sig`, the accepted epoch's control
      record, whose `carried` is the scope's carried set;
-   - `fault.json` while the organization is sticky: its canonical fault
-     entry `{organization, cause, scope, epoch, at}`, where `cause` is
+   - `faults.json` while the organization is sticky: the canonical fault
+     entries recorded since it went sticky, oldest first, each
+     `{organization, cause, scope, epoch, at, prior}`, where `cause` is
      `request`, a request item 5 forbids, `ack`, an acknowledgement whose
-     signature failed, or `control`, a control record that failed its
-     signature or bindings; its SHA-256 is the `fault` id
-     ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
+     signature its verifier rejected, or `control`, a control record whose
+     signature its verifier rejected or that failed its bindings, and `prior`
+     is the fault id of the entry before it, null for the first; an entry's
+     SHA-256 is its fault id, and the last entry's is the organization's
+     `fault` ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
    - `log.jsonl`, one canonical line per scope per run, `{at, result}`, the
      run's start and the `histor.replica.result.v1` it reached;
    - `rotation`, the 32-hex id of the scope the next run offers first, so a
@@ -3561,8 +3583,10 @@ nothing in an origin vault. Every example here is synthetic.
 9. **Status.** `replica status` is local, and allowed under `--offline`. Per
    scope it shows the origin's head, the newest observation, the eligible
    head and when the next becomes eligible, the receipt as regression
-   evidence, the last session, sticky codes, pending and acknowledged
-   erasures ([§FS-replica.10](requirements.md#10-erasure-at-home)), the largest record against
+   evidence, the last session, sticky codes, the organization's fault
+   entries with their fault ids, pending and acknowledged erasures
+   ([§FS-replica.10](requirements.md#10-erasure-at-home)), the acknowledgements the last session rejected, by
+   epoch, intent and why, the largest record against
    `max_record_bytes`, flagged at half or more, the custody gap (the count of
    records the origin holds past the receipt, and the `first_seen` of the
    oldest observation past it), and a refused unpinned policy id, in ids,
@@ -3603,13 +3627,16 @@ nothing in an origin vault. Every example here is synthetic.
    its `.sig` at
    `<control>/acks/<scope_id>.e<N>.<intent hex>.json`. It attests that the
    live replica no longer holds the targets, not that snapshots or backups
-   have expired.
+   have expired. The host removes an acknowledgement only on the owner's
+   decision, such as one the sender's status shows rejected
+   ([§FS-replica.9](requirements.md#9-the-sender) item 9).
 5. Home relays each acknowledgement of a live or frozen epoch, with its
    signature, verbatim in the matching scope's state frame until a hello
-   echoes it ([§FS-replica.4](requirements.md#4-protocol) item 3), and appends each echoed intent id, one
-   64-hex id a line, to the `<scope_id>.e<N>.acked` of the acknowledgement's
-   epoch N, whose acknowledgements it relays no more. It never verifies,
-   makes or acts on one.
+   echoes it or the host removes it ([§FS-replica.4](requirements.md#4-protocol) item 3), and appends each echoed
+   intent id, one 64-hex id a line, to the `<scope_id>.e<N>.acked` of the
+   acknowledgement's epoch N, whose acknowledgements it relays no more. It
+   never verifies, makes or acts on one, so one the sender never passes is
+   relayed in every session until the host removes it.
 6. The sender writes the statement and signature privately in its state
    directory ([§FS-replica.9](requirements.md#9-the-sender) item 6) and runs `ack_verifier` on them as
    [§FS-replica.2](requirements.md#2-enrollment) item 4 says. It then requires the exact shape,
@@ -3617,9 +3644,15 @@ nothing in an origin vault. Every example here is synthetic.
    `epoch` and `intent`, which a receipt of that epoch covered, the entry's
    `targets_digest` and the `live_removed` milestone, and stores the
    acknowledgement in that entry, keyed by epoch and intent, before it
-   echoes it. Anything else is neither counted nor echoed and adds to
-   `acks_rejected`; a bad signature is also an organization fault
-   ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), and a failed binding is not. Each acknowledgement that
+   echoes it. Anything else is neither counted nor echoed, adds to
+   `acks_rejected` and, when its `epoch` and `intent` parse, joins the
+   scope's `rejected` list with why: `signature` when the verifier rejected
+   it, which is also an organization fault ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
+   `not_run` when the verifier never ran ([§FS-replica.2](requirements.md#2-enrollment) item 4); and
+   `binding` for any other failure. Neither of the last two is a fault, and
+   nothing retires a rejected acknowledgement on its own: a failed binding
+   can pass later, once a receipt covers its intent, so it stays relayed
+   until the owner has the host remove it (item 4). Each acknowledgement that
    passes, one it stored before included, joins the scope's `echo` list
    ([§FS-replica.9](requirements.md#9-the-sender) item 6). The next hello echoes the lists' entries, at most
    1024, and an entry leaves its list once a hello that carries it is sent,
@@ -3682,7 +3715,10 @@ forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/function
    observations moved to evidence, sticky codes cleared, the carried set
    adopted, `intents` kept with their epochs, and the record kept. The
    owner's signature is the explicit act. A failed check changes nothing and
-   is an organization fault.
+   is an organization fault. A `control_verifier` that never ran
+   ([§FS-replica.2](requirements.md#2-enrollment) item 4) checks nothing: the record is not accepted,
+   changes nothing and is no fault, and the scope ends `refused` with
+   `epoch_unaccepted`.
 4. Only an accepted epoch record clears `origin_rewritten` or
    `replica_home_regressed`.
 5. A reader learns that a vault is a replica epoch from its scope file's
@@ -3715,7 +3751,10 @@ remains off.
 
 1. The watch that checks an identified snapshot, the signer of its
    checkpoints and the guard that writes suspensions and repair lists are site
-   programs, not histor's.
+   programs, not histor's. So is the owner's tool that removes or replaces,
+   on the owner's decision, a statement in the control mount: an
+   acknowledgement the sender rejects ([§FS-replica.10](requirements.md#10-erasure-at-home) item 4), or a statement
+   that made a fault, before the owner signs a resume ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6).
 2. The signer is an external, authenticated publisher of replica
    checkpoints: one witness file of `histor.witness.v1` lines
    ([§FS-witness.1](requirements.md#1-payload)) per epoch, with durable manifests. It is not histor's
@@ -3748,31 +3787,46 @@ remains off.
    is deleted. The host writes and removes the entries.
 6. The sender suspends what it can observe. `origin_rewritten` and
    `replica_home_regressed` stick to their scope until an accepted epoch
-   ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 4). An acknowledgement that fails its signature
-   ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6), a control record that fails its signature or
-   bindings, or a request from home that [§FS-replica.9](requirements.md#9-the-sender) item 5 forbids, held,
-   erased, carried or out-of-unit bytes among them, sticks to the
-   organization: the sender records a canonical fault entry
-   ([§FS-replica.9](requirements.md#9-the-sender) item 6), whose SHA-256 is its `fault` id. A fault found while
-   the organization is sticky leaves that entry as it is. Only a
-   `histor.resume.v1` record, `{schema, organization, fault}`, signed under
-   `histor-control`, relayed by home from `<control>/resume/<organization>.json`,
-   `<organization>` being the enrollment entry's, and verified with
-   `control_verifier` ([§FS-replica.2](requirements.md#2-enrollment) item 4), clears it, and only when it names
-   this organization and this fault; it never clears a scope's code.
+   ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 4). An acknowledgement whose signature its verifier
+   rejects ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6), a control record whose signature its
+   verifier rejects or that fails its bindings ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 3), or a
+   request from home that [§FS-replica.9](requirements.md#9-the-sender) item 5 forbids, held, erased, carried
+   or out-of-unit bytes among them, sticks to the organization: the sender
+   appends a canonical fault entry to `faults.json` ([§FS-replica.9](requirements.md#9-the-sender) item 6),
+   whose SHA-256 is its fault id. A verifier that never ran
+   ([§FS-replica.2](requirements.md#2-enrollment) item 4) makes no fault. Every fault is recorded, one found
+   while the organization is sticky too: each entry names the one before it
+   as its `prior`, and the last entry's id is the organization's `fault`. A
+   fault whose `cause`, `scope` and `epoch` equal an entry's already there
+   adds none, so a statement relayed again in every session adds no entry.
+   Only a `histor.resume.v1` record, `{schema, organization, fault}`, signed
+   under `histor-control`, relayed by home from
+   `<control>/resume/<organization>.json`, `<organization>` being the
+   enrollment entry's, and verified with `control_verifier` ([§FS-replica.2](requirements.md#2-enrollment)
+   item 4), clears the organization, and only when it names this
+   organization and its last fault id. Since each entry names the one before
+   it, the owner's signature then covers every fault recorded, and a resume
+   that names an earlier one changes nothing. The sender removes
+   `faults.json` in one durable transition, and the resume never clears a
+   scope's code. It removes nothing that made a fault: the owner has the host
+   remove or replace the statement that failed before signing the resume
+   ([§FS-replica.12](requirements.md#12-outside-evidence) item 1), or the next session faults again.
 
    A sticky scope is one with its own code, or any scope while the
    organization is sticky. The sender still sends its hello, whose entry for
    a sticky scope carries `sticky {code, fault}` ([§FS-replica.4](requirements.md#4-protocol) item 2); it
    offers no unit for a sticky scope and answers its repair pages with `gone`
-   alone ([§FS-replica.8](requirements.md#8-repair) item 2). The organization fault's code is
+   alone, judging each id still ([§FS-replica.8](requirements.md#8-repair) item 2). A fault's code is
    `epoch_control_invalid` for cause `control` and `replica_refused` for
-   `request` or `ack`. A scope's own code goes in `code` even while the
-   organization is sticky, with the organization's `fault` beside it, and
-   the scope ends `rewritten` or `regressed` with it; a scope held only by
-   the organization's fault ends `refused` with the fault's code and a null
-   `detail` ([§FS-replica.9](requirements.md#9-the-sender) item 7). No flag clears a sticky code, `--hold 0`
-   included, and nothing is destroyed.
+   `request` or `ack`, and the organization's code is its last fault's. A
+   scope's own code goes in `code` even while the organization is sticky,
+   with the organization's `fault` beside it, and the scope ends `rewritten`
+   or `regressed` with it. Any other scope on which the run found a fault
+   ends `refused` with that fault's code, and `protocol_violation` as its
+   `detail` for a request; a scope held only by the organization ends
+   `refused` with the organization's code and a null `detail`
+   ([§FS-replica.9](requirements.md#9-the-sender) item 7). No flag clears a sticky code, `--hold 0` included,
+   and nothing is destroyed.
 
 ### 14. Refusals and error codes
 
@@ -3783,7 +3837,7 @@ remains off.
    | `replica_behind` | home's head is past the sender's offer: home holds records the origin lacks or the hold has not released |
    | `replica_diverged` | home's chain forks from the origin's |
    | `replica_home_regressed` | home answers below the stored receipt |
-   | `replica_refused` | home's code is unknown, home broke the protocol, or an acknowledgement it relayed failed its signature |
+   | `replica_refused` | home's code is unknown, home broke the protocol, or the verifier rejected the signature of an acknowledgement home relayed |
    | `origin_rewritten` | an observed head left the origin's chain; detail `truncated` for a shorter chain |
    | `transport_failed` | the transport failed, stalled or hit the deadline |
    | `protocol_unsupported` | an unknown protocol, record schema or kind, `observe` included |
@@ -3802,9 +3856,9 @@ remains off.
    `selector_invalid`, and in refused frames the verify findings
    `record_noncanonical`, `record_invalid`, `record_hash_mismatch`,
    `sequence_invalid`, `scope_mismatch`, `object_mismatch` and `erased`
-   ([§FS-verify.3](requirements.md#3-findings)). An acknowledgement that fails a binding is a count, not an
-   error; one that fails its signature makes the organization sticky
-   ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6).
+   ([§FS-verify.3](requirements.md#3-findings)). An acknowledgement that fails a binding, or whose verifier
+   never ran, is a count, not an error; one whose signature its verifier
+   rejects makes the organization sticky ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6).
 3. A replica outcome exits 0 or 1. Exit 2 is only for a usage error, a
    `--scope` that names no configuration row among them (`scope_unknown`,
    [§FS-cli.3](requirements.md#3-which-scopes-a-call-may-see) item 5), and for erase-confirm's `selector_invalid`; any other
@@ -4065,9 +4119,12 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
 4. Every case runs on a synthetic scope:
    - fast-forward, noop, behind, diverged at an equal `seq`, and diverged by a
      longer fork;
-   - a lost receipt adopted at or below the offer, and a home head on the
-     origin's chain but past the offer refused `replica_behind`, with no
-     receipt moved and no held object served;
+   - a lost receipt adopted at or below the offer, and home heads on the
+     origin's chain but past the offer and past the origin's head, each
+     refused `replica_behind`, not `replica_diverged`, with no receipt moved
+     and no held object served;
+   - a null offer against a home whose epoch vault holds only genesis,
+     answered `noop` and refused by neither side;
    - a forged object; an oversize record, object and unit, against enrolled
      limits below the sender's too; an unenrolled scope;
    - an unpinned policy, a null-policy capture, a declare with a policy, and
@@ -4086,6 +4143,11 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
    - a repair id that a pending erasure past the receipt withholds answered
      `gone`, and repair pages offered to a sticky sender and for a scope the
      sender judged regressed, each answered `gone` with no object byte;
+   - a carried id in a repair page for a scope the sender judged behind or
+     diverged, or holds sticky for `origin_rewritten`, which ends the session
+     and makes the organization sticky, and an id outside such a scope's
+     receipted range that is neither held, erased nor carried, answered
+     `gone` with no fault;
    - `disk_full` by EDQUOT;
    - a FIFO and a symlink at a buffer, and a buffer changed before its
      re-stage;
@@ -4094,8 +4156,13 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
      `allow_same_device = true`;
    - acknowledgements relayed until echoed, more than 1024 of them echoed
      over later hellos, an acknowledgement of a frozen epoch, forged
-     acknowledgements, an acknowledgement that fails only a binding, and a
-     resume that clears only an organization fault;
+     acknowledgements, an acknowledgement that fails only a binding, relayed
+     in every session until the host removes it and shown in status, and an
+     acknowledgement and a control record whose verifier never ran, neither
+     of which makes a fault;
+   - a resume that clears only an organization fault, and a second fault
+     found while the organization is sticky, recorded and shown in status,
+     which a resume naming the first leaves sticky;
    - erase-confirm run twice, and its refusal of an origin vault;
    - scope ids that share an 8-hex prefix; budgets; ledger bounds, a refused
      unit's `refused` line, and the monthly ledger file;
