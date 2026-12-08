@@ -11,7 +11,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::model::ids::hex;
+use crate::model::ids::{hex, is_lower_hex};
 
 /// What came of a pinned verifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,16 @@ pub enum Auth {
     Rejected,
     /// It ran and exited 0: the statement is authenticated.
     Accepted,
+}
+
+/// Whether `pin` has the form `<program>@sha256:<64 lowercase hex>`, with a
+/// program named at all. Whether that program runs is [`run`]'s judgement.
+/// §FS-replica.2 item 4
+pub fn well_formed(pin: &str) -> bool {
+    pin.rsplit_once("@sha256:")
+        .is_some_and(|(program, digest)| {
+            !program.is_empty() && digest.len() == 64 && is_lower_hex(digest)
+        })
 }
 
 /// Runs the pinned verifier `<program>@sha256:<64hex>` with `file` as its
@@ -89,5 +99,17 @@ mod tests {
         assert_eq!(run("/bin/true", file), Auth::NotRun, "no pin");
         let absent = format!("/nonexistent/verifier@sha256:{}", "0".repeat(64));
         assert_eq!(run(&absent, file), Auth::NotRun);
+    }
+
+    /// §FS-replica.2 item 4: the form, not the program's presence.
+    #[test]
+    fn a_pin_is_a_program_and_sixty_four_lowercase_hex() {
+        let h = "a".repeat(64);
+        assert!(well_formed(&format!("/usr/libexec/v@sha256:{h}")));
+        assert!(well_formed(&format!("relative@sha256:{h}")));
+        assert!(!well_formed(&format!("@sha256:{h}")));
+        assert!(!well_formed(&format!("/v@sha256:{}", "A".repeat(64))));
+        assert!(!well_formed(&format!("/v@sha256:{}", "a".repeat(63))));
+        assert!(!well_formed("/v"));
     }
 }
