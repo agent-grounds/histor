@@ -15,6 +15,6 @@ so `keep --all` from two directories held two different files as the same
 session's transcript, and from a third refused the whole reconciliation. That
 broke the first criterion: the same question gave different bytes depending
 on where it was asked, and joined a source by working directory, which
-§FS-sources.2 forbids. Resolving against the root or the record's directory
+[§FS-sources.2](../../../requirements.md#2-joining) forbids. Resolving against the root or the record's directory
 would invent a base rhei never declares. Treating a relative path as none reuses the existing
 locator fallback and its report, so nothing new appears in the surface.

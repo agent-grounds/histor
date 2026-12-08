@@ -21,5 +21,5 @@ already binds it only in its owner.
 without asking which vault records the work would stamp a trailer under a
 scope that never saw the bind, and would add none once several scopes are
 authorized. Passing the scope to the child in a new `HISTOR_SCOPE` variable
-widens the binding environment that §FS-begin.1 item 1 keeps to two
+widens the binding environment that [§FS-begin.1](../../../requirements.md#1-the-binding-environment) item 1 keeps to two
 variables.

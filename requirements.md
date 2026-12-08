@@ -444,7 +444,7 @@ is [§FS-witness.3](requirements.md#3-publishing).
    aliases: init reads no remote ([§FS-scope-file.5](requirements.md#5-ownership) item 4).
    A plan root needs rhei enrolled ([§FS-scope-file.3](requirements.md#3-keys) item 5): a new scope
    with `--plan-root` and a `--sources` that does not enroll rhei refuses,
-   exit 2 with `usage`, and writes nothing. §DF-origin-needs-rhei
+   exit 2 with `usage`, and writes nothing. [§DF-origin-needs-rhei](docs/decisions/functional/origin-needs-rhei.md#df-origin-needs-rhei-a-scope-holds-a-rhei-root-only-when-it-enrolls-rhei)
 4. `--sources` selects the enrolled sources ([§FS-scope-file.3](requirements.md#3-keys)); without it no
    source is enrolled.
 
@@ -970,7 +970,7 @@ stays the byte-stable projection. [§DF-text-string-lists](docs/decisions/functi
 | node | `node <kind> <id>[ <attribute> <value>]…`, attributes in key order, `null` and objects left out |
 | relation | `relation <from> <type> <to> <basis>` |
 | review | `review <review_id> <verdict> <reviewed_oid>[ landed <landed_oid>]` |
-| model | `model <role> <model> <harness> <subject>[ invocations <n>][ known_micro_usd <n>][ unknown_count <n>][ prompts <list>][ transcripts <list>]`, an empty list left out §DF-session-names-its-tasks |
+| model | `model <role> <model> <harness> <subject>[ invocations <n>][ known_micro_usd <n>][ unknown_count <n>][ prompts <list>][ transcripts <list>]`, an empty list left out [§DF-session-names-its-tasks](docs/decisions/functional/session-names-its-tasks.md#df-session-names-its-tasks-a-session-names-the-tasks-it-ran-and-a-model-row-its-sessions-in-text) |
 | artifact | `artifact <path> <state>[ <kind>][ <object>][ bytes <n>][ dependencies <n>]`, a null kind or object left out, a `path_b64` as `path_b64 <b64>`, the dependencies as their count |
 | candidate | `candidate <kind> <id>[ <reason>]` |
 | gap | `gap <code> <subject>[ <detail>]` |
@@ -1796,7 +1796,7 @@ mode = "off"   # off | append-only | git-backup
    `[origins.<name>]` table or a name in `[enrollment] origins`) without
    `[sources] rhei = true` refuses, exit 2, so a scope that does not enroll
    rhei holds no rhei root, and every scope that holds one has the session
-   locators of [§FS-scope-file.2](requirements.md#2-generic-defaults). §DF-origin-needs-rhei
+   locators of [§FS-scope-file.2](requirements.md#2-generic-defaults). [§DF-origin-needs-rhei](docs/decisions/functional/origin-needs-rhei.md#df-origin-needs-rhei-a-scope-holds-a-rhei-root-only-when-it-enrolls-rhei)
 
 ### 4. Rules
 
@@ -2512,8 +2512,8 @@ name; a task is no node of its own. Each accounting-named session is also
 A session's tasks are the session node's `tasks` attribute, the sorted
 `task_id`s of the root's held invocation records that name it, left out
 when they name none, so an answer says which session ran a task.
-§DF-session-names-its-tasks
-Only the root of the session's naming record (§FS-sources.3) records them,
+[§DF-session-names-its-tasks](docs/decisions/functional/session-names-its-tasks.md#df-session-names-its-tasks-a-session-names-the-tasks-it-ran-and-a-model-row-its-sessions-in-text)
+Only the root of the session's naming record ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)) records them,
 so a session several roots name takes its tasks from the root it is
 `part-of`, whichever capture is newer.
 [§DF-session-tasks-from-naming-root](docs/decisions/functional/session-tasks-from-naming-root.md#df-session-tasks-from-naming-root-a-session-takes-its-tasks-from-the-root-it-is-part-of)
@@ -2527,9 +2527,9 @@ An agent task the root's own spawn records under `runtime/spawns/` show ran,
 but that no invocation record names, is no task of the run; it is a named
 `accounting` gap instead ([§FS-sources.5](requirements.md#5-prompts) item 3). [§DF-uncovered-agent-task-is-a-gap](docs/decisions/functional/uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)
 
-The same invocation records establish the root's model rows (§FS-trace.5),
+The same invocation records establish the root's model rows ([§FS-trace.5](requirements.md#5-json)),
 one per distinct (run, `state`, `model`, harness), the harness named as for a
-session (§FS-sources.3) and a missing field `null`: `subject` is the run the
+session ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)) and a missing field `null`: `subject` is the run the
 records name, or the root when they name none, so a row says what it counts
 and a run's row counts that run's records alone; `role` is the `state`,
 `source_unit` is `invocation`, `invocations` counts the records,
@@ -2538,7 +2538,7 @@ and a run's row counts that run's records alone; `role` is the `state`,
 `unknown_count` counts the others. `transcripts` lists the sessions the
 records name, `prompts` is empty, and the evidence is the row's first record
 by path. A newer capture of the root replaces an older one's rows, so
-cumulative spend is never counted twice (§FS-coverage.6). §DF-models-from-accounting
+cumulative spend is never counted twice ([§FS-coverage.6](requirements.md#6-models-and-cost)). [§DF-models-from-accounting](docs/decisions/functional/models-from-accounting.md#df-models-from-accounting-a-roots-invocation-records-are-its-model-rows)
 [§DF-model-row-names-its-run](docs/decisions/functional/model-row-names-its-run.md#df-model-row-names-its-run-a-model-row-names-the-run-or-root-it-counts)
 
 ### 2. Joining
@@ -2569,7 +2569,7 @@ a symlink or other entry that is neither a regular file nor a directory is a
 `bytes_missing`, as an unreadable transcript is.
 [§DF-whole-session](docs/decisions/functional/whole-session.md#df-whole-session-a-session-is-held-whole-its-transcript-and-the-directory-beside-it)
 Only an absolute `store_path` names a transcript. A relative one is never
-joined to the working directory or to any other base (§FS-sources.2): the
+joined to the working directory or to any other base ([§FS-sources.2](requirements.md#2-joining)): the
 record names no transcript path, so the same scope holds the same bytes from
 every directory. [§DF-relative-store-path-names-none](docs/decisions/functional/relative-store-path-names-none.md#df-relative-store-path-names-none-a-relative-transcript-path-names-no-transcript)
 A located transcript whose file name, as named or as its symlinks resolve, is

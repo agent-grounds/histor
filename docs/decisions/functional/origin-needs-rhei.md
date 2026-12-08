@@ -17,5 +17,5 @@ single-target keep or `begin --rhei` that still holds the root) or to write
 locators for agents-only scopes (which keeps rhei capture in a scope that says
 it has none). Refusing the combination where the scope file is read is one
 rule at one place: every command reads the file through it, roots resolve only
-under declared origins, and the locator rule of §FS-scope-file.2 stays true for
+under declared origins, and the locator rule of [§FS-scope-file.2](../../../requirements.md#2-generic-defaults) stays true for
 every scope that can hold a root.

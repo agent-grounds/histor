@@ -19,6 +19,6 @@ happens, and it does not drop custody from one git makes: reading every `#`
 line as a comment would leave `#42 fix the parser` committed without its
 trailer. The hook cannot see `--cleanup` or `--allow-empty-message`, and
 `commit.cleanup` lives in the user's global config, which histor's git runner
-ignores ([§AR-git](../../architecture/git.md)), so it follows git's default: a
+ignores ([§AR-git](../../architecture/git.md#ar-git-git-through-its-command-line-never-into-the-source)), so it follows git's default: a
 deliberately empty message under `--allow-empty-message` is committed without
 the trailer, and a `GIT_EDITOR=:` the caller exported reads as no editor.
