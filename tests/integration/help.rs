@@ -5,7 +5,7 @@ use crate::common::Env;
 
 /// Every help page histor prints: the top level, the thirteen verbs
 /// (§FS-cli.1), the replica forms and the two hooks.
-const PAGES: [&[&str]; 17] = [
+const PAGES: [&[&str]; 18] = [
     &[],
     &["init"],
     &["begin"],
@@ -20,6 +20,7 @@ const PAGES: [&[&str]; 17] = [
     &["reindex"],
     &["replica"],
     &["replica", "receive"],
+    &["replica", "send"],
     &["hook"],
     &["hook", "commit-msg"],
     &["hook", "pre-push"],
