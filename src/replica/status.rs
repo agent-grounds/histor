@@ -21,9 +21,14 @@ use crate::store::canonical;
 
 pub const SCHEMA: &str = "histor.replica.status.v1";
 
-/// How much of the end of `log.jsonl` status reads for each scope's last
-/// run: the log grows with every run, and status never reads it whole.
-const TAIL: u64 = 1 << 20;
+/// How much of `log.jsonl` status reads at a time, from its end back, for
+/// each scope's last run: the log grows with every run, so status holds a
+/// piece of it, never the whole.
+const PIECE: u64 = 64 << 10;
+
+/// The longest log line status reads; a longer one is passed over. A
+/// result line is a few hundred bytes.
+const LINE: usize = 64 << 10;
 
 /// The status of each row. A state file that cannot be read or decoded is
 /// `Err`, `io_failed`. `dir` is `None` for a sender that never ran.
@@ -34,7 +39,7 @@ pub fn report(
     now: SystemTime,
 ) -> Result<Vec<Value>, ()> {
     let (faults, last) = match dir {
-        Some(d) => (Faults::read(d)?, last_runs(d)?),
+        Some(d) => (Faults::read(d)?, last_runs(d, rows)?),
         None => (Faults::default(), BTreeMap::new()),
     };
     let faults_value: Vec<Value> = (faults.0.iter())
@@ -113,26 +118,66 @@ fn origin_head(config: &Config, row: &Row) -> Option<Head> {
     })
 }
 
-/// Each scope's last logged run, `{at, status, code}`, from the end of
-/// `log.jsonl`; a line cut by the tail, or one that does not decode, is
-/// passed over.
-fn last_runs(dir: &StateDir) -> Result<BTreeMap<String, Value>, ()> {
+/// Each row's last logged run, `{at, status, code}`, read from the end of
+/// `log.jsonl` back, a piece at a time, until every row has one or the
+/// file's start, so a scope last sent long ago still shows its run; a line
+/// that does not decode, or is longer than [`LINE`], is passed over.
+/// §FS-replica.9 item 9
+fn last_runs(dir: &StateDir, rows: &[&Row]) -> Result<BTreeMap<String, Value>, ()> {
     let Some(mut f) = dir.open_root("log.jsonl").map_err(drop)? else {
         return Ok(BTreeMap::new());
     };
-    let len = f.metadata().map_err(drop)?.len();
-    f.seek(SeekFrom::Start(len.saturating_sub(TAIL)))
-        .map_err(drop)?;
-    let mut bytes = Vec::new();
-    f.take(TAIL).read_to_end(&mut bytes).map_err(drop)?;
     let mut last = BTreeMap::new();
-    for line in bytes.split_inclusive(|b| *b == b'\n') {
-        let Ok(v) = parse(line) else { continue };
-        let r = &v["result"];
-        if let (Some(scope), Some(at)) = (r["scope"].as_str(), v["at"].as_str()) {
+    // `pending` holds the bytes from `pos` up to what is already read: whole
+    // lines but its first, which may begin before `pos`; `skipping`, that the
+    // line it begins is too long to read.
+    let mut pos = f.metadata().map_err(drop)?.len();
+    let (mut pending, mut skipping) = (Vec::new(), false);
+    loop {
+        while let Some(i) = before_last(&pending) {
+            take(&mut last, rows, &pending[i + 1..]);
+            pending.truncate(i + 1);
+        }
+        if pos == 0 {
+            take(&mut last, rows, &pending);
+        }
+        if pos == 0 || last.len() == rows.len() {
+            break;
+        }
+        if pending.len() > LINE {
+            (pending, skipping) = (Vec::new(), true);
+        }
+        let start = pos.saturating_sub(PIECE);
+        let mut piece = vec![0; (pos - start) as usize];
+        f.seek(SeekFrom::Start(start)).map_err(drop)?;
+        f.read_exact(&mut piece).map_err(drop)?;
+        if skipping {
+            let end = piece.iter().rposition(|b| *b == b'\n');
+            piece.truncate(end.map_or(0, |i| i + 1));
+            skipping = end.is_none();
+        }
+        piece.extend_from_slice(&pending);
+        (pos, pending) = (start, piece);
+    }
+    Ok(last)
+}
+
+/// The last line break of `bytes` before its last byte: the one after which
+/// its last line begins.
+fn before_last(bytes: &[u8]) -> Option<usize> {
+    let body = &bytes[..bytes.len().saturating_sub(1)];
+    body.iter().rposition(|b| *b == b'\n')
+}
+
+/// Keeps a log line's run for its scope, when the scope is a row's and has
+/// none yet: lines come newest first.
+fn take(last: &mut BTreeMap<String, Value>, rows: &[&Row], line: &[u8]) {
+    let Ok(v) = parse(line) else { return };
+    let r = &v["result"];
+    if let (Some(scope), Some(at)) = (r["scope"].as_str(), v["at"].as_str()) {
+        if rows.iter().any(|row| row.id.hex() == scope) && !last.contains_key(scope) {
             let run = json!({"at": at, "status": r["status"], "code": r["code"]});
             last.insert(scope.to_string(), run);
         }
     }
-    Ok(last)
 }

@@ -1,18 +1,23 @@
 //! `histor replica status` (§FS-replica.9 item 9): the sender's local state
-//! per scope, read without the lock and with nothing written, with no
-//! transport started: under `--offline`, with no program on `PATH`, and
-//! with no network at all. A record at half the cap or more is flagged,
-//! and a state directory it cannot trust or decode is refused.
+//! per scope, read without the lock, even while a send holds it, and with
+//! nothing written, with no transport started: under `--offline`, with no
+//! program on `PATH`, and with no network at all. A record at half the cap
+//! or more is flagged, a scope's last run is found however far back the
+//! log holds it, and a state directory it cannot trust or decode is
+//! refused.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::common::{append, Run, WORK_A};
-use crate::replica_hold::quiet;
+use crate::common::{append, canonical, Run, WORK_A};
+use crate::replica_hold::{failed_run, quiet, NOWHERE};
 use crate::replica_observe::ago;
 use crate::replica_sender::*;
 
@@ -171,6 +176,11 @@ fn status_shows_the_local_state_with_no_transport() {
         let prefix = ["unshare", "--user", "--map-current-user", "--net"];
         let (code, docs) = statuses(under(&prefix, &status_command(&o, &[])));
         assert_eq!((code, docs), (0, want));
+    } else {
+        // CI sets this where it lifts the namespace restriction: there the
+        // no-network run is required, never skipped.
+        let required = std::env::var_os("HISTOR_TEST_UNSHARE").is_some();
+        assert!(!required, "unshare --net is unavailable");
     }
     assert_eq!(snapshot(&o.state), before, "status wrote nothing");
 }
@@ -231,4 +241,96 @@ fn status_refuses_a_state_it_cannot_trust_or_read() {
     assert_eq!(refused(status_command(&o, &[])), (1, "io_failed".into()));
     fs::set_permissions(&o.state, fs::Permissions::from_mode(0o777)).unwrap();
     assert_eq!(refused(status_command(&o, &[])), (2, "usage".into()));
+
+    // §FS-replica.9 item 1: `--store` and a configuration it refuses are
+    // `usage`, as for send; so is a state path that is a file or a symlink.
+    let store = [
+        "--store",
+        "/nonexistent",
+        "replica",
+        "status",
+        "--config",
+        cfg,
+    ];
+    assert_eq!(refused(o.env.command(&store)), (2, "usage".into()));
+    let bad = o.env.dir.join("bad.toml");
+    fs::write(&bad, "schema = \"histor.sender.v1\"\nextra = 1\n").unwrap();
+    let args = ["replica", "status", "--config", bad.to_str().unwrap()];
+    assert_eq!(refused(o.env.command(&args)), (2, "usage".into()));
+    let real = o.env.dir.join("state.real");
+    fs::set_permissions(&o.state, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::rename(&o.state, &real).unwrap();
+    fs::write(&o.state, b"").unwrap();
+    assert_eq!(
+        refused(status_command(&o, &[])),
+        (2, "usage".into()),
+        "a file"
+    );
+    fs::remove_file(&o.state).unwrap();
+    std::os::unix::fs::symlink(&real, &o.state).unwrap();
+    assert_eq!(
+        refused(status_command(&o, &[])),
+        (2, "usage".into()),
+        "a link"
+    );
+}
+
+/// An origin status cannot read shows a null `origin` and a null custody
+/// gap count, and status still answers.
+#[test]
+fn an_unreadable_origin_is_null() {
+    let o = Origin::new("status-no-origin");
+    append(&o.vault, &[WORK_A], Some(b"one\n"));
+    let gone = Path::new("/nonexistent/histor-vault");
+    o.configure(&[("work", &o.scope.clone(), gone)], "");
+    let s = status(&o);
+    assert_eq!(
+        (&s["origin"], &s["gap"]["records"]),
+        (&Value::Null, &Value::Null)
+    );
+}
+
+/// Status takes no lock: while a send holds it mid-session, so that a
+/// second send is `lock_failed`, status answers at once.
+#[test]
+fn status_answers_while_a_send_holds_the_lock() {
+    let o = Origin::new("status-locked");
+    let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
+    let mut p = o.stdio(&[]);
+    p.expect(HELLO);
+    let start = Instant::now();
+    let (code, docs) = statuses(status_command(&o, &[]));
+    assert_eq!((code, docs.len()), (0, 1));
+    assert!(start.elapsed() < Duration::from_secs(30), "no lock wait");
+    let out = o.unaged(&["--via", NOWHERE]).output().unwrap();
+    let e: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(e["code"], "lock_failed", "the send held the lock");
+    p.send(STATE, &state(&o.scope, "send", Value::Null));
+    p.unit(&o, &[(1, &r1)], &mut BTreeSet::new());
+    p.expect(NEXT);
+    p.expect(BYE);
+    assert_eq!(p.finish().0, 0);
+}
+
+/// A scope's last run is found however far back the log holds it: behind
+/// megabytes of another scope's runs and a line too long to read.
+#[test]
+fn a_last_run_far_back_in_the_log_is_found() {
+    let o = Origin::new("status-log");
+    append(&o.vault, &[WORK_A], Some(b"one\n"));
+    failed_run(&o, &[]);
+    let mut log = OpenOptions::new()
+        .append(true)
+        .open(o.state.join("log.jsonl"))
+        .unwrap();
+    log.write_all(&[b"x".repeat(100 << 10), b"\n".to_vec()].concat())
+        .unwrap();
+    let other = json!({"scope": "f".repeat(32), "status": "sent", "code": null});
+    let line = canonical(&json!({"at": ago(1), "hold": "24h", "result": other}));
+    log.write_all(&line.repeat((3 << 20) / line.len())).unwrap();
+    let last = status(&o)["last"].clone();
+    assert_eq!(
+        (&last["status"], &last["code"]),
+        (&json!("failed"), &json!("transport_failed"))
+    );
 }

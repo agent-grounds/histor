@@ -31,6 +31,8 @@ jobs:
   # not move clippy's gate underneath work in flight.
   rust:
     runs-on: ubuntu-latest
+    env:
+      HISTOR_TEST_UNSHARE: required
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -41,6 +43,11 @@ jobs:
         run: cargo fmt --check
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
+      # Status is proved with no network at all (FS-replica.9 item 9): Ubuntu
+      # 24.04 restricts unprivileged user namespaces, so the job lifts that
+      # for unshare, and the test fails rather than skip without it.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
         run: cargo test --locked
       - name: Clippy with failpoints
