@@ -1,19 +1,21 @@
 //! End to end, a real send over a real receive where home is not ready for
 //! it: a session lock another receive holds, a suspended scope, a day's
-//! budget spent, and a copy that lost what it held. Only a `failpoints`
-//! build reads the self-owned enrollment a test can write.
+//! budget spent, and a copy that lost what it held; and a sender whose
+//! home directory does not exist. Only a `failpoints` build reads the
+//! self-owned enrollment a test can write.
 #![cfg(feature = "failpoints")]
 
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
 use crate::fixture::has_git;
 use crate::replica_pair::{ended, event, level, Pair};
+use crate::replica_status::{status_command, statuses};
 use crate::replica_wire::ledger;
 
 /// Waits at most 30 s for a flock on `file`, as `/proc/locks` lists them.
@@ -129,4 +131,44 @@ pub fn a_home_that_lost_its_copy_has_regressed() {
     assert_eq!((&r["receipt"], &r["units"]), (&receipt, &json!(0)));
     assert!(!p.epoch().exists(), "nothing was sent");
     assert_eq!(p.events(from), [event("offered", "send")]);
+}
+
+/// §FS-replica.9 items 6 and 9: a sender whose passwd home is `/nonexistent`
+/// runs under a unit that sets `HOME` to it and every XDG directory to a
+/// path that does not exist, its environment otherwise empty. Its send,
+/// the receive it starts and its status read no home or XDG directory and
+/// make none: the configuration names the vault and the state directory,
+/// so the run sends and status reads what it stored.
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn send_and_status_need_no_home_directory() {
+    if !has_git() {
+        return;
+    }
+    let p = Pair::new("e2e-no-home");
+    let absent = p.o.env.dir.join("absent");
+    let unit = |cmd: &mut Command| {
+        cmd.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", "/nonexistent")
+            .current_dir("/");
+        for (var, dir) in [
+            ("XDG_CONFIG_HOME", "config"),
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_STATE_HOME", "state"),
+            ("XDG_CACHE_HOME", "cache"),
+        ] {
+            cmd.env(var, absent.join(dir));
+        }
+    };
+    let mut send = p.command(&[]);
+    unit(&mut send);
+    let (code, r) = p.outcome(send);
+    assert_eq!((code, ended(&r)), (0, ("sent", &Value::Null)), "{r}");
+    level(&p, &p.origin_head(), &[]);
+    let mut status = status_command(&p.o, &[]);
+    unit(&mut status);
+    let (code, docs) = statuses(status);
+    let got = (&docs[0]["regression_evidence"], &docs[0]["last"]["status"]);
+    assert_eq!((code, got), (0, (&p.origin_head(), &json!("sent"))));
+    assert!(!absent.exists(), "no XDG directory is made");
 }

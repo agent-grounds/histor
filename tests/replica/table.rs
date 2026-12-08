@@ -72,6 +72,7 @@ pub const TESTS: &[(&str, fn())] = &[
     t!(replica_e2e_home::a_held_session_lock_and_a_suspension_refuse_and_leave_nothing),
     t!(replica_e2e_home::a_spent_day_budget_waits_for_the_next_day),
     t!(replica_e2e_home::a_home_that_lost_its_copy_has_regressed),
+    t!(replica_e2e_home::send_and_status_need_no_home_directory),
     t!(replica_e2e_resume::a_receipt_lost_after_commit_is_taken_up_by_the_next_run),
     t!(replica_e2e_resume::an_erasure_that_reaches_a_unit_under_way_aborts_it),
     t!(replica_e2e_resume::objects_home_lost_or_holds_corrupt_are_sent_again),
