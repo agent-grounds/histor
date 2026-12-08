@@ -4662,7 +4662,11 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
    others. Inside the isolation it runs the replica's integration tests, a
    crash at every failpoint a pipe pair reaches and the random kills, each
    followed by item 3's checks, and the measured bound, whose wall time and peak resident
-   memory it reports, as item 7's run reports them. A kill that stops no live process is drawn again. The
+   memory it reports, as item 7's run reports them. It refuses, exit 1 with
+   `harness prerequisite failed: git is not on PATH`, before anything runs
+   where no `git` answers on the isolation's `PATH`, since a replica
+   integration test, which runs anywhere ([§FS-acceptance.4](requirements.md#4-isolation) item 4), returns early
+   without one and would count as passed. A kill that stops no live process is drawn again. The
    two points no pipe pair reaches are crashed by the integration tests the
    manifest names, each followed by what item 3 asks that applies there: a
    restore's publication leaves nothing published and no file but its

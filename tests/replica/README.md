@@ -65,7 +65,12 @@ The runner reuses phase 1's isolation as it is (`#[path]` to
 `unshare`, else `bwrap`, else exit 1 with
 `harness prerequisite failed: isolation unavailable`, with no unisolated mode
 [§FS-acceptance.4](../../requirements.md#4-isolation). The inner
-process checks its isolation for itself. `CARGO_TARGET_TMPDIR` is bound
+process checks its isolation for itself, then refuses, exit 1 with
+`harness prerequisite failed: git is not on PATH`, before anything runs
+where no `git` answers on the isolation's fixed `PATH`: a replica
+integration test returns early without one, as it may anywhere, and would
+count as passed. The `tests` section proves that refusal on a `PATH` of one
+empty directory [§FS-acceptance.7](../../requirements.md#7-the-replicas-proof) item 6. `CARGO_TARGET_TMPDIR` is bound
 writable, since the tests write their verifier scripts there. A failed run
 keeps the work directory.
 

@@ -6,10 +6,12 @@
 #![warn(dead_code, unused_imports)]
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -128,6 +130,10 @@ fn inside(args: &Args, work: &Path) -> i32 {
         eprintln!("replica: {e}");
         return 1;
     }
+    if let Some(why) = without_git(&std::env::var_os("PATH").unwrap_or_default()) {
+        eprintln!("replica: {why}");
+        return 1;
+    }
     let repo = repo();
     let m = match manifest::read(args.manifest.as_ref().unwrap()) {
         Ok(m) => m,
@@ -177,6 +183,29 @@ fn inside(args: &Args, work: &Path) -> i32 {
     }
 }
 
+/// Why a run cannot start where `path` is its `PATH`: no `git` answers
+/// there. A replica integration test returns early without one, as it may
+/// anywhere, so the run would count it passed. §FS-acceptance.7 items 6 and 7
+pub fn without_git(path: &OsStr) -> Option<&'static str> {
+    let answer = (Command::new("git").arg("--version").env("PATH", path)).output();
+    match answer.is_ok_and(|o| o.status.success()) {
+        true => None,
+        false => Some("harness prerequisite failed: git is not on PATH"),
+    }
+}
+
+/// The proof of [`without_git`] itself: a `PATH` of one empty directory
+/// refuses the run, and the run's own, which passed it, does not.
+fn a_path_without_git_refuses_the_run() {
+    let empty = work_dir(None).unwrap();
+    let refused = without_git(empty.as_os_str());
+    fs::remove_dir(&empty).unwrap();
+    let why = Some("harness prerequisite failed: git is not on PATH");
+    assert_eq!(refused, why, "a PATH of one empty directory");
+    let own = std::env::var_os("PATH").unwrap_or_default();
+    assert_eq!(without_git(&own), None, "the run's own PATH");
+}
+
 /// Runs the sections the arguments select: their outcomes, and the bound.
 fn sections(args: &Args, m: &Manifest) -> (Vec<Outcome>, Value) {
     let threads = args
@@ -184,9 +213,11 @@ fn sections(args: &Args, m: &Manifest) -> (Vec<Outcome>, Value) {
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
     let mut out = Vec::new();
     if args.runs("tests") {
-        let jobs: Vec<Job> = (crate::table::TESTS.iter())
+        let mut jobs: Vec<Job> = (crate::table::TESTS.iter())
             .map(|&(n, f)| (n.to_string(), Box::new(f) as Box<dyn FnOnce() + Send>))
             .collect();
+        let name = "a PATH where no git answers refuses the run".to_string();
+        jobs.push((name, Box::new(a_path_without_git_refuses_the_run)));
         out.extend(pool::run("test", jobs, threads));
     }
     if args.runs("crash") {

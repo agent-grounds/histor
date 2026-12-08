@@ -15,7 +15,6 @@ use serde_json::{json, Value};
 
 use crate::args::Args;
 use crate::common::HISTOR;
-use crate::fixture::has_git;
 use crate::isolate::FIXED_ENV;
 use crate::manifest::carried;
 use crate::pool;
@@ -96,8 +95,8 @@ fn refused(args: &Args) -> Result<PathBuf, String> {
             return Err(format!("{why}: run it under umask 022 or 027"));
         }
     }
-    if !has_git() {
-        return Err("harness prerequisite failed: git is not on PATH".into());
+    if let Some(why) = crate::run::without_git(&std::env::var_os("PATH").unwrap_or_default()) {
+        return Err(why.into());
     }
     if let Some(t) = TOOLS.iter().find(|t| !Path::new(t).exists()) {
         return Err(format!(
