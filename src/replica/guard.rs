@@ -294,4 +294,48 @@ mod tests {
             Err(Refused("it is not a regular file"))
         );
     }
+
+    /// §FS-replica.13 item 1 §FS-replica.2 item 2 §FS-replica.3 item 6: the
+    /// file a site gives a release build, a root-owned regular file with one
+    /// link that only root may write, passes for an unprivileged uid under
+    /// every rule, and is refused to root, which owns it. A test runner need
+    /// not be root: the system's own files are such files.
+    #[test]
+    fn a_root_owned_file_only_root_may_write_passes_for_another_uid() {
+        let other = Process {
+            uids: Some((65534, 65534)),
+            caps: Some(0),
+            umask: Some(0o027),
+        };
+        let root = Process {
+            uids: Some((0, 0)),
+            ..other.clone()
+        };
+        let candidates = [
+            "/etc/passwd",
+            "/etc/group",
+            "/etc/hostname",
+            "/usr/bin/true",
+        ];
+        let qualifying: Vec<_> = candidates
+            .iter()
+            .map(Path::new)
+            .filter_map(|f| Some((f, fs::symlink_metadata(f).ok()?)))
+            .filter(|(_, m)| m.is_file() && m.uid() == 0 && m.nlink() == 1 && m.mode() & 0o022 == 0)
+            .collect();
+        assert!(
+            !qualifying.is_empty(),
+            "none of {candidates:?} is such a file"
+        );
+        for (f, meta) in qualifying {
+            let own = match own_file_allowed(meta.mode()) {
+                true => Ok(()),
+                false => Err(Refused("the running uid owns it")),
+            };
+            for of in [Of::Lock, Of::Control, Of::Enrollment] {
+                assert!(open(f, of, &other).is_ok(), "{f:?} {of:?}");
+                assert_eq!(open(f, of, &root).map(drop), own, "{f:?} {of:?}");
+            }
+        }
+    }
 }
