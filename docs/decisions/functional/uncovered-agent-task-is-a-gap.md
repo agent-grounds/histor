@@ -11,10 +11,16 @@ ends in `::move-<moves>::attempt-<attempt>` with the spawn's own `moves` and
 the spawn names no such attempt, as one rhei wrote before it numbered
 attempts, any invocation record of the task answers it. A spawn whose
 `ending` is `killed`, or whose `killed` count is above zero, is never
-answered. When any agent spawn is not answered, the root's `accounting` row
-is a `gap` with reason `N of M agent spawns without invocation records: S1,
-S2`, where M counts the agent spawn records, N the unanswered ones, and
-their tree paths follow sorted. With unreadable invocation records too, both
+answered. When any agent spawn whose visit had no kill is not answered,
+the root's `accounting` row is a `gap` with reason `N of M agent spawns
+without invocation records: S1, S2`, where M counts the agent spawn
+records, N those unanswered ones, and their tree paths follow sorted. A
+spawn whose visit had a kill is a node of its own,
+`rhei:<origin>/<root-id>/spawn/<record>`, `part-of` the root, with an
+`accounting` gap `killed together with its run` whose subject it is. A root
+whose own `runtime/spawns` is a symbolic link, or whose project's is there
+but is not a real directory histor can list, omitted as `unlisted`, has the
+reason `P is not a directory histor can list` on its row. With unreadable invocation records too, both
 reasons are given, that one first, joined by `; `. A program spawn writes no
 invocation record and a spawn record that is not an agent spawn reconciles
 nothing. The run's `tasks` attribute stays the invocation records'
@@ -50,3 +56,27 @@ held records alone. A kill is never answered because no record can be written
 for it later: the gap stays, as the session it names stays unheld. Listing the
 spawn records by tree path rather than the tasks names which visit it was,
 and the file name rhei gives a spawn names its task and state.
+
+**Amended: a kill is a node of its own.** The kill was a reason on the
+root's `accounting` row, and a newer capture's row for a subject replaces an
+older one's. `rhei reset` sweeps a task's spawn records but keeps its
+invocation records, so the next keep read the row `present` and the kill
+was gone from every answer, though the session it ran may have committed
+code the pull request ships. A spawn record that a symbolic link or an
+unlistable directory hid was read as no spawn at all, with the same result;
+naming such a directory in the record's `omitted` makes it part of the
+capture's identity, so a keep that finds it is a new record.
+A kill is final, so its gap needs no later row to close it: a subject only a
+killed visit's capture names keeps its gap whatever later captures hold,
+as an unnamed invocation's does
+([§DF-unnamed-session-is-a-gap](unnamed-session-is-a-gap.md#df-unnamed-session-is-a-gap-an-agent-invocation-that-names-no-session-is-a-gap)).
+An unanswered spawn with no kill stays a reason on the root's row: rhei
+writes the spawn record when the agent exits and its invocation record only
+after, so a keep between the two sees the spawn unanswered, and only a row
+the next keep replaces can be closed again. Naming the subject by the spawn
+record's file name names the visit, since every attempt of a visit rewrites
+one record and a later visit of the state takes a new name; a reset that
+reuses a name merges two killed visits into one gap at worst, and a visit
+with no kill writes no row for it. A project whose `runtime/spawns` is
+missing is read as none, as before: a member run on its own keeps its spawn
+records in its root, and a rhei that predates spawn records writes none.

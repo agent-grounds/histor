@@ -130,12 +130,14 @@ line:<repo-relative-path>:<start>[-<end>]   lines (path:start[-end] is shorthand
 workspace:<encoded-absolute-path>           a disposal's uncommitted files
 ```
 
-A run, a review and an agent invocation are named under their root:
-`rhei:<origin>/<root-id>/run/<run-id>`,
-`rhei:<origin>/<root-id>/review/<task-id>/<attempt>` and
+A run, a review, an agent invocation and an agent spawn are named under
+their root: `rhei:<origin>/<root-id>/run/<run-id>`,
+`rhei:<origin>/<root-id>/review/<task-id>/<attempt>`,
 `rhei:<origin>/<root-id>/invocation/<record>`, where `<record>` is the file
 name of the invocation's accounting record without `.json`
-([§FS-sources.3](requirements.md#3-sessions-in-phase-1)). A review identity, as
+([§FS-sources.3](requirements.md#3-sessions-in-phase-1)), and
+`rhei:<origin>/<root-id>/spawn/<record>`, where `<record>` is the file name
+of the agent spawn record without `.json` ([§FS-sources.5](requirements.md#5-prompts) item 3). A review identity, as
 `keep --review` takes it, is `<origin>/<root-id>/<task-id>/<attempt>`.
 
 A `workspace:` selector is the target a disposal prints
@@ -1080,7 +1082,7 @@ when no resolver answered ([§FS-trace.10](requirements.md#10-resolving-the-quer
 
 Ties break on canonical row bytes, with `null` before any value. Source event
 sequences keep their order. A node's `kind` is `work`, `revision`, `pr`,
-`issue`, `root`, `run`, `review`, `invocation`, `session`, `matter` or `mail`, and its `id`
+`issue`, `root`, `run`, `review`, `invocation`, `spawn`, `session`, `matter` or `mail`, and its `id`
 is its canonical selector. A review row keeps the reviewed oid apart from the
 landed oid; its `review_id` is the review's selector, and its `verdict` is
 the retained verdict or `null` when none is retained, which the text line
@@ -2519,7 +2521,9 @@ as the walk reaches a root's, through no symbolic link: a link at
 `runtime`, `runtime/evidence`, `runtime/evidence/runs`,
 `runtime/evidence/objects`, `runtime/evidence/objects/sha256`,
 `runtime/spawns` or a run directory is not followed, and nothing beneath it
-is held. A record is left out for the reason a root's own file at that path
+is held; a `runtime/spawns` that is there but that histor cannot list
+through real directories is named in `omitted` at `.panta/runtime/spawns`
+with reason `unlisted` ([§FS-sources.5](requirements.md#5-prompts) item 3). A record is left out for the reason a root's own file at that path
 would be, a secrets file's name among them ([§FS-privacy.3](requirements.md#3-what-histor-never-takes)), and named in
 `omitted` at its `.panta/` path. The root's id and selector do not change.
 Its own top-level `.panta`, when its walk lists one, is omitted with reason
@@ -2905,7 +2909,14 @@ capability.
    answered by an invocation record, with reason `N of M agent spawns
    without invocation records: S1, S2`, the unanswered records' tree paths
    sorted, M counting the agent spawn records; with both, the reasons are
-   joined by `; `, unreadable first. A spawn record is answered per
+   joined by `; `, unreadable first. So is it, with reason `P is not a
+   directory histor can list` after those, when the root's own
+   `runtime/spawns` is a symbolic link, or a member's project's
+   `runtime/spawns` is there but is not a real directory histor can list,
+   which the capture omits as `unlisted`, P being `runtime/spawns` or
+   `.panta/runtime/spawns`: its spawns cannot be reconciled. A project with
+   no `runtime/spawns` is no such gap, since a member run on its own keeps
+   its records in its root. A spawn record is answered per
    attempt, as rhei answers it: by an invocation record of its `task` whose
    `invocation_id` ends in `::move-<moves>::attempt-<attempt>` naming the
    spawn's own `moves` and `attempt`, and whose `state`, when both name
@@ -2914,7 +2925,19 @@ capability.
    spawn's `task` answers it. A spawn record whose `ending` is `killed`, or
    whose `killed` count is above zero, is never answered: an attempt of its
    visit was killed together with its run, and such an attempt writes no
-   invocation record, so the session it ran is named nowhere.
+   invocation record, so the session it ran is named nowhere. It is no
+   reason on the root's row: the keep records it as a node,
+   `rhei:<origin>/<root-id>/spawn/<record>` ([§FS-identifiers.1](requirements.md#1-grammar)), `part-of` the
+   root, the spawn record its evidence and its `task`, `state`, `moves`,
+   `attempt`, `killed` count (at least 1) and `ending` its attributes, with
+   an `accounting` row in state `gap`, reason `killed together with its run`,
+   whose subject is the spawn. A capture gives a spawn subject a row only
+   for a visit with a kill, never `present`, so no later capture of the root
+   closes the gap: it stays in every answer that reaches the record, after
+   `rhei reset` sweeps the spawn record, a later visit reuses its name, or
+   the project's `runtime/spawns` is gone. Every attempt of a visit rewrites
+   one spawn record, so the subject names the visit, whichever attempt the
+   record names last.
    [§DF-uncovered-agent-task-is-a-gap](docs/decisions/functional/uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)
 
 ### 6. Forge

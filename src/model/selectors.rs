@@ -53,13 +53,14 @@ pub enum ForgeKind {
     Issue,
 }
 
-/// A run, a review or an agent invocation named under a rhei root.
-/// §FS-identifiers.1
+/// A run, a review, an agent invocation or an agent spawn named under a
+/// rhei root. §FS-identifiers.1
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RheiSub {
     Run(String),
     Review { task: String, attempt: String },
     Invocation(String),
+    Spawn(String),
 }
 
 /// One parsed selector. Components are held decoded.
@@ -199,6 +200,7 @@ fn rhei(rest: &str) -> Result<Selector, Refusal> {
         2 => None,
         4 if parts[2] == "run" => Some(RheiSub::Run(decoded(3)?)),
         4 if parts[2] == "invocation" => Some(RheiSub::Invocation(decoded(3)?)),
+        4 if parts[2] == "spawn" => Some(RheiSub::Spawn(decoded(3)?)),
         5 if parts[2] == "review" => Some(RheiSub::Review {
             task: decoded(3)?,
             attempt: decoded(4)?,
@@ -206,7 +208,7 @@ fn rhei(rest: &str) -> Result<Selector, Refusal> {
         _ => {
             return refuse(
                 "expected rhei:<origin>/<root-id>[/run/<run-id>|/review/<task-id>/<attempt>\
-                 |/invocation/<record>]",
+                 |/invocation/<record>|/spawn/<record>]",
             )
         }
     };
@@ -459,6 +461,10 @@ impl Selector {
                 sub: Some(RheiSub::Invocation(_)),
                 ..
             } => "invocation",
+            Selector::Rhei {
+                sub: Some(RheiSub::Spawn(_)),
+                ..
+            } => "spawn",
             Selector::Session { .. } => "session",
             Selector::Matter { .. } => "matter",
             Selector::Mail { .. } => "mail",
@@ -508,6 +514,7 @@ impl fmt::Display for Selector {
                         write!(f, "/review/{}/{}", e(task), e(attempt))
                     }
                     Some(RheiSub::Invocation(i)) => write!(f, "/invocation/{}", e(i)),
+                    Some(RheiSub::Spawn(i)) => write!(f, "/spawn/{}", e(i)),
                 }
             }
             Selector::Session {
@@ -652,6 +659,11 @@ mod tests {
         assert_eq!(
             (inv.kind(), inv.to_string()),
             ("invocation", "rhei:plans/r1/invocation/0a1b".into())
+        );
+        let spawn = ok("rhei:plans/r1/spawn/task-m.t-review%2Fx");
+        assert_eq!(
+            (spawn.kind(), spawn.to_string()),
+            ("spawn", "rhei:plans/r1/spawn/task-m.t-review%2Fx".into())
         );
         bad("rhei:plans");
         bad("rhei:plans/r1/run");

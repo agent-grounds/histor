@@ -25,7 +25,7 @@ use crate::sources::capture::{coverage, evidence, relation, Body, File, Hold, Pa
 use crate::sources::revisions::{self, Ask, Revision};
 use crate::sources::rhei::{self, Native, Root, Session};
 use crate::sources::scope::Declarations;
-use crate::sources::{forge, sessions, unnamed, workspace};
+use crate::sources::{forge, sessions, spawns, unnamed, workspace};
 use crate::store::{self, canonical, objects, Error, Finding};
 use crate::trace;
 use crate::witness::publish;
@@ -354,6 +354,8 @@ fn root_part(root: &Root, naming: &Naming) -> Result<(Part, Vec<Failure>), Error
             .map(|s| sessions::part_of_root(root, s)),
     );
     p.models = rhei::models(&p.files, root);
+    // A visit with a kill is a gap of its own. §DF-uncovered-agent-task-is-a-gap
+    spawns::add(&mut p, root);
     // An invocation that names no session is a gap of its own. §DF-unnamed-session-is-a-gap
     if naming.enrolled {
         unnamed::add(&mut p, root);

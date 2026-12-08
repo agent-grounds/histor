@@ -53,6 +53,11 @@ impl Root {
             encode_component(record)
         )
     }
+
+    /// `rhei:<origin>/<root-id>/spawn/<record>`. §FS-identifiers.1
+    pub fn spawn_selector(&self, record: &str) -> String {
+        format!("{}/spawn/{}", self.selector(), encode_component(record))
+    }
 }
 
 /// `*` and `?` within one path component.
@@ -804,6 +809,7 @@ pub fn inventory(root: &Root) -> Result<Inventory, Error> {
             uncovered.join(", ")
         ));
     }
+    gaps.extend(spawns::unlisted(&inv.files, &inv.omitted));
     inv.coverage.push(match (accounting, gaps.is_empty()) {
         (false, _) => coverage(&target, "accounting", "gap", MISSING_EVIDENCE),
         (true, true) => coverage(&target, "accounting", "present", ""),

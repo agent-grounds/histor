@@ -92,6 +92,7 @@ pub fn node_kind(id: &str) -> Option<&'static str> {
         "rhei" if rest.contains("/run/") => "run",
         "rhei" if rest.contains("/review/") => "review",
         "rhei" if rest.contains("/invocation/") => "invocation",
+        "rhei" if rest.contains("/spawn/") => "spawn",
         "rhei" => "root",
         "session" => "session",
         "matter" => "matter",
@@ -1413,6 +1414,7 @@ mod tests {
         assert_eq!(node_kind("rhei:o/r/run/x"), Some("run"));
         assert_eq!(node_kind("rhei:o/r/review/t/1"), Some("review"));
         assert_eq!(node_kind("rhei:o/r/invocation/x"), Some("invocation"));
+        assert_eq!(node_kind("rhei:o/r/spawn/x"), Some("spawn"));
         assert_eq!(node_kind("rhei:o/r"), Some("root"));
         assert_eq!(node_kind("object:aa"), None);
     }

@@ -94,6 +94,27 @@ fn real_dir(base: &Path, rel: &str) -> Option<PathBuf> {
     Some(p)
 }
 
+/// The omission reason of a project directory histor cannot list through.
+/// §DF-uncovered-agent-task-is-a-gap
+pub const UNLISTED: &str = "unlisted";
+
+/// Whether the project's directory `rel` is there but no real directory
+/// histor can list: a symbolic link or another file on the way to it, or one
+/// it cannot list. One that is not there is none. §FS-sources.5 item 3
+/// §DF-uncovered-agent-task-is-a-gap
+fn unlisted(base: &Path, rel: &str) -> bool {
+    let mut p = base.to_path_buf();
+    for c in rel.split('/') {
+        p.push(c);
+        match fs::symlink_metadata(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+            Ok(m) if m.is_dir() => {}
+            _ => return true,
+        }
+    }
+    fs::read_dir(&p).is_err()
+}
+
 /// Holds one project file at `.panta/<rel>` as a root's own is taken: one a
 /// root would omit at that path, a secrets file among them, is omitted with
 /// that reason, one gone since it was listed is omitted as `vanished`, one
@@ -115,8 +136,9 @@ fn hold(inv: &mut Inventory, path: &Path, rel: &str) {
 
 /// Adds a member's own project records to its inventory: the start records
 /// of its tasks, the objects they name and the spawn records of its tasks,
-/// through no symbolic link; its own top-level `.panta`, when its walk listed
-/// one, is omitted as `reserved`. A root that is no member is left as it is.
+/// through no symbolic link, a spawn directory it cannot list omitted as
+/// `unlisted`; its own top-level `.panta`, when its walk listed one, is
+/// omitted as `reserved`. A root that is no member is left as it is.
 /// §FS-workspace.1 §DF-member-evidence-from-the-project
 pub fn add(root: &Path, inv: &mut Inventory) {
     let Some((project, id)) = member(root) else {
@@ -162,6 +184,10 @@ pub fn add(root: &Path, inv: &mut Inventory) {
             let rel = format!("runtime/evidence/objects/sha256/{h}");
             hold(inv, &store.join(h), &rel);
         }
+    }
+    if unlisted(&project, "runtime/spawns") {
+        let r = [PREFIX, b"runtime/spawns"].concat();
+        inv.omitted.push((r, UNLISTED.into()));
     }
     let spawns = real_dir(&project, "runtime/spawns");
     for e in spawns.map(|d| files(&d, b".json")).unwrap_or_default() {

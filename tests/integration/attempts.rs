@@ -9,8 +9,10 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::common::Env;
-use crate::fixture::body;
+use crate::fixture::{body, has_git, repo};
 use crate::members::{agent_start, keep_root, member, retain, row, RUN};
+
+const KILLED: &str = "killed together with its run";
 
 /// §FS-sources.5 item 3 §DF-every-invocation-has-its-start-record: a member
 /// laid before rhei recorded evidence and run again after holds start
@@ -122,12 +124,18 @@ fn an_attempt_killed_with_its_run_is_an_accounting_gap() {
         let v = keep_root(env, &root);
         let target = v["items"][0]["target"].as_str().unwrap().to_string();
         let b = body(env, "demo", v["record"].as_str().unwrap());
-        row(&b, "accounting", &target)
+        let kill = format!("{target}/spawn/task-m-1.ticket-supervising-4");
+        (row(&b, "accounting", &target), row(&b, "accounting", &kill))
     };
     let at = ".panta/runtime/spawns/task-m-1.ticket-supervising";
+    let (r, kill) = accounting(&env);
     assert_eq!(
-        accounting(&env)["reason"],
-        format!("2 of 4 agent spawns without invocation records: {at}-3.json, {at}-4.json")
+        r["reason"],
+        format!("1 of 4 agent spawns without invocation records: {at}-3.json")
+    );
+    assert_eq!(
+        (kill["state"].as_str(), kill["reason"].as_str()),
+        (Some("gap"), Some(KILLED))
     );
 
     let visit = ids[1].rsplit_once("::move-").unwrap().0;
@@ -147,8 +155,82 @@ fn an_attempt_killed_with_its_run_is_an_accounting_gap() {
         "exited",
         1,
     );
+    let (r, kill) = accounting(&env);
+    assert_eq!(r["state"], "present", "{r}");
+    assert_eq!(kill["reason"], KILLED, "{kill}");
+}
+
+/// §FS-sources.5 item 3 §DF-uncovered-agent-task-is-a-gap: a killed visit
+/// is a node of its own whose `accounting` gap no later capture closes. A
+/// work bound to the member stays `partial` after `rhei reset` sweeps the
+/// task's spawn records but keeps its invocation records, and a project
+/// `runtime/spawns` histor cannot list through is a gap on the root's row.
+#[test]
+fn a_killed_visit_stays_a_gap_after_its_spawn_record_is_swept() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("member-swept");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let project = env.dir.join("plans/panta");
+    let (root, _) = member(&project, "m-1", &[("ticket", "supervising", Some("s-1"))]);
+    env.scope("demo", &[&env.dir.join("plans")], &[&app], &[]);
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    let text: Vec<String> = text
+        .lines()
+        .map(|l| match l.starts_with("require ") {
+            true => "require = [\"accounting\"]".to_string(),
+            false => l.to_string(),
+        })
+        .collect();
+    fs::write(&file, text.join("\n") + "\n").unwrap();
+    let first = "task-m-1.ticket-supervising.json";
+    supervising(&project, first, 0, 1, "exited", 0);
+    supervising(
+        &project,
+        "task-m-1.ticket-supervising-2.json",
+        1,
+        1,
+        "killed",
+        1,
+    );
+    let args = ["begin", "--scope", "demo", "--rhei", root.to_str().unwrap()];
+    let r = env.histor_in(&app, &args, &[], b"");
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let w = r.out().trim().to_string();
+    let target = keep_root(&env, &root)["items"][0]["target"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let kill = format!("{target}/spawn/task-m-1.ticket-supervising-2");
+    let gaps = |env: &Env| {
+        let t = env
+            .histor(&["--json", "trace", "--scope", "demo", &w])
+            .json();
+        assert_eq!(t["status"], "partial", "{t}");
+        let rows = t["gaps"].as_array().unwrap().iter();
+        rows.map(|g| g["subject"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(gaps(&env), std::slice::from_ref(&kill));
+
+    fs::remove_dir_all(project.join("runtime/spawns")).unwrap();
+    let v = keep_root(&env, &root);
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(row(&b, "accounting", &target)["state"], "present");
+    assert_eq!(gaps(&env), std::slice::from_ref(&kill));
+    let r = env.histor(&["trace", "--scope", "demo", &w, "--require-complete"]);
+    assert_eq!(r.code, 3, "{}", r.out());
+
+    let elsewhere = env.dir.join("spawns");
+    fs::create_dir_all(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, project.join("runtime/spawns")).unwrap();
+    let v = keep_root(&env, &root);
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    let r = row(&b, "accounting", &target);
     assert_eq!(
-        accounting(&env)["reason"],
-        format!("1 of 4 agent spawns without invocation records: {at}-4.json")
+        r["reason"], ".panta/runtime/spawns is not a directory histor can list",
+        "{r}"
     );
 }
