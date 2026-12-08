@@ -2,11 +2,14 @@
 //! in the `failpoints` build alone: a home that never answers, or never
 //! reads, is `transport_failed` within the stall; a `--stdio` run that
 //! stalls still logs its outcome; and a child that outlives `bye` is
-//! killed after the grace.
+//! killed after the grace. Each `--via` child writes its pid first, and no
+//! `sleep` runs at it once the sender has returned.
 
 use std::fs;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::Stdio;
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -30,12 +33,37 @@ fn via(o: &Origin, script: &str, extra: &[&str]) -> (crate::common::Run, Duratio
     (r, start.elapsed())
 }
 
+/// Whether the `sleep` whose pid `file` holds still runs, within 5 s of
+/// the sender's return: a child the sender killed is gone, or a zombie
+/// until whoever took it over reaps it. A pid another program took is not
+/// the `sleep`. §FS-replica.1 item 1
+fn still_sleeps(file: &Path) -> bool {
+    let pid = fs::read_to_string(file).unwrap();
+    let pid = pid.trim();
+    let sleeps = || {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let state = stat.rsplit_once(") ").and_then(|(_, r)| r.chars().next());
+        let argv = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        state.is_some_and(|s| s != 'Z') && argv.starts_with(b"sleep\0")
+    };
+    let start = Instant::now();
+    while sleeps() {
+        if start.elapsed() > Duration::from_secs(5) {
+            return true;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    false
+}
+
 /// A home that reads nothing and answers nothing is `transport_failed`
 /// once the stall passes, and its child is killed.
 #[cfg_attr(not(feature = "replica-proof"), test)]
 pub fn a_home_that_never_answers_is_transport_failed_within_the_stall() {
     let o = Origin::new("timers-silent");
-    let (r, took) = via(&o, "exec sleep 1000", &[]);
+    let pid = o.env.dir.join("home.pid");
+    let script = "echo $$ > \"$0\"; exec sleep 1000";
+    let (r, took) = via(&o, script, &[pid.to_str().unwrap()]);
     assert_eq!(r.code, 1);
     assert_eq!(
         (&r.json()["status"], &r.json()["code"]),
@@ -45,6 +73,7 @@ pub fn a_home_that_never_answers_is_transport_failed_within_the_stall() {
         took >= Duration::from_secs(2) && took < Duration::from_secs(30),
         "{took:?}"
     );
+    assert!(!still_sleeps(&pid), "the child is killed");
 }
 
 /// A child that answers and then ignores the end of its input is killed
@@ -54,13 +83,17 @@ pub fn a_child_that_outlives_bye_is_killed_after_the_grace() {
     let o = Origin::new("timers-grace");
     let file = o.env.dir.join("home.frames");
     fs::write(&file, frame(STATE, &state(&o.scope, "noop", Value::Null))).unwrap();
-    let (r, took) = via(&o, "cat \"$0\"; exec sleep 1000", &[file.to_str().unwrap()]);
+    let pid = o.env.dir.join("home.pid");
+    let script = "echo $$ > \"$1\"; cat \"$0\"; exec sleep 1000";
+    let args = [file.to_str().unwrap(), pid.to_str().unwrap()];
+    let (r, took) = via(&o, script, &args);
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
     assert_eq!(r.json()["status"], "noop");
     assert!(
         took < Duration::from_secs(8),
         "the grace was not scaled: {took:?}"
     );
+    assert!(!still_sleeps(&pid), "the child is killed after the grace");
 }
 
 /// A forced command whose home stops reading mid-object is
