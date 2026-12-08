@@ -1,9 +1,10 @@
 //! Vault paths, `VAULT_FORMAT`, create and open, mode 0700, and the default
-//! root under `${XDG_DATA_HOME:-~/.local/share}/histor/<scope>/`.
-//! §FS-vault.1 §AR-store
+//! root under `${XDG_DATA_HOME:-~/.local/share}/histor/<scope>/`; a replica
+//! vault's creation with its explicit modes. §FS-vault.1 §AR-store
 
-use std::fs;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::{ensure_dir, fsync_dir, publish_file, Error};
@@ -11,10 +12,29 @@ use super::{ensure_dir, fsync_dir, publish_file, Error};
 /// The one vault format this version reads and writes. §FS-vault.1
 pub const VAULT_FORMAT: &str = "histor.vault.v1\n";
 
-/// A vault directory and its fixed layout.
+/// The modes a replica vault creates every directory and file with,
+/// explicitly and whatever the umask. §FS-replica.3 item 5
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Modes {
+    pub dir: u32,
+    pub file: u32,
+}
+
+impl Modes {
+    /// Directories 0750, which read 02750 under the site's setgid tree,
+    /// and files 0640. §FS-replica.3 item 5
+    pub const REPLICA: Modes = Modes {
+        dir: 0o750,
+        file: 0o640,
+    };
+}
+
+/// A vault directory and its fixed layout. A replica vault carries its
+/// modes; a local vault's files and directories follow the umask.
 #[derive(Clone, Debug)]
 pub struct Vault {
     root: PathBuf,
+    modes: Option<Modes>,
 }
 
 /// `$XDG_DATA_HOME` when absolute, else `~/.local/share`.
@@ -47,6 +67,36 @@ impl Vault {
     pub fn at(root: &Path) -> Vault {
         Vault {
             root: root.to_path_buf(),
+            modes: None,
+        }
+    }
+
+    /// This vault, whose writers create every file and directory with
+    /// `modes`. §FS-replica.3 item 5
+    pub fn with_modes(self, modes: Modes) -> Vault {
+        Vault {
+            modes: Some(modes),
+            ..self
+        }
+    }
+
+    /// Creates or truncates a file to write, with the replica's file mode
+    /// when set, as `File::create` does otherwise. §FS-replica.3 item 5
+    pub fn create_file(&self, path: &Path) -> io::Result<File> {
+        let mut o = OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        if let Some(m) = self.modes {
+            o.mode(m.file);
+        }
+        o.open(path)
+    }
+
+    /// Creates one directory, with the replica's directory mode when set,
+    /// as `fs::create_dir` does otherwise. §FS-replica.3 item 5
+    pub fn create_dir(&self, path: &Path) -> io::Result<()> {
+        match self.modes {
+            Some(m) => fs::DirBuilder::new().mode(m.dir).create(path),
+            None => fs::create_dir(path),
         }
     }
 
@@ -123,25 +173,47 @@ impl Vault {
         }
         fs::set_permissions(root, fs::Permissions::from_mode(0o700))
             .map_err(|e| Error::io("chmod vault", e))?;
-        let v = Vault::at(root);
-        for dir in [
-            root.join("objects"),
-            v.objects(),
-            root.join("records"),
-            v.records(),
-            root.join("refs"),
-            v.refs_work(),
-            v.index(),
-            v.tmp(),
-        ] {
-            ensure_dir(&dir)?;
-        }
-        if !v.lock_file().exists() {
-            publish_file(&v, &v.lock_file(), b"")?;
-        }
-        if !v.format_file().exists() {
-            publish_file(&v, &v.format_file(), VAULT_FORMAT.as_bytes())?;
-        }
+        Vault::at(root).lay_out()?;
         Vault::open(root)
+    }
+
+    /// Creates a replica epoch's vault at `root`, in a receiving tree that
+    /// already exists: every directory with `modes.dir` and every file with
+    /// `modes.file`, and no `chmod`, so the tree's setgid bit and group pass
+    /// down. A retry after a crash completes what is there. Genesis and
+    /// `HEAD` follow from the pinned scope id through
+    /// [`super::chain::genesis`]. §FS-replica.3 items 1 and 5 §FS-vault.1
+    pub fn create_replica(root: &Path, modes: Modes) -> Result<Vault, Error> {
+        let v = Vault::at(root).with_modes(modes);
+        match v.create_dir(root) {
+            Ok(()) => fsync_dir(root.parent().unwrap_or(Path::new("/")))?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(Error::io("create replica vault", e)),
+        }
+        v.lay_out()?;
+        Ok(Vault::open(root)?.with_modes(modes))
+    }
+
+    /// The layout below the root, each piece made only when missing.
+    fn lay_out(&self) -> Result<(), Error> {
+        for dir in [
+            self.root.join("objects"),
+            self.objects(),
+            self.root.join("records"),
+            self.records(),
+            self.root.join("refs"),
+            self.refs_work(),
+            self.index(),
+            self.tmp(),
+        ] {
+            ensure_dir(self, &dir)?;
+        }
+        if !self.lock_file().exists() {
+            publish_file(self, &self.lock_file(), b"")?;
+        }
+        if !self.format_file().exists() {
+            publish_file(self, &self.format_file(), VAULT_FORMAT.as_bytes())?;
+        }
+        Ok(())
     }
 }

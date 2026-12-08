@@ -1,6 +1,9 @@
 //! The vault, its chain and its one byte form. This module is the only code
 //! that writes inside a vault. §AR-store §FS-vault
 
+pub mod admit;
+#[cfg(test)]
+mod admit_tests;
 pub mod canonical;
 pub mod chain;
 pub mod checked;
@@ -10,8 +13,10 @@ pub mod kinds;
 pub mod lock;
 pub mod objects;
 pub mod records;
+pub mod repair;
 pub mod safe;
 pub mod vault;
+pub mod view;
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -24,7 +29,7 @@ use serde_json::{json, Value};
 
 use crate::model::ids::{hex, ObjectId, RecordId, ScopeId};
 use records::Record;
-use vault::Vault;
+use vault::{Modes, Vault};
 
 /// A store failure: an error code of §FS-cli.6, or a verify finding code
 /// of §FS-verify.3 when a finding caused it, and a detail.
@@ -149,9 +154,10 @@ pub fn fsync_dir(dir: &Path) -> Result<(), Error> {
         .map_err(|e| Error::io(&format!("fsync {}", dir.display()), e))
 }
 
-/// Creates `dir` if missing and, when it was created, fsyncs its parent.
-pub fn ensure_dir(dir: &Path) -> Result<(), Error> {
-    match fs::create_dir(dir) {
+/// Creates `dir` in `vault` if missing, with the vault's directory mode, and
+/// when it was created fsyncs its parent. §FS-replica.3 item 5
+pub fn ensure_dir(vault: &Vault, dir: &Path) -> Result<(), Error> {
+    match vault.create_dir(dir) {
         Ok(()) => fsync_dir(dir.parent().unwrap_or(Path::new("/"))),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(e) => Err(Error::io(&format!("create {}", dir.display()), e)),
@@ -217,10 +223,12 @@ fn replace_from(
     let staged = staging_name(vault);
     let dir = target.parent().unwrap_or(vault.root());
     let renamed = (|| {
-        let mut f = File::create(&staged).map_err(|e| Error::io("stage", e))?;
+        let mut f = vault
+            .create_file(&staged)
+            .map_err(|e| Error::io("stage", e))?;
         io::copy(src, &mut f).map_err(|e| Error::io("stage", e))?;
         f.sync_all().map_err(|e| Error::io("fsync", e))?;
-        ensure_dir(dir)?;
+        ensure_dir(vault, dir)?;
         fs::rename(&staged, target).map_err(|e| Error::io("publish", e))
     })();
     if renamed.is_err() {
@@ -241,6 +249,15 @@ impl Store {
     pub fn open(root: &Path) -> Result<Store, Error> {
         Ok(Store {
             vault: Vault::open(root)?,
+            erasures: OnceLock::new(),
+        })
+    }
+
+    /// Opens a replica epoch's vault, whose writers create every file and
+    /// directory with `modes`. §FS-replica.3 item 5
+    pub fn open_replica(root: &Path, modes: Modes) -> Result<Store, Error> {
+        Ok(Store {
+            vault: Vault::open(root)?.with_modes(modes),
             erasures: OnceLock::new(),
         })
     }

@@ -99,7 +99,8 @@ pub fn stage(vault: &Vault, mut src: impl Read) -> Result<Staged, Error> {
         tmp,
         published: false,
     };
-    let mut enc = fs::File::create(&staged.tmp)
+    let mut enc = vault
+        .create_file(&staged.tmp)
         .and_then(|f| zstd::stream::write::Encoder::new(f, LEVEL))
         .map_err(|e| Error::io("stage", e))?;
     let mut hasher = Sha256::new();
@@ -121,24 +122,47 @@ pub fn stage(vault: &Vault, mut src: impl Read) -> Result<Staged, Error> {
     Ok(staged)
 }
 
+/// [`stage`] for bytes that may not pass `cap`: it reads one byte past the
+/// cap, and bytes over it are `unit_too_large` with limit `object`, their
+/// staging removed. §FS-replica.6 item 6 step 6 §FS-replica.13 item 2
+pub fn stage_capped(vault: &Vault, src: impl Read, cap: u64) -> Result<Staged, Error> {
+    let s = stage(vault, src.take(cap.saturating_add(1)))?;
+    if s.len > cap {
+        return Err(Error::new("unit_too_large", "object"));
+    }
+    Ok(s)
+}
+
 /// Publishes a staged object durably and returns its id. An object already
 /// present and sound is left alone and the staged copy discarded; a missing
 /// or corrupt one is replaced. §FS-append.1 steps 4-5
-pub fn publish(vault: &Vault, mut s: Staged) -> Result<ObjectId, Error> {
-    let id = s.id.clone();
-    if check(vault, &id).is_ok() {
-        return Ok(id);
+pub fn publish(vault: &Vault, s: Staged) -> Result<ObjectId, Error> {
+    if check(vault, &s.id).is_ok() {
+        return Ok(s.id.clone());
     }
+    place(vault, s)
+}
+
+/// Puts a staged object in place, over any copy held, without reading that
+/// copy, and makes it durable. §FS-append.1 step 5 §FS-replica.8 item 3
+pub fn place(vault: &Vault, mut s: Staged) -> Result<ObjectId, Error> {
+    let id = s.id.clone();
     let target = path(vault, &id);
     let dir = target.parent().unwrap_or(vault.root());
     fs::File::open(&s.tmp)
         .and_then(|f| f.sync_all())
         .map_err(|e| Error::io("fsync", e))?;
-    ensure_dir(dir)?;
+    ensure_dir(vault, dir)?;
     fs::rename(&s.tmp, &target).map_err(|e| Error::io("publish", e))?;
     s.published = true;
     fsync_dir(dir)?;
     Ok(id)
+}
+
+/// Whether the vault holds an object by presence, as `lstat` finds a
+/// regular file at its path; nothing is read. §FS-replica.6 item 3
+pub fn held(vault: &Vault, id: &ObjectId) -> bool {
+    fs::symlink_metadata(path(vault, id)).is_ok_and(|m| m.file_type().is_file())
 }
 
 /// [`read`]'s checks, streamed through one fixed buffer so an object of any

@@ -1,12 +1,16 @@
 //! `HEAD`, walking parents, the durable append and idempotent reuse.
-//! Every append goes through [`append`]; no other code writes `HEAD`.
-//! §FS-append §AR-store
+//! Every append goes through [`append`], and a foreign unit through
+//! [`admit`] beside it; both publish through one helper, and no other code
+//! writes `HEAD`. §FS-append §AR-store item 4
 
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
+use std::time::Duration;
 
+use super::admit::{self, Encoded, Unit};
 use super::records::{self, ErasureHeader, Kind, Record};
 use super::vault::Vault;
+use super::view::SessionView;
 use super::{
     canonical, fsync_dir, index, lock, objects, publish_file, reclaim_staging, replace_file, Error,
     Finding, Store,
@@ -387,22 +391,75 @@ where
     };
     let record = build(&txn, draft)?;
     let (id, bytes) = record.encode();
-    publish_file(vault, &records::path(vault, &id), &bytes)?;
-    // The record names its objects now: they stay, even if `HEAD` fails.
+    let built = Encoded { id, bytes, record };
+    Ok(Some(publish(&mut txn, Vec::new(), &[built])?))
+}
+
+/// The publish both entries share, §FS-append.1's order written once: the
+/// staged objects not yet held, the records in `seq` order, `HEAD` last,
+/// then the derived files. A record that fails takes the call's earlier
+/// ones along.
+/// §FS-replica.6 item 6 steps 7-10 §FS-replica.14 item 5
+fn publish(
+    txn: &mut Txn<'_>,
+    staged: Vec<objects::Staged>,
+    unit: &[Encoded],
+) -> Result<Appended, Error> {
+    let vault = txn.vault;
+    for s in staged.into_iter().filter(|s| !objects::held(vault, &s.id)) {
+        txn.created.push(objects::place(vault, s)?);
+    }
+    for (n, e) in unit.iter().enumerate() {
+        if let Err(err) = publish_file(vault, &records::path(vault, &e.id), &e.bytes) {
+            unit[..n]
+                .iter()
+                .for_each(|e| drop(fs::remove_file(records::path(vault, &e.id))));
+            return Err(err);
+        }
+    }
+    // The records name their objects now: they stay, even if `HEAD` fails.
     txn.created.clear();
     #[cfg(test)]
     if CRASH_BEFORE_HEAD.with(|c| c.get()) {
-        return Err(Error::new("io_failed", "simulated crash before HEAD").into());
+        return Err(Error::new("io_failed", "simulated crash before HEAD"));
     }
+    let last = &unit.last().expect("a unit holds a record").id;
     // Once `HEAD` is renamed the store has changed, even when fsyncing it
     // fails. §FS-append.2 item 4
-    let unsynced = replace_file(vault, &vault.head_file(), format!("{id}\n").as_bytes())?;
-    index::after_append(vault, Some(&txn.head), &id, &record);
-    Ok(Some(Appended {
-        record: id,
+    let unsynced = replace_file(vault, &vault.head_file(), format!("{last}\n").as_bytes())?;
+    let mut old = txn.head.clone();
+    for e in unit {
+        index::after_append(vault, Some(&old), &e.id, &e.record);
+        old = e.id.clone();
+    }
+    Ok(Appended {
+        record: last.clone(),
         new: true,
         unsynced,
-    }))
+    })
+}
+
+/// Foreign admission beside [`append`]: [`admit::locked`] takes the lock
+/// within `lock_limit` and checks and re-stages the unit against `view`,
+/// then the unit publishes as one append and `view` follows `HEAD`.
+/// §FS-replica.6 item 6 §AR-store item 4
+pub fn admit(
+    store: &Store,
+    view: &mut SessionView,
+    unit: &Unit,
+    lock_limit: Duration,
+) -> Result<Appended, Error> {
+    let (_lock, ready) = admit::locked(&store.vault, view, unit, lock_limit)?;
+    let mut txn = Txn {
+        vault: &store.vault,
+        head: view.head().clone(),
+        head_record: view.head_record().clone(),
+        erasures: Erasures::default(),
+        created: Vec::new(),
+    };
+    let done = publish(&mut txn, ready.staged, &ready.records)?;
+    view.extend(&ready.records);
+    Ok(done)
 }
 
 /// Builds and validates the record a draft describes, checking that every

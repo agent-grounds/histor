@@ -51,7 +51,7 @@ fn current(vault: &Vault) -> BTreeMap<String, Vec<u8>> {
 /// §FS-reindex
 pub fn rebuild(vault: &Vault, head: &RecordId, chain: &[(RecordId, Record)]) -> Result<(), Error> {
     for dir in [vault.root().join("refs"), vault.refs_work(), vault.index()] {
-        ensure_dir(&dir)?;
+        ensure_dir(vault, &dir)?;
     }
     let _ = fs::remove_file(head_file(vault));
     let want = expected(chain);

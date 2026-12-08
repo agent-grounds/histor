@@ -70,7 +70,7 @@ verified set to the store before any read, so `store`, `sources` and
 | T3 Capture | `keep`, `begin` and `hook` bodies, `src/git/revision.rs`, `src/git/bundle.rs`, `src/sources/`, `src/witness/publish.rs` |
 | T4 Query and recovery | `trace`, `link`, `restore` and `erase` bodies, `src/trace/`, `src/restore/`, `src/git/blame.rs`, `src/git/bundle_header.rs`, `src/store/erasure.rs` |
 | T5 Acceptance | `tests/phase1/`, `fixtures/phase1/`, the CI cargo job |
-| Replica ([§RM-home](../roadmap.md#rm-home-one-checked-custody-copy-at-home-before-phase-2)) | `src/cli/replica.rs`, `src/replica/`, `src/failpoint.rs`, `src/store/admit.rs`, `kinds.rs`, `safe.rs`, `repair.rs` and `withheld.rs`, `src/witness/verifier.rs`, `tests/replica/`, `fixtures/replica/`, and the plumbing each names in the files it touches |
+| Replica ([§RM-home](../roadmap.md#rm-home-one-checked-custody-copy-at-home-before-phase-2)) | `src/cli/replica.rs`, `src/replica/`, `src/failpoint.rs`, `src/store/admit.rs`, `view.rs`, `kinds.rs`, `safe.rs`, `repair.rs` and `withheld.rs`, `src/witness/verifier.rs`, `tests/replica/`, `fixtures/replica/`, and the plumbing each names in the files it touches |
 
 T2 lands every verb's file with its complete `clap` arguments from its FS
 point and a stub `run` that fails with `not_implemented` ([§FS-cli.6](../../requirements.md#6-error-codes)), so T3
