@@ -14,6 +14,7 @@ mod fixture;
 mod help;
 mod init;
 mod launch;
+mod members;
 mod query;
 mod read;
 mod replica_ack_bounds;

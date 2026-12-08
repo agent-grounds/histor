@@ -956,7 +956,8 @@ binding reaches answers `partial` with the gap `work_unknown`
 3. **Layout.** Under its top-level directory, a git target holds
    `<repo-key>/bundle`, absent at zero distance, where the repo-key is its
    repository id with `:` written `-`; a rhei root holds its files at
-   root-relative paths; a session holds its transcript as
+   root-relative paths, and a Panta member its project's records under
+   `.panta/` ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)); a session holds its transcript as
    `<harness>/<file name>` and the directory beside it under
    `<harness>/<directory name>/` ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)); an archive, whose target is `object:<64hex>`,
    holds the tar under its file name; a pull request holds `pull.json`. The
@@ -2479,6 +2480,26 @@ keeps its id. [§DF-root-identity](docs/decisions/functional/root-identity.md#df
 A directory holding a plan outside every plan root is no root: the search
 enters it, and its files are ordinary files whose custody git decides.
 
+A root that is a directory member of a Panta project, one holding
+`index.rhei.md` whose parent directory holds `index.panta.md`, has rhei
+record part of its runs in the project's `runtime/`, outside the root. Its
+capture also holds, from there, the records of its own tasks, each under the
+tree prefix `.panta/` at its path in the project: every start record
+`runtime/evidence/runs/<run-id>/<key>.start.json` whose `task_id` names one
+of the root's tasks, and so every start record of the root's own
+invocations; every object `runtime/evidence/objects/sha256/<64 hex>` such a
+record names as a stored copy (the `sha256` of its `prompt` or `config`
+stored `original`, the `stored_sha256` of one stored `redacted`); and every
+spawn record `runtime/spawns/<name>.json` whose `task` names one of the
+root's tasks. A task is the root's when its id up to its first `.` is the
+root directory's name, the id rhei gives a directory member and prefixes
+each of its tasks with. A record that is not a JSON object naming such a
+task is not the root's, and nothing else of the project is held, so another
+member's records never enter the capture. The root's id and selector do not
+change. Its own top-level `.panta`, should it have one, is omitted with
+reason `reserved`.
+[§DF-member-evidence-from-the-project](docs/decisions/functional/member-evidence-from-the-project.md#df-member-evidence-from-the-project-a-panta-member-holds-its-own-records-from-its-projects-runtime)
+
 ### 2. Disposal
 
 `histor keep --dispose DIR [--work W] [--require-held|--allow-loss REASON]`
@@ -2706,7 +2727,8 @@ an empty component ([§FS-identifiers.2](requirements.md#2-parsing)). [§DF-empt
 An invocation record that is not a JSON object establishes no run, task,
 session or model row; it is reported instead ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4, [§FS-sources.5](requirements.md#5-prompts)
 item 3). [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)
-An agent task the root's own spawn records under `runtime/spawns/` show ran,
+An agent task the root's own spawn records under `runtime/spawns/`, or a
+Panta member's under `.panta/runtime/spawns/` ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)), show ran,
 but that no invocation record names, is no task of the run; it is a named
 `accounting` gap instead ([§FS-sources.5](requirements.md#5-prompts) item 3). [§DF-uncovered-agent-task-is-a-gap](docs/decisions/functional/uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)
 
@@ -2796,7 +2818,10 @@ capability.
    whole home directory.
 3. A root's `rhei-prompts` row is `present` when every prompt and config its
    evidence start records name as stored originals is held with those bytes,
-   and a `gap` naming the missing count otherwise. A root whose start records
+   and a `gap` naming the missing count otherwise. Its start records are its
+   own under `runtime/evidence/runs/` and, for a Panta member, its project's
+   under `.panta/runtime/evidence/runs/`, each naming an object at its own
+   prefix ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)). A root whose start records
    name none, as a root made before rhei recorded evidence, is a `gap` with
    reason `missing_evidence`; so is its `accounting` row when it holds no
    invocation record. Absence is no positive reason
@@ -2805,8 +2830,9 @@ capability.
    A root's `accounting` row is also a `gap` when any of its invocation
    records is not a JSON object, with reason `N of M invocation records
    unreadable`. [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)
-   So is it when an agent spawn record (`runtime/spawns/*.json` with `kind`
-   `agent`) names a `task` no invocation record names, with reason `N of M
+   So is it when an agent spawn record (`runtime/spawns/*.json`, or a
+   member's `.panta/runtime/spawns/*.json`, with `kind` `agent`) names a
+   `task` no invocation record names, with reason `N of M
    agent tasks without invocation records: T1, T2`, the uncovered tasks
    sorted; with both, the reasons are joined by `; `, unreadable first.
    [§DF-uncovered-agent-task-is-a-gap](docs/decisions/functional/uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)

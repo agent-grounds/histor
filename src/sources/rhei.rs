@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::capture::{coverage, evidence, Body, File};
+use super::panta;
 use super::scope::{Declarations, Origin};
 use crate::model::ids::{encode_component, hex, ObjectId};
 use crate::model::trees::Mode;
@@ -471,10 +472,12 @@ pub fn uncovered_tasks(files: &[File]) -> (Vec<String>, usize) {
         .filter(|f| is_invocation(&f.path))
         .filter_map(|f| id_of(&json(f)?["task_id"]).map(str::to_owned))
         .collect();
+    // A member's spawn records are its own and its project's. §FS-workspace.1
     let agent: BTreeSet<String> = files
         .iter()
         .filter(|f| {
-            f.path
+            panta::split(&f.path)
+                .1
                 .strip_prefix(SPAWNS)
                 .is_some_and(|n| n.ends_with(b".json") && !n.contains(&b'/'))
         })
@@ -672,9 +675,11 @@ fn walk(dir: &Path, rel: &[u8], inv: &mut Inventory) -> Result<(), Error> {
 /// reason, so it is a `gap`, never `not_applicable`.
 /// §FS-sources.5 item 3 §FS-coverage.1 §FS-workspace.1
 fn prompts(target: &str, inv: &mut Inventory) {
-    let mut expected: Vec<(String, &'static str)> = Vec::new();
+    let mut expected: Vec<(&[u8], String, &'static str)> = Vec::new();
     for f in &inv.files {
-        let p = &f.path;
+        // A member's start records are its own and its project's, each
+        // naming objects at its own prefix. §FS-workspace.1
+        let (at, p) = panta::split(&f.path);
         if p.starts_with(b"runtime/evidence/runs/") && p.ends_with(b".start.json") {
             let parsed = f.body.read().ok();
             if let Some(v) = parsed.and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
@@ -682,7 +687,7 @@ fn prompts(target: &str, inv: &mut Inventory) {
                     let r = &v[key];
                     if r["stored"] == "original" {
                         if let Some(h) = r["sha256"].as_str() {
-                            expected.push((h.to_string(), kind));
+                            expected.push((at, h.to_string(), kind));
                         }
                     }
                 }
@@ -690,9 +695,13 @@ fn prompts(target: &str, inv: &mut Inventory) {
         }
     }
     let mut missing = 0usize;
-    for (h, kind) in &expected {
-        let path = format!("runtime/evidence/objects/sha256/{h}");
-        match inv.files.iter_mut().find(|f| f.path == path.as_bytes()) {
+    for (at, h, kind) in &expected {
+        let path = [
+            at,
+            format!("runtime/evidence/objects/sha256/{h}").as_bytes(),
+        ]
+        .concat();
+        match inv.files.iter_mut().find(|f| f.path == path) {
             Some(f) if f.body.sha256().is_ok_and(|s| s == *h) => f.kind = kind,
             _ => missing += 1,
         }
@@ -718,9 +727,10 @@ const MISSING_EVIDENCE: &str = "missing_evidence";
 /// one removed or replaced since it was found holds nothing of it, so it is
 /// `bytes_missing`, never an empty inventory. `accounting` is graded like
 /// `rhei-prompts`: no invocation record is a `gap`, and so is one it cannot
-/// read or an agent task it does not cover. §FS-workspace.1 §FS-begin.5
+/// read or an agent task it does not cover. A Panta member also holds its
+/// own records from its project's `runtime/`. §FS-workspace.1 §FS-begin.5
 /// §FS-sources.5 item 3 §DF-unreadable-invocation-is-reported
-/// §DF-uncovered-agent-task-is-a-gap
+/// §DF-uncovered-agent-task-is-a-gap §DF-member-evidence-from-the-project
 pub fn inventory(root: &Root) -> Result<Inventory, Error> {
     let target = root.selector();
     let shown = root.path.display().to_string();
@@ -739,6 +749,7 @@ pub fn inventory(root: &Root) -> Result<Inventory, Error> {
     }
     let mut inv = Inventory::default();
     walk(&root.path, b"", &mut inv)?;
+    panta::add(&root.path, &mut inv);
     prompts(&target, &mut inv);
     inv.coverage
         .push(coverage(&target, "workspace", "present", ""));
