@@ -8,5 +8,6 @@ By convention every decision under this directory is linked from this index, and
 
 | ID | Subject |
 |---|---|
+| [§DA-replica-transport](replica-transport.md#da-replica-transport-an-ssh-forced-command-per-connection-plaintext-objects-and-checks-outside-the-guest) | Decision (agora histor-server, V-A32 and others): an SSH forced command per connection, plaintext objects, and checks outside the guest |
 
 This index is navigational — citations should target the decision ID directly, never this file.

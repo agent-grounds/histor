@@ -20,7 +20,10 @@ prompts, and names every gap.
 
 1. **Content-addressed custody.** Every kept byte is an object named by its
    SHA-256. Every act of keeping is an immutable record in one append-only chain
-   per scope. [§FS-objects](requirements.md#fs-objects-exact-bytes-and-the-trees-that-list-them) [§FS-records](requirements.md#fs-records-the-immutable-chain)
+   per scope. A home may keep frozen recovery epochs of a scope beside its live
+   one. Each epoch is its own vault with one linear chain. Nothing appends to a
+   frozen epoch, and a reader names an epoch. [§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) [§DF-replica-epochs](docs/decisions/functional/replica-epochs.md#df-replica-epochs-recovery-opens-a-new-epoch-and-erasures-carry-forward)
+   [§FS-objects](requirements.md#fs-objects-exact-bytes-and-the-trees-that-list-them) [§FS-records](requirements.md#fs-records-the-immutable-chain)
 2. **One opaque work id joins everything.** A work id is `histor:v1:<32hex>`.
    It travels as a commit trailer, a pull-request description block and an
    environment variable, and reveals nothing about the work. [§FS-begin](requirements.md#fs-begin-bind-a-work-to-a-launch)
@@ -36,7 +39,7 @@ prompts, and names every gap.
 
 | Noun | Meaning | Identity |
 |---|---|---|
-| scope | One owner's isolated vault, enrollment boundary and append chain. | An opaque 32-hex `scope_id`, plus a local alias, its `name`. |
+| scope | One owner's isolated vault, enrollment boundary and append chain; at a home, frozen recovery epoch vaults may sit beside its one selected live epoch ([§FS-model.1](requirements.md#1-four-ideas) item 1). | An opaque 32-hex `scope_id`, plus a local alias, its `name`. |
 | work | One undertaking across runs, launches, sessions, models, commits, pull requests and messages. | `histor:v1:<32hex>`: 128 random bits, with no time or scope bits. |
 | object | Exact original bytes, stored as one dictionary-free zstd frame. Trees, policies and event bodies are structured objects; archives, logs and bundles stay opaque bytes. | `object:<sha256 of the uncompressed bytes>` |
 | record | Immutable canonical JSON in the scope's chain. | `record:<sha256 of the record file>` |
@@ -99,11 +102,13 @@ Each refusal is checkable in histor's code.
 
 1. Histor writes into no repository or workspace. It reads sources, and writes
    only its vault, its scope files, a `--report` file and a restore
-   destination.
+   destination, and for a replica the receiver's ledger and incoming buffers
+   and the sender's protected state ([§FS-replica](requirements.md#fs-replica-custody-copies-at-an-enrolled-home)).
 2. Histor defines no second evidence model: it keeps the producers' evidence
    as bytes and refers to it.
 3. Histor owns no execution or admission policy, though a disposal gate may
-   read its receipts.
+   read its receipts. Replica admission ([§FS-replica.6](requirements.md#6-admission)) is a storage-integrity
+   rule about which records a vault accepts, not a policy for work.
 4. Histor writes no transcript parser of its own. [§FS-sources.4](requirements.md#4-decoding-is-not-histors)
 5. Histor maintains or checks no spec graph, and keeps no read statistics.
 
@@ -243,14 +248,16 @@ with a positional selector, or two reader flags, is exit 2.
    under `--scope` ([§FS-trace.3](requirements.md#3-a-cut)): a mistyped cut never turns held data into
    `no_record` or `bytes_missing`. [§DF-unheld-cut](docs/decisions/functional/unheld-cut.md#df-unheld-cut-a-cut-no-authorized-chain-holds-is-refused)
 
-## FS-cli: twelve verbs, four global options, five exit codes
+## FS-cli: thirteen verbs, four global options, five exit codes
 
 ### 1. The verbs
 
-Histor has exactly twelve verbs: `init`, `begin`, `keep`, `link`, `trace`,
-`log`, `show`, `restore`, `verify`, `erase`, `reindex` and `hook`. Their forms
-are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-begin](requirements.md#fs-begin-bind-a-work-to-a-launch), [§FS-keep](requirements.md#fs-keep-hold-targets-durably), [§FS-link](requirements.md#fs-link-declare-a-missing-association), [§FS-trace](requirements.md#fs-trace-walk-back-from-anything-to-how-it-was-made), [§FS-log](requirements.md#fs-log-the-records-newest-first), [§FS-show](requirements.md#fs-show-one-record-object-or-entity),
-[§FS-restore](requirements.md#fs-restore-export-a-recovery-tree), [§FS-verify](requirements.md#fs-verify-check-a-vault-locally), [§FS-erase](requirements.md#fs-erase-container-aware-erasure-with-a-tombstone), [§FS-reindex](requirements.md#fs-reindex-rebuild-what-is-derived) and [§FS-hook](requirements.md#fs-hook-commit-trailers-and-pre-push-custody).
+Histor has exactly thirteen verbs: `init`, `begin`, `keep`, `link`, `trace`,
+`log`, `show`, `restore`, `verify`, `erase`, `reindex`, `hook` and `replica`.
+Their forms are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-begin](requirements.md#fs-begin-bind-a-work-to-a-launch), [§FS-keep](requirements.md#fs-keep-hold-targets-durably), [§FS-link](requirements.md#fs-link-declare-a-missing-association), [§FS-trace](requirements.md#fs-trace-walk-back-from-anything-to-how-it-was-made), [§FS-log](requirements.md#fs-log-the-records-newest-first), [§FS-show](requirements.md#fs-show-one-record-object-or-entity),
+[§FS-restore](requirements.md#fs-restore-export-a-recovery-tree), [§FS-verify](requirements.md#fs-verify-check-a-vault-locally), [§FS-erase](requirements.md#fs-erase-container-aware-erasure-with-a-tombstone), [§FS-reindex](requirements.md#fs-reindex-rebuild-what-is-derived), [§FS-hook](requirements.md#fs-hook-commit-trailers-and-pre-push-custody) and [§FS-replica](requirements.md#fs-replica-custody-copies-at-an-enrolled-home).
+`replica` is the one verb added after phase 1, a recorded exception to the
+smallest surface. [§DF-replica-verb](docs/decisions/functional/replica-verb.md#df-replica-verb-replica-is-a-thirteenth-verb-in-the-one-binary)
 
 ### 2. Global options
 
@@ -265,7 +272,10 @@ are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-beg
    replica path never mixes two scopes ([§FS-privacy.2](requirements.md#2-ownership-and-isolation) item 2).
    [§DF-store-scope](docs/decisions/functional/store-scope.md#df-store-scope-a-write-never-lands-in-another-scopes-vault)
 3. `--offline` forbids every network access: no `gh`, no forge request.
-   Histor never fetches from git in any mode.
+   Histor never fetches from git in any mode. `replica send --via` under
+   `--offline` is `usage`, exit 2, before its configuration is read;
+   `replica send --stdio`, `receive` and `status` open no channel of their own
+   and are allowed.
 4. `--format text|json` selects the output; `--json` is the same as
    `--format json`, and giving both is exit 2. `--format pr` is accepted only
    by `trace`; elsewhere it is exit 2.
@@ -286,6 +296,9 @@ are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-beg
    call with no authorized scope at all, are `scope_unknown`, exit 1: the call
    is well formed and the store is not where it should be.
    [§DF-scope-unknown](docs/decisions/functional/scope-unknown.md#df-scope-unknown-an-unknown-name-is-a-usage-error-a-missing-vault-is-not)
+5. `replica receive` and `replica send` take their scopes from the
+   enrollment and from the sender's protected configuration
+   ([§FS-replica.2](requirements.md#2-enrollment), [§FS-replica.9](requirements.md#9-the-sender)), never from `HISTOR_SCOPES` or a scope file.
 
 ### 4. Exit codes
 
@@ -299,6 +312,15 @@ are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-beg
 
 `begin` with a command passes its child's exit through instead ([§FS-begin.6](requirements.md#6-exit-codes)).
 
+`replica send` exits 0 only if every scope ends `sent`, `noop` or `held`, and
+1 otherwise. `replica receive` exits 0 after `bye`, or at the end of input
+that follows the hello; 1 when a session-level refusal or failure ends it; and
+2 for usage. A replica outcome that reuses a code this table gives exit 2
+still exits 1: send's per-scope `identity_conflict` goes only into that
+scope's `histor.replica.result.v1` and the process exits 1, and receive's
+session `refused{scope_forbidden}` for a retired or unknown uid exits 1.
+[§FS-replica.14](requirements.md#14-refusals-and-error-codes)
+
 ### 5. The store is never silent about a change
 
 1. Whenever a call changed the store, stdout carries its `histor.result.v1`
@@ -311,6 +333,10 @@ are [§FS-init](requirements.md#fs-init-create-a-scope-and-its-vault), [§FS-beg
    reports what it appended in its report instead
    ([§FS-begin.5](requirements.md#5-keep-on-exit-and-the-report) item 2).
    [§DF-launch-report](docs/decisions/functional/launch-report.md#df-launch-report-a-launch-reports-its-custody-in-its-report-not-on-stdout)
+   `replica receive` and `replica send --stdio` are the other exception:
+   their stdout is the protocol channel ([§FS-replica.4](requirements.md#4-protocol)), so at most one
+   `histor.error.v1` goes to stderr, and a `refused` frame is sent first
+   when the channel allows.
 2. On error, stderr carries exactly one `histor.error.v1` envelope
    ([§FS-output.5](requirements.md#5-historerrorv1)). When nothing changed, stdout is empty on error.
 3. On success stderr is empty, but for the one note a line query prints
@@ -324,8 +350,15 @@ The `code` of an error is one of: `usage`, `selector_invalid`,
 `identity_conflict`, `destination_exists`, `custody_refused`,
 `ownership_unknown`, `inventory_changed`, `bytes_missing`, `disk_full`,
 `io_failed`, `loss_write_failed`, `lock_failed`, `source_unavailable`,
-`witness_failed`, `not_implemented`, or a verify finding code ([§FS-verify.3](requirements.md#3-findings)) when a finding
-caused the error. A new code is added here before code emits it.
+`witness_failed`, `not_implemented`, `replica_behind`, `replica_diverged`,
+`replica_home_regressed`, `replica_refused`, `origin_rewritten`,
+`transport_failed`, `protocol_unsupported`, `protocol_violation`,
+`policy_unpinned`, `budget_exceeded`, `unit_too_large`,
+`epoch_control_invalid`, `epoch_unaccepted`, `record_rejected`,
+`home_suspended`, `origin_file_refused`, or a verify finding code ([§FS-verify.3](requirements.md#3-findings)) when a finding
+caused the error. A new code is added here before code emits it. The
+replica's codes, from `replica_behind` to `origin_file_refused`, exit 1
+([§FS-replica.14](requirements.md#14-refusals-and-error-codes)).
 
 ### 7. What is not there
 
@@ -334,13 +367,16 @@ These options do not exist, and passing one is exit 2: `init --root`;
 `--on-failure` and `--backfill`; `archive:` selectors; `link --note` and a
 `for-matter` relation type; `restore --record` and `--run`;
 `trace --projection`; `log --kind`; `verify --all-scopes`, `--witness-online`
-and `--strict-index`. Every one is expressible with what remains, or had one
-legal value. [§DF-small-surface](docs/decisions/functional/small-surface.md#df-small-surface-the-smallest-option-set-plus-one)
+and `--strict-index`; `replica set-aside` and a `--remote URL` option. Every
+one is expressible with what remains, or had one legal value. Histor has no
+daemon or listening socket, and handles no SSH key: the transport
+authenticates ([§FS-privacy.1](requirements.md#1-no-daemon-before-confinement), [§FS-replica.1](requirements.md#1-roles-and-forms)). [§DF-small-surface](docs/decisions/functional/small-surface.md#df-small-surface-the-smallest-option-set-plus-one)
 
 ### 8. Help
 
-1. `histor --help` lists the twelve verbs, each with one line saying what it
-   does, and `histor hook --help` does the same for its two hooks.
+1. `histor --help` lists the thirteen verbs, each with one line saying what
+   it does, and `histor hook --help` does the same for its two hooks.
+   `histor replica --help` lists its subcommands as `hook`'s does.
 2. Each verb's `--help` gives every argument and option a line of help,
    including what an option needs beside it, such as `begin --keep-on-exit`
    needing a command and `--rhei`.
@@ -427,6 +463,17 @@ refusal names the argument it is missing or the values an option accepts. [§DF-
 `histor.trace.v1` is [§FS-trace.5](requirements.md#5-json), `histor.log.v1` is [§FS-log.2](requirements.md#2-output), the begin
 report is [§FS-begin.5](requirements.md#5-keep-on-exit-and-the-report), `histor.dry-run.v1` is [§FS-keep.7](requirements.md#7-reconciling-a-scope) and `histor.publish.v1`
 is [§FS-witness.3](requirements.md#3-publishing).
+
+The replica's: `histor.replica.v1`, the wire, is [§FS-replica.4](requirements.md#4-protocol);
+`histor.replica.result.v1`, the sender's result, `histor.sender.v1`, its
+configuration, and `histor.sender-state.v1`, its state, are [§FS-replica.9](requirements.md#9-the-sender);
+`histor.home.v1`, the enrollment, is [§FS-replica.2](requirements.md#2-enrollment);
+`histor.replica.ledger.v1`, a ledger line, is [§FS-replica.7](requirements.md#7-ledger);
+`histor.replica.repair.v1`, the repair list, is [§FS-replica.8](requirements.md#8-repair);
+`histor.ack.v1`, the acknowledgement, is [§FS-replica.10](requirements.md#10-erasure-at-home); `histor.epoch.v1`,
+the epoch control record, is [§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records); and `histor.resume.v1` is
+[§FS-replica.13](requirements.md#13-limits-and-suspension). `histor.home.control.v1` names the host's control log, a site
+format histor never reads or writes.
 
 ## FS-init: create a scope and its vault
 
@@ -747,7 +794,9 @@ may not take, which it reports instead ([§FS-keep.7](requirements.md#7-reconcil
 The refusal's detail names each target that could not be held;
 its candidates stay empty ([§FS-output.5](requirements.md#5-historerrorv1)). A `--scope` naming a scope that does not
 own the target is `scope_forbidden`, exit 2, whose detail names the
-authorized scopes that do.
+authorized scopes that do. A target whose bytes are a withheld carried hash of
+a restored replica epoch ([§FS-restore.6](requirements.md#6-scope-images)) is refused `erased`, exit 1, as an
+erased one is ([§FS-erase.3](requirements.md#3-rules) item 2).
 
 ### 6. Native archives
 
@@ -1507,6 +1556,35 @@ A scope image is a vault ([§FS-vault](requirements.md#fs-vault-a-directory-read
 later of the `--at` cut and the last erasure record, and which omits
 tombstoned bytes. It holds no scope file; it is read with `--store`.
 
+An authorized scope-image restore, export/handoff or re-enrollment carries the
+epoch identity, authenticated cumulative control and required checkpoint
+evidence, with verifier trust pinned outside the untrusted package. The
+accompanying control is a sibling artifact, keeping the v1 vault entries
+unchanged. An enrolled replica with missing/invalid epoch control refuses
+authorized recovery, ordinary replica reads, repair and admission; it never
+silently falls back to an ordinary chain-only interpretation. Data/control
+restore and revocation/decision replay are one recovery operation.
+
+Restore from a replica epoch: the image carries the epoch's signed control
+record with the cumulative carried set, without which the restore is not an
+authorized recovery; targets the chain references are erased by the owner
+after the restore; the rest are kept as withheld hashes that `keep`,
+`reindex` and import refuse.
+
+The image of an enrolled replica epoch ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records)) is therefore an epoch
+package. NEW-DIR holds `<scope_id>.e<N>/`, the v1 vault with its entries
+unchanged, and `epoch/`, holding the epoch's `epoch.json` and its `.sig`, the
+epoch's witness file and the signer's manifest, copied byte for byte from the
+directory the scope file's `[replica] control` names. Both parts are staged
+under one staging directory and published by the one no-replace rename
+([§FS-restore.3](requirements.md#3-publication)), so data and control arrive together or not at all. The
+verifier pin is never inside the package: the restoring scope file names it.
+Restore refuses as unauthorized when the control or the checkpoint evidence
+is missing. A restored origin, or a re-enrolled home, names `epoch/` in its
+`[replica] control`, so its withheld carried hashes stay withheld, and a
+re-enrolled home's first epoch control carries the package's carried set
+forward. [§DF-replica-epochs](docs/decisions/functional/replica-epochs.md#df-replica-epochs-recovery-opens-a-new-epoch-and-erasures-carry-forward)
+
 ### 7. The recovery check
 
 ```sh
@@ -1557,9 +1635,17 @@ cache, the index included. Its answer is a pure function of local bytes.
    [§DF-verify-covers-the-walk](docs/decisions/functional/verify-covers-the-walk.md#df-verify-covers-the-walk-a-selector-verifies-what-its-walk-reaches) Native verification runs
    the installed verifier as keep does ([§FS-keep.6](requirements.md#6-native-archives)) on each held archive, once
    per archive and recorded digest, against a private copy staged outside the
-   vault: a rejection is `native_verify_failed`; no verifier, or one that
-   does not support the evidence, adds no finding.
+   vault: a rejection is `native_verify_failed`, and a verifier that does not
+   support the evidence adds no finding. The verifier is looked up before any
+   copy is staged: with none installed, nothing is staged and each archive is
+   informational `external_dependency_unchecked`.
 4. Erasures, the index and the witness ([§FS-witness.4](requirements.md#4-verifying)).
+5. A replica epoch, when the scope file carries a `[replica]` table
+   ([§FS-scope-file.3](requirements.md#3-keys) item 6): verify reads the epoch's control from local
+   bytes and checks it with the pinned `control_verifier` before anything
+   else. Its carried targets are informational `erased`. A missing or invalid
+   control is the failing finding `epoch_control_invalid`, and verify never
+   falls back to the chain alone ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records)).
 
 ### 3. Findings
 
@@ -1572,9 +1658,13 @@ Rows `{code, record, object, detail}`, sorted by `(code, record, object)`.
 | objects | `object_missing`, `object_mismatch`, `native_verify_failed`, `dependency_missing` |
 | erasure and index | `erase_pending`, `index_inconsistent` |
 | witness | `witness_ahead`, `witness_conflict`, `witness_foreign`, `witness_invalid_signature` |
+| replica | `epoch_control_invalid` |
 
-Informational: `erased`, `external_dependency_unchecked`, `orphan_staging`,
-`unreferenced_object`, `index_missing`, `index_stale`.
+Informational: `erased`, `erased_present`, `external_dependency_unchecked`,
+`orphan_staging`, `unreferenced_object`, `index_missing`, `index_stale`.
+`erased_present` is a vault still holding the bytes of a target its chain's
+completed erasure names, as a replica does until the owner's decision
+([§FS-replica.10](requirements.md#10-erasure-at-home)).
 
 `index/` and `refs/` are derived alike: a derived file that is absent,
 `index/head` or a `refs/work` entry the chain expects, is `index_missing`; one
@@ -1652,6 +1742,13 @@ Both records carry the erasure header ([§FS-records.6](requirements.md#6-erasur
 4. Unknown copies, producer stores and other scopes are outside the claimed
    closure. An external copy counts as erased only with a registered deletion
    acknowledgement.
+   For an enrolled home replica ([§FS-replica.10](requirements.md#10-erasure-at-home)), that acknowledgement is the
+   host-signed execution acknowledgement {scope, epoch, intent,
+   targets_digest, milestone: live_removed, snapshot}, verified by the
+   protected sender against a pinned verifier and bound to the intent and its
+   target digest; it attests that the live replica no longer holds the
+   targets, not that snapshots or backups have expired. A signed authorization
+   or an empty file named by the intent alone is not one.
 
 ### 4. Registered containment
 
@@ -1670,7 +1767,8 @@ bundle ([§FS-revisions.6](requirements.md#6-constructing-a-bundle) item 4).
 `histor reindex`
 
 Under the lock, reindex rebuilds `index/` and `refs/` from the authoritative
-history, respecting erasures, and removes the leftovers in `tmp/`
+history, respecting erasures and a restored replica epoch's withheld carried
+hashes ([§FS-restore.6](requirements.md#6-scope-images)), and removes the leftovers in `tmp/`
 ([§FS-append.2](requirements.md#2-crashes) item 1). It never touches
 `objects/`, `records/` or `HEAD`. `refs/work/<32hex>` holds `record:<64hex>` and a LF: the newest record
 whose `work` array names that work. The result is `noop` with `record` set to
@@ -1797,6 +1895,16 @@ mode = "off"   # off | append-only | git-backup
    `[sources] rhei = true` refuses, exit 2, so a scope that does not enroll
    rhei holds no rhei root, and every scope that holds one has the session
    locators of [§FS-scope-file.2](requirements.md#2-generic-defaults). [§DF-origin-needs-rhei](docs/decisions/functional/origin-needs-rhei.md#df-origin-needs-rhei-a-scope-holds-a-rhei-root-only-when-it-enrolls-rhei)
+6. `[replica]` marks the scope's vault as an enrolled replica epoch, at a home
+   or on an origin restored from one. `control` names the epoch's control
+   directory ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records)): its `epoch.json` and `.sig` and, where a
+   restore or a handoff needs them, the epoch's witness file and the signer's
+   manifest ([§FS-restore.6](requirements.md#6-scope-images)). `control_verifier` is
+   `<program>@sha256:<64hex>`, pinned as a witness verifier is
+   ([§FS-witness.4](requirements.md#4-verifying)). A table with only one of the two keys refuses, exit 2.
+   Like every table it enters the policy object ([§FS-scope-file.1](requirements.md#1-location-and-effect)), so a
+   restored origin's policy id changes, and its re-enrollment pins the new
+   one.
 
 ### 4. Rules
 
@@ -1846,6 +1954,17 @@ as for a path that does not exist, `scope_unknown`, exit 1 ([§FS-cli.3](require
 A vault whose `VAULT_FORMAT` is missing or names another version is
 `unsupported_version`.
 [§DF-no-vault](docs/decisions/functional/no-vault.md#df-no-vault-a-directory-without-vault_format-or-head-is-no-vault)
+
+**Replicas.** A replica vault holds exactly the v1 entries above. It lives in
+the site-chosen receiving tree of one (machine, organization), never under
+`~/.local/share/histor/`, and is named `<scope_id>.e<N>`, the full 32-hex
+scope id and the epoch: one sibling vault per epoch of the scope. It is
+group-readable, its directories 02750 and its files 0640, whatever the process
+umask: the setgid bit and the group come from the tree's root, which the site
+creates setgid, and histor creates every file and directory with an explicit
+mode and refuses to receive under a umask that masks group read. Buffers, the
+ledger and the epoch's control live outside the vault directory; `tmp/` keeps
+its staging role. [§FS-replica.3](requirements.md#3-layout-and-staging)
 
 ### 2. Readable without histor
 
@@ -2735,7 +2854,9 @@ It carries no content, labels, paths or times, though its cadence leaks.
 
 1. Only `keep --all --publish-witness` and `keep --publish-witness` publish,
    and they record the checkpoint in `witness/last-published.json` under the
-   lock.
+   lock. The site signer of [§FS-replica.12](requirements.md#12-outside-evidence) is an external, authenticated
+   publisher of replica checkpoints with durable manifests; it is not this
+   publication path.
 2. With the witness off, `keep --publish-witness` reports the state
    `not_configured`, exit 0. It prints
    `{schema: "histor.publish.v1", witness: {state, seq, head}}`, with the
@@ -2791,6 +2912,602 @@ when the verifier accepted the checkpoint, so an `equal` without it shows why
 `--require-witness` fails: only an authenticated `equal` satisfies it.
 [§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports) [§DF-verifier-path](docs/decisions/functional/verifier-path.md#df-verifier-path-the-witness-verifier-is-pinned-by-absolute-path) [§DF-verifier-not-run](docs/decisions/functional/verifier-not-run.md#df-verifier-not-run-a-verifier-that-cannot-be-started-leaves-the-witness-unavailable)
 
+## FS-replica: custody copies at an enrolled home
+
+`histor replica` keeps a custody copy of an origin's scopes at an enrolled
+home, under the conditions of [§FS-privacy.3](requirements.md#3-what-histor-never-takes). An origin is the machine whose
+vault a scope's records are written in; a home keeps the copy. Both run the
+one `histor` binary, and the copy is a v1 vault per scope and epoch
+([§FS-vault.1](requirements.md#1-layout)) that only admission writes. The copy adds custody, not answers:
+home reads are the ordinary verbs on a replica epoch, and the sender changes
+nothing in an origin vault. Every example here is synthetic.
+[§DF-replica-verb](docs/decisions/functional/replica-verb.md#df-replica-verb-replica-is-a-thirteenth-verb-in-the-one-binary) [§DA-replica-transport](docs/decisions/architectural/replica-transport.md#da-replica-transport-an-ssh-forced-command-per-connection-plaintext-objects-and-checks-outside-the-guest)
+
+### 1. Roles and forms
+
+| Form | Side | What it does |
+|---|---|---|
+| `replica send --config FILE (--via PROGRAM [ARG]... \| --stdio) [--hold DURATION]` | origin | Sends each configured scope's eligible records home ([§FS-replica.9](requirements.md#9-the-sender)). |
+| `replica receive [--enrollment FILE]` | home | Admits one connection's units ([§FS-replica.6](requirements.md#6-admission)). |
+| `replica status --config FILE [--scope NAME]` | origin | Prints the sender's local state ([§FS-replica.9](requirements.md#9-the-sender) item 9). |
+| `replica erase-confirm SCOPE_ID EPOCH INTENT` | home | Deletes one erasure's targets from a replica epoch ([§FS-replica.10](requirements.md#10-erasure-at-home)). |
+
+1. `--via` takes the rest of the command line: PROGRAM is an absolute path,
+   run with its arguments, no shell and no `PATH` search, and the protocol
+   runs over its stdin and stdout. `--stdio` runs the protocol over histor's
+   own stdin and stdout, for a forced command. Neither form, both, or a
+   relative PROGRAM is `usage`, exit 2, and so is `--via` under `--offline`,
+   before the configuration is read ([§FS-cli.2](requirements.md#2-global-options) item 3). Histor adds nothing to the child's
+   environment, sends its stderr to `/dev/null`, and after `bye` waits 10 s,
+   then kills it. Histor holds no socket, key or SSH knowledge: the transport
+   authenticates, and one connection is one invocation.
+2. `receive` takes a fixed argument vector and ignores
+   `SSH_ORIGINAL_COMMAND`: an extra argument is `usage`, exit 2, before stdin
+   is read. The global `--scope`, `--store`, `--format` and `--json` are
+   `usage`, exit 2; `--offline` is accepted, since receive opens no channel
+   of its own. Before the hello, receive reads the `Umask:` line of
+   `/proc/self/status` and refuses with `usage`, exit 2, a umask that masks
+   group read or search (`umask & 0o050` not zero), since admitted files would
+   not be group-readable ([§FS-replica.3](requirements.md#3-layout-and-staging) item 5).
+3. `receive` and `erase-confirm` refuse a vault that is not an enrolled
+   replica epoch. That guards against an accident, such as the owner naming an
+   origin vault; it authenticates nothing.
+4. There is no `set-aside`: recovery from a bad home history is a new epoch
+   ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records)). Nor is there an `erase-decline`, which would have no
+   effect in histor, an `epoch-open`, since receive creates an epoch's vault
+   on its first admission, or an `accept-epoch`, since the sender accepts an
+   epoch in band.
+
+### 2. Enrollment
+
+1. The enrollment is a `histor.home.v1` TOML file of at most 1 MiB,
+   `/etc/histor/home.toml` unless `--enrollment` names another. The site
+   writes it; receive only reads it. Without a readable, valid enrollment,
+   receive exits 2 and sends no frame.
+2. A release build refuses an enrollment file that the running uid owns or
+   can write. Only a `failpoints` test build accepts a file of mode 0444
+   that the running uid owns, for the isolated proof
+   ([§FS-acceptance.7](requirements.md#7-the-replicas-proof)).
+3. Per (machine, organization) it names `user`, `uid`, `tree`, `incoming`,
+   `control`, `session_lock` and `retired`, and the finite limits
+   `max_object_bytes`, `max_record_bytes`, `session_bytes`, `day_bytes` and
+   `day_records`. A missing limit, or an unknown key, makes the enrollment
+   invalid.
+4. Per scope it names `id`, the full 32-hex scope id the owner pins, with no
+   trust on first use; `policies`, the policy object ids admission accepts
+   ([§FS-replica.6](requirements.md#6-admission) item 2); `epoch`, the live epoch, an integer of at least
+   1; `frozen`, the frozen epochs; and `control_verifier`, a
+   `<program>@sha256:<64hex>` pinned as a witness verifier is
+   ([§FS-witness.4](requirements.md#4-verifying)).
+5. The connection belongs to the entry whose `uid` is the process's, read
+   from the `Uid:` line of `/proc/self/status`, whose real and effective uids
+   must be equal. A uid no entry names, or a `retired` one, is a session
+   `refused{scope_forbidden}`, exit 1.
+6. The owner enrolls limits only at or below an admission bound measured by
+   the replica's proof in the home's own resource limits. A scope does not
+   cross its admitted bound: a record past `max_record_bytes` is refused, and
+   the origin keeps custody, until the owner enrolls a new measured bound or
+   capture changes and is tested.
+
+### 3. Layout and staging
+
+1. The enrollment's `tree` is one (machine, organization) receiving root.
+   Each epoch of a scope is a sibling vault in it, `<tree>/<scope_id>.e<N>/`,
+   named by the full 32-hex scope id and the epoch's decimal number, so two
+   scope ids that share a prefix never share a directory.
+2. Beside the vaults, never inside one: each epoch's monthly ledger files and
+   its `<scope_id>.e<N>.acked`, and the tree's monthly sessions ledger
+   ([§FS-replica.7](requirements.md#7-ledger)).
+3. Buffers live in `<incoming>/<scope_id>.e<N>/<session>/`, a fresh
+   directory per session. Each buffer is created `O_CREAT|O_EXCL|O_NOFOLLOW`
+   with mode 0600 and filled through one fixed buffer, hashed as it is
+   written. Receive refuses to start when `incoming` and `tree` are on one
+   device (`st_dev`), unless the enrollment sets `allow_same_device = true`,
+   which only tests do; nothing is written to the system's temporary
+   directory. A session directory whose lock is free belonged to a dead
+   session, and the next receive removes it.
+4. Admission re-stages each buffered file through the append path into the
+   vault's own `tmp/`, under the vault lock, hashing and compressing it again
+   ([§FS-append.1](requirements.md#1-order) step 4): a rename between the two mounts would fail, and the
+   re-stage publishes exactly the bytes it hashed.
+5. Every directory the replica path creates, in a vault and beside it, is
+   created with mode 0750 and every file with 0640, explicitly and whatever
+   the process umask. The site creates `tree` setgid and owned by the
+   reading group, so directories read 02750 and inherit that group. Histor
+   never calls `chmod` or sets the umask; it refuses a umask that masks group
+   read ([§FS-replica.1](requirements.md#1-roles-and-forms) item 2).
+6. `control` is a directory the host writes and the receiver only reads,
+   each file root-owned 0644: `acks/`, `epochs/<scope_id>.e<N>.json` with its
+   `.sig`, `repair/<scope_id>.e<N>`, `suspend/` and
+   `resume/<organization>.json` with its `.sig`. The receiver opens each
+   file as the sender opens origin files ([§FS-replica.9](requirements.md#9-the-sender) item 2), bounded in
+   size and count.
+7. A snapshot taken during a session can retain that session's refused bytes
+   if its buffers are snapshotted. Unsnapshotted `.incoming` closes that
+   transport-buffer gap; a snapshot of `V/tmp/` or uncommitted publications
+   during admission can still retain later-refused bytes. Live cleanup does
+   not delete snapshots. Example: A snapshot taken while X is in `V/tmp/`
+   retains it after the unit is refused.
+
+### 4. Protocol
+
+1. `histor.replica.v1` is a stream of frames: a big-endian u32 payload length,
+   a u8 type and the payload. Each type's cap is checked before any payload
+   byte is read. Control payloads are canonical JSON
+   ([§FS-canonical-json](requirements.md#fs-canonical-json-one-byte-form-for-everything-histor-writes)) of at most 1 MiB; ids are typed and full, unknown
+   fields are refused, and no payload has a free-text field. Epoch ids are
+   decimal strings, like `seq`, starting at `"1"`.
+
+   | Type | Frame | From | Payload |
+   |---|---|---|---|
+   | `01` | hello | sender | `{schema, protocol, histor, record_schema, kinds, max_record_bytes, scopes, acked}`; each scope `{scope, epoch, origin, offer, sticky}` |
+   | `02` | state | home | one per offered scope: its verdict, home's head, the relayed acknowledgements and resume record, and the epoch control when the epoch differs |
+   | `03` | record | sender | one record's canonical bytes |
+   | `04` | need | home | one page of at most 4096 object ids; an empty page ends the requests |
+   | `05` | object | sender | `{id, size}`, followed by data frames |
+   | `06` | gone | sender | `{id}`: a needed object the unit's own erasure withholds |
+   | `07` | commit | sender | ends a unit |
+   | `08` | receipt | home | the scope, epoch and the unit's new head `{seq, head}` |
+   | `09` | refused | home | `{scope, code, detail}`; a null `scope` ends the session |
+   | `0A` | next | sender | ends the current scope |
+   | `0B` | bye | sender | ends the session |
+   | `0C` | abort | sender | `{scope}`: discards the scope's current unit |
+   | `0D` | data | sender | raw object bytes, at most 1 MiB a frame, until `size` is reached |
+
+2. The hello's `origin` is the origin's last captured head, untrusted, and
+   `offer` the head the sender offers, each `{seq, head}`; `sticky` is
+   `{code, fault}` or null ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6); `acked` lists the
+   acknowledgements the sender verified ([§FS-replica.10](requirements.md#10-erasure-at-home)). The hello
+   carries no scope name and no keep status. At most 256 scopes and 1024
+   acknowledgements.
+3. Home's verdict per scope is `send`, `noop`, `behind` (home holds records
+   past the offered head), `diverged` (with `fork_seq`) or `refused`, computed
+   from the live epoch's vault opened read-only, or `send` from genesis when
+   it does not exist yet. An unenrolled scope's verdict is `refused` with
+   `scope_forbidden`, and the ledger counts it without naming it.
+4. A unit ([§FS-replica.5](requirements.md#5-commit-units)) is its record frames in `seq` order, then need
+   pages, each id answered with an object frame and its data or with `gone`,
+   then `commit`, which home answers with a receipt or a refusal. `next`
+   moves to the next scope; `abort` discards the current unit.
+5. An unknown frame type, a frame out of sequence or a length over its cap
+   ends the session with a scope-less `refused{protocol_violation}`.
+6. Protocol version 1 is the only one accepted. Compatibility with an older
+   protocol is promised only where it is implemented and tested, for N and
+   N-1 where such a pair exists, and support for N-1 lands only with a
+   cross-version pipe-pair test. An unknown protocol is
+   `protocol_unsupported` before any state frame, and a kind the hello
+   declares that home does not know refuses that scope at once while another
+   proceeds. Home still validates every record it receives, not what the
+   hello declared: an unknown record schema or kind is refused before any of
+   that record's objects stream.
+
+### 5. Commit units
+
+1. A unit is one record, extended through the `erase-intent` and
+   `erase-complete` records that the objects it names need: an object erased
+   later in the chain travels as `gone`, in the unit that also carries the
+   erasure withholding it. Home accepts any unit within its limits; the
+   sender sends minimal ones. [§DF-replica-commit-unit](docs/decisions/functional/replica-commit-unit.md#df-replica-commit-unit-home-commits-one-record-at-a-time-with-the-erasures-it-needs)
+2. The sender reads the origin's `HEAD` once, safely, and that read is the
+   cut. It computes the effective erasures afresh from the cut, never from a
+   cache, and re-reads `HEAD` before each object and before `commit`. A new
+   erasure that targets an object of the current unit sends `abort`, restarts
+   from the new cut and counts in `erased_in_flight`. A missing object that
+   no erasure withholds is `bytes_missing`.
+3. A unit is eligible only when every record in it has passed the hold
+   ([§FS-replica.9](requirements.md#9-the-sender) item 3).
+4. Before the first object byte, a bounded pass decodes, hashes and sizes
+   each object, and the limits are checked: a record, object or unit over
+   them is `unit_too_large`, with its `limit`, reported on every run and
+   never retried as transient. The second pass streams and hashes again; a
+   mismatch aborts the unit.
+5. Home commits a unit as one append and sends its receipt only after `HEAD`
+   is fsynced, otherwise `refused{io_failed}`. A unit that `next`, `bye`,
+   `abort`, end of input, the deadline or a refusal cuts short is discarded
+   with all its staging; committed units stay. A refusal of one scope ends
+   that scope only.
+6. The sender checks a receipt's fields and stores it durably before the
+   next unit.
+
+### 6. Admission
+
+1. Each record is checked, in this order, before any need or object:
+   1. its length is within the session's `max_record_bytes`, the smaller of
+      the enrolled and the hello's, else `unit_too_large` and the session ends;
+   2. its id is the SHA-256 of its bytes;
+   3. its bytes are canonical (`record_noncanonical`);
+   4. its schema and kind are known (`protocol_unsupported`);
+   5. its shape ([§FS-records.1](requirements.md#1-shape), `record_invalid`);
+   6. its `scope` is the pinned id (`scope_mismatch`);
+   7. it extends `HEAD`, or the unit's previous record, by `parent` and
+      `seq` (`sequence_invalid`);
+   8. it is not in the epoch's rejected suffix (`record_rejected`,
+      [§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records));
+   9. its kind's policy rule (item 2);
+   10. its erasure links.
+2. Kind rules. A `bind`, `capture` or `loss` needs an allowed, pinned,
+   non-null policy: a null one is `record_invalid`, and one the scope's
+   `policies` do not list is `policy_unpinned`, naming the offered policy id.
+   A `declare`, `erase-intent` or `erase-complete` needs a null policy and
+   passes its structural checks, among them that each `erase-complete` links
+   to an earlier, uncompleted intent with identical targets, `reason_code`
+   and `authority_ref`. A genesis never arrives: home derives an epoch's
+   genesis from the pinned id ([§FS-records.3](requirements.md#3-genesis-and-links)). An `observe` has no writer, so
+   it is `protocol_unsupported` until one exists. The pin is a tripwire for
+   the owner's own edits to a scope file, not provenance: a forger can copy a
+   pinned id. [§DF-replica-policy-kinds](docs/decisions/functional/replica-policy-kinds.md#df-replica-policy-kinds-each-record-kind-carries-a-policy-exactly-where-histors-writer-puts-one)
+3. Need is paged and computed against the destination vault alone, with no
+   cross-scope lookup, deduplication or hardlink
+   ([§FS-privacy.2](requirements.md#2-ownership-and-isolation) item 2): scope B naming an object only A holds gets its
+   own copy. A page leaves out ids the vault holds, as an `lstat` finds a
+   regular file, ids already staged in the unit, effective erasure targets
+   and carried ids, and it includes repair ids ([§FS-replica.8](requirements.md#8-repair)).
+4. An object header must name an id of the current page. Its size is
+   checked against `max_object_bytes` and the session and day budgets before
+   any data frame (`unit_too_large`, `budget_exceeded`), and an erased or
+   carried id is refused `erased` before any byte is buffered. A buffer whose
+   hash is not its id is `object_mismatch`, and the unit's buffers are
+   removed.
+5. Home never decompresses what a peer chose: no receive path decodes zstd
+   from the wire, a buffer or the control directory. Objects arrive as
+   plaintext, and the append path compresses them ([§FS-objects.1](requirements.md#1-objects)).
+6. A commit is one append through the store's admission entry, beside the
+   local one, and nothing else writes a replica's `HEAD`. It runs in this
+   order, which keeps [§FS-append.1](requirements.md#1-order)'s:
+   1. take the vault lock, waiting at most 60 s, else `lock_failed`;
+   2. reclaim `tmp/` ([§FS-append.2](requirements.md#2-crashes) item 1);
+   3. recheck `HEAD` against the session's view, and rebuild the view and
+      rerun the checks if it moved;
+   4. check coverage: every object the unit's records name is held, staged
+      in the unit, or withheld by an effective erasure of the chain through
+      the unit or by the epoch's carried set, else `bytes_missing`;
+   5. check tree closure: each tree entry is in its record's `objects`
+      ([§FS-records.4](requirements.md#4-arrays)), read through a bounded reader; home parses no body;
+   6. re-stage each buffer and compare its id;
+   7. publish the objects;
+   8. publish the records in `seq` order;
+   9. publish `HEAD`, last, and fsync it;
+   10. update the derived files for each record.
+
+   Every check that does not depend on the re-staged bytes runs before the
+   re-stage.
+7. The session's view of a scope, the record at each `seq`, the effective
+   erasures and the head, is built once from `HEAD`, extended by each
+   committed unit, and rechecked under the lock.
+
+### 7. Ledger
+
+1. The ledger is `histor.replica.ledger.v1` lines, canonical and at most
+   4 KiB each, appended with `O_APPEND`: one file per epoch vault per UTC
+   month, `<tree>/<scope_id>.e<N>.ledger.<YYYY-MM>.jsonl`, and per tree
+   `sessions.ledger.<YYYY-MM>.jsonl` for session refusals and the count of
+   unenrolled scopes offered. A monthly file stays far below any file-size
+   limit the site sets.
+2. It has one line per offered enrolled scope per session, one per admitted
+   unit with its `record_bytes` and `half`, whether a record reached half of
+   `max_record_bytes`, one `repaired` line per repair batch, and one
+   `erase_confirmed` line per confirmation. A line holds no free text, no
+   peer string and no unenrolled id or name.
+3. It is written outside [§FS-append.1](requirements.md#1-order)'s steps, after `HEAD` and at a scope's
+   end, so `HEAD` never depends on it. Day budgets come from the current UTC
+   day's lines, and ledger bytes do not count against `day_bytes`.
+4. The ledger is an untrusted report of sessions: the receiving uid can write
+   anything in it. It is never evidence of custody or of complete capture,
+   and it is shown apart from the last captured head, the last independently
+   checked head and the last signed recovery snapshot.
+   [§DF-replica-ledger-is-a-report](docs/decisions/functional/replica-ledger-is-a-report.md#df-replica-ledger-is-a-report-the-homes-ledger-reports-sessions-and-proves-nothing)
+
+### 8. Repair
+
+1. Home asks again for a held object that is missing, as an `lstat` finds no
+   regular file, or that the host's repair list names:
+   `<control>/repair/<scope_id>.e<N>`, the canonical JSON
+   `{schema: "histor.replica.repair.v1", scope, epoch, ids}`, with at most
+   4096 sorted object ids, written by the host's checks, which never list an
+   effective erasure target or a carried id. Home decodes no held object to
+   find corruption: the host's checks and verify judge soundness.
+2. A repair id goes in a need page. An erased or carried id, whether the list
+   or a need names it, is refused `erased` before any byte is buffered or the
+   store is called.
+3. The sender's bytes are hashed, re-staged and published in place of the
+   missing or corrupt copy under the bounded lock, through the store's repair
+   entry, appending no record; a repaired missing object stays after the
+   session ends. Each batch writes a `repaired` ledger line.
+
+### 9. The sender
+
+1. **Configuration.** `histor.sender.v1` is a root-installed TOML file with
+   `organization`, `origin_uid`, `state`, `hold`, `max_record_bytes`,
+   `max_object_bytes`, `ack_verifier`, `control_verifier` and `[[scope]]`
+   rows of `name`, `id`, the full 32-hex id, and `vault`. An unknown key is
+   `usage`. `hold` is optional and at least 24 h; a smaller one is `usage`.
+   `--scope NAME` selects a row: an unknown name is `scope_unknown`, and
+   `--store` is `usage`. A vault whose genesis differs from its row's `id` is
+   `identity_conflict` for that scope only.
+2. **Opening origin files.** Each file is opened `O_NOFOLLOW|O_NONBLOCK`;
+   then `fstat` must show a regular file owned by `origin_uid` with one link;
+   then a capped read is hashed. The caps are 80 bytes for `HEAD`, 32 for
+   `VAULT_FORMAT`, `max_record_bytes` for a record and its compress bound for
+   an object. An object decodes through a bounded decoder: exactly one zstd
+   frame, no dictionary, no trailing bytes, a window log of at most 27,
+   at most `max_object_bytes` decoded, and a hash equal to its id. A refused
+   open is `origin_file_refused` with its `case`, reported and never skipped.
+   The sender never takes a vault's lock and never writes in a vault. This
+   gives neither path containment nor provenance: a symlinked parent
+   directory passes, and what is read must still hash to the id a record
+   names.
+3. **Observations and the hold.** Each run first records, durably and before
+   the transport starts, an observation `(seq, head, first_seen)` of each
+   configured scope. The eligible head is the newest observation older than
+   the hold; record times are never read, and a `first_seen` in the future has
+   not elapsed. `--hold` below 24 h, 0 included, is accepted only when stdin
+   is a terminal, and the run logs it; otherwise it is `usage`.
+   [§DF-replica-hold](docs/decisions/functional/replica-hold.md#df-replica-hold-new-records-wait-a-day-from-the-senders-first-sight-of-them)
+4. **Rewritten history.** The sender walks from the new `HEAD` down to its
+   lowest retained observation. Every retained observation and the receipt
+   must still be on the chain; otherwise the scope refuses with
+   `origin_rewritten`, whose detail is `truncated` for a shorter chain. It
+   prunes observations at or below the receipt and, past 4096, merges the
+   oldest adjacent pair, keeping the later head and the later `first_seen`.
+   A fork made and undone between two runs is not seen.
+5. **Home's answers.** A state below the stored receipt is
+   `replica_home_regressed`, a fork `replica_diverged`, and a home holding
+   records past the offer `replica_behind`; a home ahead on the origin's chain
+   is a lost receipt, and sending continues from it. A need or repair id
+   outside the unit or the receipted range, a request for held, erased or
+   carried bytes, or a frame outside the protocol is `replica_refused` with
+   detail `protocol_violation`, and the session ends; a code the sender does
+   not know is reported as `replica_refused`. Home's bytes are never echoed.
+6. **State.** The state directory lies outside any home directory, is owned
+   by the sender's uid with mode 0755 and files 0644, and is refused when
+   group- or world-writable; no key is ever in it. It holds
+   `scopes/<id>/state.json` (`histor.sender-state.v1`: `epoch`, `receipt`,
+   `sticky`, `intents`, `capacity`), `log.jsonl` and `next`. Every write is a
+   temporary file, fsync, rename and directory fsync. A flock on
+   `<state>/lock` makes a second run `lock_failed`.
+7. **Output.** Send prints one `histor.replica.result.v1` per scope,
+   `{schema, scope, epoch, status, code, detail, receipt, eligible, units, erased_in_flight, acks_rejected}`:
+   - `status` is `sent` (a unit was committed and its receipt stored), `noop`
+     (home holds the eligible head), `held` (new records exist and none has
+     passed the hold), `rewritten`, `regressed`, `refused` (any other
+     refusal, an unreadable vault included) or `failed` (`transport_failed`,
+     `lock_failed` or `io_failed`, retried next run);
+   - `code` is null for `sent`, `noop` and `held`, the error code otherwise;
+     `detail` is typed, never text: `truncated`, a `limit` of `record`,
+     `object` or `unit`, or a `case` of `fifo`, `symlink`, `hardlink`,
+     `owner` or `type`;
+   - `receipt` and `eligible` are `{seq, head}` or null, and the counts are
+     integers.
+
+   The process exits 0 only if every scope is `sent`, `noop` or `held`, and 1
+   otherwise. `--stdio` prints no envelope: its outcome goes to the state
+   log, and one `histor.error.v1` to stderr when it fails.
+8. **Time.** `transport_failed` covers a transport that cannot start, ends
+   early or makes no progress for 120 s, and the session's 3 h deadline.
+   Transport failures are never sticky.
+9. **Status.** `replica status` is local, and allowed under `--offline`. Per
+   scope it shows the origin's head, the newest observation, the eligible
+   head and when the next becomes eligible, the receipt as regression
+   evidence, the last session, sticky codes, pending and acknowledged
+   erasures ([§FS-replica.10](requirements.md#10-erasure-at-home)), the largest record against
+   `max_record_bytes`, flagged at half or more, the custody gap, and a refused
+   unpinned policy id, in ids, times, counts and codes only.
+10. **The origin's own custody.** `keep`, `hook` and a disposal never read the
+    sender's state: the local receipt is enough for disposal
+    ([§FS-workspace](requirements.md#fs-workspace-a-workspace-is-deleted-only-after-its-custody)), and an origin vault is the same with or without a sender.
+
+### 10. Erasure at home
+
+1. An erasure that arrives in an admitted unit withholds its targets from
+   every home reader at once ([§FS-erase.2](requirements.md#2-sequence) step 3). Home never deletes the
+   bytes itself: receive deletes nothing outside refusal cleanup and the
+   reclaim of `tmp/`. Verify reports bytes still held as `erased_present`
+   ([§FS-verify.3](requirements.md#3-findings)).
+2. `erase-confirm SCOPE_ID EPOCH INTENT` runs at home after the owner's
+   decision, which the host authorizes and records; histor does not verify
+   that decision. Under the vault lock it deletes exactly the intent's target
+   files in that epoch, live or frozen, counting a file already gone as done.
+   It writes no record, leaves `HEAD`, `refs/` and `index/` as they were, and
+   writes one `erase_confirmed` ledger line, and a rerun changes nothing. An
+   INTENT that is no erase-intent of the epoch's chain, or a target that is
+   not an effective erasure target of it, is `selector_invalid`, exit 2.
+3. An intent's `targets_digest` is `sha256:` and the lowercase hex SHA-256 of
+   the canonical JSON bytes of its sorted `erasure.targets` array.
+4. The acknowledgement is `histor.ack.v1`,
+   `{schema, scope, epoch, intent, targets_digest, milestone, snapshot}` with
+   `milestone` `"live_removed"`, signed by the host's signer under namespace
+   `histor-ack` and placed with its `.sig` at
+   `<control>/acks/<scope_id>.e<N>.<intent hex>.json`. It attests that the
+   live replica no longer holds the targets, not that snapshots or backups
+   have expired.
+5. Home relays each acknowledgement and its signature verbatim in the
+   matching scope's state frame until a hello echoes it, and records echoed
+   ids in `.acked`. It never verifies, makes or acts on one.
+6. The sender writes the statement and signature privately in its state
+   directory and runs `ack_verifier`, a `<program>@sha256:<64hex>` run as a
+   witness verifier is ([§FS-witness.4](requirements.md#4-verifying)). It then requires the exact shape,
+   its configured scope id, its accepted epoch, an intent it sent at or below
+   its receipt, a matching `targets_digest` and the `live_removed` milestone,
+   and stores the acknowledgement, keyed by epoch and intent, before it
+   echoes it. Anything else is neither counted nor echoed and adds to
+   `acks_rejected`; a bad signature is an organization fault
+   ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6). An intent whose targets are all carried into a
+   new epoch is not held by it, and status shows the old epoch's
+   acknowledgement. [§DF-replica-signed-ack](docs/decisions/functional/replica-signed-ack.md#df-replica-signed-ack-an-erasure-reaches-home-only-by-a-signed-acknowledgement-the-sender-verifies)
+
+### 11. Recovery epochs and control records
+
+The owner signs a protected epoch control record binding scope, old epoch and
+its last signed head, the sender's receipted head, the selected
+corrected-origin head, the new epoch and endpoint, the rejected suffix ids and
+the cumulative carried set; the sender verifies and explicitly accepts it
+before moving its regression or `origin_rewritten` state. An ordinary session
+cannot reset protected observations or receipts. Freeze the old vault and
+witness. The new epoch is a separate vault with its own endpoint. Every
+endpoint stays linear and monotonic and no old HEAD is rewound. The carried set
+is the union of every inherited carried set and every effective erasure target
+accepted in every earlier epoch, including suspect home-only suffixes. Every
+later epoch inherits it, even if the intervening chain never names a target.
+Carried bytes are never requested, admitted, repaired, stored or served;
+readers, dependency checks and the audit treat them as erased by the
+authenticated control; all other dependencies must be complete. Ordinary reads
+are allowed through the independently checked head. Home appends no invented
+record. Old withheld bytes stay reachable only through the owner's separate
+forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/functional/replica-epochs.md#df-replica-epochs-recovery-opens-a-new-epoch-and-erasures-carry-forward)
+
+1. The control record is `histor.epoch.v1`,
+   `{schema, scope, old_epoch, old_head, receipted, corrected, epoch, endpoint, rejected, carried}`:
+   heads are `{seq, head}`, `rejected` holds sorted record ids and `carried`
+   sorted object ids. It is signed under namespace `histor-control`, checked
+   with the pinned `control_verifier`, and lives at
+   `<control>/epochs/<scope_id>.e<N>.json` with its `.sig`. Every epoch has
+   one, the first included: epoch 1's has `old_epoch`, `old_head`,
+   `receipted` and `corrected` null and both sets empty.
+2. Home admits only into the live epoch and never opens a frozen one for
+   writing. Before it creates a new epoch's vault, on the first admission,
+   it requires the signature, the enrolled scope and epoch, and a carried set
+   holding the previous control's set and every effective erasure target of
+   every earlier epoch vault of the scope in the tree, the suspect home-only
+   suffix included: only home holds that suffix. A hello on another epoch is
+   `epoch_unaccepted`, with the control attached; a record in `rejected` is
+   `record_rejected`. A missing or invalid control is
+   `epoch_control_invalid`, and refuses admission, repair and reads; nothing
+   falls back to the chain alone. Receive publishes no witness.
+3. The sender checks the signature with `control_verifier`, that `scope` is
+   its own, `old_epoch` its accepted epoch, `receipted` its stored receipt,
+   `corrected` on its current chain and `epoch` one past `old_epoch`; that no
+   `rejected` id is on its chain at or below `corrected`; and that `carried`
+   holds its previous carried set and every effective erasure target of its
+   chain through the receipt. It then accepts in band, with no command, in one
+   durable transition: the new epoch, a cleared receipt, off-chain
+   observations moved to evidence, sticky codes cleared, the carried set
+   adopted and the record kept. The owner's signature is the explicit act. A
+   failed check changes nothing and is an organization fault.
+4. Only an accepted epoch record clears `origin_rewritten` or
+   `replica_home_regressed`.
+5. A reader learns that a vault is a replica epoch from its scope file's
+   `[replica]` table ([§FS-scope-file.3](requirements.md#3-keys) item 6). It verifies the control from
+   local bytes with the pinned verifier before any read, and every reader
+   then treats a carried target as erased, "per the epoch's control record".
+   `erase` alone decides "already erased" from the chain's own intents, so a
+   carried target the chain references stays natively erasable.
+6. `--store` alone is not a replica read: it reads the chain alone, without
+   the epoch's control, so it is no evidence about a replica epoch, and a
+   carried target that a record references makes its verify fail.
+7. Two synthetic cases. In scope `demo`, X is named at seq 5, a suspect
+   intent at seq 10 erases it, and the corrected origin ends at 9: epoch 2
+   admits 1-9 and then the new 10 and 11 without X, and `show object:X`
+   answers erased. If X appears only in a suspect 10-11, epoch 2 reads
+   through 9, and an epoch 3 whose sender offers a record naming X never
+   requests X.
+
+### 12. Outside evidence
+
+The host checkpoint is an independent witness against the agents, the origin
+and receiving identities and the guest only while none of them can read, use
+or alter its key, or alter its pinned verifier, epoch/endpoint selection or
+retained state, or exercise host administration. It is not independent of the
+home host's administrator. The sender's protected observed and receipted heads
+supply separate regression evidence against the home's host; they cannot prove
+that a hostile home still retains the bytes. Laptop witness publication
+remains off.
+
+1. The watch that checks an identified snapshot, the signer of its
+   checkpoints and the guard that writes suspensions and repair lists are site
+   programs, not histor's.
+2. The signer is an external, authenticated publisher of replica
+   checkpoints: one witness file of `histor.witness.v1` lines
+   ([§FS-witness.1](requirements.md#1-payload)) per epoch, with durable manifests. It is not histor's
+   publication path ([§FS-witness.3](requirements.md#3-publishing)).
+3. Histor's part is verify.
+   `histor --scope S --store V verify --witness-file F --require-witness`,
+   with S's scope file carrying the `[replica]` table, checks the epoch's
+   control and its chain from local bytes and passes only on an
+   authenticated `equal` ([§FS-witness.4](requirements.md#4-verifying)). A receiver receipt is no evidence
+   of outside custody.
+
+### 13. Limits and suspension
+
+1. A session ends after 120 s without progress, and at 3 h. The vault lock
+   is waited for 60 s. Each (machine, organization) has one session at a
+   time: receive takes `session_lock` without waiting, and a held lock is
+   `lock_failed`. A release build has no clock override.
+2. Every size is checked before it is written, so no file-size limit trips: a
+   record, object or unit over its limit is `unit_too_large`, a session or
+   day budget `budget_exceeded`.
+3. A full quota or device, ENOSPC or EDQUOT, is `disk_full`: the unit is
+   refused and cleaned, other scopes continue, and nothing is deleted to make
+   room.
+4. Every count is bounded: 256 scopes in a hello, 1024 acknowledgements, 4096
+   ids in a need page or a repair list, 256 suspension entries.
+5. `<control>/suspend/` holds one empty file per suspension, named by a full
+   scope id or `organization`. Receive reads the names only: a named scope,
+   or every scope under `organization`, is refused `home_suspended`, and
+   nothing held is deleted. The host writes and removes the entries.
+6. The sender suspends what it can observe. `origin_rewritten` and
+   `replica_home_regressed` stick to their scope until an accepted epoch
+   ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 4). An acknowledgement or control record that fails its
+   signature or bindings, or a request from home for held, erased, carried or
+   out-of-unit bytes, sticks to the organization: the sender records a
+   canonical fault entry, whose SHA-256 is its `fault` id. Only a
+   `histor.resume.v1` record, `{schema, organization, fault}`, signed under
+   `histor-control`, relayed by home from `<control>/resume/<organization>.json`
+   and verified with `control_verifier`, clears it, and only when it names
+   this organization and this fault; it never clears a scope's code. A sticky
+   sender still sends its hello, with `sticky {code, fault}`, and offers no
+   unit. No flag clears a sticky code, `--hold 0` included, and nothing is
+   destroyed.
+
+### 14. Refusals and error codes
+
+1. The replica's codes, all exit 1:
+
+   | Code | Meaning |
+   |---|---|
+   | `replica_behind` | home holds records past the origin's offered head |
+   | `replica_diverged` | home's chain forks from the origin's |
+   | `replica_home_regressed` | home answers below the stored receipt |
+   | `replica_refused` | home's code is unknown, or home broke the protocol |
+   | `origin_rewritten` | an observed head left the origin's chain; detail `truncated` for a shorter chain |
+   | `transport_failed` | the transport failed, stalled or hit the deadline |
+   | `protocol_unsupported` | an unknown protocol, record schema or kind, `observe` included |
+   | `protocol_violation` | an out-of-sequence, unknown or over-cap frame |
+   | `policy_unpinned` | the record names a policy not pinned at enrollment |
+   | `budget_exceeded` | a session or day budget |
+   | `unit_too_large` | an object, record or unit over an enrolled or negotiated limit, with a typed `limit` |
+   | `epoch_control_invalid` | a missing or invalid epoch control |
+   | `epoch_unaccepted` | the hello's epoch is not the live epoch |
+   | `record_rejected` | the record id is in the rejected suffix |
+   | `home_suspended` | home has suspended admission |
+   | `origin_file_refused` | the sender's open refused a file |
+
+2. It reuses `usage`, `scope_forbidden`, `scope_unknown`, `identity_conflict`,
+   `bytes_missing`, `disk_full`, `lock_failed`, `io_failed` and
+   `selector_invalid`, and in refused frames the verify findings
+   `record_noncanonical`, `record_invalid`, `record_hash_mismatch`,
+   `sequence_invalid`, `scope_mismatch`, `object_mismatch` and `erased`
+   ([§FS-verify.3](requirements.md#3-findings)). An invalid acknowledgement is a count, not an error.
+3. A replica outcome exits 0 or 1, and 2 only for usage and erase-confirm's
+   `selector_invalid`; a reused code that [§FS-cli.4](requirements.md#4-exit-codes) gives exit 2 exits 1
+   here.
+4. A refused frame and a result carry codes and typed details only: neither
+   side echoes the other's bytes into its output, its stderr or its ledger.
+5. A refusal removes exactly its own unit's buffers, staged files and the
+   object files it created; nothing is quarantined, and it leaves one bounded
+   ledger line. After a crash, and never after a refusal, a replica may hold
+   only:
+   1. staged files in `V/tmp/`, reclaimed under the next lock
+      ([§FS-append.2](requirements.md#2-crashes) item 1);
+   2. object files of a unit whose records were not all published:
+      unreferenced held bytes ([§FS-erase.1](requirements.md#1-arguments) item 1), reused by the retry;
+   3. record files `HEAD` does not reach, orphans that confer nothing;
+   4. `.incoming` session directories whose lock is free, reclaimed by the
+      next receive;
+   5. a missing ledger line, or an `.acked` behind the acknowledgements
+      echoed, for a unit whose `HEAD` moved: the side files follow `HEAD`;
+   6. at the sender, a temporary file beside a state file whose rename did
+      not happen, ignored and replaced by the next write.
+
 ## FS-privacy: the record is private to whoever runs histor
 
 ### 1. No daemon before confinement
@@ -2809,7 +3526,7 @@ own `verify` on the host; the signer's key and retained monotonic state are
 protected from the watch and the audit. Each runs to completion when systemd
 starts it, and none listens on a socket or stays resident. The twelve
 existing verbs keep their contracts; `replica` is the thirteenth ([§FS-cli.1](requirements.md#1-the-verbs)),
-and its protocol is specified in its own section.
+and its protocol is specified in its own section ([§FS-replica](requirements.md#fs-replica-custody-copies-at-an-enrolled-home)).
 
 ### 2. Ownership and isolation
 
@@ -2953,7 +3670,8 @@ those scripts, outside this repository.
 ### 2. Phase 1 does not deliver
 
 Praktor-decoded interactive capture, ephor archive intake, akoe, the socket
-service and off-machine replicas.
+service and off-machine replicas. Off-machine replicas arrive with [§RM-home](docs/roadmap.md#rm-home-one-checked-custody-copy-at-home-before-phase-2),
+under [§FS-privacy.3](requirements.md#3-what-histor-never-takes), with their own proof, [§FS-acceptance.7](requirements.md#7-the-replicas-proof).
 
 ### 3. The offline proof
 
@@ -3007,3 +3725,59 @@ the zstd reader. A placeholder digest fails.
 | Crash, integrity, index | Fault-inject every fsync and rename boundary: before `HEAD`, no receipt; after `HEAD`, a retry recovers it. Corrupt objects, records, parents and `HEAD` fail. Index states as [§FS-verify.3](requirements.md#3-findings). |
 | Erasure, witness, scope | Intent withholds; a pending erasure fails; a completed erasure verifies with the trace partial; no resurrection. Witness states, off publication, and failed publication after custody. Source combinations, selectors, prefix collisions, raw show, empty log, ownership conflicts and hidden scopes. |
 | Archive digest | A tar whose hash differs from its manifest digest: `--digest MANIFEST` passes, `--digest TARHASH` fails `native_verify_failed`. |
+
+### 7. The replica's proof
+
+The replica has an offline proof of its own, beside phase 1's, whose runner,
+fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/functional/isolated-proof.md#df-isolated-proof-the-acceptance-proof-runs-isolated-or-not-at-all)
+
+1. A pipe pair joins two histor processes, a sender and a receiver, inside
+   the isolation of [§FS-acceptance.4](requirements.md#4-isolation). It needs no loopback and opens no
+   socket.
+2. A compile-time `failpoints` feature stops a test build between the named
+   steps of an admission, a send and an erasure, and scales its timers. It
+   exists only in test builds: a check of the release artifact proves it
+   absent.
+3. External kills at random points join a crash at every named step. After
+   each, verify of the scope with its `[replica]` table finds only
+   informational findings, `HEAD` is the old or the new unit head, a retry
+   admits, orphans are only of the kinds of [§FS-replica.14](requirements.md#14-refusals-and-error-codes), and the sender's
+   state parses with no false sticky code.
+4. Every case runs on a synthetic scope:
+   - fast-forward, noop, behind, diverged at an equal `seq`, and diverged by a
+     longer fork;
+   - a forged object; an oversize record, object and unit; an unenrolled
+     scope;
+   - an unpinned policy, a null-policy capture, a declare with a policy, and
+     a bad `erase-complete` link;
+   - `gone` without an erasure, and `gone` covered by an extended unit;
+   - an unknown kind, before any need;
+   - a stalled peer, the deadline, a concurrent session and the 60 s lock
+     wait;
+   - a cross-scope object;
+   - carried cases 1 and 2, a third epoch, the rejected suffix, an unaccepted
+     epoch, a missing or invalid control, and a control whose carried set
+     lacks a suspect-suffix target;
+   - repair of a corrupt and of a missing object, and the refusal of an erased
+     repair;
+   - `disk_full` by EDQUOT;
+   - a FIFO and a symlink at a buffer, and a buffer changed before its
+     re-stage;
+   - a refused receive umask;
+   - acknowledgements relayed until echoed, forged acknowledgements, and a
+     resume that clears only an organization fault;
+   - erase-confirm run twice, and its refusal of an origin vault;
+   - scope ids that share an 8-hex prefix; budgets; ledger bounds and the
+     monthly ledger file;
+   - a zstd bomb;
+   - the sender's open of a FIFO, a symlink, a hardlink and a swapped
+     directory;
+   - the hold, `--hold 0` from a terminal only, observations recorded before a
+     failed transport, the three fork cases, and `--offline`;
+   - peer text never surfacing, and protocol skew;
+   - every failpoint, and external kills at random points;
+   - the admission bound measured at limits the test chooses, with wall time
+     and peak memory recorded.
+5. "Proved offline" covers protocol and storage only. The host's containment,
+   its forced command, accounts, mounts, limits, watch and signer, is proved
+   by the deployment's reach test, outside this repository.

@@ -19,3 +19,6 @@ plus `keep --supersedes`. [§FS-cli.7](../../../requirements.md#7-what-is-not-th
 exactly one legal value in v1. `--supersedes` is the exception because it is
 the one option that changes what a single append can guarantee.
 [§DF-review-start-custody](review-start-custody.md#df-review-start-custody-reviewed-code-is-held-from-the-start-of-its-review)
+
+The one verb added since, `replica`, is a recorded exception to this
+decision: [§DF-replica-verb](replica-verb.md#df-replica-verb-replica-is-a-thirteenth-verb-in-the-one-binary).

@@ -156,5 +156,12 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-shallow-code-base](shallow-code-base.md#df-shallow-code-base-a-shallow-code-base-supplies-the-bases-it-holds) | E2E r3: a shallow code base supplies the bases it holds |
 | [§DF-terminal-signals](terminal-signals.md#df-terminal-signals-begin-does-not-forward-what-the-terminal-already-sent-the-child) | E2E r3: begin does not forward a signal the terminal already sent the child |
 | [§DF-home-copy](home-copy.md#df-home-copy-one-checked-custody-copy-at-home-before-confinement) | Decision (agora histor-server, V-A01, V-A02, V-A04): one checked custody copy at home, before confinement |
+| [§DF-replica-verb](replica-verb.md#df-replica-verb-replica-is-a-thirteenth-verb-in-the-one-binary) | Decision (agora histor-server, V-A08): `replica` is a thirteenth verb, in the one binary |
+| [§DF-replica-policy-kinds](replica-policy-kinds.md#df-replica-policy-kinds-each-record-kind-carries-a-policy-exactly-where-histors-writer-puts-one) | Decision (agora histor-server, V-A13): each record kind carries a policy exactly where histor's writer puts one |
+| [§DF-replica-signed-ack](replica-signed-ack.md#df-replica-signed-ack-an-erasure-reaches-home-only-by-a-signed-acknowledgement-the-sender-verifies) | Decision (agora histor-server, V-A16): an erasure reaches home only by a signed acknowledgement the sender verifies |
+| [§DF-replica-hold](replica-hold.md#df-replica-hold-new-records-wait-a-day-from-the-senders-first-sight-of-them) | Decision (agora histor-server, V-A18): new records wait a day from the sender's first sight of them |
+| [§DF-replica-ledger-is-a-report](replica-ledger-is-a-report.md#df-replica-ledger-is-a-report-the-homes-ledger-reports-sessions-and-proves-nothing) | Decision (agora histor-server, V-A15): the home's ledger reports sessions and proves nothing |
+| [§DF-replica-commit-unit](replica-commit-unit.md#df-replica-commit-unit-home-commits-one-record-at-a-time-with-the-erasures-it-needs) | Decision (agora histor-server, V-A10, V-A11): home commits one record at a time, with the erasures it needs |
+| [§DF-replica-epochs](replica-epochs.md#df-replica-epochs-recovery-opens-a-new-epoch-and-erasures-carry-forward) | Decision (agora histor-server, V-A19, V-D05, V-D09): recovery opens a new epoch, and erasures carry forward |
 
 This index is navigational — citations should target the decision ID directly, never this file.

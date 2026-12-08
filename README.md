@@ -19,7 +19,7 @@ memorizes them and ties them to the change they produced. [§GRUND-histor.1](doc
 The design is decided, and phase 1 is built: the twelve verbs, and the offline
 acceptance proof that CI runs isolated on every change. The behavior is specified
 first, in [`requirements.md`](requirements.md): the model and its
-identifiers, the twelve verbs with their options, outputs and exit codes, the
+identifiers, the thirteen verbs with their options, outputs and exit codes, the
 vault format, custody of revisions and workspaces, trace, restore, verify and
 erasure, privacy, and the offline acceptance proof [§FS-acceptance](requirements.md#fs-acceptance-phase-1-and-its-offline-proof). The crate's
 layout is in [`docs/architecture`](docs/architecture) [§AR-crate](docs/architecture/crate.md#ar-crate-one-binary-crate-laid-out-so-each-build-task-owns-its-files), the rulings

@@ -1,7 +1,7 @@
 # AR-crate: one binary crate, laid out so each build task owns its files
 
 Histor is one binary crate, `histor`, edition 2021, with `Cargo.toml` at the
-repository root. It realizes [§FS-cli](../../requirements.md#fs-cli-twelve-verbs-four-global-options-five-exit-codes) and everything the verbs cite.
+repository root. It realizes [§FS-cli](../../requirements.md#fs-cli-thirteen-verbs-four-global-options-five-exit-codes) and everything the verbs cite.
 
 ## 1. Dependencies
 
