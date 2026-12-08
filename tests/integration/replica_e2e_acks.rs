@@ -1,19 +1,21 @@
 //! An erasure delivered end to end over a real send and a real receive
 //! (§FS-replica.10): the intent goes home, home's host deletes its targets
 //! with `erase-confirm` and signs an acknowledgement, home relays it, the
-//! sender verifies, stores and echoes it, and home relays it no more;
-//! `replica status` shows it pending, then acknowledged.
-//! Only a `failpoints` build reads the self-owned enrollment a test can
-//! write.
+//! sender verifies, stores and echoes it, again after a session home
+//! refused before reading the hello, and home relays it no more; `replica
+//! status` shows it pending, then acknowledged. Only a `failpoints` build
+//! reads the self-owned enrollment a test can write.
 #![cfg(feature = "failpoints")]
 
 use std::fs;
+use std::process::Stdio;
 
 use serde_json::json;
 
 use crate::common::{canonical, object_path, sha256};
 use crate::fixture::has_git;
 use crate::replica_acks::{ack, digest, verifier};
+use crate::replica_e2e_home::locked;
 use crate::replica_pair::Pair;
 use crate::replica_peer::read_only;
 use crate::replica_status::status;
@@ -111,6 +113,26 @@ fn an_erasure_home_confirmed_is_acknowledged_verified_echoed_and_relayed_no_more
             &stored["intents"][0]["ack"]["snapshot"],
             &stored["intents"][0]["ack"]["verified_at"]
         )
+    );
+
+    // A session home refuses before it reads the hello leaves the echo on
+    // its list, and the next hello carries it. §FS-replica.10 item 6
+    let mut other = p.home.command(&[]);
+    other
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut other = other.spawn().unwrap();
+    locked(&p.home.tree.parent().unwrap().join("session.lock"));
+    let (code, r) = p.send();
+    assert_eq!((code, &r["code"]), (1, &json!("lock_failed")), "{r}");
+    drop(other.stdin.take());
+    other.wait().unwrap();
+    let acked = p.home.tree.join(format!("{scope}.e1.acked"));
+    assert!(!acked.exists(), "home read no hello");
+    assert_eq!(
+        p.o.stored()["echo"],
+        json!([{"epoch": "1", "intent": intent}])
     );
 
     for _ in 0..2 {

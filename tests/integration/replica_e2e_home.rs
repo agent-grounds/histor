@@ -17,7 +17,7 @@ use crate::replica_pair::{ended, event, level, Pair};
 use crate::replica_wire::ledger;
 
 /// Waits at most 30 s for a flock on `file`, as `/proc/locks` lists them.
-fn locked(file: &Path) {
+pub fn locked(file: &Path) {
     let ino = format!(":{} ", fs::metadata(file).unwrap().ino());
     let start = Instant::now();
     while !fs::read_to_string("/proc/locks").unwrap().contains(&ino) {

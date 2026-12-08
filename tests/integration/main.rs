@@ -20,6 +20,7 @@ mod replica_config;
 mod replica_confirm;
 mod replica_cut;
 mod replica_e2e;
+mod replica_e2e_ack_refusals;
 mod replica_e2e_acks;
 mod replica_e2e_hold;
 mod replica_e2e_home;
