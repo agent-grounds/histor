@@ -2,14 +2,15 @@
 //! is read again before each object, before a unit's pre-pass and before
 //! `commit`, so a new intent aborts or defers the unit it reaches and is
 //! counted in `erased_in_flight`, never reported as `bytes_missing`; and an
-//! object answered `gone` may be asked again by a later record of its unit
-//! (§FS-replica.9 item 5).
+//! object answered `gone` may be asked again by a later record of its unit,
+//! never by the same record (§FS-replica.9 item 5).
 
 use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
 use crate::common::{append, append_record, sha256, WORK_A};
+use crate::replica_hostile::forbidden;
 use crate::replica_sender::*;
 
 /// An intent alone, its bytes still on disk, erasing `target`.
@@ -133,4 +134,28 @@ fn a_later_record_asks_again_for_an_object_answered_gone() {
     let r = ended(p, &o, 0);
     assert_eq!((&r["status"], &r["units"]), (&json!("sent"), &json!(1)));
     assert_eq!(o.stored()["receipt"], head_of(3, &i3));
+}
+
+/// One record's pages name an id once: the first record asking again for
+/// the object its unit's intent erases, answered `gone`, is a request the
+/// sender forbids and a fault of the organization, and no receipt is
+/// stored. §FS-replica.9 item 5 §FS-replica.13 item 6
+#[test]
+fn the_same_record_asking_again_for_an_object_answered_gone_is_forbidden() {
+    let o = Origin::new("erase-asked-again");
+    let secret = b"TOKEN=SYNTHETIC-ASKED-AGAIN\n";
+    let x = format!("object:{}", sha256(secret));
+    append(&o.vault, &[WORK_A], Some(secret));
+    append(&o.vault, &[WORK_A], Some(secret));
+    intent(&o, &x);
+    let mut p = o.stdio(&[]);
+    p.expect(HELLO);
+    p.send(STATE, &state(&o.scope, "send", Value::Null));
+    p.record();
+    p.send(NEED, &json!({ "ids": [x] }));
+    assert_eq!(p.answer(), Sent::Gone(x.clone()));
+    p.send(NEED, &json!({ "ids": [x] }));
+    forbidden(&o, p, "TOKEN=SYNTHETIC-ASKED-AGAIN");
+    let state = o.state.join("scopes").join(&o.scope).join("state.json");
+    assert!(!state.exists(), "no receipt was stored");
 }

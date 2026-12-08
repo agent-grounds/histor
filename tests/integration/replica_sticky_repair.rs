@@ -7,7 +7,7 @@
 //! judged by its carried set alone, so nothing a forked chain shows makes
 //! home's request a fault; for the others a request item 5 forbids still
 //! ends the session and records a fault, chained to the one before, while
-//! the scope's own code stays its result.
+//! the scope's own code stays its result, as it does when home refuses it.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -116,6 +116,37 @@ fn a_regressed_scope_found_rewritten_says_so_and_makes_no_fault() {
     let stored = o.stored();
     assert_eq!(stored["sticky"], json!({"code": "origin_rewritten"}));
     assert_eq!(stored["receipt"], head_of(1, &r1), "the evidence stays");
+}
+
+/// Home's refusal of a regressed scope in its repair pages leaves the scope
+/// its own code, stored, whether this run found the regression or an
+/// earlier one stored it; the refusal is no fault. §FS-replica.13 item 6
+#[test]
+fn a_regressed_scope_keeps_its_code_when_home_refuses_it_in_repair() {
+    for earlier in [false, true] {
+        let (o, _) = receipted(&format!("sticky-refused-{earlier}"));
+        if earlier {
+            assert_eq!(quiet(&o, "send", Value::Null).0, 1);
+        }
+        let mut p = Peer::spawn(o.unaged(&["--stdio"]));
+        p.expect(HELLO);
+        let mut v = state(&o.scope, "send", Value::Null);
+        v["repair"] = json!(true);
+        p.send(STATE, &v);
+        let refusal = json!({"scope": o.scope, "code": "replica_refused", "detail": null});
+        p.send(REFUSED, &refusal);
+        p.expect(NEXT);
+        p.expect(BYE);
+        assert_eq!(p.finish().0, 1, "earlier: {earlier}");
+        let r = o.logged().remove(0);
+        let ended = (&r["status"], &r["code"], &r["detail"]);
+        let regressed = (json!("regressed"), json!("replica_home_regressed"));
+        let want = (&regressed.0, &regressed.1, &Value::Null);
+        assert_eq!(ended, want, "earlier: {earlier}");
+        let sticky = json!({"code": "replica_home_regressed"});
+        assert_eq!(o.stored()["sticky"], sticky, "earlier: {earlier}");
+        assert_eq!(faults(&o), Vec::<Value>::new(), "no fault");
+    }
 }
 
 /// A scope regressed in an earlier run answers a receipted id `gone`; a
