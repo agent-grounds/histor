@@ -3015,11 +3015,14 @@ nothing in an origin vault. Every example here is synthetic.
    exits 2, and receive sends no frame.
 2. The file is opened `O_NOFOLLOW|O_NONBLOCK` and must be a regular file by
    `fstat` before any byte of it is read. A release build refuses an
-   enrollment file that the running uid owns or can write: one another uid
-   owns is writable when the running uid is root, when others may write it,
-   or when its group may and is one of the groups on the `Gid:` and `Groups:`
-   lines of `/proc/self/status`. Only a `failpoints` test build accepts a
-   file of mode 0444 that the running uid owns, for the isolated proof
+   enrollment file that the running uid owns or may be able to write. One
+   another uid owns is refused when anyone but its owner may write it, by
+   its group or others write bit, whatever groups the process is in: a POSIX
+   ACL that lets a named user write sets the mask the group bits show. It is
+   refused too when the process is root or holds any effective capability,
+   by the `Uid:` and `CapEff:` lines of `/proc/self/status`, since either
+   can write a file whatever its mode. Only a `failpoints` test build accepts
+   a file of mode 0444 that the running uid owns, for the isolated proof
    ([§FS-acceptance.7](requirements.md#7-the-replicas-proof)).
 3. Each `[[receiver]]` entry is one (machine, organization). It names `user`,
    `uid`, `organization`, `tree`, `incoming`, `control`, `session_lock` and
@@ -3045,8 +3048,13 @@ nothing in an origin vault. Every example here is synthetic.
    argument, no shell and no input, and the signature beside it at that path
    plus `.sig`. Histor passes no namespace: the pinned program fixes its own,
    `histor-control` for a control verifier and `histor-ack` for an
-   acknowledgement verifier. Exit 0 authenticates the statement, and any
-   other end of a program that ran rejects it: its signature failed. A
+   acknowledgement verifier. A verifier home runs gets no environment but
+   `PATH=/usr/bin:/bin`: a session's environment is partly the peer's, such
+   as `SSH_ORIGINAL_COMMAND` and any variable the transport passes, and none
+   of it reaches the program that authenticates a statement. The sender's
+   verifiers, like a witness verifier, run in the owner's environment. Exit 0
+   authenticates the statement, and any other end of a program that ran
+   rejects it: its signature failed. A
    program that is not an absolute path, whose bytes differ from its pin, or
    that cannot be started never ran, as for a witness verifier: the
    statement is not authenticated, and its signature has not failed.
@@ -3819,8 +3827,15 @@ remains off.
    is waited for 60 s. Each (machine, organization) has one session at a
    time: receive takes `session_lock` without waiting, and a held lock is
    `lock_failed`, a session refusal sent before any frame is read. The site
-   creates that file; a missing one is `lock_failed` too, and receive never
-   creates it. A release build has no clock override.
+   creates that file, owned by root and writable by root alone, so no
+   receiving uid can remove or replace it, even in a sticky directory every
+   uid may write, such as `/run/lock`. Receive opens it
+   `O_NOFOLLOW|O_NONBLOCK` and requires, by `fstat`, a regular file with one
+   link, owned by root and writable by its owner alone; as for the
+   enrollment ([§FS-replica.2](requirements.md#2-enrollment) item 2), only a `failpoints` test build also
+   accepts a file of mode 0444 that the running uid owns, for the isolated
+   proof. A missing file, or one it refuses, is `lock_failed` too, and
+   receive never creates it. A release build has no clock override.
 2. Every size is checked before it is written, so no file-size limit trips: a
    record, object or unit over its limit is `unit_too_large`, a session or
    day budget `budget_exceeded`.

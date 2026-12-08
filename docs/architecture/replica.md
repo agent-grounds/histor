@@ -19,7 +19,7 @@ is an SSH forced command with plaintext objects is [§DA-replica-transport](../d
 | `enroll.rs` | `histor.home.v1` and the enrollment file guard. | [§FS-replica.2](../../requirements.md#2-enrollment) |
 | `layout.rs` | A full scope id and epoch to their paths. | [§FS-replica.3](../../requirements.md#3-layout-and-staging) |
 | `epoch.rs` | The epoch control record: parse, verify, bindings. | [§FS-replica.11](../../requirements.md#11-recovery-epochs-and-control-records) |
-| `guard.rs` | The file guard for the enrollment and the control directory, and the process's ids and umask from `/proc/self/status`. | [§FS-replica.2](../../requirements.md#2-enrollment) [§FS-replica.3](../../requirements.md#3-layout-and-staging) |
+| `guard.rs` | The file guard for the enrollment, the control directory and the session lock, and the process's ids, capabilities and umask from `/proc/self/status`. | [§FS-replica.2](../../requirements.md#2-enrollment) [§FS-replica.3](../../requirements.md#3-layout-and-staging) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
 | `receive.rs` | The receiver's session: start-up checks, the session lock, the frame loop. | [§FS-replica.1](../../requirements.md#1-roles-and-forms) [§FS-replica.4](../../requirements.md#4-protocol) |
 | `verdict.rs` | Each offered scope's state frame: enrollment, kinds, control, epoch, then the verdict from the vault read-only. | [§FS-replica.4](../../requirements.md#4-protocol) |
 | `admit_session.rs`, `stage.rs` | Per-record checks, need pages, `.incoming` buffers. | [§FS-replica.6](../../requirements.md#6-admission) |
@@ -45,7 +45,7 @@ runner every signature check shares ([§AR-witness](witness.md#ar-witness-checkp
    from bytes home itself compressed. The sender decodes origin objects
    through the store's bounded decoder.
 2. The receiver's uid comes from the `Uid:` line of `/proc/self/status`, its
-   groups from the `Gid:` and `Groups:` lines, and its umask from the
+   effective capabilities from the `CapEff:` line, and its umask from the
    `Umask:` line; histor calls no `libc` function for any of them.
 3. Every count, size and time is bounded where it is read: frame payloads
    before their first byte, need pages, scopes and acknowledgements per
