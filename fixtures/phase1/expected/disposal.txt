@@ -19,21 +19,38 @@ $ [.] histor --json keep --scope disp --repo $W/app 2222222222222222222222222222
 -> exit 0
 | {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"loss","target":"git:sha1:2222222222222222222222222222222222222222","tree":null}],"omitted":[],"operation":"keep","receipt":null,"record":"record:<H#5>","schema":"histor.result.v1","status":"loss"}
 ok   bytes that cannot be held are a durable loss without a receipt
-# deletion sites in histor (30):
+# deletion sites in histor (48):
 #   src/cli/init.rs: let _ = fs::remove_file(&staged);
 #   src/cli/trace.rs: let _ = fs::remove_dir_all(&scratch);
 #   src/git/bundle.rs: let _ = fs::remove_dir_all(&self.0);
+#   src/replica/control.rs: fs::remove_file(dir.join(ORGANIZATION)).unwrap();
+#   src/replica/control.rs: let _ = fs::remove_file(&path);
+#   src/replica/guard.rs: let _ = fs::remove_file(ro);
+#   src/replica/guard.rs: let _ = fs::remove_file(rw);
+#   src/replica/limits.rs: let _ = std::fs::remove_dir_all(dir);
+#   src/replica/receive.rs: let _ = fs::remove_dir_all(session.path());
+#   src/replica/stage.rs: let _ = fs::remove_dir(&dir);
+#   src/replica/stage.rs: let _ = fs::remove_file(path);
+#   src/replica/stage.rs: let _ = fs::remove_file(p);
+#   src/replica/stage.rs: let _ = fs::remove_dir_all(&self.dir);
+#   src/replica/start_tests.rs: fs::remove_file(t.0.join("twin.lock")).unwrap();
+#   src/replica/start_tests.rs: fs::remove_file(&e.session_lock).unwrap();
+#   src/replica/state.rs: let _ = fs::remove_file(&tmp);
 #   src/restore/publish.rs: let _ = fs::remove_dir_all(&path);
 #   src/restore/publish.rs: let _ = fs::remove_dir_all(staged);
 #   src/sources/native.rs: let _ = fs::remove_dir_all(&self.0);
 #   src/store/admit.rs: let _ = std::fs::remove_file(&p);
 #   src/store/admit.rs: let _ = std::fs::remove_dir(dir);
+#   src/store/admit.rs: let _ = fs::remove_dir_all(root);
+#   src/store/admit.rs: let _ = fs::remove_file(&path);
+#   src/store/admit.rs: let _ = fs::remove_dir(dir);
 #   src/store/admit_tests/cleanup.rs: fs::remove_file(&last).unwrap();
 #   src/store/admit_tests/cleanup.rs: fs::remove_file(&last).unwrap();
 #   src/store/admit_tests/cleanup.rs: fs::remove_file(&last).unwrap();
 #   src/store/admit_tests/commit.rs: fs::remove_file(&p).unwrap();
 #   src/store/admit_tests/commit.rs: fs::remove_file(&p).unwrap();
 #   src/store/admit_tests/mod.rs: let _ = fs::remove_file(&probe);
+#   src/store/chain.rs: && fs::remove_file(vault.head_file()).is_ok()
 #   src/store/chain.rs: let _ = fs::remove_file(&p);
 #   src/store/chain.rs: let _ = fs::remove_dir(dir);
 #   src/store/chain.rs: fs::remove_file(records::path(&s.vault, &g)).unwrap();
@@ -50,3 +67,4 @@ ok   bytes that cannot be held are a durable loss without a receipt
 #   src/store/repair.rs: fs::remove_file(&held).unwrap();
 #   src/store/repair.rs: fs::remove_file(&held).unwrap();
 #   src/store/repair.rs: fs::remove_file(objects::path(&h.store.vault, &body)).unwrap();
+#   src/store/vault.rs: let _ = fs::remove_dir(root);
