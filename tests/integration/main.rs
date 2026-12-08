@@ -13,6 +13,8 @@ mod query;
 mod read;
 mod replica_answers;
 mod replica_chain;
+mod replica_cut;
+mod replica_first;
 mod replica_handshake;
 mod replica_home;
 mod replica_limits;

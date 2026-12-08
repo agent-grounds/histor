@@ -1,9 +1,10 @@
 //! What a repair page refuses, with the repair list and the verify that
 //! repair tests share: ids no record names are never asked, a verdict
-//! other than `send` or `noop` opens no page, and a replacement that does
-//! not hash, a `gone`, one over its cap or one the page does not list
-//! replaces nothing. Only a `failpoints` build reads the self-owned
-//! enrollment a test can write.
+//! other than `send` or `noop` opens no page, a replacement that does not
+//! hash, a `gone`, one over its cap or one the page does not list replaces
+//! nothing, and a batch refused after a replacement still writes its line.
+//! Only a `failpoints` build reads the self-owned enrollment a test can
+//! write.
 #![cfg(feature = "failpoints")]
 
 use std::fs;
@@ -23,14 +24,26 @@ const KINDS: [&str; 2] = ["capture", "erase-intent"];
 
 /// The codes of `histor verify`'s findings over a vault's chain and objects.
 pub fn findings(h: &Home, v: &Path) -> Vec<String> {
+    found(h, v, "code")
+}
+
+/// The field `key` of each of `histor verify`'s findings over a vault, or
+/// an empty string where the finding has none.
+pub fn found(h: &Home, v: &Path, key: &str) -> Vec<String> {
     let r = h
         .env
         .histor(&["--json", "verify", "--store", v.to_str().unwrap()]);
     let found = r.json()["findings"].as_array().cloned().unwrap_or_default();
     found
         .iter()
-        .map(|f| f["code"].as_str().unwrap().to_string())
+        .map(|f| f[key].as_str().unwrap_or_default().to_string())
         .collect()
+}
+
+/// The `repaired` lines of `h`'s ledger.
+pub fn repaired(h: &Home) -> Vec<Value> {
+    let lines = ledger(h).into_iter();
+    lines.filter(|l| l["event"] == "repaired").collect()
 }
 
 /// Writes epoch 1's repair list of `scope` naming `ids`.
@@ -60,7 +73,7 @@ fn open(h: &Home, a: &str, offer: Option<(u64, &str)>) -> (Peer, Value) {
 }
 
 /// Overwrites the object file of `id` in `v` with bytes that are not it.
-fn corrupt(v: &Path, id: &str) {
+pub fn corrupt(v: &Path, id: &str) {
     let f = object_file(v, id);
     fs::set_permissions(&f, fs::Permissions::from_mode(0o640)).unwrap();
     fs::write(&f, b"not zstd").unwrap();
@@ -172,5 +185,39 @@ fn a_replacement_that_is_not_the_object_replaces_nothing() {
         bye(p);
     }
     assert_eq!(findings(&h, &v), before, "the corrupt object as it was");
-    assert!(ledger(&h).iter().all(|l| l["event"] != "repaired"));
+    assert!(repaired(&h).is_empty());
+}
+
+/// §FS-replica.8 item 3: a batch refused after it replaced an object still
+/// writes its one `repaired` line: of x and z listed, x is replaced, then
+/// bytes that are not z are `object_mismatch` naming z, and verify finds z
+/// alone.
+#[test]
+fn a_batch_refused_after_a_replacement_writes_its_line() {
+    let h = Home::new("rx-repair-part");
+    let a = scope('a');
+    enroll(&h, &[&a], LIMITS);
+    let (x, z): (&[u8], &[u8]) = (b"x bytes", b"z bytes");
+    let mut c = Chain::new(&a);
+    let r1 = c.capture(&[&oid(x), &oid(z)]);
+    admit(&h, &c, &[&r1], &objects(&[x, z, POLICY]));
+    let v = vault(&h, &a);
+    corrupt(&v, &oid(x));
+    corrupt(&v, &oid(z));
+    repair_list(&h, &a, vec![oid(x), oid(z)]);
+    assert_eq!(found(&h, &v, "object").len(), 2);
+    let (mut p, _) = open(&h, &a, c.offer());
+    assert_eq!(p.recv().unwrap().0, NEED);
+    p.object(&oid(x), x, 1 << 20);
+    p.object(&oid(z), b"not z's bytes", 1 << 20);
+    let f = p.recv().unwrap();
+    assert_eq!(
+        (refused(&f), &f.1["detail"]),
+        ("object_mismatch", &json!({"object": oid(z)}))
+    );
+    p.next();
+    bye(p);
+    assert_eq!(found(&h, &v, "object"), vec![oid(z)]);
+    let lines = repaired(&h);
+    assert_eq!((lines.len(), &lines[0]["objects"]), (1, &json!("1")));
 }
