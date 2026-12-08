@@ -77,16 +77,26 @@ fn a_configuration_has_exactly_its_keys_and_a_hold_of_a_day() {
     assert!(parse(&bad_pin).is_err());
 }
 
-/// §FS-replica.1 item 5: a DURATION is whole hours, canonical; `0` only
-/// where it is allowed.
+/// §FS-replica.1 item 5: a DURATION is whole hours, without a leading zero
+/// and at most 2³²; `0` only where it is allowed.
 #[test]
 fn a_duration_is_canonical_whole_hours() {
     assert_eq!(
-        (duration("24h", false), duration("1h", false)),
-        (Some(24), Some(1))
+        (duration("24h", false), duration("4294967296h", false)),
+        (Some(24), Some(1 << 32))
     );
     assert_eq!((duration("0", true), duration("0", false)), (Some(0), None));
-    for bad in ["024h", "h", "1d", "24", "+1h", " 1h", "0h", "99999999999h"] {
+    for bad in [
+        "024h",
+        "h",
+        "1d",
+        "24",
+        "+1h",
+        " 1h",
+        "0h",
+        "00h",
+        "4294967297h",
+    ] {
         assert_eq!(duration(bad, true), None, "{bad}");
     }
 }

@@ -24,6 +24,7 @@ pub const CAP: u64 = 1 << 20;
 pub const MIN_HOLD_HOURS: u64 = 24;
 
 /// The longest DURATION read, so a count of seconds never overflows.
+/// §FS-replica.1 item 5
 const MAX_HOURS: u64 = 1 << 32;
 
 /// A configuration that cannot be read or is not valid, with a fixed reason:

@@ -3027,8 +3027,11 @@ nothing in an origin vault. Every example here is synthetic.
    on its first admission, or an `accept-epoch`, since the sender accepts an
    epoch in band.
 5. DURATION, in `--hold` and in the configuration's `hold`, is a whole number
-   of hours with the suffix `h`, such as `24h` or `48h`; `--hold` also takes
-   `0`. Anything else is `usage`, exit 2.
+   of hours with the suffix `h`, such as `24h` or `48h`, written without a
+   leading zero and at most 2³² hours, so that each hold has one spelling
+   and none overflows a count of seconds: `0h`, `024h` and `4294967297h`
+   are not DURATIONs. `--hold` also takes `0`, the one spelling of no hold.
+   Anything else is `usage`, exit 2.
 
 ### 2. Enrollment
 
