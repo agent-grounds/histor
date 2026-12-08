@@ -4,7 +4,8 @@
 //! vault the crash left with no `HEAD`; `HEAD` is the old head or the last
 //! record of a unit; the only leftovers are the kinds a crash may leave;
 //! the sender's state parses with no false sticky code; and a retry admits
-//! and reclaims what it says it reclaims.
+//! and reclaims what it says it reclaims, or, when it takes no lock, the
+//! next lock does.
 //! §FS-acceptance.7 item 3 §FS-replica.14 item 5 §FS-replica.12 item 3
 #![warn(dead_code, unused_imports)]
 
@@ -140,17 +141,53 @@ pub fn after_crash(p: &Pair, before: Option<&str>, what: &str) {
     );
 }
 
-/// The informational index findings a crash after `HEAD` left that the
-/// retry keeps: those of a home already at the origin's head, where the
-/// retry appends nothing to rebuild them by. §FS-verify.3 §FS-append.1
-pub fn kept_index(p: &Pair) -> Vec<String> {
+/// The informational findings a crash after `HEAD` left that the retry
+/// keeps, in verify's order: those of a home already at the origin's head,
+/// where the retry appends nothing and takes no lock. The derived files a
+/// crash left stale or missing stay so, and so do the files it was staging
+/// for them in the vault's `tmp/`, which only the next lock reclaims.
+/// §FS-verify.3 §FS-append.1 §FS-replica.14 item 5
+pub fn kept(p: &Pair) -> Vec<String> {
     let at = p.origin_head()["head"].as_str().map(String::from);
     if home_head(p) != at {
         return Vec::new();
     }
+    let store = p.epoch().display().to_string();
+    let run = p.home.env.histor(&["--json", "verify", "--store", &store]);
+    let all = run.json()["findings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let staged = |f: &Value| f["detail"].as_str().is_some_and(|d| d.starts_with("tmp/"));
+    let keep = |f: &&Value| match f["code"].as_str() {
+        Some("index_missing" | "index_stale") => true,
+        Some("orphan_staging") => staged(f),
+        _ => false,
+    };
+    let codes = all.iter().filter(keep).map(|f| f["code"].as_str());
+    codes.map(|c| c.unwrap_or_default().to_string()).collect()
+}
+
+/// What the retry kept, gone under the next lock: a `reindex` of home's
+/// epoch takes it, reclaims the vault's `tmp/` and rebuilds the derived
+/// files, and home is level with the origin with none of `kept`'s
+/// findings left. §FS-replica.14 item 5 §FS-append.2 item 1 §FS-reindex
+pub fn relocked(p: &Pair, kept: &[String], what: &str) {
+    let store = p.epoch().display().to_string();
+    let run = p.home.env.histor(&["--json", "--store", &store, "reindex"]);
+    assert_eq!(run.code, 0, "{what}: the reindex: {}", run.out());
+    let staged = files(&p.epoch().join("tmp"));
+    assert!(
+        staged.is_empty(),
+        "{what}: V/tmp under the lock: {staged:?}"
+    );
     let found = crate::replica_repair::findings(&p.home, &p.epoch());
-    let index = |f: &String| f == "index_missing" || f == "index_stale";
-    found.into_iter().filter(index).collect()
+    let rest = found.iter().filter(|f| !kept.contains(f));
+    level(
+        p,
+        &p.origin_head(),
+        &rest.map(String::as_str).collect::<Vec<_>>(),
+    );
 }
 
 /// The files below `dir` whose name ends `.tmp`.

@@ -80,7 +80,10 @@ fails the run before anything runs.
 - `kills`: a send of several units, the sender, its receive or both killed
   after a delay drawn from the seed, within an unkilled send's time. A draw
   whose kill finds nothing alive to stop is drawn again, below the time that
-  send took.
+  send took. Beside the draws, the one kill a draw meets only in a window of
+  milliseconds, the receive's inside the derived files of the last unit
+  after its `HEAD`, is made directly: `index/head` withdrawn and its line
+  left staged in the vault's `tmp/`.
 - `bound`, last and alone: a unit whose one record nears `max_record_bytes`
   and one whose object nears `max_object_bytes`, each paused at its `HEAD`.
   The report records the wall time to there and both sides' peak resident
@@ -95,4 +98,7 @@ the sender cuts units from the origin's chain; no file is left but those
 [§FS-replica.14](../../requirements.md#14-refusals-and-error-codes) item 5 allows; the sender's state parses with no sticky code
 and no fault; and a retry admits, leaves home level with the origin, and
 leaves no staged file after a unit, no session directory and no temporary
-file at the sender.
+file at the sender. A retry to a home already at the origin's head admits
+nothing and takes no lock, so the stale or missing index and the files
+staged for it in `tmp/` stay; after a kill the next lock, a `reindex`,
+reclaims them, and home is level with none of them left.

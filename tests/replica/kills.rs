@@ -6,15 +6,18 @@
 //! send took. The seed and the count come from the manifest, or `--seed`
 //! and `--kills`, and the span the delays are drawn within from the
 //! calibrating send, or `--span`, so a kill's first draw can be run again.
-//! §FS-acceptance.7 items 3 and 6
+//! Beside the draws, the one kill a draw meets only in a window of
+//! milliseconds, inside the derived files of the last unit, is made
+//! directly. §FS-acceptance.7 items 3 and 6
 #![warn(dead_code, unused_imports)]
 
+use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::process::Stdio;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::after::{after_crash, home_head, kept_index, retried};
+use crate::after::{after_crash, home_head, kept, relocked, retried};
 use crate::pool::Job;
 use crate::procs::{children, exit_within, gone_within, kill};
 use crate::replica_pair::Pair;
@@ -91,21 +94,55 @@ pub fn calibrate(seed: u64) -> Duration {
     span
 }
 
-/// `count` kills drawn from `seed`, each within `span` of its send's start.
+/// The kill inside the derived files, then `count` kills drawn from
+/// `seed`, each within `span` of its send's start.
 pub fn jobs(count: u64, seed: u64, span: Duration) -> Vec<Job> {
     let mut rng = Rng::new(seed);
     let span_ms = (span.as_millis() as u64).max(1) * 6 / 5;
-    (0..count)
-        .map(|i| {
-            let delay = Duration::from_millis(rng.below(span_ms));
-            let target = [Target::Sender, Target::Receiver, Target::Both][rng.below(3) as usize];
-            let mut own = Rng::new(rng.next());
-            let name = format!("{i}: {target:?} after {} ms", delay.as_millis());
-            let job: Box<dyn FnOnce() + Send> =
-                Box::new(move || killed(i, delay, target, &mut own));
-            (name, job)
-        })
-        .collect()
+    let name = "the receive killed inside the last unit's derived files".to_string();
+    let first: Job = (name, Box::new(move || derived(seed)));
+    let drawn = (0..count).map(|i| {
+        let delay = Duration::from_millis(rng.below(span_ms));
+        let target = [Target::Sender, Target::Receiver, Target::Both][rng.below(3) as usize];
+        let mut own = Rng::new(rng.next());
+        let name = format!("{i}: {target:?} after {} ms", delay.as_millis());
+        let job: Box<dyn FnOnce() + Send> = Box::new(move || killed(i, delay, target, &mut own));
+        (name, job)
+    });
+    std::iter::once(first).chain(drawn).collect()
+}
+
+/// The receive killed inside `index::after_append` of the last unit, after
+/// `HEAD` and before its staged `index/head` is renamed: the send runs to
+/// its end, then `index/head` is withdrawn and its line left staged in the
+/// vault's `tmp/`, as that kill leaves them. Home is at the origin's head,
+/// so the retry takes no lock and both stay until the next one.
+/// §FS-replica.14 item 5 §FS-append.1
+fn derived(seed: u64) {
+    let what = "the kill inside the derived files";
+    let p = workload("kill-derived", &mut Rng::new(seed));
+    let before = home_head(&p);
+    let (code, r) = p.send();
+    assert_eq!(code, 0, "{what}: the send: {r}");
+    let v = p.epoch();
+    let line = fs::read(v.join("index/head")).unwrap();
+    fs::remove_file(v.join("index/head")).unwrap();
+    fs::write(v.join("tmp/1-0-0"), line).unwrap();
+    after_crash(&p, before.as_deref(), what);
+    let left = kept(&p);
+    let mut codes = left.clone();
+    codes.sort();
+    assert_eq!(
+        codes,
+        ["index_missing", "orphan_staging"],
+        "{what}: what stays"
+    );
+    retried(
+        &p,
+        &left.iter().map(String::as_str).collect::<Vec<_>>(),
+        what,
+    );
+    relocked(&p, &left, what);
 }
 
 fn killed(i: u64, first: Duration, target: Target, rng: &mut Rng) {
@@ -119,12 +156,15 @@ fn killed(i: u64, first: Duration, target: Target, rng: &mut Rng) {
                 let ms = delay.as_millis();
                 println!("{what}: the {target:?} stopped after {ms} ms, draw {draw}");
                 after_crash(&p, before.as_deref(), &what);
-                let kept = kept_index(&p);
+                let left = kept(&p);
                 retried(
                     &p,
-                    &kept.iter().map(String::as_str).collect::<Vec<_>>(),
+                    &left.iter().map(String::as_str).collect::<Vec<_>>(),
                     &what,
                 );
+                if !left.is_empty() {
+                    relocked(&p, &left, &what);
+                }
                 return;
             }
             Err(took) => delay = Duration::from_millis(rng.below(took.as_millis() as u64)),
