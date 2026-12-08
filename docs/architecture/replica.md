@@ -3,7 +3,8 @@
 `src/replica/` holds the home's receiver and the origin's sender of
 [§FS-replica](../../requirements.md#fs-replica-custody-copies-at-an-enrolled-home). It writes inside a vault only through `src/store/`: the receiver
 admits through `chain::admit` and repairs through `repair::repair_objects`
-([§AR-store](store.md#ar-store-the-vault-its-chain-and-its-one-byte-form) item 4), and the sender never writes in a vault. Why the transport
+([§AR-store](store.md#ar-store-the-vault-its-chain-and-its-one-byte-form) item 4), `erase-confirm` deletes through `erasure::confirm`, and
+the sender never writes in a vault. Why the transport
 is an SSH forced command with plaintext objects is [§DA-replica-transport](../decisions/architectural/replica-transport.md#da-replica-transport-an-ssh-forced-command-per-connection-plaintext-objects-and-checks-outside-the-guest).
 
 ## 1. Modules
@@ -32,7 +33,8 @@ is an SSH forced command with plaintext objects is [§DA-replica-transport](../d
 | `exchange.rs`, `serve.rs`, `repair.rs` | A unit's pre-pass, records, need pages and receipt; each object sized, streamed and checked before its last frame; and the answers to repair pages. | [§FS-replica.5](../../requirements.md#5-commit-units) [§FS-replica.8](../../requirements.md#8-repair) |
 | `late.rs` | Home's refusal of a scope the sender left before home's empty page, kept when it is read late and applied to that scope. | [§FS-replica.4](../../requirements.md#4-protocol) |
 | `hold.rs`, `status.rs`, `resume.rs` | Observations and the hold, `replica status`, `histor.resume.v1`. | [§FS-replica.9](../../requirements.md#9-the-sender) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
-| `acks.rs`, `ack_verify.rs` | The acknowledgement relay at home, and its verification at the sender. | [§FS-replica.10](../../requirements.md#10-erasure-at-home) |
+| `acks.rs`, `ack_verify.rs`, `faults.rs` | The relay at home of acknowledgements and the resume record, and the `.acked` files; an acknowledgement's verification at the sender, the intents its receipts cover and the hello's echo; the organization's fault entries. | [§FS-replica.10](../../requirements.md#10-erasure-at-home) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
+| `confirm.rs` | `erase-confirm`: its enrollment, epoch and vault, the store's deletion and the ledger line. | [§FS-replica.10](../../requirements.md#10-erasure-at-home) |
 
 Beside them: `src/store/admit.rs`, `kinds.rs`, `safe.rs`, `repair.rs` and
 `withheld.rs` ([§AR-store](store.md#ar-store-the-vault-its-chain-and-its-one-byte-form)), `src/witness/verifier.rs`, the pinned-verifier

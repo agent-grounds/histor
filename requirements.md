@@ -3695,7 +3695,9 @@ nothing in an origin vault. Every example here is synthetic.
      accepted epoch; `receipt`, a head or null; `sticky`, null or the
      scope's own sticky `{code}`, `origin_rewritten` or
      `replica_home_regressed`; `intents`, each erase-intent a receipt
-     covered, as `{epoch, intent, targets_digest, sent_at, ack}`, with `ack`
+     covered, as `{epoch, intent, targets_digest, sent_at, ack}`, stored
+     with that receipt, a lost one taken up included, `epoch` the accepted
+     epoch and `sent_at` the UTC time it was stored, and with `ack`
      null until a verified acknowledgement and then `{snapshot, verified_at}`;
      `echo`, the `{epoch, intent}` of each verified acknowledgement the next
      hello echoes ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6); `rejected`, the `{epoch, intent, why}`
@@ -3794,8 +3796,13 @@ nothing in an origin vault. Every example here is synthetic.
      `log.jsonl`;
    - `sticky`, the scope's own code; `fault`, the organization's fault id;
      and `faults`, the organization's fault entries, each with its `id`;
-   - `intents` and `rejected`, the pending and acknowledged erasures
-     ([§FS-replica.10](requirements.md#10-erasure-at-home)) and the acknowledgements the last session rejected,
+   - `intents`, the erasures ([§FS-replica.10](requirements.md#10-erasure-at-home)): `pending`, each intent with no
+     verified acknowledgement, `{epoch, intent, sent_at, age}`, `age` the
+     whole seconds since `sent_at`, `"0"` for a time in the future; and
+     `acknowledged`, each acknowledged one,
+     `{epoch, intent, snapshot, verified_at, attests}`, `attests` being
+     `live_removal_only`, since an acknowledgement attests live removal
+     only; and `rejected`, the acknowledgements the last session rejected,
      by epoch, intent and why, as stored;
    - `record_bytes`, the largest record sent, against `max_record_bytes`,
      with `capacity_flagged` true at half or more;
@@ -3822,15 +3829,29 @@ nothing in an origin vault. Every example here is synthetic.
    ([§FS-privacy.3](requirements.md#3-what-histor-never-takes) condition 4); histor does not verify that decision. SCOPE_ID
    is the full 32-hex scope id, EPOCH a decimal epoch of at least 1 and
    INTENT the 64-hex id of an `erase-intent` record; anything else is
-   `usage`, exit 2. It reads the enrollment as receive does, `--enrollment`
+   `usage`, exit 2, and so are the global `--scope` and `--store`, and a
+   umask that masks group read or search, as for receive ([§FS-replica.1](requirements.md#1-roles-and-forms)
+   item 2). It reads the enrollment as receive does, `--enrollment`
    and the file guard included, takes the entry whose `uid` is its own and
    that entry's row whose `id` is SCOPE_ID, and opens
-   `<tree>/<SCOPE_ID>.e<EPOCH>/`, live or frozen. Under the vault lock it
-   deletes exactly the intent's target files in that epoch, counting a file
-   already gone as done. It writes no record, leaves `HEAD`, `refs/` and
-   `index/` as they were, and writes one `erase_confirmed` ledger line, and a
-   rerun changes nothing. An INTENT that is no erase-intent of the epoch's chain, or a target that is
-   not an effective erasure target of it, is `selector_invalid`, exit 2.
+   `<tree>/<SCOPE_ID>.e<EPOCH>/`, live or frozen. No such entry or row, or
+   an EPOCH that is neither the row's `epoch` nor one of its `frozen`, is
+   `scope_forbidden`; a path there that is not a vault's directory, a
+   symlink included, is `scope_unknown`; and a vault whose genesis is not
+   SCOPE_ID is `identity_conflict`; each exits 1 and deletes nothing
+   ([§FS-replica.1](requirements.md#1-roles-and-forms) item 3). Under the vault lock, waited for as admission
+   waits ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 1), it deletes exactly the intent's target
+   files in that epoch, counting a file already gone as done. It writes no
+   record and leaves `HEAD`, `refs/` and `index/` as they were. An INTENT
+   that is no erase-intent of the chain `HEAD` reaches in that epoch, or a
+   target that is not an effective erasure target of it, is
+   `selector_invalid`, exit 2. A run that deleted every target writes one
+   `erase_confirmed` ledger line and prints, as a call that changed the
+   store does ([§FS-cli.5](requirements.md#5-the-store-is-never-silent-about-a-change) item 1), a `histor.result.v1` whose `status` is `noop`,
+   whose `record` is the intent and which has no item; a file it cannot
+   delete is `io_failed`, exit 1, after that result when an earlier one was
+   deleted. A rerun finds the files gone and changes nothing in the vault,
+   so it completes a run cut short after a deletion, and writes its own line.
 3. An intent's `targets_digest` is `sha256:` and the lowercase hex SHA-256 of
    the canonical JSON bytes of its sorted `erasure.targets` array.
 4. The acknowledgement is `histor.ack.v1`,
@@ -3851,18 +3872,42 @@ nothing in an origin vault. Every example here is synthetic.
    intent id, one 64-hex id a line, to the `<scope_id>.e<N>.acked` of the
    acknowledgement's epoch N, whose acknowledgements it relays no more. It
    never verifies, makes or acts on one, so one the sender never passes is
-   relayed in every session until the host removes it.
+   relayed in every session until the host removes it. Once it has read the
+   hello, and before its first state frame, home appends each echoed id of
+   an enrolled row's live or frozen epoch that the epoch's `.acked` does not
+   list yet, `O_APPEND` with the modes of [§FS-replica.3](requirements.md#3-layout-and-staging) item 5, and fsyncs
+   it; a line that would take the file past a ledger file's cap
+   ([§FS-replica.7](requirements.md#7-ledger) item 1) is not written, and its acknowledgement is relayed
+   again. It then lists `<control>/acks/` once, looking at no more than
+   65536 names, and passes over a name not of the form
+   `<scope_id>.e<N>.<intent hex>.json`, of a scope the hello does not offer
+   or an epoch neither live nor frozen, or of an intent the epoch's `.acked`
+   lists; it reads, in the order of their names, at most 1024 of the rest,
+   each with its `.sig` ([§FS-replica.3](requirements.md#3-layout-and-staging) item 6), and each scope's state frame
+   carries its own in that order while the frame stays within its cap. An
+   `.acked` is read a line at a time to the same cap, and only for the ids
+   home is about to relay or append. The organization's resume record,
+   read the same way, goes in the session's first state frame
+   ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6).
 6. The sender writes the statement and signature privately in its state
    directory ([§FS-replica.9](requirements.md#9-the-sender) item 6) and runs `ack_verifier` on them as
-   [§FS-replica.2](requirements.md#2-enrollment) item 4 says. It then requires the exact shape,
+   [§FS-replica.2](requirements.md#2-enrollment) item 4 says; a statement it cannot write there is one
+   whose verifier never ran. It then requires the exact shape, canonical
+   JSON whose `schema` is `"histor.ack.v1"`, whose `scope`, `epoch` and
+   `intent` are a scope id, an epoch id and a record id as the wire types
+   them ([§FS-replica.4](requirements.md#4-protocol) item 1), and whose `targets_digest` and `snapshot`
+   have the forms of items 3 and 4; then
    its configured scope id, an entry of its `intents` with the statement's
    `epoch` and `intent`, which a receipt of that epoch covered, the entry's
    `targets_digest` and the `live_removed` milestone, and stores the
    acknowledgement in that entry, keyed by epoch and intent, before it
    echoes it. Anything else is neither counted nor echoed, adds to
    `acks_rejected` and, when its `epoch` and `intent` parse, joins the
-   scope's `rejected` list with why: `signature` when the verifier rejected
-   it, which is also an organization fault ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
+   scope's `rejected` list, which each state frame of the scope replaces,
+   with why: `signature` when the verifier rejected
+   it, which is also an organization fault ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), one the
+   sender records before any scope's unit, and a fault it cannot record
+   ends every scope it has not ended `io_failed`;
    `not_run` when the verifier never ran ([§FS-replica.2](requirements.md#2-enrollment) item 4); and
    `binding` for any other failure. Neither of the last two is a fault, and
    nothing retires a rejected acknowledgement on its own: a failed binding
