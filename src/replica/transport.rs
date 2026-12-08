@@ -91,6 +91,8 @@ pub struct Transport {
     frames: Receiver<Frame>,
     clock: Arc<Clock>,
     child: Option<Arc<Mutex<Child>>>,
+    /// Whether a write failed: home may have answered before it closed.
+    unwritten: bool,
 }
 
 impl Transport {
@@ -157,6 +159,7 @@ impl Transport {
             frames,
             clock,
             child,
+            unwritten: false,
         }
     }
 
@@ -165,11 +168,17 @@ impl Transport {
     pub fn send(&mut self, kind: Type, payload: &[u8]) -> Result<(), Broken> {
         let mut bytes = Vec::with_capacity(payload.len() + 5);
         frame::write(&mut bytes, kind, payload).map_err(|_| Broken::Transport)?;
-        self.writes.send(bytes).map_err(|_| Broken::Transport)?;
+        if self.writes.send(bytes).is_err() {
+            self.unwritten = true;
+            return Err(Broken::Transport);
+        }
         loop {
             match self.wrote.recv_timeout(self.clock.left()) {
                 Ok(true) => return Ok(()),
-                Ok(false) | Err(RecvTimeoutError::Disconnected) => return Err(Broken::Transport),
+                Ok(false) | Err(RecvTimeoutError::Disconnected) => {
+                    self.unwritten = true;
+                    return Err(Broken::Transport);
+                }
                 Err(RecvTimeoutError::Timeout) if self.clock.left().is_zero() => {
                     return Err(Broken::Transport)
                 }
@@ -190,6 +199,24 @@ impl Transport {
             Ok(f) => f,
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
                 Err(Broken::Transport)
+            }
+        }
+    }
+
+    /// After a write that failed, what home sent before it closed, read to
+    /// its end within the stall and the deadline: the payload of its first
+    /// `refused` frame. Home refuses a session before it reads a frame, then
+    /// exits, so its answer may be there before the sender's first write
+    /// fails. `None` after any other failure. §FS-replica.9 item 8
+    pub fn refusal(&mut self) -> Option<Vec<u8>> {
+        if !self.unwritten {
+            return None;
+        }
+        loop {
+            match self.recv() {
+                Ok((Type::Refused, payload)) => return Some(payload),
+                Ok(_) => {}
+                Err(_) => return None,
             }
         }
     }

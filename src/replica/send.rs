@@ -190,6 +190,10 @@ pub fn run(config: &Config, rows: &[&Row], form: &Form, dir: &StateDir) -> Vec<R
         Ok(mut t) => {
             let mut current = None;
             if let Err(stop) = session(&mut t, &mut scopes, config, dir, &mut current) {
+                let stop = match stop {
+                    Stop::Transport => answered(&mut t),
+                    other => other,
+                };
                 finish(&mut scopes, current, stop);
             }
             t.close();
@@ -202,6 +206,19 @@ pub fn run(config: &Config, rows: &[&Row], form: &Form, dir: &StateDir) -> Vec<R
         let _ = dir.set_rotation(&order[1].id);
     }
     reports
+}
+
+/// A session whose write failed: home's scope-less refusal, read from what
+/// it sent before it closed, names why; otherwise the transport failed.
+/// §FS-replica.9 item 8
+fn answered(t: &mut Transport) -> Stop {
+    while let Some(payload) = t.refusal() {
+        let refused = super::proto::parse(&payload).map(|v| judge::session_refused(&v));
+        if let Ok(stop @ Stop::Refused(..)) = refused {
+            return stop;
+        }
+    }
+    Stop::Transport
 }
 
 /// Ends every scope a stopped session left unended. The scope it stopped

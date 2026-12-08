@@ -201,6 +201,38 @@ fn a_refusal_of_the_scope_ends_it_and_keeps_an_unpinned_policy() {
     assert_eq!(o.stored()["receipt"], Value::Null);
 }
 
+/// §FS-replica.9 item 8 §FS-replica.2 item 5: home refuses a session
+/// before it reads a frame, then exits, so the sender's first write may
+/// fail with home's answer already sent. The answer is read past the failed
+/// write, and the scope ends with home's code, never `transport_failed`.
+/// Here home's input is closed before the sender starts, where a real
+/// receive's exit leaves it to scheduling.
+#[test]
+fn a_session_refused_before_the_hello_is_read_ends_with_homes_code() {
+    use std::process::Stdio;
+    let o = Origin::new("judge-closed");
+    append(&o.vault, &[WORK_A], Some(b"one\n"));
+    let answer = o.env.dir.join("answer");
+    for (code, status) in [("lock_failed", "failed"), ("scope_forbidden", "refused")] {
+        let refusal = json!({"scope": null, "code": code, "detail": null});
+        std::fs::write(&answer, crate::replica_peer::json(REFUSED, &refusal)).unwrap();
+        let (unread, input) = std::io::pipe().unwrap();
+        drop(unread);
+        let out = o
+            .command(&["--stdio"])
+            .stdin(std::fs::File::open(&answer).unwrap())
+            .stdout(input)
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        let e: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(e["code"], code);
+        let r = &o.logged()[0];
+        assert_eq!((&r["status"], &r["code"]), (&json!(status), &json!(code)));
+    }
+}
+
 /// The plaintext of object `id` in the origin vault.
 fn plaintext(o: &Origin, id: &str) -> Vec<u8> {
     let file = crate::common::object_path(&o.vault, id);
