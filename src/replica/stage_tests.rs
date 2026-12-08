@@ -83,20 +83,29 @@ fn sources(dir: &Path) -> Vec<std::path::PathBuf> {
 /// one: no file below `src/replica/`, however deep, names the compressor's
 /// crate at all, under any import path, nor the store's object readers or
 /// the module they live in. The needles are split so no file holds them.
+/// The sender's origin reader and the server of its objects alone name the
+/// store's bounded decoder, through which the sender decodes origin objects
+/// (§FS-replica.9 item 2, §AR-replica.2 item 1); every other needle holds
+/// for them too.
 #[test]
 fn no_replica_code_decodes_an_object() {
+    let bounded = concat!("store::", "checked");
     let needles = [
         concat!("zs", "td"),
         concat!("Deco", "der"),
         concat!("objects::", "open"),
         concat!("objects::", "{"),
         concat!("checked::", "open"),
-        concat!("store::", "checked"),
+        bounded,
     ];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/replica");
+    let sender = [dir.join("origin.rs"), dir.join("serve.rs")];
     for p in sources(&dir) {
         let text = fs::read_to_string(&p).unwrap();
         for n in needles {
+            if n == bounded && sender.contains(&p) {
+                continue;
+            }
             assert!(!text.contains(n), "{} names {n}", p.display());
         }
     }
