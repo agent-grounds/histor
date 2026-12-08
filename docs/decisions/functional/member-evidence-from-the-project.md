@@ -31,7 +31,10 @@ could trace `complete`, and an agent task with no invocation record never
 showed, because the spawn record that names it was never held. Reading the
 project's records into the member's own capture fixes the plans already laid
 as well as new ones, which a change of rhei's layout could not, and keeps one
-root, one id and one work per member.
+root, one id and one work per member. It holds what rhei recorded and no
+more: an invocation of an earlier run whose start record rhei never wrote
+stays a `rhei-prompts` gap
+([§DF-every-invocation-has-its-start-record](every-invocation-has-its-start-record.md#df-every-invocation-has-its-start-record-rhei-prompts-is-graded-per-agent-invocation)).
 
 Choosing records by task rather than by the invocation ids the root's
 accounting names keeps a start record whose invocation record was never

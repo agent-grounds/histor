@@ -2870,7 +2870,16 @@ capability.
    and a `gap` naming the missing count otherwise. Its start records are its
    own under `runtime/evidence/runs/` and, for a Panta member, its project's
    under `.panta/runtime/evidence/runs/`, each naming an object at its own
-   prefix ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)). A root whose start records
+   prefix ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)). It is also a `gap` when any agent invocation
+   has no start record: an invocation record whose `invocation_id` no held
+   start record names, at either place, as one of a run made before rhei
+   recorded evidence, with reason `N of M agent invocations without a start
+   record`, where M counts the invocation records naming an
+   `invocation_id`; with missing bytes too, both reasons are given, that one
+   first, joined by `; `. A record naming no `invocation_id` cannot be
+   matched and is not counted.
+   [§DF-every-invocation-has-its-start-record](docs/decisions/functional/every-invocation-has-its-start-record.md#df-every-invocation-has-its-start-record-rhei-prompts-is-graded-per-agent-invocation)
+   A root whose start records
    name none, as a root made before rhei recorded evidence, is a `gap` with
    reason `missing_evidence`; so is its `accounting` row when it holds no
    invocation record. Absence is no positive reason

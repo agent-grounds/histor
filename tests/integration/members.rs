@@ -57,7 +57,7 @@ pub fn member(
 
 /// Stores `bytes` as a rhei evidence object of the project and returns the
 /// value a start record keeps of them.
-fn retain(project: &Path, bytes: &[u8]) -> Value {
+pub fn retain(project: &Path, bytes: &[u8]) -> Value {
     let h = sha256(bytes);
     let dir = project.join("runtime/evidence/objects/sha256");
     fs::create_dir_all(&dir).unwrap();
@@ -108,7 +108,7 @@ pub fn keep_root(env: &Env, root: &Path) -> Value {
 }
 
 /// The coverage row of `source` for `subject` in a record's body.
-fn row(b: &Value, source: &str, subject: &str) -> Value {
+pub fn row(b: &Value, source: &str, subject: &str) -> Value {
     let rows = b["coverage"].as_array().unwrap();
     let found = rows
         .iter()

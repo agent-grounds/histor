@@ -714,12 +714,15 @@ fn walk(dir: &Path, rel: &[u8], inv: &mut Inventory) -> Result<(), Error> {
 }
 
 /// Marks the recorded prompts and configs among the evidence objects, by the
-/// hashes rhei's start records name, and grades `rhei-prompts`. A root whose
-/// start records name no recorded prompt holds none: absence is no positive
+/// hashes rhei's start records name, and grades `rhei-prompts`, an agent
+/// invocation with no start record among its gaps. A root whose start
+/// records name no recorded prompt holds none: absence is no positive
 /// reason, so it is a `gap`, never `not_applicable`.
 /// §FS-sources.5 item 3 §FS-coverage.1 §FS-workspace.1
+/// §DF-every-invocation-has-its-start-record
 fn prompts(target: &str, inv: &mut Inventory) {
     let mut expected: Vec<(&[u8], String, &'static str)> = Vec::new();
+    let mut started: BTreeSet<String> = BTreeSet::new();
     for f in &inv.files {
         // A member's start records are its own and its project's, each
         // naming objects at its own prefix. §FS-workspace.1
@@ -727,6 +730,7 @@ fn prompts(target: &str, inv: &mut Inventory) {
         if p.starts_with(b"runtime/evidence/runs/") && p.ends_with(b".start.json") {
             let parsed = f.body.read().ok();
             if let Some(v) = parsed.and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+                started.extend(id_of(&v["invocation_id"]).map(str::to_owned));
                 for (key, kind) in [("prompt", "prompt"), ("config", "config")] {
                     let r = &v[key];
                     if r["stored"] == "original" {
@@ -750,15 +754,30 @@ fn prompts(target: &str, inv: &mut Inventory) {
             _ => missing += 1,
         }
     }
-    let state = match (expected.is_empty(), missing) {
+    // Every agent invocation's prompt is recorded by its start record.
+    // §DF-every-invocation-has-its-start-record
+    let invoked: Vec<String> = inv
+        .files
+        .iter()
+        .filter(|f| is_invocation(&f.path))
+        .filter_map(|f| serde_json::from_slice::<Value>(&f.body.read().ok()?).ok())
+        .filter_map(|v| id_of(&v["invocation_id"]).map(str::to_owned))
+        .collect();
+    let unstarted = invoked.iter().filter(|i| !started.contains(*i)).count();
+    let mut gaps = Vec::new();
+    if missing > 0 {
+        gaps.push(format!("{missing} recorded bytes missing"));
+    }
+    if unstarted > 0 {
+        let m = invoked.len();
+        gaps.push(format!(
+            "{unstarted} of {m} agent invocations without a start record"
+        ));
+    }
+    let state = match (expected.is_empty(), gaps.is_empty()) {
         (true, _) => coverage(target, "rhei-prompts", "gap", MISSING_EVIDENCE),
-        (false, 0) => coverage(target, "rhei-prompts", "present", ""),
-        (false, n) => coverage(
-            target,
-            "rhei-prompts",
-            "gap",
-            &format!("{n} recorded bytes missing"),
-        ),
+        (false, true) => coverage(target, "rhei-prompts", "present", ""),
+        (false, false) => coverage(target, "rhei-prompts", "gap", &gaps.join("; ")),
     };
     inv.coverage.push(state);
 }

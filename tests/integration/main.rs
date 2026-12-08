@@ -7,6 +7,7 @@
 compile_error!("replica-proof builds the replica proof's runner alone: --test replica");
 
 mod append;
+mod attempts;
 mod audit;
 mod capture;
 mod common;
