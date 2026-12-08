@@ -41,8 +41,8 @@ fn ended(p: Peer, o: &Origin, exit: i32) -> Value {
 /// An intent that lands after a record frame, its bytes still present,
 /// aborts the unit before a byte of the object is sent: the `HEAD` read
 /// before the object finds it. The scope is held, with no receipt.
-#[test]
-fn a_new_intent_before_an_object_aborts_with_no_byte_sent() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_new_intent_before_an_object_aborts_with_no_byte_sent() {
     let o = Origin::new("erase-before-object");
     let secret = b"TOKEN=SYNTHETIC-BEFORE-OBJECT\n";
     let x = format!("object:{}", sha256(secret));
@@ -65,8 +65,8 @@ fn a_new_intent_before_an_object_aborts_with_no_byte_sent() {
 /// deletes bytes a later unit names: `HEAD` is read again before that
 /// unit's pre-pass, so the unit waits, counted in `erased_in_flight`, and
 /// the scope is never `bytes_missing`.
-#[test]
-fn an_erasure_between_units_defers_the_next_unit() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_erasure_between_units_defers_the_next_unit() {
     let o = Origin::new("erase-between");
     let r1 = append(&o.vault, &[WORK_A], Some(b"kept body\n"));
     let secret = b"TOKEN=SYNTHETIC-BETWEEN\n";
@@ -116,8 +116,8 @@ fn an_erasure_between_units_defers_the_next_unit() {
 /// unit runs through the intent, and home, which stages nothing for a
 /// `gone`, asks for the object after each record. Both are answered `gone`
 /// and the unit commits.
-#[test]
-fn a_later_record_asks_again_for_an_object_answered_gone() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_later_record_asks_again_for_an_object_answered_gone() {
     let o = Origin::new("erase-asked-twice");
     let secret = b"TOKEN=SYNTHETIC-TWICE\n";
     let x = format!("object:{}", sha256(secret));
@@ -140,8 +140,8 @@ fn a_later_record_asks_again_for_an_object_answered_gone() {
 /// the object its unit's intent erases, answered `gone`, is a request the
 /// sender forbids and a fault of the organization, and no receipt is
 /// stored. §FS-replica.9 item 5 §FS-replica.13 item 6
-#[test]
-fn the_same_record_asking_again_for_an_object_answered_gone_is_forbidden() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_same_record_asking_again_for_an_object_answered_gone_is_forbidden() {
     let o = Origin::new("erase-asked-again");
     let secret = b"TOKEN=SYNTHETIC-ASKED-AGAIN\n";
     let x = format!("object:{}", sha256(secret));

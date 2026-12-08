@@ -118,8 +118,8 @@ pub fn keyed(intent: &str, why: &str) -> Value {
 /// Only an acknowledgement bound to an intent a receipt covered, with its
 /// digest and `live_removed`, is stored, and echoed by the next hello
 /// alone; one whose intent no receipt covers yet passes once one does.
-#[test]
-fn only_an_acknowledgement_bound_to_a_covered_intent_passes() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn only_an_acknowledgement_bound_to_a_covered_intent_passes() {
     let o = Origin::new("acks-binding");
     verify_with(&o, &owner_verifier());
     let x = captured(&o, b"TOKEN=SYNTHETIC-ACK-X\n");
@@ -253,8 +253,8 @@ fn only_an_acknowledgement_bound_to_a_covered_intent_passes() {
 /// A verifier that never ran rejects as `not_run` and is no fault; a bad
 /// signature, or none, is an organization fault recorded once, which ends
 /// every scope of the run `refused`.
-#[test]
-fn a_bad_signature_is_an_organization_fault_and_an_unrun_verifier_none() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_bad_signature_is_an_organization_fault_and_an_unrun_verifier_none() {
     let o = Origin::new("acks-fault");
     let x = captured(&o, b"TOKEN=SYNTHETIC-ACK-FAULT\n");
     let a = intent(&o, &[&x]);

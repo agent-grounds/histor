@@ -38,8 +38,8 @@ fn noise(path: &Path, n: usize, seed: u64) {
 /// `budget_exceeded` at the bundle's header, discards the frames the
 /// sender had sent on, and the next session sends it. Home keeps every
 /// unit it admitted before.
-#[test]
-fn units_past_one_data_frame_and_past_the_session_budget() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn units_past_one_data_frame_and_past_the_session_budget() {
     if !has_git() {
         return;
     }
@@ -80,8 +80,8 @@ fn units_past_one_data_frame_and_past_the_session_budget() {
 /// §FS-replica.1 item 1 §FS-replica.9 item 7: `send --stdio`, its stdin and
 /// stdout cross-wired with a receive's, admits the scope; it prints
 /// nothing, and its outcome is in the state log.
-#[test]
-fn send_over_stdio_cross_wired_with_receive() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn send_over_stdio_cross_wired_with_receive() {
     if !has_git() {
         return;
     }
@@ -122,8 +122,8 @@ fn send_over_stdio_cross_wired_with_receive() {
 /// the third is refused `scope_forbidden` while they proceed, the run
 /// exits 1 with a result for each, and the next run, which offers them
 /// from the rotation on, is a no-op for both.
-#[test]
-fn several_scopes_in_one_session_one_not_enrolled() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn several_scopes_in_one_session_one_not_enrolled() {
     if !has_git() {
         return;
     }

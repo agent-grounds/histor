@@ -59,8 +59,8 @@ fn seen(p: &Pair, head: &Value, hours: u64) {
 /// terminal sends both as one unit, the body `gone`. Status shows the
 /// newest observation, the next eligibility, the custody gap and the
 /// erasure's intent pending once a receipt covers it.
-#[test]
-fn records_younger_than_the_hold_wait_and_an_attended_zero_hold_sends_them() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn records_younger_than_the_hold_wait_and_an_attended_zero_hold_sends_them() {
     if !has_git() {
         return;
     }
@@ -138,8 +138,8 @@ fn records_younger_than_the_hold_wait_and_an_attended_zero_hold_sends_them() {
 /// `--hold 0` and a forged acknowledgement's organization fault. The
 /// resume home relays clears that fault, never the scope's own code; only
 /// an accepted epoch would. §FS-replica.9 item 4 §FS-replica.13 item 6
-#[test]
-fn a_rewritten_origin_sticks_across_runs_and_no_resume_clears_it() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_rewritten_origin_sticks_across_runs_and_no_resume_clears_it() {
     if !has_git() {
         return;
     }
@@ -227,8 +227,8 @@ fn a_rewritten_origin_sticks_across_runs_and_no_resume_clears_it() {
 /// older copy put back and written again while a unit is under way, is
 /// `origin_rewritten` too: the unit is aborted, home discards it, and the
 /// code sticks to the next run. §FS-replica.9 item 4 §FS-replica.5 item 2
-#[test]
-fn an_origin_rewritten_while_a_unit_is_under_way_aborts_it_and_sticks() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_origin_rewritten_while_a_unit_is_under_way_aborts_it_and_sticks() {
     if !has_git() {
         return;
     }

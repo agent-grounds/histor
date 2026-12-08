@@ -18,8 +18,8 @@ const B: &str = "fedcba9876543210fedcba9876543210";
 
 /// §FS-replica.4 items 3 and 6: a kind home does not know refuses its
 /// scope early; the next scope goes on, and the session ends at `bye`.
-#[test]
-fn an_unknown_kind_refuses_one_scope_while_a_second_proceeds() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_unknown_kind_refuses_one_scope_while_a_second_proceeds() {
     let h = Home::new("rx-kind");
     h.enroll(&[A, B]);
     // `--offline` is the one global option receive takes.
@@ -47,8 +47,8 @@ fn an_unknown_kind_refuses_one_scope_while_a_second_proceeds() {
 /// equal `seq` and diverged by home's longer fork, each judged from the
 /// live epoch's vault opened read-only, so the vault is byte for byte as
 /// it was; only the ledger beside it gains one `offered` line a session.
-#[test]
-fn behind_and_diverged_leave_the_tree_unchanged() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn behind_and_diverged_leave_the_tree_unchanged() {
     let h = Home::new("rx-verdict");
     let (scope, vault) = h.epoch("work");
     let (r1, r2) = (
@@ -97,8 +97,8 @@ fn behind_and_diverged_leave_the_tree_unchanged() {
 /// §FS-replica.11 item 2: a missing control, a tampered one, one that
 /// names another epoch or scope, and a verifier whose bytes are not its
 /// pin each refuse the scope `epoch_control_invalid`.
-#[test]
-fn an_epoch_control_that_does_not_verify_is_invalid() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_epoch_control_that_does_not_verify_is_invalid() {
     let h = Home::new("rx-control");
     let (c, d, e, f) = (
         "c".repeat(32),
@@ -149,8 +149,8 @@ fn an_epoch_control_that_does_not_verify_is_invalid() {
 /// and after the verifier. What is moved in is itself a valid control, so a
 /// home that read it once, after the verifier, would take it: `noop` on
 /// epoch 1, and on epoch 2 `epoch_unaccepted` relaying it.
-#[test]
-fn a_control_that_changes_while_it_is_verified_is_invalid() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_control_that_changes_while_it_is_verified_is_invalid() {
     let h = Home::new("rx-swap");
     let record = h.control.join(format!("epochs/{A}.e1.json"));
     let sig = record.with_extension("json.sig");
@@ -202,8 +202,8 @@ fn a_control_that_changes_while_it_is_verified_is_invalid() {
 
 /// §FS-replica.3 item 1: two scope ids sharing their first 8 hex digits
 /// name distinct epoch vaults and controls.
-#[test]
-fn ids_sharing_an_8_hex_prefix_get_distinct_paths() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn ids_sharing_an_8_hex_prefix_get_distinct_paths() {
     let h = Home::new("rx-prefix");
     let (scope, vault) = h.epoch("work");
     let rest = if scope[8..] == "0".repeat(24) {

@@ -109,8 +109,8 @@ fn planted(o: &Origin) -> String {
 /// exact canonical shape: an extra key, another schema, or other bytes of
 /// the same object. The right one clears the fault for the next run, which
 /// sends.
-#[test]
-fn only_a_resume_of_this_fault_clears_the_organization() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn only_a_resume_of_this_fault_clears_the_organization() {
     let o = Origin::new("resume-org");
     control_verifier(&o);
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
@@ -189,8 +189,8 @@ fn only_a_resume_of_this_fault_clears_the_organization() {
 /// A resume clears the organization's fault but never a scope's own
 /// `origin_rewritten` or `replica_home_regressed`, which the hello still
 /// carries; with no fault left, a resume is read as nothing.
-#[test]
-fn no_resume_clears_a_scopes_own_code() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn no_resume_clears_a_scopes_own_code() {
     for code in ["origin_rewritten", "replica_home_regressed"] {
         let o = Origin::new(&format!("resume-{}", &code[..6]));
         control_verifier(&o);

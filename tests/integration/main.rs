@@ -1,6 +1,11 @@
 //! Integration tests: the `histor` binary run against vaults in fresh
 //! temporary homes, with synthetic data only.
 
+// With `replica-proof` the replica tests are plain functions for the proof's
+// runner, and none of them would run here.
+#[cfg(feature = "replica-proof")]
+compile_error!("replica-proof builds the replica proof's runner alone: --test replica");
+
 mod append;
 mod audit;
 mod capture;

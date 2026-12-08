@@ -32,8 +32,8 @@ fn via(o: &Origin, script: &str, extra: &[&str]) -> (crate::common::Run, Duratio
 
 /// A home that reads nothing and answers nothing is `transport_failed`
 /// once the stall passes, and its child is killed.
-#[test]
-fn a_home_that_never_answers_is_transport_failed_within_the_stall() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_home_that_never_answers_is_transport_failed_within_the_stall() {
     let o = Origin::new("timers-silent");
     let (r, took) = via(&o, "exec sleep 1000", &[]);
     assert_eq!(r.code, 1);
@@ -49,8 +49,8 @@ fn a_home_that_never_answers_is_transport_failed_within_the_stall() {
 
 /// A child that answers and then ignores the end of its input is killed
 /// after the grace, not waited on.
-#[test]
-fn a_child_that_outlives_bye_is_killed_after_the_grace() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_child_that_outlives_bye_is_killed_after_the_grace() {
     let o = Origin::new("timers-grace");
     let file = o.env.dir.join("home.frames");
     fs::write(&file, frame(STATE, &state(&o.scope, "noop", Value::Null))).unwrap();
@@ -66,8 +66,8 @@ fn a_child_that_outlives_bye_is_killed_after_the_grace() {
 /// A forced command whose home stops reading mid-object is
 /// `transport_failed` once the stall passes: one error on stderr, and the
 /// outcome in the state log.
-#[test]
-fn a_stdio_run_that_stalls_still_logs_its_outcome() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_stdio_run_that_stalls_still_logs_its_outcome() {
     let o = Origin::new("timers-stdio");
     let x = pattern_object(&o.vault, 256 << 10, 0, None);
     append_record(

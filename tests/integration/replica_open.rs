@@ -49,8 +49,8 @@ fn with_body(tag: &str, body: &[u8]) -> (Origin, std::path::PathBuf) {
 
 /// A FIFO object is refused at once, never read; a final symlink is
 /// refused with `ELOOP`; a second link is refused.
-#[test]
-fn a_fifo_a_symlink_and_a_hardlink_are_refused() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_fifo_a_symlink_and_a_hardlink_are_refused() {
     let (o, file) = with_body("open-fifo", b"fifo body\n");
     fs::remove_file(&file).unwrap();
     assert!(Command::new("mkfifo")
@@ -89,8 +89,8 @@ fn a_fifo_a_symlink_and_a_hardlink_are_refused() {
 
 /// Files `origin_uid` does not own are refused, the first of them
 /// `VAULT_FORMAT`, before anything is offered.
-#[test]
-fn a_file_another_uid_owns_is_refused() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_file_another_uid_owns_is_refused() {
     let (o, _) = with_body("open-owner", b"owner body\n");
     let text = fs::read_to_string(&o.config).unwrap();
     let other = format!("origin_uid = {}", o.uid() + 1);
@@ -120,8 +120,8 @@ fn a_file_another_uid_owns_is_refused() {
 /// is read: the gate gives no path containment, and what is read still
 /// hashes to its id. A non-owner file behind it is refused, in `origin`'s
 /// unit tests, since a test cannot make one.
-#[test]
-fn a_swapped_intermediate_directory_is_read() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_swapped_intermediate_directory_is_read() {
     let o = Origin::new("open-swapped");
     let r1 = append(&o.vault, &[WORK_A], Some(b"swapped body\n"));
     let dir = record_path(&o.vault, &r1).parent().unwrap().to_path_buf();
@@ -141,8 +141,8 @@ fn a_swapped_intermediate_directory_is_read() {
 
 /// An object rewritten between the pre-pass and its stream does not hash
 /// to its id: the unit is aborted and the scope ends `object_mismatch`.
-#[test]
-fn an_object_rewritten_mid_read_is_object_mismatch() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_object_rewritten_mid_read_is_object_mismatch() {
     let (o, file) = with_body("open-rewritten", b"the first body\n");
     let mut p = o.stdio(&[]);
     p.expect(HELLO);
@@ -180,8 +180,8 @@ fn an_object_rewritten_mid_read_is_object_mismatch() {
 /// `max_object_bytes` is `unit_too_large` for the object, and bytes that
 /// are no zstd frame, or a frame with bytes after it, are `object_mismatch`;
 /// each before any record frame, and again on the next run.
-#[test]
-fn crafted_frames_end_the_scope_before_any_record() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn crafted_frames_end_the_scope_before_any_record() {
     let o = Origin::new("open-big");
     let big = pattern_object(&o.vault, (1 << 20) + 1, 0, None);
     append_record(
@@ -208,8 +208,8 @@ fn crafted_frames_end_the_scope_before_any_record() {
 
 /// A record past `max_record_bytes` is refused for the record, before any
 /// record frame, and again on the next run.
-#[test]
-fn an_oversized_record_is_refused_on_every_run() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_oversized_record_is_refused_on_every_run() {
     let o = Origin::new("open-record");
     let work: Vec<String> = (0..64).map(|i| format!("histor:v1:{:032x}", i)).collect();
     let work: Vec<&str> = work.iter().map(String::as_str).collect();
@@ -239,8 +239,8 @@ fn an_oversized_record_is_refused_on_every_run() {
 
 /// §FS-replica.5 item 2: a needed object deleted with no erasure is
 /// `bytes_missing`, before any record frame.
-#[test]
-fn a_missing_object_no_erasure_withholds_is_bytes_missing() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_missing_object_no_erasure_withholds_is_bytes_missing() {
     let (o, file) = with_body("open-missing", b"missing body\n");
     fs::remove_file(&file).unwrap();
     refused(&ends_before_a_record(&o), "bytes_missing", Value::Null);
@@ -288,8 +288,8 @@ pub fn pattern_object(vault: &Path, len: usize, xor: u8, file: Option<&Path>) ->
 /// bytes of its length after the pre-pass fills one data frame; that frame
 /// is held back until its end is checked, so the unit is aborted with no
 /// data frame sent, before home holds `size` bytes.
-#[test]
-fn a_last_data_frame_waits_for_the_check_of_the_end() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_last_data_frame_waits_for_the_check_of_the_end() {
     let o = Origin::new("open-last-frame");
     let id = pattern_object(&o.vault, 1 << 20, 0, None);
     append_record(

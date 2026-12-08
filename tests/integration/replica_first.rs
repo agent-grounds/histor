@@ -45,8 +45,8 @@ fn from_genesis(cmd: &mut std::process::Command, a: &str, c: &Chain) -> Peer {
 /// from genesis; a first commit into it refused `disk_full` removes the
 /// genesis `HEAD` it wrote and nothing the vault held, and the next session
 /// admits the unit again.
-#[test]
-fn a_refused_first_commit_keeps_what_a_vault_without_head_holds() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_refused_first_commit_keeps_what_a_vault_without_head_holds() {
     let (h, a, c, r1, have) = home("rx-first-held");
     let mut p = Peer::start(&mut h.command(&[]));
     p.hello(vec![offered(&a, c.offer(), &KINDS)]);
@@ -76,8 +76,8 @@ fn a_refused_first_commit_keeps_what_a_vault_without_head_holds() {
 /// leaves a vault with no `HEAD`, never one whose `HEAD` names a genesis
 /// it lost: the next session sends from genesis, admits into it, and verify
 /// finds nothing.
-#[test]
-fn a_first_commit_that_dies_removing_its_vault_is_completed_next() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_first_commit_that_dies_removing_its_vault_is_completed_next() {
     let (h, a, c, r1, have) = home("rx-first-crash");
     let directives = "admit.after_restage=edquot,epoch.after_head_removed";
     let (mut cmd, _) = armed(&h, directives);

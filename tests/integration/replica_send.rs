@@ -14,8 +14,8 @@ use crate::replica_sender::*;
 /// §FS-replica.4 item 4 §FS-replica.5 item 6 §FS-replica.9 items 6-7: two
 /// units, each record followed by its need pages, each object in data
 /// frames whose plaintext hashes to its id, each receipt stored.
-#[test]
-fn two_units_are_sent_and_each_receipt_is_stored() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn two_units_are_sent_and_each_receipt_is_stored() {
     let o = Origin::new("send-two");
     let r1 = append(&o.vault, &[WORK_A], Some(b"first body\n"));
     let r2 = append(&o.vault, &[WORK_A], Some(b"second body\n"));
@@ -93,8 +93,8 @@ fn two_units_are_sent_and_each_receipt_is_stored() {
 /// §FS-replica.1 item 1 §FS-cli.2 item 3: a relative `--via` program, both
 /// forms or neither are `usage`, exit 2; so is `--via` under `--offline`,
 /// before the configuration is read, which leaves no state directory.
-#[test]
-fn a_bad_form_is_usage_before_the_configuration_is_read() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_bad_form_is_usage_before_the_configuration_is_read() {
     let o = Origin::new("send-forms");
     for args in [
         &["--via", "ssh", "home"][..],
@@ -134,8 +134,8 @@ fn a_bad_form_is_usage_before_the_configuration_is_read() {
 /// `usage`, while 24h and 48h are accepted; `--hold 0` from a pipe is
 /// `usage`; an unknown key is `usage`; a `--scope` no row names is
 /// `scope_unknown`, exit 2.
-#[test]
-fn the_configuration_holds_at_least_a_day_and_knows_its_keys() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_configuration_holds_at_least_a_day_and_knows_its_keys() {
     let o = Origin::new("send-config");
     let rows = [("work", o.scope.as_str(), o.vault.as_path())];
     let run = |args: &[&str]| {
@@ -183,8 +183,8 @@ fn the_configuration_holds_at_least_a_day_and_knows_its_keys() {
 /// ignored; a config id other than the vault's genesis is
 /// `identity_conflict` for that scope alone, in its own result, and the
 /// process exits 1, never 2.
-#[test]
-fn identity_conflict_refuses_one_scope_and_exits_1() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn identity_conflict_refuses_one_scope_and_exits_1() {
     let o = Origin::new("send-identity");
     let other = "0123456789abcdef0123456789abcdef";
     o.configure(
@@ -235,8 +235,8 @@ fn identity_conflict_refuses_one_scope_and_exits_1() {
 /// §FS-replica.9 item 6: a second run while the first holds the state
 /// lock is `lock_failed`, exit 1; a group-writable state directory is
 /// `usage`.
-#[test]
-fn a_second_run_is_lock_failed_and_a_writable_state_is_usage() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_second_run_is_lock_failed_and_a_writable_state_is_usage() {
     let o = Origin::new("send-lock");
     let mut first = o.stdio(&[]);
     first.expect(HELLO);
@@ -267,8 +267,8 @@ fn a_second_run_is_lock_failed_and_a_writable_state_is_usage() {
 /// §FS-replica.9 item 8 §FS-replica.1 item 1: a transport that exits at
 /// once is `transport_failed`; the receipt an earlier run stored survives,
 /// and the marker the program writes to its stderr appears nowhere.
-#[test]
-fn an_early_exit_is_transport_failed_and_keeps_the_receipt() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_early_exit_is_transport_failed_and_keeps_the_receipt() {
     let o = Origin::new("send-early");
     let r1 = append(&o.vault, &[WORK_A], Some(b"kept\n"));
     let mut p = o.stdio(&[]);
@@ -302,8 +302,8 @@ fn an_early_exit_is_transport_failed_and_keeps_the_receipt() {
 /// §FS-replica.9 item 7 §FS-cli.4: scopes ending `noop`, refused by home
 /// and `identity_conflict` print three envelopes in the offered order, with
 /// an empty stderr, and exit 1.
-#[test]
-fn mixed_outcomes_print_three_envelopes_and_exit_1() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn mixed_outcomes_print_three_envelopes_and_exit_1() {
     let o = Origin::new("send-mixed");
     let second = o.env.init("second");
     let id2 = read_record(&second, &head(&second))["scope"]

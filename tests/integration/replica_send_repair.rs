@@ -69,8 +69,8 @@ fn closed(o: &Origin, mut p: Peer, exit: i32) -> Value {
 /// An id of the receipted range is served, its plaintext hashing to its id;
 /// after an intent alone erases another, past the receipt, that one is
 /// `gone` in the next page, and never sent.
-#[test]
-fn a_receipted_id_is_served_and_one_a_new_intent_erases_is_gone() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_receipted_id_is_served_and_one_a_new_intent_erases_is_gone() {
     let (o, records, objects) = receipted("repair-serve", &[b"repair one\n", b"repair two\n"]);
     let mut p = repairing(&o, "noop", head_of(2, &records[1]));
     p.send(NEED, &json!({ "ids": [objects[0]] }));
@@ -86,8 +86,8 @@ fn a_receipted_id_is_served_and_one_a_new_intent_erases_is_gone() {
 
 /// An intent alone past the receipt withholds its target from repair before
 /// the session starts: `gone`, and the intent then goes home as a unit.
-#[test]
-fn an_intent_past_the_receipt_withholds_its_target_from_repair() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_intent_past_the_receipt_withholds_its_target_from_repair() {
     let (o, records, objects) = receipted("repair-intent", &[b"TOKEN=SYNTHETIC-REPAIR\n"]);
     let header = json!({"targets": [objects[0]], "reason_code": "owner_request",
                         "authority_ref": null, "intent": null});
@@ -105,8 +105,8 @@ fn an_intent_past_the_receipt_withholds_its_target_from_repair() {
 
 /// An id that only a record past the receipt names is held bytes: asking
 /// for it in a repair page ends the session.
-#[test]
-fn a_repair_of_an_id_named_past_the_receipt_is_a_violation() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_repair_of_an_id_named_past_the_receipt_is_a_violation() {
     let (o, records, _) = receipted("repair-past", &[b"repair kept\n"]);
     let later = b"TOKEN=SYNTHETIC-HELD\n";
     append(&o.vault, &[WORK_A], Some(later));
@@ -120,8 +120,8 @@ fn a_repair_of_an_id_named_past_the_receipt_is_a_violation() {
 
 /// A scope the sender judged regressed serves no byte: an id of its
 /// receipted range is answered `gone`.
-#[test]
-fn a_refused_scope_answers_repair_ids_gone() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_refused_scope_answers_repair_ids_gone() {
     let (o, _, objects) = receipted("repair-refused", &[b"repair regressed\n"]);
     let mut p = repairing(&o, "send", Value::Null);
     p.send(NEED, &json!({ "ids": [objects[0]] }));
@@ -133,8 +133,8 @@ fn a_refused_scope_answers_repair_ids_gone() {
 /// A receipted object hardlinked elsewhere, or deleted with no erasure, is
 /// answered `gone` and ends the scope with its fault: reported, never
 /// skipped.
-#[test]
-fn an_unreadable_repair_object_is_gone_and_ends_the_scope() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_unreadable_repair_object_is_gone_and_ends_the_scope() {
     for (tag, case) in [
         ("link", json!({"case": "hardlink"})),
         ("missing", Value::Null),
@@ -165,8 +165,8 @@ fn an_unreadable_repair_object_is_gone_and_ends_the_scope() {
 /// A scope's repair pages name at most the repair list's 4096 ids: a home
 /// that pages on past them, even for a refused scope that answers each
 /// `gone`, here one judged diverged, ends the session with a fault.
-#[test]
-fn more_repair_ids_than_a_list_holds_is_a_violation() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn more_repair_ids_than_a_list_holds_is_a_violation() {
     let (o, _, _) = receipted("repair-endless", &[b"repair cap\n"]);
     let fork = head_of(1, &format!("record:{}", "e".repeat(64)));
     let mut ids: Vec<String> = (0..4097u32)
@@ -342,8 +342,8 @@ fn torn(tag: &str, erase: bool) -> (Value, Vec<(Value, Value)>) {
 /// scope with `object_mismatch`, or `transport_failed` when a new erasure
 /// explains the failure, and the scope not yet reached with
 /// `transport_failed`.
-#[test]
-fn a_repair_read_that_fails_after_its_header_ends_the_session() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_repair_read_that_fails_after_its_header_ends_the_session() {
     let failed = (json!("failed"), json!("transport_failed"));
     let (code, results) = torn("repair-torn", false);
     assert_eq!(code, "object_mismatch");

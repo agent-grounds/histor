@@ -24,8 +24,8 @@ use crate::replica_status::status;
 const UNRUN: &str =
     "/usr/bin/true@sha256:0000000000000000000000000000000000000000000000000000000000000000";
 
-#[test]
-fn an_erasure_home_confirmed_is_acknowledged_verified_echoed_and_relayed_no_more() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_erasure_home_confirmed_is_acknowledged_verified_echoed_and_relayed_no_more() {
     if !has_git() {
         return;
     }

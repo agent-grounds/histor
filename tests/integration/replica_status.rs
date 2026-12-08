@@ -91,8 +91,8 @@ fn snapshot(dir: &std::path::Path) -> Vec<(String, Vec<u8>, u32)> {
 /// receipt as regression evidence, the last run and the custody gap, and
 /// the same under `--offline`, with no program on `PATH`, and with no
 /// network, while the state directory is left as it was.
-#[test]
-fn status_shows_the_local_state_with_no_transport() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn status_shows_the_local_state_with_no_transport() {
     let o = Origin::new("status-local");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let r2 = append(&o.vault, &[WORK_A], Some(b"two\n"));
@@ -187,8 +187,8 @@ fn status_shows_the_local_state_with_no_transport() {
 
 /// A largest record at 60% of the cap is flagged, one at 40% is not; a
 /// scope's own sticky code shows.
-#[test]
-fn a_record_at_sixty_percent_of_the_cap_is_flagged() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_record_at_sixty_percent_of_the_cap_is_flagged() {
     let o = Origin::new("status-cap");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let mut p = o.stdio(&[]);
@@ -220,8 +220,8 @@ fn a_record_at_sixty_percent_of_the_cap_is_flagged() {
 /// A state directory others may write is `usage`, a state file that does
 /// not decode is `io_failed`, exit 1, and a `--scope` no row names is
 /// `scope_unknown`, exit 2.
-#[test]
-fn status_refuses_a_state_it_cannot_trust_or_read() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn status_refuses_a_state_it_cannot_trust_or_read() {
     let o = Origin::new("status-refused");
     append(&o.vault, &[WORK_A], Some(b"one\n"));
     let refused = |mut cmd: Command| {
@@ -277,8 +277,8 @@ fn status_refuses_a_state_it_cannot_trust_or_read() {
 
 /// An origin status cannot read shows a null `origin` and a null custody
 /// gap count, and status still answers.
-#[test]
-fn an_unreadable_origin_is_null() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_unreadable_origin_is_null() {
     let o = Origin::new("status-no-origin");
     append(&o.vault, &[WORK_A], Some(b"one\n"));
     let gone = Path::new("/nonexistent/histor-vault");
@@ -292,8 +292,8 @@ fn an_unreadable_origin_is_null() {
 
 /// Status takes no lock: while a send holds it mid-session, so that a
 /// second send is `lock_failed`, status answers at once.
-#[test]
-fn status_answers_while_a_send_holds_the_lock() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn status_answers_while_a_send_holds_the_lock() {
     let o = Origin::new("status-locked");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let mut p = o.stdio(&[]);
@@ -314,8 +314,8 @@ fn status_answers_while_a_send_holds_the_lock() {
 
 /// A scope's last run is found however far back the log holds it: behind
 /// megabytes of another scope's runs and a line too long to read.
-#[test]
-fn a_last_run_far_back_in_the_log_is_found() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_last_run_far_back_in_the_log_is_found() {
     let o = Origin::new("status-log");
     append(&o.vault, &[WORK_A], Some(b"one\n"));
     failed_run(&o, &[]);

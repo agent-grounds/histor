@@ -76,8 +76,8 @@ fn accepted() -> (Value, Value, Vec<Value>) {
 /// and changes nothing, with `corrected` at the intent or below it, where
 /// the rewritten chain's `seq` alone would ask nothing of it; one with X is
 /// accepted.
-#[test]
-fn a_covered_intent_the_rewritten_chain_keeps_is_required() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_covered_intent_the_rewritten_chain_keeps_is_required() {
     for at_seq in [2u64, 1] {
         let (o, r, at) = receipted(&format!("rewritten-kept-{at_seq}"), x_erased);
         set_head(&o.vault, &r[1]);
@@ -102,8 +102,8 @@ fn a_covered_intent_the_rewritten_chain_keeps_is_required() {
 /// asked of the carried set: W's, rewound under the receipt to X and below
 /// a `corrected` at or past the receipt's `seq` or above one at X; and W's
 /// again past a receipt that covered no intent, below `corrected`.
-#[test]
-fn an_erase_intent_home_never_received_is_not_required() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_erase_intent_home_never_received_is_not_required() {
     for at_seq in [1u64, 4] {
         let (o, r, at) = receipted(&format!("rewritten-unsent-{at_seq}"), x_erased);
         set_head(&o.vault, &r[0]);

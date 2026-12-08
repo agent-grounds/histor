@@ -20,6 +20,10 @@ zstd = "0.13"
 # test build only: a check of the release artifact proves it absent.
 [features]
 failpoints = []
+# The replica's proof runner, which calls each replica integration test as a
+# plain function inside its isolation: with it, those functions are no libtest
+# tests. Only `--test replica` builds with it.
+replica-proof = ["failpoints"]
 
 [[test]]
 name = "integration"

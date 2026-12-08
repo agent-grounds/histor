@@ -37,8 +37,8 @@ fn code(err: &str) -> Value {
 /// is the unit's, its one `unit` line is written beside the cut's
 /// `transport_failed` line, the session exits 1 with that envelope and
 /// sends no receipt, and no buffer is left.
-#[test]
-fn a_cut_lets_a_commit_under_way_finish_and_sends_no_receipt() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_cut_lets_a_commit_under_way_finish_and_sends_no_receipt() {
     let (h, a, mut c) = home("rx-cut-commit");
     let x = vec![b'x'; 1000];
     let r1 = c.capture(&[&oid(&x)]);
@@ -67,8 +67,8 @@ fn a_cut_lets_a_commit_under_way_finish_and_sends_no_receipt() {
 /// limits cut after it replaced one object writes its one `repaired` line:
 /// of x and z listed, x is replaced, then the peer stalls; the session
 /// exits 1 with `transport_failed`, and verify finds z alone.
-#[test]
-fn a_cut_repair_batch_writes_its_line() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_cut_repair_batch_writes_its_line() {
     let (h, a, mut c) = home("rx-cut-repair");
     let (x, z): (&[u8], &[u8]) = (b"x bytes", b"z bytes");
     let r1 = c.capture(&[&oid(x), &oid(z)]);

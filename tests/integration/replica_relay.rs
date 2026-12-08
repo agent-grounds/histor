@@ -57,8 +57,8 @@ pub fn acked(scope: &str, n: &str, intent: &str) -> Value {
 /// `.acked` and it is never relayed again. A name of no acknowledgement's
 /// form, an epoch not enrolled, a missing or oversized file and a
 /// directory in a statement's place are passed over.
-#[test]
-fn an_acknowledgement_is_relayed_verbatim_until_echoed_and_never_after() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_acknowledgement_is_relayed_verbatim_until_echoed_and_never_after() {
     let h = Home::new("rx-acks");
     h.enroll(&[A, B]);
     let (a1, a2) = (
@@ -121,8 +121,8 @@ fn an_acknowledgement_is_relayed_verbatim_until_echoed_and_never_after() {
 
 /// The organization's resume record goes, verbatim with its signature, in
 /// the session's first state frame and no other. §FS-replica.13 item 6
-#[test]
-fn the_resume_record_goes_in_the_first_state_frame_alone() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_resume_record_goes_in_the_first_state_frame_alone() {
     let h = Home::new("rx-resume");
     h.enroll(&[A, B]);
     let path = h.control.join("resume").join("demo.json");
@@ -140,8 +140,8 @@ fn the_resume_record_goes_in_the_first_state_frame_alone() {
 /// A state frame carries its scope's acknowledgements in the order of
 /// their names while it stays within the frame's cap and at most 256 of
 /// them; the rest wait for a later session. §FS-replica.4 item 3
-#[test]
-fn a_state_frame_relays_within_its_cap_and_the_rest_wait() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_state_frame_relays_within_its_cap_and_the_rest_wait() {
     let h = Home::new("rx-acks-bounds");
     h.enroll(&[A, B]);
     let big = |i: usize| vec![b'a' + (i % 26) as u8; 60 << 10];

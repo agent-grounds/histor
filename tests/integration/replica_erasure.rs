@@ -68,8 +68,8 @@ pub fn error(out: &Output) -> Value {
 /// erase-confirm deletes exactly the intent's targets, writes no record
 /// and leaves `HEAD`, `refs/` and `index/` byte for byte; a rerun finds
 /// them gone and changes nothing; each writes its ledger line.
-#[test]
-fn erase_confirm_deletes_only_the_targets_and_a_rerun_changes_nothing() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn erase_confirm_deletes_only_the_targets_and_a_rerun_changes_nothing() {
     let h = Home::new("rx-confirm");
     let (scope, vault, objects, intent) = epoch(&h, 1);
     let before = kept(&vault);
@@ -111,8 +111,8 @@ fn erase_confirm_deletes_only_the_targets_and_a_rerun_changes_nothing() {
 /// An id that is no erase-intent of the epoch's chain is `selector_invalid`,
 /// exit 2; arguments out of form are `usage`, exit 2; an epoch, scope or
 /// uid not enrolled is `scope_forbidden`, exit 1. None deletes a byte.
-#[test]
-fn erase_confirm_refuses_what_is_no_intent_or_no_enrolled_epoch() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn erase_confirm_refuses_what_is_no_intent_or_no_enrolled_epoch() {
     let h = Home::new("rx-confirm-refused");
     let (scope, vault, objects, intent) = epoch(&h, 2);
     let before = tree_hash(&vault);
@@ -148,8 +148,8 @@ fn erase_confirm_refuses_what_is_no_intent_or_no_enrolled_epoch() {
 
 /// A run stopped after its first deletion leaves the rest, and the rerun
 /// completes it.
-#[test]
-fn a_rerun_completes_an_erase_confirm_stopped_after_one_deletion() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_rerun_completes_an_erase_confirm_stopped_after_one_deletion() {
     let h = Home::new("rx-confirm-crash");
     let (scope, vault, objects, intent) = epoch(&h, 2);
     let hex = intent.trim_start_matches("record:");
@@ -172,8 +172,8 @@ fn a_rerun_completes_an_erase_confirm_stopped_after_one_deletion() {
 /// An origin vault is never a replica epoch: `--store` is `usage`, its
 /// scope not enrolled is `scope_forbidden`, and an enrolled epoch's path
 /// that is a symlink to it is `scope_unknown`. Its bytes stay.
-#[test]
-fn erase_confirm_refuses_an_origin_vault() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn erase_confirm_refuses_an_origin_vault() {
     let h = Home::new("rx-confirm-origin");
     let origin = h.env.init("origin");
     let secret = b"TOKEN=SYNTHETIC-ORIGIN\n";

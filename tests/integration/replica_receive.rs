@@ -26,8 +26,8 @@ fn start(h: &Home) -> Peer {
 /// §FS-replica.5 item 5 §FS-replica.6 items 2-6: a new epoch's vault is
 /// created from the pinned id, each record's need page asks for its own
 /// objects, the receipt names the new head, and a second session is noop.
-#[test]
-fn a_unit_fast_forwards_a_new_epoch_and_then_is_noop() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_unit_fast_forwards_a_new_epoch_and_then_is_noop() {
     let h = Home::new("rx-ff");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -68,8 +68,8 @@ fn a_unit_fast_forwards_a_new_epoch_and_then_is_noop() {
 /// §FS-replica.14 item 5: two units commit, the third is cut by the end of
 /// input inside an object: `HEAD` is the second's, the receipts match, and
 /// the third's buffers are gone.
-#[test]
-fn a_unit_cut_by_the_end_of_input_leaves_the_committed_ones() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_unit_cut_by_the_end_of_input_leaves_the_committed_ones() {
     let h = Home::new("rx-eof");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -109,8 +109,8 @@ fn a_unit_cut_by_the_end_of_input_leaves_the_committed_ones() {
 /// §FS-replica.4 item 4: a refusal ends its scope only; the sender's frames
 /// of the open page are discarded to its `next`, and the next scope admits.
 /// An `abort` discards its unit and the scope goes on.
-#[test]
-fn a_refused_scope_does_not_stop_the_next() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_refused_scope_does_not_stop_the_next() {
     let h = Home::new("rx-next");
     let (a, b) = (scope('a'), scope('b'));
     enroll(&h, &[&a, &b], LIMITS);
@@ -141,8 +141,8 @@ fn a_refused_scope_does_not_stop_the_next() {
 /// unit withholds it is admitted through the intent; committed before the
 /// intent it is `bytes_missing`; streamed while the unit's intent targets
 /// it, `erased`.
-#[test]
-fn a_gone_object_needs_an_erasure_of_the_unit() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_gone_object_needs_an_erasure_of_the_unit() {
     let h = Home::new("rx-gone");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -195,8 +195,8 @@ fn first_record(h: &Home, c: &Chain, bytes: &[u8]) -> (u8, Value) {
 /// a policy, a genesis on the wire, a bad erase-complete link and an
 /// unpinned policy are each refused with no need frame, the last with its
 /// policy id in the refusal and the ledger.
-#[test]
-fn each_record_is_checked_before_any_need() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn each_record_is_checked_before_any_need() {
     let h = Home::new("rx-checks");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -254,8 +254,8 @@ fn each_record_is_checked_before_any_need() {
 /// §FS-replica.4 items 1 and 4: a record naming 10,000 objects has them
 /// asked in pages of at most 4096 ids, each page sorted; the unit `abort`
 /// ends discards every buffer and admits nothing.
-#[test]
-fn ten_thousand_objects_arrive_in_three_pages() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn ten_thousand_objects_arrive_in_three_pages() {
     let h = Home::new("rx-pages");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -289,8 +289,8 @@ fn ten_thousand_objects_arrive_in_three_pages() {
 /// §FS-replica.6 item 3: a need page is judged against the destination
 /// vault alone, so scope B naming an object held only in A gets its own
 /// copy, of another inode.
-#[test]
-fn a_scope_gets_its_own_copy_of_an_object_another_holds() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_scope_gets_its_own_copy_of_an_object_another_holds() {
     let h = Home::new("rx-copy");
     let (a, b) = (scope('a'), scope('b'));
     enroll(&h, &[&a, &b], LIMITS);
@@ -323,8 +323,8 @@ fn a_scope_gets_its_own_copy_of_an_object_another_holds() {
 
 /// §FS-replica.6 item 4: bytes that do not hash to their header's id are
 /// `object_mismatch` naming it, and leave nothing in `incoming` or the vault.
-#[test]
-fn an_object_mismatch_leaves_no_trace() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_object_mismatch_leaves_no_trace() {
     let h = Home::new("rx-mismatch");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -349,8 +349,8 @@ fn an_object_mismatch_leaves_no_trace() {
 
 /// §FS-replica.3 item 3: `incoming` and the tree on one device refuse the
 /// start, `usage` and exit 2, before any frame, unless the entry allows it.
-#[test]
-fn a_shared_device_refuses_to_start() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_shared_device_refuses_to_start() {
     let h = Home::new("rx-device");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);

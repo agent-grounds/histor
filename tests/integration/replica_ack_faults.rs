@@ -66,8 +66,8 @@ fn refused() -> (Value, Value, Value) {
 /// whichever scope the hello offers first: a scope whose verdict is `send`
 /// gets `next` with no unit, and its receipt does not move, offered after
 /// the scope the fault is found on or before it.
-#[test]
-fn a_forged_acknowledgement_holds_every_unit_of_its_run() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_forged_acknowledgement_holds_every_unit_of_its_run() {
     for sending_first in [false, true] {
         let (o, s, t, a, _, forged) = two(&format!("acks-before-units-{sending_first}"));
         if sending_first {
@@ -96,8 +96,8 @@ fn a_forged_acknowledgement_holds_every_unit_of_its_run() {
 /// The scope the fault was found on ends `refused` with the fault's code
 /// whatever its judgement; only a scope whose own code is sticky,
 /// `regressed` here, keeps it, in this run and the runs after it.
-#[test]
-fn a_fault_ends_every_scope_refused_but_one_whose_own_code_sticks() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_fault_ends_every_scope_refused_but_one_whose_own_code_sticks() {
     let (o, s, t, a, t1, forged) = two("acks-own-code");
     let (exit, _, _) = answer(&o, |id| match id == s {
         true => state(&s, "noop", head_of(2, &a)),
@@ -130,8 +130,8 @@ fn a_fault_ends_every_scope_refused_but_one_whose_own_code_sticks() {
 }
 
 /// A scope home refused ends `refused` with the fault's code, not home's.
-#[test]
-fn a_fault_ends_a_scope_home_refused_with_its_code() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_fault_ends_a_scope_home_refused_with_its_code() {
     let (o, s, t, a, t1, forged) = two("acks-home-refused");
     let (exit, _, _) = answer(&o, |id| match id == s {
         true => state(&s, "noop", head_of(2, &a)),
@@ -148,8 +148,8 @@ fn a_fault_ends_a_scope_home_refused_with_its_code() {
 
 /// A fault the sender cannot record ends `io_failed` every scope the run
 /// has not ended otherwise, and nothing is recorded.
-#[test]
-fn a_fault_that_cannot_be_recorded_ends_the_run_io_failed() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_fault_that_cannot_be_recorded_ends_the_run_io_failed() {
     let (o, s, t, a, t1, forged) = two("acks-unrecorded");
     // A directory where the fault's temporary file goes: no fault is read,
     // and none can be written.
@@ -177,8 +177,8 @@ fn a_fault_that_cannot_be_recorded_ends_the_run_io_failed() {
 /// `epoch_unaccepted`, beside a scope home refused with no fault found on
 /// it, which keeps home's code; and a forged acknowledgement on a scope
 /// whose own code is `replica_home_regressed`, that code stored first.
-#[test]
-fn an_unrecorded_fault_ends_the_scope_it_was_found_on_io_failed() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_unrecorded_fault_ends_the_scope_it_was_found_on_io_failed() {
     let (o, s, t, a, t1, forged) = two("unrecorded-on-its-scope");
     crate::replica_resume::control_verifier(&o);
     let (exit, _, _) = answer(&o, |id| match id == s {
@@ -229,8 +229,8 @@ fn an_unrecorded_fault_ends_the_scope_it_was_found_on_io_failed() {
 /// last; a control relayed again, which adds no entry, still ends its scope
 /// with its own code, and a scope held only by the organization takes the
 /// organization's.
-#[test]
-fn each_scope_a_fault_is_found_on_ends_with_that_faults_code() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn each_scope_a_fault_is_found_on_ends_with_that_faults_code() {
     let (o, s, t, a, t1, forged) = two("acks-and-control");
     crate::replica_resume::control_verifier(&o);
     let (exit, _, _) = answer(&o, |id| match id == s {

@@ -82,8 +82,8 @@ pub fn corrupt(v: &Path, id: &str) {
 /// §FS-replica.8 items 1-2: the pages ask only for listed ids a record at
 /// or below home's head names: a list of none of them opens no page, and a
 /// verdict of `behind` or `diverged` opens none whatever the list says.
-#[test]
-fn a_repair_page_asks_only_what_a_record_names() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_repair_page_asks_only_what_a_record_names() {
     let h = Home::new("rx-repair-named");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -132,8 +132,8 @@ fn a_repair_page_asks_only_what_a_record_names() {
 /// over `max_object_bytes` is `unit_too_large` from its header, and one the
 /// page does not list is a violation; each leaves the corrupt object as it
 /// was, no buffer, and no `repaired` line.
-#[test]
-fn a_replacement_that_is_not_the_object_replaces_nothing() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_replacement_that_is_not_the_object_replaces_nothing() {
     let h = Home::new("rx-repair-bad");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -192,8 +192,8 @@ fn a_replacement_that_is_not_the_object_replaces_nothing() {
 /// writes its one `repaired` line: of x and z listed, x is replaced, then
 /// bytes that are not z are `object_mismatch` naming z, and verify finds z
 /// alone.
-#[test]
-fn a_batch_refused_after_a_replacement_writes_its_line() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_batch_refused_after_a_replacement_writes_its_line() {
     let h = Home::new("rx-repair-part");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);

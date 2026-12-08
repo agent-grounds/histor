@@ -61,8 +61,8 @@ fn repairing(o: &Origin, r1: &str) -> (Peer, Value) {
 /// carried set alone: an id the fork names only past the offer, which a
 /// faithful chain would make held bytes, is `gone` and no fault, since the
 /// fork, not home, put it there. The scope stays `rewritten`.
-#[test]
-fn a_rewritten_scope_answers_every_repair_id_gone_with_no_fault() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_rewritten_scope_answers_every_repair_id_gone_with_no_fault() {
     let (o, r1) = receipted("sticky-rewritten");
     append(&o.vault, &[WORK_A], Some(b"two\n"));
     failed_run(&o, &[]);
@@ -90,8 +90,8 @@ fn a_rewritten_scope_answers_every_repair_id_gone_with_no_fault() {
 /// rewrite is said, and is judged by its carried set alone: an id the fork
 /// names only past the offer is `gone` and no fault. The receipt stays as
 /// the regression's evidence. §FS-replica.9 items 4-5 §FS-replica.13 item 6
-#[test]
-fn a_regressed_scope_found_rewritten_says_so_and_makes_no_fault() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_regressed_scope_found_rewritten_says_so_and_makes_no_fault() {
     let (o, r1) = receipted("sticky-regressed-fork");
     assert_eq!(quiet(&o, "send", Value::Null).0, 1);
     append(&o.vault, &[WORK_A], Some(b"two\n"));
@@ -121,8 +121,8 @@ fn a_regressed_scope_found_rewritten_says_so_and_makes_no_fault() {
 /// Home's refusal of a regressed scope in its repair pages leaves the scope
 /// its own code, stored, whether this run found the regression or an
 /// earlier one stored it; the refusal is no fault. §FS-replica.13 item 6
-#[test]
-fn a_regressed_scope_keeps_its_code_when_home_refuses_it_in_repair() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_regressed_scope_keeps_its_code_when_home_refuses_it_in_repair() {
     for earlier in [false, true] {
         let (o, _) = receipted(&format!("sticky-refused-{earlier}"));
         if earlier {
@@ -152,8 +152,8 @@ fn a_regressed_scope_keeps_its_code_when_home_refuses_it_in_repair() {
 /// A scope regressed in an earlier run answers a receipted id `gone`; a
 /// held id still ends the session with a fault, and the scope keeps its own
 /// code as its result. §FS-replica.13 item 6
-#[test]
-fn a_regressed_scope_keeps_its_code_when_home_asks_for_held_bytes() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_regressed_scope_keeps_its_code_when_home_asks_for_held_bytes() {
     let (o, r1) = receipted("sticky-regressed");
     let (code, _, _) = quiet(&o, "send", Value::Null);
     assert_eq!(code, 1);
@@ -183,8 +183,8 @@ fn a_regressed_scope_keeps_its_code_when_home_asks_for_held_bytes() {
 /// While the organization is sticky, a receipted id is `gone`; a held id
 /// is a second fault, whose `prior` is the first's id, and the scope, held
 /// by the organization alone, ends `refused` with `protocol_violation`.
-#[test]
-fn an_organization_fault_answers_gone_and_records_a_second_fault() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_organization_fault_answers_gone_and_records_a_second_fault() {
     let (o, r1) = receipted("sticky-org");
     let first = json!({"organization": "demo", "cause": "ack", "scope": o.scope,
                        "epoch": "1", "at": ago(1), "prior": null});

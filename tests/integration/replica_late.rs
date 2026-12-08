@@ -75,8 +75,8 @@ fn ended(r: &Value) -> (&Value, &Value) {
 /// `bytes_missing` and sends `next` unread. The next scope's first read,
 /// past its record or in its repair pages, is home's refusal: it is kept,
 /// the scope goes on, and the first keeps its own code.
-#[test]
-fn a_late_refusal_is_read_in_the_next_scope_and_keeps_the_sender_s_code() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_late_refusal_is_read_in_the_next_scope_and_keeps_the_sender_s_code() {
     for repair in [false, true] {
         let o = Origin::new("late-next-scope");
         let policy = policy_for(&o.vault, "capture").unwrap();
@@ -127,8 +127,8 @@ fn a_late_refusal_is_read_in_the_next_scope_and_keeps_the_sender_s_code() {
 /// object's header: the unit is aborted and its scope `held`, which home's
 /// late refusal then ends with home's code, whether the next scope reads it
 /// or the sender does after `bye`. With no refusal the scope stays `held`.
-#[test]
-fn a_late_refusal_ends_a_held_scope_with_home_s_code() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_late_refusal_ends_a_held_scope_with_home_s_code() {
     for (refuse, next_scope) in [(true, true), (true, false), (false, true)] {
         let o = Origin::new("late-held");
         let policy = policy_for(&o.vault, "capture").unwrap();
@@ -184,8 +184,8 @@ fn a_late_refusal_ends_a_held_scope_with_home_s_code() {
 /// already erases leaves the unit as it was, inside the offer; aborted
 /// before home's empty page, it is still not restarted in the session, and
 /// the scope's next frame is its `next`.
-#[test]
-fn a_unit_aborted_before_home_s_empty_page_is_not_restarted() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_unit_aborted_before_home_s_empty_page_is_not_restarted() {
     let o = Origin::new("late-no-restart");
     let policy = policy_for(&o.vault, "capture").unwrap();
     let secret = b"TOKEN=SYNTHETIC-ERASED-TWICE\n";

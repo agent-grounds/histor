@@ -38,8 +38,8 @@ fn ended(out: &std::process::Output) -> (Option<i32>, Value) {
 /// A frozen epoch's targets are deleted as a live one's (D-6); an enrolled
 /// epoch with no vault is `scope_unknown`. A retired entry still erases:
 /// retiring a machine ends its sessions, not the owner's erasures.
-#[test]
-fn erase_confirm_erases_in_a_frozen_epoch_and_for_a_retired_entry() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn erase_confirm_erases_in_a_frozen_epoch_and_for_a_retired_entry() {
     let h = Home::new("rx-confirm-frozen");
     let (scope, vault, objects, intent) = epoch(&h, 1);
     let hex = intent.trim_start_matches("record:");
@@ -88,8 +88,8 @@ fn erase_confirm_erases_in_a_frozen_epoch_and_for_a_retired_entry() {
 /// Each refusal before the store: the global `--scope`, a umask that masks
 /// group read, an enrollment the guard refuses, and a uid no entry names.
 /// None prints a result, deletes a byte or writes a ledger line.
-#[test]
-fn erase_confirm_refuses_before_the_store() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn erase_confirm_refuses_before_the_store() {
     let h = Home::new("rx-confirm-guard");
     let (scope, vault, _, intent) = epoch(&h, 2);
     let hex = intent.trim_start_matches("record:");
@@ -149,8 +149,8 @@ fn erase_confirm_refuses_before_the_store() {
 
 /// A vault at an enrolled epoch's path whose genesis is another scope's is
 /// `identity_conflict`, exit 1, and nothing is deleted.
-#[test]
-fn erase_confirm_refuses_a_vault_of_another_scope() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn erase_confirm_refuses_a_vault_of_another_scope() {
     let h = Home::new("rx-confirm-identity");
     let (_, vault, objects, intent) = epoch(&h, 2);
     let moved = h.tree.join(format!("{B}.e1"));
@@ -167,8 +167,8 @@ fn erase_confirm_refuses_a_vault_of_another_scope() {
 /// The vault lock is waited for as admission waits it, within the bound a
 /// `failpoints` build scales: one still held then is `lock_failed`, exit 1,
 /// with nothing deleted; once it is free a rerun deletes. §FS-replica.13 item 1
-#[test]
-fn erase_confirm_waits_for_the_vault_lock_within_its_bound() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn erase_confirm_waits_for_the_vault_lock_within_its_bound() {
     let h = Home::new("rx-confirm-lock");
     let (scope, vault, objects, intent) = epoch(&h, 2);
     let hex = intent.trim_start_matches("record:");
@@ -198,8 +198,8 @@ fn erase_confirm_waits_for_the_vault_lock_within_its_bound() {
 /// A target it cannot delete is `io_failed`, exit 1, after the result of
 /// the deletion before it (§FS-cli.5 item 1), and writes no ledger line;
 /// the rerun, once it can, completes it.
-#[test]
-fn a_target_it_cannot_delete_is_io_failed_after_the_result_of_one_it_did() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_target_it_cannot_delete_is_io_failed_after_the_result_of_one_it_did() {
     let h = Home::new("rx-confirm-eacces");
     let (scope, vault, mut objects, intent) = epoch(&h, 2);
     let hex = intent.trim_start_matches("record:");

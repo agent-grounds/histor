@@ -34,8 +34,8 @@ fn noop(o: &Origin, args: &[&str]) -> (i32, Value, Value) {
 /// A record first seen 25 h ago waits under `hold = "48h"` and under
 /// `--hold 48h` from a pipe, each logged as `48h`, and status puts its
 /// release in the future; with 48 h configured, `--hold 24h` sends it.
-#[test]
-fn a_longer_hold_from_the_configuration_or_the_flag_is_applied() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_longer_hold_from_the_configuration_or_the_flag_is_applied() {
     let o = Origin::new("clock-48h");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let row = [("work", o.scope.as_str(), o.vault.as_path())];
@@ -84,8 +84,8 @@ fn a_longer_hold_from_the_configuration_or_the_flag_is_applied() {
 /// Runs of `--scope work` alone observe `second` too: a fork of `second`
 /// made between two of them is stored as its own `origin_rewritten` at
 /// once, and a run of `second` after `HEAD` is put back is `rewritten`.
-#[test]
-fn a_run_of_one_scope_observes_every_configured_scope() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_run_of_one_scope_observes_every_configured_scope() {
     let o = Origin::new("clock-every");
     append(&o.vault, &[WORK_A], Some(b"one\n"));
     let vault = o.env.init("second");
@@ -119,8 +119,8 @@ fn a_run_of_one_scope_observes_every_configured_scope() {
 /// A cut is first seen when the sender reads it, not when the run began:
 /// a run held before its cut is read stamps the cut after its release.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_cut_is_first_seen_when_it_is_read() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_cut_is_first_seen_when_it_is_read() {
     use crate::replica_wire::{paused, resume};
     let o = Origin::new("clock-seen");
     append(&o.vault, &[WORK_A], Some(b"one\n"));

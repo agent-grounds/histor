@@ -96,8 +96,8 @@ pub fn causes(o: &Origin) -> Vec<Value> {
 /// receipted head, a carried set missing X, which the sender's receipted
 /// range erased, a corrected head off its chain, or an epoch that is not
 /// the next changes nothing and is a fault of the organization.
-#[test]
-fn a_control_that_fails_a_check_changes_nothing_and_is_a_fault() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_control_that_fails_a_check_changes_nothing_and_is_a_fault() {
     let (o, r) = receipted("accept-fails", true);
     let at = |s: u64| head_of(s, &r[s as usize - 1]);
     let elsewhere = head_of(3, &format!("record:{}", "e".repeat(64)));
@@ -139,8 +139,8 @@ fn a_control_that_fails_a_check_changes_nothing_and_is_a_fault() {
 /// §FS-replica.11 item 3: a `control_verifier` that never runs checks
 /// nothing: the record is not accepted, nothing changes, and no fault is
 /// recorded.
-#[test]
-fn a_control_whose_verifier_never_runs_is_not_accepted() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_control_whose_verifier_never_runs_is_not_accepted() {
     let (o, r) = receipted("accept-not-run", false);
     let before = kept(&o, "state.json");
     let statement = control(&o, 2, head_of(2, &r[1]), head_of(3, &r[2]), &[X]);
@@ -155,8 +155,8 @@ fn a_control_whose_verifier_never_runs_is_not_accepted() {
 /// as evidence, and ends the scope `epoch_unaccepted` on epoch 2 with no
 /// receipt; the next run offers epoch 2 and sends from genesis, and a home
 /// that asks for Z, which the control carries, is refused.
-#[test]
-fn a_valid_control_clears_the_sticky_code_and_the_next_run_sends_from_genesis() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_valid_control_clears_the_sticky_code_and_the_next_run_sends_from_genesis() {
     let (o, r) = receipted("accept-valid", true);
     let mut p = o.stdio(&[]);
     p.expect(HELLO);
@@ -214,8 +214,8 @@ fn a_valid_control_clears_the_sticky_code_and_the_next_run_sends_from_genesis() 
 
 /// §FS-replica.11 items 3-4: a valid control also clears
 /// `origin_rewritten`, its corrected head on the rewritten chain.
-#[test]
-fn a_valid_control_clears_origin_rewritten() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_valid_control_clears_origin_rewritten() {
     let (o, r) = receipted("accept-rewritten", true);
     let fork = write_record(&o.vault, &r[0], &[WORK_B], None);
     set_head(&o.vault, &fork);
@@ -239,8 +239,8 @@ fn a_valid_control_clears_origin_rewritten() {
 /// carried set drops an id the accepted one carries is a fault and changes
 /// nothing; one that keeps it is accepted, and the record epoch 2 was
 /// accepted with is kept as its evidence.
-#[test]
-fn a_shrinking_carried_set_is_refused() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_shrinking_carried_set_is_refused() {
     let (o, r) = receipted("accept-shrink", true);
     let two = control(&o, 2, head_of(2, &r[1]), head_of(3, &r[2]), &[X, Z]);
     relayed(&o, &two, "histor-control");

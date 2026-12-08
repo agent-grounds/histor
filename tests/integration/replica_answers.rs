@@ -56,8 +56,8 @@ fn begin(p: &mut Peer, bytes: &[u8], n: usize) {
 /// the scope goes on, and the unit then commits; a `next` between two data
 /// frames, or between two objects of a page, cuts its unit and scope alone,
 /// leaving no buffer and no vault, and the scope after it admits.
-#[test]
-fn a_unit_is_cut_between_any_two_of_its_frames() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_unit_is_cut_between_any_two_of_its_frames() {
     let h = Home::new("rx-cut");
     let (a, b, d, e) = (scope('a'), scope('b'), scope('d'), scope('e'));
     enroll(&h, &[&a, &b, &d, &e], LIMITS);
@@ -115,8 +115,8 @@ fn violated(p: Peer, h: &Home, scope: &str) {
 /// before a byte of them is buffered, for an armed `receive.after_buffer`
 /// would abort instead; so does an id answered twice. A header for an id
 /// the unit withholds is refused `erased`, its scope alone.
-#[test]
-fn answers_are_held_to_their_page() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn answers_are_held_to_their_page() {
     let h = Home::new("rx-page");
     let (a, b) = (scope('a'), scope('b'));
     enroll(&h, &[&a, &b], LIMITS);
@@ -162,8 +162,8 @@ fn answers_are_held_to_their_page() {
 /// §FS-replica.6 item 3 §FS-replica.7 item 2: an object staged for an
 /// earlier record of the unit is not asked again: a second record naming it
 /// has an empty page, and the unit's line counts it once.
-#[test]
-fn an_object_staged_in_the_unit_is_asked_once() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_object_staged_in_the_unit_is_asked_once() {
     let h = Home::new("rx-once");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -191,8 +191,8 @@ fn an_object_staged_in_the_unit_is_asked_once() {
 /// §FS-replica.6 item 1: a record at the offer's `seq` whose id is not the
 /// offer's head is `record_hash_mismatch` naming it, before any need page
 /// and before its bytes are judged canonical, with a `refused` line.
-#[test]
-fn a_record_that_is_not_the_offers_head_is_refused() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_record_that_is_not_the_offers_head_is_refused() {
     let h = Home::new("rx-hash");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -223,8 +223,8 @@ fn a_record_that_is_not_the_offers_head_is_refused() {
 /// §FS-replica.4 item 1 §FS-replica.7 item 2: a hello's `max_record_bytes`
 /// below the enrolled one is the session's cap: `half` is judged against
 /// it, and a record one byte over it is refused from its header, exit 1.
-#[test]
-fn the_hellos_record_cap_below_the_entrys_is_the_cap() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_hellos_record_cap_below_the_entrys_is_the_cap() {
     let h = Home::new("rx-hello-cap");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);

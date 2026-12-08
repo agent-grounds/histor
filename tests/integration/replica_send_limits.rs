@@ -30,8 +30,8 @@ fn limited(o: &Origin, key: &str, value: &str) -> Value {
 
 /// A state frame's record, object or session limit below the sender's own
 /// ends the scope with that limit, before any record frame, on each run.
-#[test]
-fn home_s_lower_limits_are_checked_before_any_record() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn home_s_lower_limits_are_checked_before_any_record() {
     let o = Origin::new("limits-home");
     append(&o.vault, &[WORK_A], Some(&vec![7u8; 4000]));
     for (key, value, limit) in [
@@ -58,8 +58,8 @@ fn home_s_lower_limits_are_checked_before_any_record() {
 /// A unit whose records leave less of the session than its object's first
 /// compressed block is `unit_too_large` for the unit, on each run: the
 /// decode stops at what is left, and a frame cut there is not a mismatch.
-#[test]
-fn an_object_past_a_session_s_small_remainder_is_too_large_for_the_unit() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_object_past_a_session_s_small_remainder_is_too_large_for_the_unit() {
     let o = Origin::new("limits-left");
     // Sixteen letters, one block that compresses to some 32 KiB.
     let mut x = 7u64;
@@ -90,8 +90,8 @@ fn an_object_past_a_session_s_small_remainder_is_too_large_for_the_unit() {
 /// what is new: it fits a session smaller than all it names. Home that
 /// has lost the old object asks for it, and it is sized then, against
 /// what is left of the session: past it, the unit is aborted.
-#[test]
-fn only_the_bytes_a_unit_brings_count_against_the_session() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn only_the_bytes_a_unit_brings_count_against_the_session() {
     let o = Origin::new("limits-held");
     let old = vec![3u8; 20_000];
     let r1 = append(&o.vault, &[WORK_A], Some(&old));
@@ -173,8 +173,8 @@ fn nothing_sent(o: &Origin, verdict: &str, home: Value) -> Value {
 /// `truncated` for a shorter chain and null for a fork, with no record
 /// sent; a `HEAD` moved to a fork inside a unit aborts it the same way, and
 /// that code sticks too.
-#[test]
-fn a_rewritten_origin_is_origin_rewritten() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_rewritten_origin_is_origin_rewritten() {
     let o = Origin::new("limits-truncated");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let r2 = append(&o.vault, &[WORK_A], Some(b"two\n"));
@@ -235,8 +235,8 @@ fn a_rewritten_origin_is_origin_rewritten() {
 
 /// A scope state file that does not decode, or that has a second link, is
 /// `io_failed`: the scope is not offered, and the run exits 1.
-#[test]
-fn an_unreadable_state_file_is_io_failed_and_not_offered() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_unreadable_state_file_is_io_failed_and_not_offered() {
     for case in ["garbage", "hardlink"] {
         let o = Origin::new(&format!("limits-state-{case}"));
         append(&o.vault, &[WORK_A], Some(b"body\n"));

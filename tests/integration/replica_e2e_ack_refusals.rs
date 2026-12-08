@@ -89,8 +89,8 @@ fn faults(p: &Pair) -> Option<Vec<Value>> {
 /// `binding`, session after session, and are no fault; one with no
 /// signature file is never relayed. The one the host signs after the
 /// deletion is verified, stored, shown and echoed, beside the rest.
-#[test]
-fn an_erasure_is_withheld_and_only_a_signed_bound_acknowledgement_counts() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_erasure_is_withheld_and_only_a_signed_bound_acknowledgement_counts() {
     if !has_git() {
         return;
     }
@@ -173,8 +173,8 @@ fn an_erasure_is_withheld_and_only_a_signed_bound_acknowledgement_counts() {
 /// this fault, while the statements are still relayed, clears it and the
 /// same session faults again; once the host removed them, a resume of the
 /// new fault clears it for the runs after, and the held record is sent.
-#[test]
-fn a_forged_or_empty_signature_holds_every_unit_until_a_resume_of_its_fault() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_forged_or_empty_signature_holds_every_unit_until_a_resume_of_its_fault() {
     if !has_git() {
         return;
     }

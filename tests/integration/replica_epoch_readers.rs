@@ -140,8 +140,8 @@ fn unshared(cmd: &Command) -> Option<Command> {
 /// not Y, which none names; `show` refuses X `erased`, per the control,
 /// and with no network the same. `--store` alone reads the chain alone, so
 /// the X its record references fails it. The control is read, not changed.
-#[test]
-fn a_replica_epoch_withholds_its_carried_set_from_every_reader() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_replica_epoch_withholds_its_carried_set_from_every_reader() {
     let e = Epoch::new("epoch-readers");
     let v = e.histor(&["--json", "verify", "--scope", "demo"]);
     assert_eq!(v.code, 0, "{}", v.out());
@@ -179,8 +179,8 @@ fn a_replica_epoch_withholds_its_carried_set_from_every_reader() {
 /// that fails, one naming another scope, or none at all fails verify with
 /// `epoch_control_invalid`, its only finding, and refuses every read: no
 /// reader falls back to the chain alone.
-#[test]
-fn a_missing_or_invalid_control_fails_verify_and_refuses_reads() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_missing_or_invalid_control_fails_verify_and_refuses_reads() {
     let e = Epoch::new("epoch-invalid");
     let sig = e.dir.join("epoch.json.sig");
     let other = String::from_utf8(e.control.clone())

@@ -30,8 +30,8 @@ const KINDS: [&str; 2] = ["capture", "erase-intent"];
 /// one published, one `repaired` line written, and verify finds only the
 /// pending erasure; a listed erased id is refused `erased` with nothing
 /// buffered.
-#[test]
-fn listed_objects_are_repaired_and_an_erased_one_is_refused() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn listed_objects_are_repaired_and_an_erased_one_is_refused() {
     let h = Home::new("rx-repair");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -87,8 +87,8 @@ fn listed_objects_are_repaired_and_an_erased_one_is_refused() {
 /// §FS-replica.3 item 5 §FS-replica.7 item 1: under a setgid tree and
 /// umask 022, every directory admission creates is 02750 and every file
 /// 0640, the ledgers included; no ledger line holds a string of the peer's.
-#[test]
-fn what_admission_creates_has_the_replica_modes() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn what_admission_creates_has_the_replica_modes() {
     let h = Home::new("rx-modes");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -141,8 +141,8 @@ fn what_admission_creates_has_the_replica_modes() {
 /// §FS-replica.7 items 1 and 3: the ledger is one file per UTC month, a
 /// session past the boundary starts the next and leaves the old one as it
 /// was, and the day's records count only the day's lines.
-#[test]
-fn a_ledger_past_a_month_boundary_starts_the_next_file() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_ledger_past_a_month_boundary_starts_the_next_file() {
     let h = Home::new("rx-month");
     let a = scope('a');
     enroll(
@@ -182,8 +182,8 @@ fn a_ledger_past_a_month_boundary_starts_the_next_file() {
 /// §FS-replica.13 item 5 §FS-replica.14 item 3: a suspension entry refuses
 /// its scope while another admits; `organization` refuses every scope; a
 /// held session lock or a retired uid refuses the session, exit 1.
-#[test]
-fn suspensions_refuse_scopes_and_session_refusals_exit_1() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn suspensions_refuse_scopes_and_session_refusals_exit_1() {
     let h = Home::new("rx-suspend");
     let (a, b) = (scope('a'), scope('b'));
     enroll(&h, &[&a, &b], LIMITS);
@@ -244,8 +244,8 @@ fn r1_id(r: &[u8]) -> String {
 /// §FS-replica.6 item 5: a 64 MiB object of zeros arrives as plaintext and
 /// is stored compressed, the receiver's memory nowhere near its size. The
 /// test streams it from one 1 MiB chunk.
-#[test]
-fn a_compressible_object_is_stored_compressed_in_bounded_memory() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_compressible_object_is_stored_compressed_in_bounded_memory() {
     let h = Home::new("rx-bomb");
     let a = scope('a');
     let big = 64 << 20;
@@ -299,8 +299,8 @@ fn a_compressible_object_is_stored_compressed_in_bounded_memory() {
 /// §FS-replica.14 item 5 §FS-replica.8 item 3: a receiver that dies before
 /// it removes a cut unit's buffers leaves them to the next session's
 /// reclaim; one that dies after a repair leaves the object replaced.
-#[test]
-fn a_crash_leaves_buffers_the_next_session_reclaims() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_crash_leaves_buffers_the_next_session_reclaims() {
     let h = Home::new("rx-crash");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);

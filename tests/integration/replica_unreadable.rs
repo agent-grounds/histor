@@ -42,8 +42,8 @@ fn origin(tag: &str) -> Origin {
 
 /// Faults that do not decode, or whose `prior` links do not chain, offer
 /// no scope: the hello is empty and the run fails `io_failed`.
-#[test]
-fn faults_it_cannot_read_offer_no_scope() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn faults_it_cannot_read_offer_no_scope() {
     let entry = |prior: Value| {
         json!({"organization": "demo", "cause": "request", "scope": "0".repeat(32),
                "epoch": "1", "at": ago(1), "prior": prior})
@@ -76,8 +76,8 @@ fn faults_it_cannot_read_offer_no_scope() {
 
 /// Observations that are not canonical, or more than 4096, fail the scope
 /// and are left as they were.
-#[test]
-fn observations_it_cannot_read_fail_the_scope() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn observations_it_cannot_read_fail_the_scope() {
     let seen = |n: u64| json!({"seq": n.to_string(), "head": format!("record:{n:064x}"), "first_seen": ago(30)});
     let pretty = serde_json::to_vec_pretty(&json!([seen(1)])).unwrap();
     let many = canonical(&Value::from((1..=4097).map(seen).collect::<Vec<_>>()));
@@ -99,8 +99,8 @@ fn observations_it_cannot_read_fail_the_scope() {
 
 /// A stored sticky code the sender does not know, or one with another
 /// field, fails the scope rather than read as no code.
-#[test]
-fn a_sticky_code_it_cannot_read_fails_the_scope() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_sticky_code_it_cannot_read_fails_the_scope() {
     let o = Origin::new("bad-sticky");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let mut p = o.stdio(&[]);

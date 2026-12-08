@@ -23,8 +23,8 @@ fn send(o: &Origin, global: &[&str], config: &std::path::Path, rest: &[&str]) ->
 
 /// A configuration that is a FIFO is refused at once, never waited on; a
 /// symlink to a valid one, and one past 1 MiB, are `usage` too.
-#[test]
-fn a_configuration_that_is_no_small_regular_file_is_usage() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_configuration_that_is_no_small_regular_file_is_usage() {
     let o = Origin::new("config-gate");
     let fifo = o.env.dir.join("fifo.toml");
     assert!(Command::new("mkfifo")
@@ -114,8 +114,8 @@ fn level(mut p: Peer) -> Vec<String> {
 /// and every file it writes 0644, so the owner can read its state. The
 /// first run, whose record has not passed the hold, makes the directories
 /// and the observations; the second, aged, stores a receipt.
-#[test]
-fn the_state_modes_hold_whatever_the_umask() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_state_modes_hold_whatever_the_umask() {
     let o = Origin::new("config-umask");
     let r1 = append(&o.vault, &[WORK_A], Some(b"umask\n"));
     let id2 = two_scopes(&o);
@@ -160,8 +160,8 @@ fn the_state_modes_hold_whatever_the_umask() {
 
 /// The rotation offers the next scope first on the next run; a run that
 /// `--scope` narrows offers that scope alone and leaves the rotation.
-#[test]
-fn the_rotation_offers_the_next_scope_first() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_rotation_offers_the_next_scope_first() {
     let o = Origin::new("config-rotation");
     let id2 = two_scopes(&o);
     assert_eq!(level(o.stdio(&[])), [o.scope.clone(), id2.clone()]);
@@ -181,8 +181,8 @@ fn the_rotation_offers_the_next_scope_first() {
 
 /// `--offline` allows `--stdio`, and `--hold 48h` from a pipe is accepted;
 /// `--hold 1d` is no DURATION and is `usage`.
-#[test]
-fn offline_stdio_and_a_long_hold_reach_the_hello() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn offline_stdio_and_a_long_hold_reach_the_hello() {
     let o = Origin::new("config-forms");
     let mut cmd = o.env.command(&["--offline", "replica", "send", "--config"]);
     cmd.arg(&o.config).arg("--stdio");

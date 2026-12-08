@@ -35,8 +35,8 @@ fn appears(path: &std::path::Path) {
 /// `commit`, before it reads the receipt, stores no receipt while home
 /// holds the unit; the next run takes home's head up as its receipt before
 /// anything else and sends the one unit left: no record is sent twice.
-#[test]
-fn a_receipt_lost_after_commit_is_taken_up_by_the_next_run() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_receipt_lost_after_commit_is_taken_up_by_the_next_run() {
     if !has_git() {
         return;
     }
@@ -82,8 +82,8 @@ fn a_receipt_lost_after_commit_is_taken_up_by_the_next_run() {
 /// discards it and is left as it was, and since the erasure lies past the
 /// hello's offer the scope is `held`. The next run sends the unit through
 /// the erasure, its target `gone`.
-#[test]
-fn an_erasure_that_reaches_a_unit_under_way_aborts_it() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_erasure_that_reaches_a_unit_under_way_aborts_it() {
     if !has_git() {
         return;
     }
@@ -133,8 +133,8 @@ fn an_erasure_that_reaches_a_unit_under_way_aborts_it() {
 /// repair page of a scope with nothing new and replaced, with one
 /// `repaired` line; an object home lost, which a new record names again,
 /// is asked for by presence in that record's unit and sent with it.
-#[test]
-fn objects_home_lost_or_holds_corrupt_are_sent_again() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn objects_home_lost_or_holds_corrupt_are_sent_again() {
     if !has_git() {
         return;
     }
@@ -170,8 +170,8 @@ fn objects_home_lost_or_holds_corrupt_are_sent_again() {
 /// run `transport_failed` with no receipt moved; the next run finds home's
 /// head where the death left it, sends from there, or takes it up as a
 /// lost receipt, and home's copy is whole.
-#[test]
-fn a_receive_that_dies_in_a_commit_is_taken_up_by_the_next_run() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_receive_that_dies_in_a_commit_is_taken_up_by_the_next_run() {
     if !has_git() {
         return;
     }

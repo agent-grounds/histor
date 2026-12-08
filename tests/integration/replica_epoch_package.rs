@@ -57,8 +57,8 @@ fn records(vault: &Path) -> Vec<PathBuf> {
 /// X's bytes are in neither. Without any one of the four, or with a control
 /// that does not verify, restore refuses `epoch_control_invalid` and
 /// publishes nothing.
-#[test]
-fn the_image_of_an_epoch_is_a_package_beside_its_unchanged_vault() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_image_of_an_epoch_is_a_package_beside_its_unchanged_vault() {
     let e = Epoch::new("epoch-package");
     let to = e.env.dir.join("package");
     let r = image(&e, &to, &[]);
@@ -99,8 +99,8 @@ fn the_image_of_an_epoch_is_a_package_beside_its_unchanged_vault() {
 /// §FS-restore.6 §FS-restore.3: a restore stopped between staging both
 /// parts and the rename publishes neither.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_crash_before_the_rename_publishes_neither_part() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_crash_before_the_rename_publishes_neither_part() {
     let e = Epoch::new("epoch-package-crash");
     let to = e.env.dir.join("package");
     let r = image(&e, &to, &[("HISTOR_FAILPOINT", "restore.before_publish")]);
@@ -137,8 +137,8 @@ fn restored(e: &Epoch, tag: &str) -> (Env, PathBuf) {
 /// the owner erases X, which its chain references, natively; Y, carried
 /// and referenced by nothing, is refused `erased` by `keep`, and `reindex`
 /// does not bring it back.
-#[test]
-fn after_a_restore_the_owner_erases_what_the_chain_references() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn after_a_restore_the_owner_erases_what_the_chain_references() {
     let e = Epoch::new("epoch-restored");
     let (env, vault) = restored(&e, "epoch-restored-origin");
     let store = vault.to_str().unwrap();
@@ -170,8 +170,8 @@ fn after_a_restore_the_owner_erases_what_the_chain_references() {
 
 /// §AR-crate.3: `store`, `sources` and `restore` never depend on `replica`;
 /// the carried set reaches them as a value.
-#[test]
-fn no_store_sources_or_restore_file_imports_the_replica() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn no_store_sources_or_restore_file_imports_the_replica() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut todo: Vec<PathBuf> = ["store", "sources", "restore"]
         .iter()
@@ -231,8 +231,8 @@ fn carried(vault: &Path) -> serde_json::Value {
 /// a sender offering the restored chain, whose first record names X, is
 /// never asked for X.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_home_re_enrolled_from_a_package_keeps_its_carried_set() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_home_re_enrolled_from_a_package_keeps_its_carried_set() {
     use crate::common::{read_record, record_path};
     use crate::replica_chain::objects;
     use crate::replica_peer::offered;
@@ -266,8 +266,8 @@ fn a_home_re_enrolled_from_a_package_keeps_its_carried_set() {
 /// X's missing bytes, `bytes_missing`, and sends nothing until the owner
 /// erases X; then the restored chain goes to the home, which never holds X.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_restored_origin_sends_once_its_owner_erases_the_carried_targets() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_restored_origin_sends_once_its_owner_erases_the_carried_targets() {
     use crate::replica_sender::Origin;
     use crate::replica_wire::object_file;
 

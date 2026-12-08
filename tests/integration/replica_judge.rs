@@ -31,8 +31,8 @@ fn ended(r: &Value) -> (&Value, &Value) {
 /// or none at all, has regressed. Each is decided before anything is sent,
 /// and a regression sticks: a home that answers at the receipt again is
 /// still `regressed` (§FS-replica.13 item 6).
-#[test]
-fn a_diverged_behind_or_regressed_home_is_sent_nothing() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_diverged_behind_or_regressed_home_is_sent_nothing() {
     let o = Origin::new("judge-homes");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let r2 = append(&o.vault, &[WORK_A], Some(b"two\n"));
@@ -73,8 +73,8 @@ fn a_diverged_behind_or_regressed_home_is_sent_nothing() {
 
 /// A verdict that does not fit home's own head is outside the protocol:
 /// `noop` while the offer is past home's head.
-#[test]
-fn a_verdict_that_does_not_fit_the_head_is_a_violation() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_verdict_that_does_not_fit_the_head_is_a_violation() {
     let o = Origin::new("judge-verdict");
     append(&o.vault, &[WORK_A], Some(b"one\n"));
     let mut p = o.stdio(&[]);
@@ -95,8 +95,8 @@ fn a_verdict_that_does_not_fit_the_head_is_a_violation() {
 /// A receipt lost after `commit` is taken up from home's head on the next
 /// run, stored before anything else, and the next record frame is the one
 /// after it: nothing is sent twice.
-#[test]
-fn a_lost_receipt_resumes_with_no_duplicate() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_lost_receipt_resumes_with_no_duplicate() {
     let o = Origin::new("judge-lost");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let r2 = append(&o.vault, &[WORK_A], Some(b"two\n"));
@@ -138,8 +138,8 @@ fn a_lost_receipt_resumes_with_no_duplicate() {
 
 /// Home may page a record's need: three pages of one id each, then the
 /// empty page, each answered in turn.
-#[test]
-fn a_need_in_three_pages_is_answered_page_by_page() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_need_in_three_pages_is_answered_page_by_page() {
     let o = Origin::new("judge-pages");
     let tree = put_object(&o.vault, b"synthetic tree\n");
     let body = put_object(&o.vault, b"synthetic body\n");
@@ -182,8 +182,8 @@ fn a_need_in_three_pages_is_answered_page_by_page() {
 /// §FS-replica.4 item 4 §FS-replica.9 item 6: a refusal naming the scope
 /// ends it with home's code and typed detail, the session goes on to
 /// `next`, and an unpinned policy is kept for status.
-#[test]
-fn a_refusal_of_the_scope_ends_it_and_keeps_an_unpinned_policy() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_refusal_of_the_scope_ends_it_and_keeps_an_unpinned_policy() {
     let o = Origin::new("judge-refused");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let mut p = o.stdio(&[]);
@@ -213,8 +213,8 @@ fn a_refusal_of_the_scope_ends_it_and_keeps_an_unpinned_policy() {
 /// write, and the scope ends with home's code, never `transport_failed`.
 /// Here home's input is closed before the sender starts, where a real
 /// receive's exit leaves it to scheduling.
-#[test]
-fn a_session_refused_before_the_hello_is_read_ends_with_homes_code() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_session_refused_before_the_hello_is_read_ends_with_homes_code() {
     use std::process::Stdio;
     let o = Origin::new("judge-closed");
     append(&o.vault, &[WORK_A], Some(b"one\n"));
@@ -251,8 +251,8 @@ fn plaintext(o: &Origin, id: &str) -> Vec<u8> {
 /// it was, and home's one ledger line is the scope's `offered` with verdict
 /// `noop` (§FS-replica.7 item 2).
 #[cfg(feature = "failpoints")]
-#[test]
-fn send_over_the_real_receive_agrees_a_level_scope() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn send_over_the_real_receive_agrees_a_level_scope() {
     use crate::replica_peer::{tree_hash, Home};
     use crate::replica_wire::ledger;
     let home = Home::new("judge-e2e");

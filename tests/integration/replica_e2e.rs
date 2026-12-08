@@ -28,8 +28,8 @@ use crate::replica_wire::{buffers, ledger};
 /// them.
 /// Home's ledger counts what was sent, and the receipt and the largest
 /// record the sender stores are home's.
-#[test]
-fn send_admits_records_then_nothing_then_what_is_new() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn send_admits_records_then_nothing_then_what_is_new() {
     if !has_git() {
         return;
     }
@@ -121,8 +121,8 @@ fn send_admits_records_then_nothing_then_what_is_new() {
 /// object is whole again the unit goes. A policy home does not pin is
 /// refused by home with the offered id, which the sender keeps, and home
 /// is again left as it was. The receipt never moves past home's head.
-#[test]
-fn a_refused_unit_leaves_home_as_it_was() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_refused_unit_leaves_home_as_it_was() {
     if !has_git() {
         return;
     }
@@ -183,8 +183,8 @@ fn a_refused_unit_leaves_home_as_it_was() {
 /// verifier added to the scope file enters the policy object, so the next
 /// kept record names a policy home does not pin: `policy_unpinned` with the
 /// new id, which the sender keeps and status shows.
-#[test]
-fn a_witness_verifier_added_to_the_scope_file_is_policy_unpinned() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_witness_verifier_added_to_the_scope_file_is_policy_unpinned() {
     if !has_git() {
         return;
     }

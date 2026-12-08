@@ -25,8 +25,8 @@ const KINDS: [&str; 1] = ["capture"];
 /// `unit` lines of that UTC day alone: with `day_records` 1 a second unit
 /// the same day is refused `budget_exceeded`, and the next day of the same
 /// month, whose file holds the day before, admits one again.
-#[test]
-fn the_day_budget_counts_the_days_lines_alone() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_day_budget_counts_the_days_lines_alone() {
     let h = Home::new("rx-day");
     let a = scope('a');
     let one = Limits {
@@ -63,8 +63,8 @@ fn the_day_budget_counts_the_days_lines_alone() {
 /// §FS-replica.7 item 2 §FS-replica.4 item 3: the `offered` line carries
 /// the hello's sticky code and fault, the sessions file counts the
 /// unenrolled scopes, and no ledger file names an unenrolled scope.
-#[test]
-fn the_ledger_carries_the_sticky_and_never_an_unenrolled_scope() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_ledger_carries_the_sticky_and_never_an_unenrolled_scope() {
     let h = Home::new("rx-sticky");
     let (a, u) = (scope('a'), scope('9'));
     enroll(&h, &[&a], LIMITS);
@@ -100,8 +100,8 @@ fn the_ledger_carries_the_sticky_and_never_an_unenrolled_scope() {
 /// §FS-replica.3 item 3: an `incoming` that does not exist, or a tree the
 /// receiving uid cannot list or cannot search, refuses the start, `usage`
 /// and exit 2, before any frame.
-#[test]
-fn a_tree_or_incoming_receive_cannot_list_refuses_to_start() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_tree_or_incoming_receive_cannot_list_refuses_to_start() {
     let h = Home::new("rx-unreadable");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
@@ -129,8 +129,8 @@ fn a_tree_or_incoming_receive_cannot_list_refuses_to_start() {
 /// §FS-replica.13 item 1: a byte from the peer is progress: an object sent
 /// one byte a data frame, each well within the stall the scaled timers set
 /// but all together past it, is admitted, and the session ends at `bye`.
-#[test]
-fn a_peer_whose_bytes_keep_coming_is_never_cut() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_peer_whose_bytes_keep_coming_is_never_cut() {
     let h = Home::new("rx-alive");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);

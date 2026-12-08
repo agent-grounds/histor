@@ -36,8 +36,8 @@ fn invalid() -> (Value, Value, Value) {
 /// epoch 1 is relayed neither a control that lacks Y, erased only in epoch
 /// 1's suspect suffix, nor one whose signature fails: each is
 /// `epoch_control_invalid`, never `epoch_unaccepted` with the control.
-#[test]
-fn a_short_control_is_relayed_to_no_epoch() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_short_control_is_relayed_to_no_epoch() {
     let s = Suspect::new("epoch-short-relay");
     s.live(2);
     let e2 = s.h.control.join(format!("epochs/{}.e2.json", s.a));
@@ -64,8 +64,8 @@ fn a_short_control_is_relayed_to_no_epoch() {
 /// records kept, or a `HEAD` naming a record it does not hold, is a chain
 /// home cannot read, so no epoch 2 is made under any control; with no
 /// `HEAD` and nothing but its genesis it is empty and holds back nothing.
-#[test]
-fn an_earlier_vault_home_cannot_read_makes_no_epoch() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_earlier_vault_home_cannot_read_makes_no_epoch() {
     let s = Suspect::new("epoch-unreadable-e1");
     s.place(2, &s.control(2, &[X, Y]));
     s.live(2);
@@ -105,8 +105,8 @@ fn an_earlier_vault_home_cannot_read_makes_no_epoch() {
 /// epoch 2's control: once epoch 2 holds records, a control of its that
 /// lacks Y stands, but an epoch 3 whose control lacks Y is refused by epoch
 /// 1's suspect suffix, and one that carries Y is taken.
-#[test]
-fn every_earlier_vault_is_read_not_only_the_last() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn every_earlier_vault_is_read_not_only_the_last() {
     let s = Suspect::new("epoch-three-held");
     let before = s.frozen();
     s.place(2, &s.control(2, &[X, Y]));

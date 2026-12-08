@@ -185,8 +185,8 @@ impl Suspect {
 /// then its own 10 and 11, and never asks for X, which its control
 /// carries; epoch 1 is not written, its head stays and so does epoch 2's
 /// once it moves; a reader of epoch 2 is refused X, per the control.
-#[test]
-fn case_one_a_later_epoch_admits_the_corrected_chain_without_x() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn case_one_a_later_epoch_admits_the_corrected_chain_without_x() {
     let s = Suspect::new("epoch-case-one");
     let before = s.frozen();
     s.place(2, &s.control(2, &[X, Y]));
@@ -243,8 +243,8 @@ fn case_one_a_later_epoch_admits_the_corrected_chain_without_x() {
 /// §FS-replica.11 items 1-2 and 7, case 2: Y, named and erased only in
 /// epoch 1's suspect suffix, is carried on: epoch 2 holds 1-9, and an
 /// epoch 3 whose sender offers a record naming Y never asks for it.
-#[test]
-fn case_two_a_carried_id_is_never_asked_for_in_any_later_epoch() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn case_two_a_carried_id_is_never_asked_for_in_any_later_epoch() {
     let s = Suspect::new("epoch-case-two");
     let before = s.frozen();
     s.place(2, &s.control(2, &[X, Y]));
@@ -285,8 +285,8 @@ fn case_two_a_carried_id_is_never_asked_for_in_any_later_epoch() {
 /// signature fails or that is missing, or without epoch 1's control to
 /// hold it to; each is `epoch_control_invalid`, relayed to no one. Once
 /// epoch 2 holds a record, the carried set is not checked again.
-#[test]
-fn home_makes_no_epoch_under_a_control_it_cannot_take() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn home_makes_no_epoch_under_a_control_it_cannot_take() {
     let s = Suspect::new("epoch-refuse");
     let before = s.frozen();
     s.live(2);
@@ -337,8 +337,8 @@ fn home_makes_no_epoch_under_a_control_it_cannot_take() {
 /// epoch 2 is live is `epoch_unaccepted`, relaying epoch 2's control; a
 /// record of the rejected suffix is `record_rejected`, and epoch 1 is
 /// never written.
-#[test]
-fn another_epoch_is_relayed_the_control_and_a_rejected_record_is_refused() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn another_epoch_is_relayed_the_control_and_a_rejected_record_is_refused() {
     let s = Suspect::new("epoch-rejected");
     let before = s.frozen();
     let control = s.control(2, &[X, Y]);

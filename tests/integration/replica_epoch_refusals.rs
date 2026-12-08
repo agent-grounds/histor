@@ -61,8 +61,8 @@ fn nothing_at(e: &Epoch, to: &Path) -> bool {
 /// `epoch_control_invalid` once the epoch's control fails, and never answer
 /// from the other scope; `keep` and `erase` refuse so too, and no `HEAD`
 /// moves.
-#[test]
-fn a_failing_control_refuses_reads_among_several_scopes_and_writes() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_failing_control_refuses_reads_among_several_scopes_and_writes() {
     let e = Epoch::new("epoch-refuse-many");
     e.env.init("work");
     let x = oid(X);
@@ -95,8 +95,8 @@ fn a_failing_control_refuses_reads_among_several_scopes_and_writes() {
 /// scope file pins: verify fails with that alone, reads and the package
 /// refuse. A relative `control`, though it would resolve from where histor
 /// runs, refuses as usage.
-#[test]
-fn a_record_of_another_epoch_or_a_relative_control_does_not_pass() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_record_of_another_epoch_or_a_relative_control_does_not_pass() {
     let e = Epoch::new("epoch-pinned");
     let one = canonical(&json!({
         "schema": "histor.epoch.v1", "scope": e.scope, "old_epoch": null, "old_head": null,
@@ -129,8 +129,8 @@ fn a_record_of_another_epoch_or_a_relative_control_does_not_pass() {
 
 /// §FS-replica.11 item 5: the verifier runs on a private copy, never on the
 /// epoch directory, and the copy is gone once the read is done.
-#[test]
-fn the_verifier_sees_only_a_private_copy() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_verifier_sees_only_a_private_copy() {
     let e = Epoch::new("epoch-private");
     let log = e.env.dir.join("verified.log");
     let pin = script(&format!(
@@ -155,8 +155,8 @@ fn the_verifier_sees_only_a_private_copy() {
 
 /// §FS-verify.2 item 5: a failing control is verify's only finding, even
 /// beside a witness file whose checkpoint names another scope.
-#[test]
-fn a_failing_control_is_verify_s_only_finding_beside_a_witness() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_failing_control_is_verify_s_only_finding_beside_a_witness() {
     let e = Epoch::new("epoch-witness");
     fs::remove_file(e.dir.join("epoch.json")).unwrap();
     let point = json!({"schema": "histor.witness.v1", "scope": "f".repeat(32), "seq": "0",
@@ -176,8 +176,8 @@ fn a_failing_control_is_verify_s_only_finding_beside_a_witness() {
 /// another scope, is refused before anything is staged, as is one whose
 /// witness file is a FIFO; a FIFO or a symlink at `epoch.json` fails verify
 /// at once; and a witness file past any fixed size is copied whole.
-#[test]
-fn a_package_is_refused_unless_every_file_is_a_verified_regular_one() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_package_is_refused_unless_every_file_is_a_verified_regular_one() {
     let e = Epoch::new("epoch-package-refused");
     let other = String::from_utf8(e.control.clone())
         .unwrap()

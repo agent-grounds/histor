@@ -76,8 +76,8 @@ fn trailed(r: &Run) {
 /// The scope that enrolls the worktree is a replica epoch: its trailer is
 /// added while the control verifies, and once the signature fails the
 /// failure is said.
-#[test]
-fn an_enrolling_epoch_whose_control_fails_is_said() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_enrolling_epoch_whose_control_fails_is_said() {
     if !has_git() {
         return;
     }
@@ -94,8 +94,8 @@ fn an_enrolling_epoch_whose_control_fails_is_said() {
 /// while `demo` is an epoch whose control fails, it never answers from
 /// `work`, whose vault records the work, and says the failure; once the
 /// control verifies, `work` adds the trailer.
-#[test]
-fn a_lookup_never_answers_from_another_scope_beside_a_failing_control() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_lookup_never_answers_from_another_scope_beside_a_failing_control() {
     if !has_git() {
         return;
     }

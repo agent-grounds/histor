@@ -34,8 +34,8 @@ pub fn locked(file: &Path) {
 /// fails the scope and is retried; while the scope is suspended, home
 /// refuses it `home_suspended`. Neither leaves a vault; once both are gone
 /// the scope is sent.
-#[test]
-fn a_held_session_lock_and_a_suspension_refuse_and_leave_nothing() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_held_session_lock_and_a_suspension_refuse_and_leave_nothing() {
     if !has_git() {
         return;
     }
@@ -75,8 +75,8 @@ fn a_held_session_lock_and_a_suspension_refuse_and_leave_nothing() {
 /// §FS-replica.7 item 3 §FS-replica.6 item 4: with `day_records` 3, the
 /// fourth record of a day is refused `budget_exceeded` after the three
 /// before it are admitted, and on the next day it is sent.
-#[test]
-fn a_spent_day_budget_waits_for_the_next_day() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_spent_day_budget_waits_for_the_next_day() {
     if !has_git() {
         return;
     }
@@ -113,8 +113,8 @@ fn a_spent_day_budget_waits_for_the_next_day() {
 /// §FS-replica.9 item 5 §FS-replica.4 item 3: a copy that lost its epoch's
 /// vault answers with no head while the sender holds a receipt: the scope
 /// ends `regressed`, nothing is sent, and home makes no vault.
-#[test]
-fn a_home_that_lost_its_copy_has_regressed() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_home_that_lost_its_copy_has_regressed() {
     if !has_git() {
         return;
     }

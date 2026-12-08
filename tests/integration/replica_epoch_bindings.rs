@@ -60,8 +60,8 @@ fn unit(p: &mut Peer, o: &Origin, records: &[&String], seq: u64) {
 /// at or below `corrected`, an epoch past the next, another scope or a
 /// null `corrected` changes nothing, moves no `HEAD` and is a fault; and a
 /// forged control leaves a sticky code where it was.
-#[test]
-fn every_binding_that_fails_is_a_fault_and_changes_nothing() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn every_binding_that_fails_is_a_fault_and_changes_nothing() {
     let (o, r) = receipted("bindings-fail", true);
     let base = control(&o, 2, head_of(2, &r[1]), head_of(3, &r[2]), &[X]);
     let cases = [
@@ -97,8 +97,8 @@ fn every_binding_that_fails_is_a_fault_and_changes_nothing() {
 /// observation the rewritten chain left to evidence and keeps the rest, so
 /// the next run is not `origin_rewritten` again and sends the corrected
 /// chain from genesis.
-#[test]
-fn the_rewritten_observations_go_to_evidence_and_the_next_run_sends() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn the_rewritten_observations_go_to_evidence_and_the_next_run_sends() {
     let (o, r) = receipted("bindings-observations", true);
     // A run sees r3, past the receipt, and keeps that observation.
     let mut p = o.stdio(&[]);
@@ -146,8 +146,8 @@ fn the_rewritten_observations_go_to_evidence_and_the_next_run_sends() {
 /// id whose bytes the origin lost is never sized, so its unit commits; a
 /// repair page naming it ends the session as a request outside the
 /// protocol, on a rewritten scope too, where any other id is `gone`.
-#[test]
-fn a_carried_id_is_never_sized_served_or_repaired() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_carried_id_is_never_sized_served_or_repaired() {
     let (o, r) = receipted("bindings-carried", true);
     let c = control(&o, 2, head_of(2, &r[1]), head_of(3, &r[2]), &[X, Z]);
     relayed(&o, &c, "histor-control");
@@ -186,8 +186,8 @@ fn a_carried_id_is_never_sized_served_or_repaired() {
 /// cut cannot be read judges no control, changes nothing and makes no
 /// fault; a stored record that does not decode ends the scope `io_failed`
 /// and sends nothing.
-#[test]
-fn a_scope_without_its_chain_or_its_record_judges_nothing() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_scope_without_its_chain_or_its_record_judges_nothing() {
     let (o, r) = receipted("bindings-unread", true);
     let tip = head(&o.vault);
     set_head(&o.vault, &format!("record:{}", "e".repeat(64)));
@@ -211,8 +211,8 @@ fn a_scope_without_its_chain_or_its_record_judges_nothing() {
 /// record is stored leaves epoch 2's carried set, kept as its evidence, the
 /// one a later record is held to.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_crash_before_the_new_state_keeps_the_old_epoch() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_crash_before_the_new_state_keeps_the_old_epoch() {
     const Q: &[u8] = b"TOKEN=SYNTHETIC-BINDING-Q\n";
     let (o, r) = receipted("bindings-crash", true);
     let crash = |statement: &[u8]| {

@@ -47,8 +47,8 @@ fn under_umask(h: &Home, umask: &str) -> Command {
 /// §FS-replica.1 item 2: an extra argument, and each global option but
 /// `--offline`, exit 2 before a byte of stdin is read: the peer never
 /// writes, and the process ends anyway.
-#[test]
-fn an_extra_argument_or_a_global_option_exits_2_before_reading_stdin() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_extra_argument_or_a_global_option_exits_2_before_reading_stdin() {
     let h = Home::new("rx-argv");
     h.enroll(&[]);
     let e = h.enrollment.to_str().unwrap();
@@ -68,8 +68,8 @@ fn an_extra_argument_or_a_global_option_exits_2_before_reading_stdin() {
 /// §FS-replica.1 item 2 §FS-replica.2 item 4: `SSH_ORIGINAL_COMMAND` is
 /// never read, and neither it nor a locale the peer passes reaches the
 /// control verifier, which accepts only home's fixed environment.
-#[test]
-fn ssh_original_command_changes_nothing() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn ssh_original_command_changes_nothing() {
     let h = Home::new("rx-ssh");
     const A: &str = "0123456789abcdef0123456789abcdef";
     h.enroll(&[A]);
@@ -95,8 +95,8 @@ fn ssh_original_command_changes_nothing() {
 /// §FS-replica.2 items 1-2: no enrollment, a self-owned writable one, one
 /// behind a symlink, and in a release build any self-owned one, are
 /// `usage`, exit 2, with no frame.
-#[test]
-fn a_missing_or_self_owned_enrollment_is_usage_with_no_frame() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_missing_or_self_owned_enrollment_is_usage_with_no_frame() {
     let h = Home::new("rx-enroll");
     let refused = |h: &Home| {
         let r = h.receive(&mut h.command(&[]), session(vec![]));
@@ -121,8 +121,8 @@ fn a_missing_or_self_owned_enrollment_is_usage_with_no_frame() {
 
 /// §FS-replica.1 item 2: a umask that masks group read or search refuses
 /// before stdin is read; 022 and 027 go on to the enrollment.
-#[test]
-fn a_umask_masking_group_read_refuses_before_reading_stdin() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_umask_masking_group_read_refuses_before_reading_stdin() {
     let h = Home::new("rx-umask");
     h.enroll(&[]);
     let (mut child, _stdin) = spawn_idle(&mut under_umask(&h, "077"));
@@ -143,7 +143,7 @@ fn a_umask_masking_group_read_refuses_before_reading_stdin() {
 }
 
 #[cfg(feature = "failpoints")]
-mod sessions {
+pub mod sessions {
     use std::time::Instant;
 
     use serde_json::{json, Value};
@@ -165,8 +165,8 @@ mod sessions {
 
     /// §FS-replica.2 item 3: an entry missing `max_record_bytes` makes the
     /// enrollment invalid: `usage`, exit 2, no frame.
-    #[test]
-    fn an_enrollment_missing_a_limit_is_refused() {
+    #[cfg_attr(not(feature = "replica-proof"), test)]
+    pub fn an_enrollment_missing_a_limit_is_refused() {
         let h = Home::new("rx-limit");
         let text = h
             .enrollment_text(&[A], &verifier())
@@ -194,8 +194,8 @@ mod sessions {
     /// `refused{scope_forbidden}`, exit 1, not a usage error, sent before
     /// any frame is read: the peer has sent nothing. A retired entry's
     /// refusal is a line of its tree's sessions ledger.
-    #[test]
-    fn a_retired_or_unknown_uid_is_refused_scope_forbidden_exit_1() {
+    #[cfg_attr(not(feature = "replica-proof"), test)]
+    pub fn a_retired_or_unknown_uid_is_refused_scope_forbidden_exit_1() {
         let h = Home::new("rx-uid");
         let text = h.enrollment_text(&[A], &verifier());
         let uid = format!("uid = {}", h.uid());
@@ -220,8 +220,8 @@ mod sessions {
 
     /// §FS-replica.4 item 6: another protocol is unsupported before any
     /// state frame.
-    #[test]
-    fn protocol_2_is_unsupported_with_no_state_frame() {
+    #[cfg_attr(not(feature = "replica-proof"), test)]
+    pub fn protocol_2_is_unsupported_with_no_state_frame() {
         let h = Home::new("rx-proto");
         h.enroll(&[A]);
         let mut v = hello(vec![offered(A, None, &[])]);
@@ -235,8 +235,8 @@ mod sessions {
 
     /// §FS-replica.13 item 1: while one receive holds the session lock, a
     /// second for the same uid is refused `lock_failed` at once.
-    #[test]
-    fn a_second_concurrent_receive_gets_lock_failed_at_once() {
+    #[cfg_attr(not(feature = "replica-proof"), test)]
+    pub fn a_second_concurrent_receive_gets_lock_failed_at_once() {
         let h = Home::new("rx-lock");
         h.enroll(&[A]);
         let (mut first, mut stdin) = spawn_idle(&mut h.command(&[]));
@@ -267,8 +267,8 @@ mod sessions {
 
     /// §FS-replica.14 item 4: after a refusal stderr holds one canonical
     /// envelope with a fixed detail, never a byte the peer sent.
-    #[test]
-    fn stderr_after_a_refusal_is_one_envelope_without_peer_bytes() {
+    #[cfg_attr(not(feature = "replica-proof"), test)]
+    pub fn stderr_after_a_refusal_is_one_envelope_without_peer_bytes() {
         let h = Home::new("rx-stderr");
         h.enroll(&[A]);
         let mut v = hello(vec![]);

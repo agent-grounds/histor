@@ -38,8 +38,8 @@ fn session_at(h: &Home, scopes: &[(&str, &str)], acked: Value) -> Received {
 /// and its echo appended to that epoch's `.acked` (D-6); a state frame that
 /// carries a control carries none beside it, and the acknowledgement waits.
 /// §FS-replica.4 item 3
-#[test]
-fn a_frozen_epochs_acknowledgement_is_relayed_but_never_beside_a_control() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_frozen_epochs_acknowledgement_is_relayed_but_never_beside_a_control() {
     let h = Home::new("rx-acks-frozen");
     let text = h.enrollment_text(&[A], &verifier());
     let text = text.replace("epoch = 1\nfrozen = []", "epoch = 2\nfrozen = [1]");
@@ -71,8 +71,8 @@ fn a_frozen_epochs_acknowledgement_is_relayed_but_never_beside_a_control() {
 /// An echoed id whose line would take its `.acked` past a ledger file's
 /// cap is not written, as many as fit going in one at a time, and the
 /// acknowledgement of the one left out is relayed again.
-#[test]
-fn an_acked_line_past_its_cap_is_not_written_and_its_acknowledgement_is_relayed() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_acked_line_past_its_cap_is_not_written_and_its_acknowledgement_is_relayed() {
     let h = Home::new("rx-acks-cap");
     h.enroll(&[A]);
     let file = h.tree.join(format!("{A}.e1.acked"));
@@ -91,8 +91,8 @@ fn an_acked_line_past_its_cap_is_not_written_and_its_acknowledgement_is_relayed(
 /// A session reads at most 1024 acknowledgements, filling the state frames
 /// in the hello's order, each scope's in the order of their names: the
 /// scope offered last gets none this session, whatever its id.
-#[test]
-fn a_session_reads_1024_acknowledgements_in_the_hellos_order() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_session_reads_1024_acknowledgements_in_the_hellos_order() {
     let h = Home::new("rx-acks-session");
     let scopes: Vec<String> = (1..=5).map(|i| format!("{i:032x}")).collect();
     let ids: Vec<&str> = scopes.iter().map(String::as_str).collect();
@@ -124,8 +124,8 @@ fn a_session_reads_1024_acknowledgements_in_the_hellos_order() {
 /// A statement or a signature the file guard refuses, a symlink or a file
 /// its owner may write, is passed over: home relays only what it may read
 /// as the control mount's. §FS-replica.3 item 6
-#[test]
-fn an_acknowledgement_the_guard_refuses_is_not_relayed() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_acknowledgement_the_guard_refuses_is_not_relayed() {
     let h = Home::new("rx-acks-guard");
     h.enroll(&[A]);
     let elsewhere = h.env.dir.join("elsewhere.json");

@@ -45,8 +45,8 @@ fn counted(o: &Origin, count: &std::path::Path, env: &[(&str, &str)]) -> Peer {
 
 /// A statement the sender cannot write in its state directory is one whose
 /// verifier never ran: `not_run`, and no fault.
-#[test]
-fn a_statement_it_cannot_write_privately_never_ran() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_statement_it_cannot_write_privately_never_ran() {
     let (o, s, a, good) = origin("acks-private");
     fs::create_dir_all(&o.state).unwrap();
     fs::write(o.state.join("verify"), b"not a directory\n").unwrap();
@@ -61,8 +61,8 @@ fn a_statement_it_cannot_write_privately_never_ran() {
 
 /// A verified acknowledgement whose state cannot be stored ends the scope
 /// `io_failed`, and since it was never stored, no hello echoes it.
-#[test]
-fn an_acknowledgement_it_cannot_store_ends_io_failed_and_is_never_echoed() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_acknowledgement_it_cannot_store_ends_io_failed_and_is_never_echoed() {
     let (o, s, a, good) = origin("acks-unstored");
     let mut p = o.stdio(&[]);
     p.expect(HELLO);
@@ -96,8 +96,8 @@ fn an_acknowledgement_it_cannot_store_ends_io_failed_and_is_never_echoed() {
 
 /// A hello echoes at most 1024 entries; only those it carried leave `echo`,
 /// and the rest wait for a later hello.
-#[test]
-fn a_hello_echoes_at_most_1024_and_the_rest_wait() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_hello_echoes_at_most_1024_and_the_rest_wait() {
     let o = Origin::new("acks-echo-cap");
     let entry = |i: usize| json!({"epoch": "1", "intent": format!("record:{i:064x}")});
     let state = json!({
@@ -123,8 +123,8 @@ fn a_hello_echoes_at_most_1024_and_the_rest_wait() {
 /// State frames that relay more than 1024 acknowledgements in one session
 /// break the protocol, found before any is verified: the frame that passes
 /// the count ends its scope `protocol_violation`, and the rest `refused`.
-#[test]
-fn more_than_1024_acknowledgements_in_a_session_break_the_protocol() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn more_than_1024_acknowledgements_in_a_session_break_the_protocol() {
     let o = Origin::new("acks-session-cap");
     let mut rows = vec![("work".to_string(), o.scope.clone(), o.vault.clone())];
     for i in 2..=5 {
@@ -168,8 +168,8 @@ fn more_than_1024_acknowledgements_in_a_session_break_the_protocol() {
 /// the verifier still running when it is spent is stopped, and it and every
 /// one after it never ran, none a fault.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_session_verifies_its_acknowledgements_within_its_budget() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_session_verifies_its_acknowledgements_within_its_budget() {
     let (o, s, a, good) = origin("acks-budget");
     verify_with(&o, &counting("exec sleep 30"));
     let count = o.env.dir.join("count");
@@ -194,8 +194,8 @@ fn a_session_verifies_its_acknowledgements_within_its_budget() {
 /// the first scope offered has spent it, the acknowledgement of the next
 /// runs none, though it is well signed and bound to its scope's intent.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_session_shares_its_budget_among_its_scopes() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_session_shares_its_budget_among_its_scopes() {
     use crate::replica_acks::{captured_in, intent_in};
     let (o, s, a, good) = origin("acks-budget-shared");
     let other = o.env.init("other");

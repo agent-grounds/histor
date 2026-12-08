@@ -74,8 +74,8 @@ fn resumed(o: &Origin, name: &str, scope: &str, fault: &str) {
 /// naming the first changes nothing, nor does one naming the last in the
 /// second state frame, a frame outside the protocol; one naming the last
 /// in the first frame clears the organization.
-#[test]
-fn a_second_fault_chains_to_the_first_and_only_a_resume_of_the_last_clears() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_second_fault_chains_to_the_first_and_only_a_resume_of_the_last_clears() {
     let o = Origin::new("faults-chain");
     append(&o.vault, &[WORK_A], Some(b"one\n"));
     let vault = o.env.init("second");
@@ -184,8 +184,8 @@ fn a_second_fault_chains_to_the_first_and_only_a_resume_of_the_last_clears() {
 /// own `replica_home_regressed` stored first, and records nothing; a sticky
 /// code that cannot be stored is `io_failed` too. Neither reads as an
 /// ordinary refusal.
-#[test]
-fn a_fault_or_a_code_that_cannot_be_written_is_io_failed() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_fault_or_a_code_that_cannot_be_written_is_io_failed() {
     let o = Origin::new("faults-unwritten");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let mut p = o.stdio(&[]);
@@ -249,8 +249,8 @@ fn a_fault_or_a_code_that_cannot_be_written_is_io_failed() {
 /// then clears nothing, and the sender exits rather than hold its lock.
 /// §FS-replica.9 item 8
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_verifier_that_never_exits_is_killed_at_the_stall() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_verifier_that_never_exits_is_killed_at_the_stall() {
     let o = Origin::new("faults-slow-verifier");
     append(&o.vault, &[WORK_A], Some(b"one\n"));
     crate::replica_resume::pinned(

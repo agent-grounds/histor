@@ -41,8 +41,8 @@ fn untouched(h: &Home, a: &str) {
 /// §FS-replica.3 item 3 §FS-replica.6 item 6: a buffer swapped for a FIFO
 /// or a symlink, or changed, after it was hashed is refused at its re-stage
 /// `object_mismatch`, at once, and nothing is admitted.
-#[test]
-fn a_buffer_swapped_or_changed_before_its_restage_is_refused() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_buffer_swapped_or_changed_before_its_restage_is_refused() {
     for case in ["fifo", "symlink", "changed"] {
         let (h, a, mut c) = home(&format!("rx-swap-{case}"), LIMITS);
         let x = vec![b'x'; 1000];
@@ -87,8 +87,8 @@ fn a_buffer_swapped_or_changed_before_its_restage_is_refused() {
 /// §FS-replica.13 item 1: a peer that stops inside an object is cut once
 /// the stall passes: the sessions ledger says `transport_failed`, the
 /// process exits 1 with that envelope, and its buffers are gone.
-#[test]
-fn a_stalled_peer_is_cut() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_stalled_peer_is_cut() {
     let (h, a, mut c) = home("rx-stall", LIMITS);
     let x = vec![b'x'; 1000];
     let r1 = c.capture(&[&oid(&x)]);
@@ -113,8 +113,8 @@ fn a_stalled_peer_is_cut() {
 
 /// §FS-replica.13 item 1 §FS-replica.6 item 6: a vault lock held past the
 /// bounded wait refuses the unit `lock_failed` and the session goes on.
-#[test]
-fn a_held_vault_lock_refuses_the_unit() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_held_vault_lock_refuses_the_unit() {
     let (h, a, mut c) = home("rx-lock", LIMITS);
     let r1 = c.capture(&[]);
     let r2 = c.capture(&[]);
@@ -145,8 +145,8 @@ fn a_held_vault_lock_refuses_the_unit() {
 /// 40% of the session's `max_record_bytes` is `half: false`, at 50% `half:
 /// true`; one byte over it is refused from its header, before its payload,
 /// with `limit: record`, and the session exits 1.
-#[test]
-fn half_marks_a_record_of_half_the_cap_and_one_byte_over_is_refused() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn half_marks_a_record_of_half_the_cap_and_one_byte_over_is_refused() {
     let len = Chain::new(&scope('a')).capture(&[]).len() as u64;
     for (cap, half) in [((5 * len).div_ceil(2), false), (2 * len, true)] {
         let (h, a, mut c) = home(
@@ -199,8 +199,8 @@ fn send(p: &mut Peer, c: &mut Chain, x: &[u8]) -> (u8, Value) {
 /// §FS-replica.6 item 4 §FS-replica.13 item 2: an object over its cap is
 /// refused from its header, before any data; the session's and the day's
 /// bytes and the day's records are each a budget the next unit exceeds.
-#[test]
-fn each_object_is_held_to_its_cap_and_each_unit_to_the_budgets() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn each_object_is_held_to_its_cap_and_each_unit_to_the_budgets() {
     let (h, a, mut c) = home(
         "rx-object",
         Limits {
@@ -277,8 +277,8 @@ fn each_object_is_held_to_its_cap_and_each_unit_to_the_budgets() {
 /// §FS-replica.13 item 3: ENOSPC or EDQUOT on a buffer write, or on the
 /// re-stage, refuses the unit `disk_full` with nothing admitted, and the
 /// next scope goes on.
-#[test]
-fn a_full_quota_refuses_the_unit_and_the_next_scope_goes_on() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_full_quota_refuses_the_unit_and_the_next_scope_goes_on() {
     let (h, a, mut ca) = home("rx-quota", LIMITS);
     let b = scope('b');
     enroll(&h, &[&a, &b], LIMITS);
@@ -323,8 +323,8 @@ fn a_full_quota_refuses_the_unit_and_the_next_scope_goes_on() {
 /// §FS-replica.3 item 7: what a refused unit exposes is bounded: paused
 /// after its re-stage, the vault's `tmp/` holds the unit's own objects and
 /// nothing else, and once a publish fails it holds nothing.
-#[test]
-fn a_refused_unit_exposes_only_its_own_restaged_objects() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_refused_unit_exposes_only_its_own_restaged_objects() {
     let (h, a, mut c) = home("rx-exposure", LIMITS);
     let x = vec![b'x'; 5000];
     let r1 = c.capture(&[&oid(&x)]);

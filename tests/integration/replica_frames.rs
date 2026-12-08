@@ -49,8 +49,8 @@ fn no_receipt(o: &Origin) {
 type Misbehave = fn(&mut Peer, &[Value], &str);
 
 /// Frames home may not send where it sends them: each ends the session.
-#[test]
-fn a_frame_outside_the_protocol_ends_the_session() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_frame_outside_the_protocol_ends_the_session() {
     let o = Origin::new("frames-outside");
     append(&o.vault, &[WORK_A], Some(b"frames body\n"));
     let marker = "HOME-FRAME-MARKER-5d2e";
@@ -88,8 +88,8 @@ fn a_frame_outside_the_protocol_ends_the_session() {
 /// A unit of two captures of one body and the intent that erases it: home,
 /// which stages nothing for a `gone`, may ask again for the body, but never
 /// for the policy object the first record's pages served.
-#[test]
-fn a_later_record_asking_again_for_a_served_id_ends_the_session() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_later_record_asking_again_for_a_served_id_ends_the_session() {
     let o = Origin::new("frames-served-later");
     let body = b"TOKEN=SYNTHETIC-SERVED\n";
     let x = format!("object:{}", sha256(body));
@@ -119,8 +119,8 @@ fn a_later_record_asking_again_for_a_served_id_ends_the_session() {
 
 /// A state frame of another scope or epoch, and `repair` beside a
 /// `diverged` verdict, each end the session before any unit.
-#[test]
-fn a_state_frame_that_is_not_the_scope_s_ends_the_session() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_state_frame_that_is_not_the_scope_s_ends_the_session() {
     let o = Origin::new("frames-state");
     append(&o.vault, &[WORK_A], Some(b"state body\n"));
     let other = state(&"f".repeat(32), "send", Value::Null);
@@ -148,8 +148,8 @@ fn a_state_frame_that_is_not_the_scope_s_ends_the_session() {
 
 /// A receipt of another head, another scope or another epoch ends the
 /// session, and nothing is stored.
-#[test]
-fn a_receipt_that_is_not_the_unit_s_ends_the_session() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_receipt_that_is_not_the_unit_s_ends_the_session() {
     let o = Origin::new("frames-receipt");
     let r1 = append(&o.vault, &[WORK_A], Some(b"receipt body\n"));
     let genesis = read_record(&o.vault, &r1)["parent"]
@@ -179,8 +179,8 @@ fn a_receipt_that_is_not_the_unit_s_ends_the_session() {
 /// its code; a refused state with a code home does not know, or with one
 /// only the sender judges, is `replica_refused`, and the unknown code's
 /// text reaches neither stderr nor the log.
-#[test]
-fn home_s_refusals_carry_only_codes_home_may_send() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn home_s_refusals_carry_only_codes_home_may_send() {
     let o = Origin::new("frames-codes");
     let second = o.env.init("second");
     let id2 = read_record(&second, &crate::common::head(&second))["scope"]
@@ -236,8 +236,8 @@ fn home_s_refusals_carry_only_codes_home_may_send() {
 /// A code only the sender judges, in a refusal that names the scope in
 /// place of a need page or of the receipt, ends that scope `replica_refused`
 /// and never `rewritten`.
-#[test]
-fn a_sender_only_code_in_a_unit_is_replica_refused() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_sender_only_code_in_a_unit_is_replica_refused() {
     let o = Origin::new("frames-codes-unit");
     append(&o.vault, &[WORK_A], Some(b"codes body\n"));
     let refusal = json!({"scope": o.scope, "code": "origin_rewritten", "detail": null});
@@ -267,8 +267,8 @@ fn a_sender_only_code_in_a_unit_is_replica_refused() {
 
 /// A refusal of the whole session inside a unit with a code only the sender
 /// judges ends every scope `replica_refused`, the one not yet reached too.
-#[test]
-fn a_sender_only_code_refusing_the_session_is_replica_refused() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_sender_only_code_refusing_the_session_is_replica_refused() {
     let o = Origin::new("frames-codes-session");
     append(&o.vault, &[WORK_A], Some(b"first scope\n"));
     let second = o.env.init("second");

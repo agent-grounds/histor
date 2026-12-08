@@ -88,8 +88,8 @@ fn started(o: &Origin) -> Peer {
 /// request the sender forbids, so it also makes the organization sticky
 /// (§FS-replica.13 item 6); the other two are frames outside the protocol
 /// and make it nothing.
-#[test]
-fn a_misbehaving_home_ends_the_session_with_nothing_sent() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_misbehaving_home_ends_the_session_with_nothing_sent() {
     let o = Origin::new("hostile-need");
     append(&o.vault, &[WORK_A], Some(b"in the unit\n"));
     let mut p = started(&o);
@@ -123,8 +123,8 @@ fn a_misbehaving_home_ends_the_session_with_nothing_sent() {
 /// the offer. The next run's one unit carries the intent and its
 /// completion and answers the erased object `gone`; a later repair of it
 /// is a violation.
-#[test]
-fn an_erasure_in_flight_aborts_the_unit_and_the_next_carries_it() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn an_erasure_in_flight_aborts_the_unit_and_the_next_carries_it() {
     let o = Origin::new("hostile-erase");
     let secret = b"TOKEN=SYNTHETIC-IN-FLIGHT\n";
     let x = format!("object:{}", sha256(secret));
@@ -185,8 +185,8 @@ fn an_erasure_in_flight_aborts_the_unit_and_the_next_carries_it() {
 /// head, sends no record twice: a unit home committed is taken up as a
 /// lost receipt, one it never saw is sent again.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_sender_killed_at_any_step_resumes_with_no_duplicate() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_sender_killed_at_any_step_resumes_with_no_duplicate() {
     for point in [
         "send.between_object_and_commit",
         "send.after_commit_before_receipt_read",
@@ -237,8 +237,8 @@ fn a_sender_killed_at_any_step_resumes_with_no_duplicate() {
 /// decodable, and the next run resumes from it, or from home's head when
 /// home committed unit 2, with no record sent twice.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_crash_in_the_second_unit_keeps_the_first_receipt() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_crash_in_the_second_unit_keeps_the_first_receipt() {
     for point in [
         "send.between_object_and_commit",
         "send.after_commit_before_receipt_read",

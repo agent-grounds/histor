@@ -80,8 +80,8 @@ fn ended(r: &Value) -> (&Value, &Value) {
 /// 25 h after its first sight a record is sent, 23 h after it is held, and
 /// a home that holds what has passed is `held`, not `noop`, while a record
 /// past it waits. A head seen before keeps its first sight.
-#[test]
-fn a_record_seen_25_hours_ago_is_sent_and_one_seen_23_hours_ago_is_held() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_record_seen_25_hours_ago_is_sent_and_one_seen_23_hours_ago_is_held() {
     let o = Origin::new("hold-seeded");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let r2 = append(&o.vault, &[WORK_A], Some(b"two\n"));
@@ -120,8 +120,8 @@ fn a_record_seen_25_hours_ago_is_sent_and_one_seen_23_hours_ago_is_held() {
 
 /// A record whose body is dated decades back still waits a day from the
 /// sender's first sight of it: no record time is read.
-#[test]
-fn a_backdated_body_time_still_waits() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_backdated_body_time_still_waits() {
     let o = Origin::new("hold-backdated");
     let mut body = event(json!({}), json!({}));
     body["observed_at"] = json!("2001-01-01T00:00:00Z");
@@ -139,8 +139,8 @@ fn a_backdated_body_time_still_waits() {
 /// A run whose `--via` program does not exist has still observed; a fork
 /// made between two such runs is `origin_rewritten` on the second, and the
 /// code is stored as the scope's own.
-#[test]
-fn a_failed_transport_still_observes_and_a_fork_between_two_is_rewritten() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_failed_transport_still_observes_and_a_fork_between_two_is_rewritten() {
     let o = Origin::new("hold-failed");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let r2 = append(&o.vault, &[WORK_A], Some(b"two\n"));
@@ -166,8 +166,8 @@ fn a_failed_transport_still_observes_and_a_fork_between_two_is_rewritten() {
 /// `origin_rewritten`, and it sticks over three more runs after `HEAD` is
 /// put back: one whose transport fails, one whose hello carries the code
 /// and offers no unit, and `--hold 0` from a terminal.
-#[test]
-fn each_fork_and_a_truncation_is_rewritten_and_sticks() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn each_fork_and_a_truncation_is_rewritten_and_sticks() {
     let cases = [
         ("equal", Value::Null),
         ("longer", Value::Null),
@@ -210,8 +210,8 @@ fn each_fork_and_a_truncation_is_rewritten_and_sticks() {
 
 /// A home that answers below the stored receipt is `regressed`, and stays
 /// so over three more runs in which it answers at the receipt again.
-#[test]
-fn a_regressed_home_sticks() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_regressed_home_sticks() {
     let o = Origin::new("hold-regressed");
     let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
     let mut p = o.stdio(&[]);
@@ -234,8 +234,8 @@ fn a_regressed_home_sticks() {
 }
 
 /// `--hold 0` from a pipe is `usage`, before anything is read or written.
-#[test]
-fn a_short_hold_from_a_pipe_is_usage() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_short_hold_from_a_pipe_is_usage() {
     let o = Origin::new("hold-pipe");
     let out = o
         .unaged(&["--hold", "0", "--via", NOWHERE])
@@ -250,8 +250,8 @@ fn a_short_hold_from_a_pipe_is_usage() {
 /// A disposal while the hold is pending runs as one before any sender ran,
 /// and leaves the sender's state as it was: disposal reads the origin's
 /// own receipt, never the sender's (§FS-replica.9 item 10).
-#[test]
-fn a_disposal_while_the_hold_is_pending_is_unchanged() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_disposal_while_the_hold_is_pending_is_unchanged() {
     let env = Env::new("hold-dispose");
     let plans = env.dir.join("plans");
     for (d, s) in [("a", "s-1"), ("b", "s-2")] {
@@ -287,8 +287,8 @@ fn a_disposal_while_the_hold_is_pending_is_unchanged() {
 /// §FS-replica.9 item 3: `--hold 0` from a terminal sends records first
 /// seen in this very run, through a real home, and logs the hold as `0`.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_zero_hold_from_a_terminal_sends_what_was_just_seen() {
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_zero_hold_from_a_terminal_sends_what_was_just_seen() {
     if !crate::fixture::has_git() {
         return;
     }
