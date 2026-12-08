@@ -169,3 +169,73 @@ fn a_fault_that_cannot_be_recorded_ends_the_run_io_failed() {
     );
     assert_eq!(o.stored()["rejected"], json!([keyed(&a, "signature")]));
 }
+
+/// §FS-replica.13 item 6: a scope a fault is found on ends with that
+/// fault's code, a control's `epoch_control_invalid` beside an
+/// acknowledgement's `replica_refused`, whichever is the organization's
+/// last; a control relayed again, which adds no entry, still ends its scope
+/// with its own code, and a scope held only by the organization takes the
+/// organization's.
+#[test]
+fn each_scope_a_fault_is_found_on_ends_with_that_faults_code() {
+    let (o, s, t, a, t1, forged) = two("acks-and-control");
+    crate::replica_resume::control_verifier(&o);
+    let (exit, _, _) = answer(&o, |id| match id == s {
+        true => state(&s, "noop", head_of(2, &a)),
+        false => state(&t, "noop", head_of(1, &t1)),
+    });
+    assert_eq!(exit, 0, "both receipts are taken up");
+    let at = head_of(1, &t1);
+    let record = canonical(&json!({
+        "schema": "histor.epoch.v1", "scope": t, "old_epoch": "1", "old_head": at,
+        "receipted": at, "corrected": at, "epoch": "2", "endpoint": "demo-m1.e2",
+        "rejected": [], "carried": [],
+    }));
+    let unaccepted = |id: &str| {
+        let mut v = refused_state(id, "epoch_unaccepted");
+        v["epoch"] = json!("2");
+        v["control"] = crate::replica_resume::relay(&record, "histor-ack");
+        v
+    };
+    let control = (
+        json!("refused"),
+        json!("epoch_control_invalid"),
+        Value::Null,
+    );
+    let (_, results, _) = answer(&o, |id| match id == s {
+        true => state(&s, "noop", head_of(2, &a)),
+        false => unaccepted(&t),
+    });
+    assert_eq!(ended(&results, &t), control);
+    assert_eq!(
+        ended(&results, &s),
+        control,
+        "held only by the organization"
+    );
+    let (_, results, _) = answer(&o, |id| match id == s {
+        true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
+        false => unaccepted(&t),
+    });
+    assert_eq!(ended(&results, &s), refused(), "the acknowledgement's code");
+    assert_eq!(
+        ended(&results, &t),
+        control,
+        "its own, not the organization's"
+    );
+    let causes = crate::replica_epoch_accept::causes(&o);
+    assert_eq!(causes, vec![json!("control"), json!("ack")]);
+
+    let (o, s, t, a, _, forged) = two("acks-and-control-new");
+    crate::replica_resume::control_verifier(&o);
+    let (_, results, _) = answer(&o, |id| match id == s {
+        true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
+        false => {
+            let mut v = refused_state(id, "epoch_unaccepted");
+            v["epoch"] = json!("2");
+            v["control"] = crate::replica_resume::relay(&record, "histor-ack");
+            v
+        }
+    });
+    assert_eq!(ended(&results, &s), refused(), "not the control's code");
+    assert_eq!(ended(&results, &t), control);
+}

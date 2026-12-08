@@ -98,15 +98,21 @@ fn judge(s: &mut Scope, r: &Relayed, config: &Config, dir: &StateDir, until: Ins
 /// its accepted one, `receipted` its stored receipt, `corrected` on its
 /// chain at the cut, the next epoch, no rejected id on that chain at or
 /// below `corrected`, and a carried set holding its previous one and every
-/// erase-intent target of its receipted range.
+/// erase-intent target of its receipted range: through the receipt while
+/// the chain holds it, else only through the lower of the receipt and
+/// `corrected`, past which the rewritten chain's records are none home
+/// received.
 fn binds(c: &Control, s: &Scope, state: &ScopeState, previous: &BTreeSet<ObjectId>) -> bool {
     let chain = s.chain.as_ref().expect("judged with its chain");
     let Some(corrected) = c.corrected.as_ref().filter(|h| chain.holds(h)) else {
         return false;
     };
     let below: BTreeSet<&RecordId> = (0..=corrected.seq).filter_map(|q| chain.at(q)).collect();
-    let receipted = state.receipt.as_ref().map(|h| h.seq);
-    let erased = receipted.map(|r| chain.erased_through(r).cloned().collect::<BTreeSet<_>>());
+    let received = state.receipt.as_ref().map(|r| match chain.holds(r) {
+        true => r.seq,
+        false => r.seq.min(corrected.seq),
+    });
+    let erased = received.map(|r| chain.erased_through(r).cloned().collect::<BTreeSet<_>>());
     c.scope == s.row.id
         && c.old_epoch == Some(state.epoch)
         && c.receipted == state.receipt
@@ -131,6 +137,7 @@ fn transition(
 ) -> io::Result<()> {
     let chain = s.chain.as_ref().expect("judged with its chain");
     keep(dir, &s.row.id, &state, chain, r)?;
+    failpoint!("send.before_epoch_state");
     let next = ScopeState {
         epoch: c.epoch,
         receipt: None,

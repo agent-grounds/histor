@@ -15,16 +15,16 @@ use crate::common::{WORK_A, WORK_B};
 use crate::replica_resume::{control_verifier, relay};
 use crate::replica_sender::*;
 
-const X: &[u8] = b"TOKEN=SYNTHETIC-ACCEPT-X\n";
-const Z: &[u8] = b"TOKEN=SYNTHETIC-ACCEPT-Z\n";
+pub const X: &[u8] = b"TOKEN=SYNTHETIC-ACCEPT-X\n";
+pub const Z: &[u8] = b"TOKEN=SYNTHETIC-ACCEPT-Z\n";
 
-fn oid(bytes: &[u8]) -> String {
+pub fn oid(bytes: &[u8]) -> String {
     format!("object:{}", sha256(bytes))
 }
 
 /// An origin holding X at 1, an intent erasing X at 2, receipted there by
 /// a scripted home's lost receipt, and Z at 3: its records.
-fn receipted(tag: &str, verified: bool) -> (Origin, Vec<String>) {
+pub fn receipted(tag: &str, verified: bool) -> (Origin, Vec<String>) {
     let o = Origin::new(tag);
     if verified {
         control_verifier(&o);
@@ -46,7 +46,13 @@ fn receipted(tag: &str, verified: bool) -> (Origin, Vec<String>) {
 
 /// Epoch `n`'s control of `o`, receipted at `receipted`, corrected to
 /// `corrected` and carrying `carried`.
-fn control(o: &Origin, n: u64, receipted: Value, corrected: Value, carried: &[&[u8]]) -> Vec<u8> {
+pub fn control(
+    o: &Origin,
+    n: u64,
+    receipted: Value,
+    corrected: Value,
+    carried: &[&[u8]],
+) -> Vec<u8> {
     let mut carried: Vec<String> = carried.iter().map(|b| oid(b)).collect();
     carried.sort();
     canonical(&json!({
@@ -59,7 +65,7 @@ fn control(o: &Origin, n: u64, receipted: Value, corrected: Value, carried: &[&[
 
 /// One session whose state frame refuses the scope `epoch_unaccepted`,
 /// relaying `statement` signed under `namespace`: the exit and the result.
-fn relayed(o: &Origin, statement: &[u8], namespace: &str) -> (i32, Value) {
+pub fn relayed(o: &Origin, statement: &[u8], namespace: &str) -> (i32, Value) {
     let mut p = Peer::spawn(o.unaged(&["--stdio"]));
     p.expect(HELLO);
     let mut st = refused_state(&o.scope, "epoch_unaccepted");
@@ -73,12 +79,12 @@ fn relayed(o: &Origin, statement: &[u8], namespace: &str) -> (i32, Value) {
 }
 
 /// The bytes of a file of the scope's state directory, if any.
-fn kept(o: &Origin, name: &str) -> Option<Vec<u8>> {
+pub fn kept(o: &Origin, name: &str) -> Option<Vec<u8>> {
     fs::read(o.state.join("scopes").join(&o.scope).join(name)).ok()
 }
 
 /// The causes `faults.json` holds.
-fn causes(o: &Origin) -> Vec<Value> {
+pub fn causes(o: &Origin) -> Vec<Value> {
     let Ok(bytes) = fs::read(o.state.join("faults.json")) else {
         return Vec::new();
     };

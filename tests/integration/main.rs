@@ -27,6 +27,7 @@ mod replica_e2e_home;
 mod replica_e2e_resume;
 mod replica_e2e_wire;
 mod replica_epoch_accept;
+mod replica_epoch_bindings;
 mod replica_epoch_home;
 mod replica_epoch_package;
 mod replica_epoch_readers;

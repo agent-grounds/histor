@@ -4,7 +4,7 @@
 //! before any scope's unit, and the run held by it. §FS-replica.13 item 6
 //! §FS-replica.9 item 6 §FS-replica.10 item 6 §FS-replica.11 item 3
 
-use super::output::Ended;
+use super::output::{Detail, Ended};
 use super::resume::{Cause, Faults};
 use super::send::Scope;
 use super::state::StateDir;
@@ -12,10 +12,11 @@ use crate::store::canonical;
 
 /// Records a fault of its cause for each scope of `found`, by index, before
 /// any scope's unit, then holds the run. Once recorded, the organization is
-/// sticky: a scope that ended with its own sticky code keeps it, and every
-/// other scope, the ones the faults were found on and any that ended
-/// otherwise among them, ends `refused` with the organization's code, the
-/// last fault's, and a null detail. A fault that
+/// sticky: a scope that ended with its own sticky code keeps it; a scope a
+/// fault was found on ends `refused` with that fault's code, its first if
+/// several, and `protocol_violation` as its detail for a request; and every
+/// other scope, held only by the organization, ends `refused` with the
+/// organization's code, the last fault's, and a null detail. A fault that
 /// cannot be recorded ends `io_failed` each scope not yet ended other than
 /// by a judgement that sent nothing. §FS-replica.13 item 6
 /// §FS-replica.10 item 6
@@ -34,15 +35,22 @@ pub fn stick(
         faults.add(dir, organization, (cause, &s.row.id, s.epoch()), &at)
     });
     let ok = recorded.is_ok();
-    let code = match faults.sticky() {
+    let org = match faults.sticky() {
         Some((code, _)) if ok => code,
         _ => "io_failed",
     };
-    let ended = Ended::code(code, None);
-    for s in scopes.iter_mut() {
+    for (i, s) in scopes.iter_mut().enumerate() {
         let held = if ok { s.own() } else { s.refused() };
-        if !held {
-            s.ended = Some(ended.clone());
+        if held {
+            continue;
         }
+        let cause = found.iter().find(|(j, _)| *j == i).map(|(_, c)| *c);
+        s.ended = Some(match cause.filter(|_| ok) {
+            Some(c) => {
+                let detail = (c == Cause::Request).then_some(Detail::ProtocolViolation);
+                Ended::code(c.code(), detail)
+            }
+            None => Ended::code(org, None),
+        });
     }
 }
