@@ -65,10 +65,12 @@ fn an_injected_full_disk_refuses_the_unit_and_cleans_it() {
     }
 }
 
-/// §FS-replica.14 item 5 §FS-append.2: a bare point aborts the process.
-/// After `HEAD`'s rename the unit is committed and the derived files are
-/// behind it; before it, the published records are orphans `HEAD` does not
-/// reach.
+/// §FS-replica.14 item 5 §FS-append.2: a bare point aborts the process,
+/// and leaves only the orphan kinds of item 5. After the re-stage, staged
+/// files in `tmp/`, which the retry's lock reclaims; after the objects,
+/// held bytes the retry reuses; after the records, records `HEAD` does not
+/// reach. After `HEAD`'s rename the unit is committed and the derived
+/// files are behind it.
 #[test]
 fn a_bare_point_aborts_where_it_stands() {
     let name = "store::admit_tests::armed::a_bare_point_aborts_where_it_stands";
@@ -78,10 +80,13 @@ fn a_bare_point_aborts_where_it_stands() {
         let _ = h.admit(&unit);
         return;
     }
-    for (point, moved) in [
-        ("admit.after_head_rename", true),
-        ("admit.after_records_publish", false),
-    ] {
+    let points = [
+        "admit.after_restage",
+        "admit.after_object_publish",
+        "admit.after_records_publish",
+        "admit.after_head_rename",
+    ];
+    for (step, point) in points.into_iter().enumerate() {
         let t = TempDir::new("armed-abort");
         let out = child(name, point, &t.0);
         assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{point}");
@@ -102,12 +107,30 @@ fn a_bare_point_aborts_where_it_stands() {
             format!("{genesis}\n"),
             "{point}: the index is behind"
         );
-        assert!(records::list(&h.store.vault).contains(&tip(&r).0));
-        let head = if moved { tip(&r).0 } else { genesis };
+        assert_eq!(h.tmp_is_empty(), step > 0, "{point}: staged files");
+        let ids = [policy(), objects::hash(b"armed")];
+        let inodes = ids.clone().map(|o| inode(&h, &o));
+        assert_eq!(inodes.map(|i| i.is_some()), [step > 0; 2], "{point}");
+        let published = records::list(&h.store.vault).contains(&tip(&r).0);
+        assert_eq!(published, step > 1, "{point}: the record");
+        let head = if step > 2 { tip(&r).0 } else { genesis };
         assert_eq!(h.store.head().unwrap(), head, "{point}");
-        if !moved {
-            let unit = h.unit(&[&r], &[POLICY, b"armed"]);
-            assert_eq!(h.admit(&unit).unwrap().record, tip(&r).0, "a retry admits");
+        if step > 2 {
+            continue;
+        }
+        let unit = h.unit(&[&r], &[POLICY, b"armed"]);
+        assert_eq!(h.admit(&unit).unwrap().record, tip(&r).0, "a retry admits");
+        assert!(h.tmp_is_empty(), "{point}: the retry's lock reclaims tmp/");
+        if step > 0 {
+            let reused = ids.map(|o| inode(&h, &o));
+            assert_eq!(reused, inodes, "{point}: the retry reuses held bytes");
         }
     }
+}
+
+/// The inode of the object `id`'s file, when the vault holds one.
+fn inode(h: &Home, id: &ObjectId) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let m = fs::symlink_metadata(objects::path(&h.store.vault, id));
+    m.ok().map(|m| m.ino())
 }
