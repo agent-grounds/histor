@@ -3419,10 +3419,14 @@ nothing in an origin vault. Every example here is synthetic.
 7. The session's view of a scope, the record at each `seq`, the effective
    erasures and the head, is built once from `HEAD`, extended by each
    committed unit, and rechecked under the lock. While the epoch's vault
-   does not exist the view is its genesis alone, derived from the pinned id
-   ([§FS-records.3](requirements.md#3-genesis-and-links)): the first unit's commit creates the vault and its
-   genesis, and removes them again when that commit is refused, so a
-   refused or cut unit never leaves a vault behind ([§FS-replica.1](requirements.md#1-roles-and-forms) item 4).
+   does not exist, or has no `HEAD`, the view is its genesis alone, derived
+   from the pinned id ([§FS-records.3](requirements.md#3-genesis-and-links)): the first unit's commit makes the vault
+   and its genesis, completing whatever is there. When that commit is
+   refused it removes what it made and nothing else: `HEAD` first, durably,
+   then the vault's directory when the commit created it, or else the
+   genesis record it wrote. So a refused or cut unit never leaves a vault
+   behind ([§FS-replica.1](requirements.md#1-roles-and-forms) item 4), and a directory that was there before loses
+   nothing it held.
 
 ### 7. Ledger
 
@@ -3434,9 +3438,12 @@ nothing in an origin vault. Every example here is synthetic.
    the modes of [§FS-replica.3](requirements.md#3-layout-and-staging) item 5. A file is opened
    `O_NOFOLLOW|O_NONBLOCK` and written only when `fstat` shows a regular
    file; a line that would take it past its cap, the larger of 1 MiB and
-   `max_object_bytes` but at most 64 MiB, is not written, so a file stays
-   below the file-size limit of `max_object_bytes` plus 1 MiB the site sets,
-   however many sessions a peer opens. A line is appended after a LF when
+   `max_object_bytes` but at most 64 MiB, goes to the month's next file
+   instead, its k-th, k from 2, named with `.<k>` before `.jsonl`, such as
+   `<tree>/<scope_id>.e<N>.ledger.<YYYY-MM>.2.jsonl`. So no line is dropped
+   for its size, and each file stays below the file-size limit of
+   `max_object_bytes` plus 1 MiB the site sets, however many sessions a
+   peer opens and whatever the cap was. A line is appended after a LF when
    the file does not end in one, so a line a full device cut short never
    joins the next.
 2. Each line is `{schema, at, event, ...}`, with `at` its UTC time and
@@ -3466,10 +3473,9 @@ nothing in an origin vault. Every example here is synthetic.
 3. It is written outside [§FS-append.1](requirements.md#1-order)'s steps, after `HEAD` and at a scope's
    end, so `HEAD` never depends on it. Day budgets come from the current UTC
    day's lines: the `bytes` and `records` of the `unit` lines in every epoch
-   file of the tree for the current month whose `at` falls on that day, read
-   once as the session starts, at most 4 KiB a line. While an epoch file of
-   the month is within 4 KiB of its cap, a `unit` line may have gone
-   unwritten, so the day's budgets read as spent. Ledger bytes do not count
+   file of the tree for the current month, each of its files read to at
+   most 64 MiB, whose `at` falls on that day, read once as the session
+   starts, at most 4 KiB a line. Ledger bytes do not count
    against `day_bytes`, and a line that cannot be written leaves the unit or
    the session as it was.
 4. The ledger is an untrusted report of sessions: the receiving uid can write
@@ -3985,19 +3991,23 @@ remains off.
 4. A refused frame and a result carry codes and typed details only: neither
    side echoes the other's bytes into its output, its stderr or its ledger.
 5. A refusal removes exactly its own unit's buffers, staged files and the
-   object files it created; nothing is quarantined, and it leaves one bounded
-   `refused` ledger line ([§FS-replica.7](requirements.md#7-ledger) item 2). After a crash, and never
-   after a refusal, a replica may hold only:
+   object files it created, and a refused first commit what it made of the
+   epoch's vault ([§FS-replica.6](requirements.md#6-admission) item 7); nothing is quarantined, and it leaves
+   one bounded `refused` ledger line ([§FS-replica.7](requirements.md#7-ledger) item 2). After a crash, and
+   never after a refusal, a replica may hold only:
    1. staged files in the vault's `tmp/`, reclaimed under the next lock
       ([§FS-append.2](requirements.md#2-crashes) item 1);
    2. object files of a unit whose records were not all published:
       unreferenced held bytes ([§FS-erase.1](requirements.md#1-arguments) item 1), reused by the retry;
    3. record files `HEAD` does not reach, orphans that confer nothing;
-   4. session directories under `incoming` whose lock is free, reclaimed by
+   4. an epoch's vault, or part of one, with no `HEAD` or with its genesis
+      alone, as a first commit or its removal leaves it: the next unit's
+      commit completes it or builds on it;
+   5. session directories under `incoming` whose lock is free, reclaimed by
       the next receive;
-   5. a missing ledger line, or an `.acked` behind the acknowledgements
+   6. a missing ledger line, or an `.acked` behind the acknowledgements
       echoed, for a unit whose `HEAD` moved: the side files follow `HEAD`;
-   6. at the sender, a temporary file beside a state file whose rename did
+   7. at the sender, a temporary file beside a state file whose rename did
       not happen, ignored and replaced by the next write.
 
 ## FS-privacy: the record is private to whoever runs histor
