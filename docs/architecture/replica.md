@@ -28,8 +28,8 @@ is an SSH forced command with plaintext objects is [§DA-replica-transport](../d
 | `control.rs` | The control directory's suspension entries and repair list. | [§FS-replica.8](../../requirements.md#8-repair) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
 | `config.rs`, `state.rs`, `output.rs` | The sender's configuration, its durable state directory, and its results. | [§FS-replica.9](../../requirements.md#9-the-sender) |
 | `origin.rs`, `cut.rs` | Safe origin reads, the cut and its chain, and the units cut from it. | [§FS-replica.5](../../requirements.md#5-commit-units) [§FS-replica.9](../../requirements.md#9-the-sender) |
-| `transport.rs`, `send.rs`, `judge.rs` | The child or stdio transport and its watchdog, the session, and the judgement of each state frame. | [§FS-replica.1](../../requirements.md#1-roles-and-forms) [§FS-replica.9](../../requirements.md#9-the-sender) |
-| `exchange.rs`, `repair.rs` | A unit's pre-pass, records, need pages, objects and receipt, and the answers to repair pages. | [§FS-replica.5](../../requirements.md#5-commit-units) [§FS-replica.8](../../requirements.md#8-repair) |
+| `transport.rs`, `send.rs`, `judge.rs` | The child or stdio transport, its writer thread and watchdog, the session, and the judgement of each state frame. | [§FS-replica.1](../../requirements.md#1-roles-and-forms) [§FS-replica.9](../../requirements.md#9-the-sender) |
+| `exchange.rs`, `serve.rs`, `repair.rs` | A unit's pre-pass, records, need pages and receipt; each object sized, streamed and checked before its last frame; and the answers to repair pages. | [§FS-replica.5](../../requirements.md#5-commit-units) [§FS-replica.8](../../requirements.md#8-repair) |
 | `hold.rs`, `status.rs`, `resume.rs` | Observations and the hold, `replica status`, `histor.resume.v1`. | [§FS-replica.9](../../requirements.md#9-the-sender) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
 | `acks.rs`, `ack_verify.rs` | The acknowledgement relay at home, and its verification at the sender. | [§FS-replica.10](../../requirements.md#10-erasure-at-home) |
 

@@ -3325,16 +3325,24 @@ nothing in an origin vault. Every example here is synthetic.
 3. A unit is eligible only when every record in it has passed the hold
    ([§FS-replica.9](requirements.md#9-the-sender) item 3).
 4. Before the first object byte, a bounded pass decodes, hashes and sizes
-   each object, and the limits of home's state frame ([§FS-replica.4](requirements.md#4-protocol) item 3)
+   each object that the unit's records are the first on the chain to name
+   and no erasure through the unit withholds, the bytes home lacks, and the
+   limits of home's state frame ([§FS-replica.4](requirements.md#4-protocol) item 3)
    are checked: a record over its `max_record_bytes`, an object over the
    smaller of its `max_object_bytes` and the sender's own, or a unit whose
-   records and objects together exceed its `session_bytes`, which no session
-   could carry, is `unit_too_large` with its `limit`, reported on every run
-   and never retried as transient. Home
+   records and those objects together exceed its `session_bytes`, which no
+   session could carry, is `unit_too_large` with its `limit`, reported on
+   every run and never retried as transient. The pass stops at the first
+   limit passed and decodes no object past what is left of `session_bytes`.
+   An object an earlier record names, which home asks for only when it has
+   lost it, is sized the same way when home asks for it, with the unit's
+   bytes so far. Home
    checks the same as each object header arrives ([§FS-replica.6](requirements.md#6-admission) item 4), and
    refuses as `budget_exceeded` a unit that exceeds only what is left of the
-   session's or the day's budget. The second pass streams and hashes again;
-   a mismatch aborts the unit.
+   session's or the day's budget. The second pass streams and hashes again,
+   and holds an object's last data frame back until it has checked the
+   object's end, so a mismatch aborts the unit before home holds `size`
+   bytes of it.
 5. Home commits a unit as one append and sends its receipt only after `HEAD`
    is fsynced, otherwise `refused{io_failed}`. A unit that `next`, `bye`,
    `abort`, end of input, the deadline or a refusal cuts short is discarded
@@ -3605,17 +3613,34 @@ nothing in an origin vault. Every example here is synthetic.
    The receipted range is the records of the chain at the cut at or below the
    receipt's `seq`. Home may ask, in a unit's need pages, only for objects
    the unit's records name, and is answered `gone` for one the unit's own
-   erasure withholds; in repair pages, only for objects a record of the
-   receipted range names; and never for held bytes, objects that only records
+   erasure withholds; one record's pages name an id once, and a later
+   record's pages may ask again for an id answered `gone`, which home did
+   not stage, but never for one served. In repair pages home may ask only for
+   objects a record of the receipted range names, at most 4096 ids in one
+   scope's pages, the repair list's cap ([§FS-replica.8](requirements.md#8-repair) item 1); and never for
+   held bytes, objects that only records
    past the offer name, for a target of an erasure in the receipted range, or
    for a carried id. Any other request, or a frame outside the protocol, is
    `replica_refused` with detail `protocol_violation`, and the session ends;
-   a code the sender does not know is reported as `replica_refused`. A repair
+   a code the sender does not know, or one only the sender judges
+   (`replica_behind`, `replica_diverged`, `replica_home_regressed`,
+   `origin_rewritten`, `origin_file_refused`, `transport_failed`, `usage`,
+   `scope_unknown` or `selector_invalid`), is reported as `replica_refused`,
+   so home's word never makes a scope `rewritten` or `regressed`. A repair
    id that an erasure of the sender's chain past the receipt withholds, an
    intent alone included, is answered `gone`, never with data: home cannot
    know that erasure yet, and the sender computes the erasures afresh from
    the cut and re-reads `HEAD` before each repair object, as before a unit's
    ([§FS-replica.5](requirements.md#5-commit-units) item 2). Home's bytes are never echoed.
+
+   A repair id the sender serves is sized and opened before its object
+   header. One it cannot read there is answered `gone` and ends the scope
+   with the read's code, as a unit's object would ([§FS-replica.5](requirements.md#5-commit-units) items 2 and
+   4), unless a new erasure withholds it. A read that fails after the header
+   has no frame that withdraws the object, so the sender ends the session
+   there: the scope ends with the read's code, or `transport_failed` when a
+   new erasure explains it, and each scope not yet ended with
+   `transport_failed`.
 
    For a scope it refuses or holds sticky, the sender serves no repair id
    ([§FS-replica.8](requirements.md#8-repair) item 2) but judges each one the same way, with one
@@ -3664,9 +3689,12 @@ nothing in an origin vault. Every example here is synthetic.
    Send creates the state directory when it is absent, and refuses as
    `usage`, before any scope, one that is not a directory, that another uid
    owns, or that is group- or world-writable; where it lies is the site's to
-   check. Every write is a temporary file, fsync, rename and directory fsync, and
+   check. Every directory it creates is set to mode 0755 and every file it
+   writes to 0644, whatever the umask. Every write is a temporary file,
+   fsync, rename and directory fsync, and
    `log.jsonl` is appended with `O_APPEND`. A flock on `<state>/lock` makes a
-   second run `lock_failed`.
+   second run `lock_failed`; a `lock` that is not a regular file the
+   sender's uid owns, or that cannot be opened, is `usage`.
 7. **Output.** Send prints one `histor.replica.result.v1` per scope,
    `{schema, scope, epoch, status, code, detail, receipt, eligible, units, erased_in_flight, acks_rejected}`:
    - `status` is `sent` (a unit was committed and its receipt stored), `noop`
