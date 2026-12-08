@@ -23,8 +23,9 @@ pub const SCHEMA: &str = "histor.sender-state.v1";
 const DIR_MODE: u32 = 0o755;
 const FILE_MODE: u32 = 0o644;
 
-/// The cap of a state file read back.
-const CAP: u64 = 16 << 20;
+/// The cap of a state file read back, past which none is written.
+/// §FS-replica.9 item 6
+pub(super) const CAP: u64 = 16 << 20;
 
 /// Why the state directory cannot be used: `usage` before any scope, or a
 /// second run's `lock_failed`. §FS-replica.9 item 6
@@ -245,9 +246,16 @@ impl StateDir {
         }
     }
 
-    /// Stores a scope's state durably. §FS-replica.9 item 6
+    /// Stores a scope's state durably; one that would pass the cap it is
+    /// read back with is not written, so a stored state can always be read.
+    /// §FS-replica.9 item 6
     pub fn store(&self, id: &ScopeId, s: &ScopeState) -> io::Result<()> {
         let bytes = canonical::to_bytes(&s.to_value()).map_err(io::Error::other)?;
+        if bytes.len() as u64 > CAP {
+            return Err(io::Error::other(
+                "the state would pass the cap it is read with",
+            ));
+        }
         durable(&self.made(&["scopes", id.hex()])?, "state.json", &bytes)
     }
 

@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use super::ack_verify::{shape, well_formed, LIVE_REMOVED, MAX_REJECTED, SCHEMA};
 use super::guard::Process;
 use super::resume::{Cause, Faults};
-use super::state::{ScopeState, StateDir};
+use super::state::{self, ScopeState, StateDir};
 use crate::model::ids::{hex, ObjectId, ScopeId};
 use crate::store::testing::TempDir;
 use crate::store::{canonical, erasure};
@@ -166,4 +166,28 @@ fn a_fault_is_recorded_once_each_naming_the_one_before() {
     }
     std::fs::write(&file, b"{}\n").unwrap();
     assert!(Faults::read(&dir).is_err(), "unreadable");
+}
+
+/// §FS-replica.9 item 6: a state that would pass the cap it is read back
+/// with is not stored, and the one stored before it still reads, so the
+/// erasures an intent list piles up never make a scope's state unreadable.
+#[test]
+fn a_state_past_its_read_cap_is_never_stored() {
+    let t = TempDir::new("sender-state-cap");
+    let dir = StateDir::open(&t.0.join("state"), &Process::current()).unwrap();
+    let id = ScopeId::from_hex(&"c".repeat(32)).unwrap();
+    let small = ScopeState::default();
+    dir.store(&id, &small).unwrap();
+    let entry = |i: usize| {
+        json!({"epoch": "1", "intent": format!("record:{i:064x}"), "ack": null,
+               "targets_digest": format!("sha256:{i:064x}"),
+               "sent_at": "2026-12-08T00:00:00.000000Z"})
+    };
+    let each = canonical::to_bytes(&entry(0)).unwrap().len();
+    let big = ScopeState {
+        intents: (0..(state::CAP as usize / each + 1)).map(entry).collect(),
+        ..ScopeState::default()
+    };
+    assert!(dir.store(&id, &big).is_err());
+    assert_eq!(dir.scope(&id), Ok(small));
 }
