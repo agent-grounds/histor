@@ -79,8 +79,13 @@ fn the_eligible_head_is_the_newest_past_the_hold_and_never_one_seen_later() {
     let hold = hours(24);
     let o = Observations(vec![seen(0, 10), seen(1, 75), seen(2, 77), seen(3, 101)]);
     assert_eq!(o.eligible(hold, now, |_| true), Some(head(1)));
-    let (next, when) = o.next(hold, now, Some(&head(1))).unwrap();
+    let (next, when) = o.next(hold, now, &[Some(&head(1)), None]).unwrap();
     assert_eq!((next.seq, when), (2, Some(at(101))));
+    let (next, _) = o
+        .next(hold, now, &[Some(&head(1)), Some(&head(2))])
+        .unwrap();
+    assert_eq!(next.seq, 3, "past a receipt an attended run moved ahead");
+    assert_eq!(o.next(hold, now, &[None, Some(&head(3))]), None);
     assert_eq!(
         o.eligible(hours(0), now, |_| true),
         Some(head(2)),

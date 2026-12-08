@@ -149,15 +149,16 @@ impl Observations {
             .map(Observation::head)
     }
 
-    /// The oldest observation past `eligible` the hold has not passed, and
-    /// when it does. §FS-replica.9 item 9
+    /// The oldest observation past each head of `past` the hold has not
+    /// passed, and when it does: past the eligible head and the receipt, so
+    /// a record already sent never waits. §FS-replica.9 item 9
     pub fn next(
         &self,
         hold: Duration,
         now: SystemTime,
-        eligible: Option<&Head>,
+        past: &[Option<&Head>],
     ) -> Option<(&Observation, Option<SystemTime>)> {
-        let past = eligible.map_or(0, |e| e.seq);
+        let past = past.iter().flatten().map(|h| h.seq).max().unwrap_or(0);
         (self.0.iter())
             .filter(|o| o.seq > past && !o.passed(hold, now))
             .min_by_key(|o| o.seq)

@@ -79,7 +79,8 @@ fn scope(
     let receipt = state.receipt.as_ref();
     let origin = origin_head(config, row);
     let eligible = obs.eligible(hold, now, |_| true);
-    let next = obs.next(hold, now, eligible.as_ref()).map(|(o, at)| {
+    let past = [eligible.as_ref(), receipt];
+    let next = obs.next(hold, now, &past).map(|(o, at)| {
         json!({"seq": canonical::decimal(o.seq), "head": o.head.to_string(),
                "at": at.map(canonical::utc_time)})
     });
