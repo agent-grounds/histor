@@ -12,7 +12,7 @@ is an SSH forced command with plaintext objects is [§DA-replica-transport](../d
 
 | File | Holds | Realizes |
 |---|---|---|
-| `src/cli/replica.rs` | The `clap` subcommands `receive`, `send`, `status` and `erase-confirm`. | [§FS-replica.1](../../requirements.md#1-roles-and-forms) |
+| `src/cli/replica.rs`, `src/cli/replica_receive.rs` | The `clap` subcommands `receive`, `send`, `status` and `erase-confirm`; and receive's start-up checks, its session and its watchdog's cut. | [§FS-replica.1](../../requirements.md#1-roles-and-forms) |
 | `mod.rs` | The module root. | [§FS-replica](../../requirements.md#fs-replica-custody-copies-at-an-enrolled-home) |
 | `frame.rs` | The frame codec: length, type, per-type caps checked before the payload. | [§FS-replica.4](../../requirements.md#4-protocol) |
 | `proto.rs` | Every other payload type, decoded strictly. | [§FS-replica.4](../../requirements.md#4-protocol) |

@@ -13,6 +13,7 @@ pub mod link;
 pub mod log;
 pub mod reindex;
 pub mod replica;
+mod replica_receive;
 pub mod restore;
 pub mod show;
 pub mod trace;
