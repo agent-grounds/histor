@@ -1,7 +1,8 @@
 //! What a home's audit relies on `histor verify` for (§FS-verify): the kind
-//! rules, `erased_present`, and `--scope` with `--store` loading the scope
-//! file that pins the witness verifier. How verify reads the objects
-//! themselves is in `verify_objects.rs`.
+//! rules, an erasure's link to its intent among them, `erased_present`, and
+//! `--scope` with `--store` loading the scope file that pins the witness
+//! verifier while reading the vault `--store` names. How verify reads the
+//! objects themselves is in `verify_objects.rs`.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -56,6 +57,50 @@ fn a_policy_against_its_kind_is_record_invalid() {
     }
 }
 
+/// §FS-verify.2 item 1: on a chain `histor erase` wrote, an `erase-complete`
+/// that completes an intent already completed, or one whose `reason_code`
+/// differs from its intent's, fails `record_invalid`, naming that record.
+#[test]
+fn a_broken_erasure_link_is_record_invalid() {
+    for case in ["twice", "reason"] {
+        let env = Env::new(&format!("erase-link-{case}"));
+        let vault = env.init("demo");
+        let bytes = b"TOKEN=SYNTHETIC-LINK\n";
+        let target = format!("object:{}", sha256(bytes));
+        append(&vault, &[WORK_A], Some(bytes));
+        assert_eq!(env.histor(&["reindex"]).code, 0);
+        let e = env.histor(&["--json", "erase", &target, "--reason", "synthetic"]);
+        assert_eq!(e.code, 0, "{}", String::from_utf8_lossy(&e.stderr));
+        let complete = e.json()["record"].as_str().unwrap().to_string();
+        let mut header = read_record(&vault, &complete)["erasure"].clone();
+        if case == "reason" {
+            let mut intent = header.clone();
+            intent["intent"] = Value::Null;
+            let id = append_record(&vault, "erase-intent", &[WORK_A], None, None, &[], intent);
+            header["intent"] = json!(id);
+            let other = if header["reason_code"] == "owner_request" {
+                "secret_exposure"
+            } else {
+                "owner_request"
+            };
+            header["reason_code"] = json!(other);
+        }
+        let bad = append_record(&vault, "erase-complete", &[WORK_A], None, None, &[], header);
+        assert_eq!(env.histor(&["reindex"]).code, 0, "{case}");
+        let r = env.histor(&["verify", "--json"]);
+        assert_eq!(r.code, 1, "{case}: {}", r.out());
+        assert_eq!(r.error()["code"], "record_invalid", "{case}");
+        let invalid: Vec<Value> = r.json()["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["code"] == "record_invalid")
+            .map(|f| f["record"].clone())
+            .collect();
+        assert_eq!(invalid, vec![json!(bad)], "{case}");
+    }
+}
+
 /// §FS-verify.3 §FS-replica.10: a vault still holding the bytes of a target
 /// its chain's completed erasure names, as a home does until the owner's
 /// decision, reports the informational `erased_present`, and stays `ok`.
@@ -87,9 +132,10 @@ fn erased_bytes_still_held_are_erased_present() {
 
 /// §FS-verify.4 §FS-witness.4 §FS-cli.3: the audit's invocation, `--scope`
 /// with `--store` on a copy of the vault elsewhere, loads the scope file
-/// from its own config home, so the pinned verifier authenticates the
-/// checkpoint and `--require-witness` passes; `--store` alone loads no
-/// verifier and cannot pass.
+/// from its own config home and reads the copy `--store` names, not the
+/// scope's own vault, which has moved on since: so the pinned verifier
+/// authenticates the checkpoint of the copy and `--require-witness` passes;
+/// `--store` alone loads no verifier and cannot pass.
 #[test]
 fn the_audit_passes_only_with_its_scope_file() {
     let env = Env::new("audit");
@@ -105,6 +151,10 @@ fn the_audit_passes_only_with_its_scope_file() {
         .status()
         .unwrap();
     assert!(cp.success());
+    let h = head(&vault);
+    // The scope's own vault moves on, so a checkpoint of the copy is behind it.
+    append(&vault, &[WORK_A], Some(b"after the copy"));
+    assert_eq!(env.histor(&["reindex"]).code, 0);
 
     let verifier = env.dir.join("verify-witness");
     fs::write(&verifier, "#!/bin/sh\ntest -s \"$1\"\n").unwrap();
@@ -122,7 +172,6 @@ fn the_audit_passes_only_with_its_scope_file() {
     fs::create_dir_all(&scopes).unwrap();
     fs::write(scopes.join("demo.toml"), text).unwrap();
 
-    let h = head(&vault);
     let r = read_record(&vault, &h);
     let line = json!({"schema": "histor.witness.v1", "scope": r["scope"], "seq": r["seq"],
                       "head": h, "previous": r["parent"]});
@@ -139,6 +188,7 @@ fn the_audit_passes_only_with_its_scope_file() {
     let r = audit(&["--scope", "demo"]);
     let doc = r.json();
     assert_eq!((r.code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+    assert_eq!(doc["head"], h.as_str(), "the copy was read");
     assert_eq!(doc["witness"]["state"], "equal");
     assert_eq!(doc["witness"]["authenticated"], true);
 
