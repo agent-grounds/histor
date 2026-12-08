@@ -4,11 +4,12 @@
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
+use std::process::Stdio;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::common::{head, Env};
+use crate::common::{data_limited, head, object_path, Env};
 use crate::fixture::{has_git, repo};
 
 /// §FS-append.2 item 4 §FS-cli.5 item 1: `HEAD` was renamed into place but
@@ -67,41 +68,35 @@ fn a_failed_head_fsync_reports_the_moved_head_without_a_receipt() {
     assert_eq!(v["receipt"], json!(moved));
 }
 
-/// Runs histor once, waiting with `wait4` so the peak resident set of that one
-/// child is read, and returns its exit code and peak RSS in KiB.
-fn peak_rss(env: &Env, args: &[&str]) -> (i32, i64) {
-    peak_rss_to(env, args, std::process::Stdio::null())
-}
+/// The data segment each histor the streaming tests run may have, in KiB:
+/// an eighth of [`SIZE`], and twice the 4 MiB a test build's keep needs, so
+/// a buffer of a whole file or object, or of a large part of one, does not
+/// fit.
+const LIMIT_KIB: usize = 8 << 10;
 
-/// [`peak_rss`] with stdout sent to `out`.
-#[allow(clippy::zombie_processes)] // wait4 reaps the child
-fn peak_rss_to(env: &Env, args: &[&str], out: std::process::Stdio) -> (i32, i64) {
-    use std::process::{Command, Stdio};
-    let child = Command::new(env!("CARGO_BIN_EXE_histor"))
-        .args(args)
-        .current_dir(&env.dir)
-        .env("HOME", env.dir.join("home"))
-        .env("XDG_DATA_HOME", env.dir.join("data"))
-        .env("XDG_CONFIG_HOME", env.dir.join("config"))
-        .env_remove("HISTOR_SCOPES")
+/// Runs histor once with its data segment limited to [`LIMIT_KIB`] and
+/// stdout sent to `out`, and asserts that it succeeded, which it can only by
+/// streaming. The limit binds the child alone, from its exec on; its peak
+/// RSS would also count what the busy test process held when it forked.
+fn streams(env: &Env, args: &[&str], out: Stdio) {
+    let o = data_limited(&env.command(args), LIMIT_KIB)
         .stdout(out)
-        .stderr(Stdio::null())
-        .spawn()
+        .output()
         .unwrap();
-    let mut status = 0;
-    // SAFETY: an all-zero rusage is valid, and wait4 only writes through the
-    // two pointers, which outlive the call.
-    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-    let pid = unsafe { libc::wait4(child.id() as libc::pid_t, &mut status, 0, &mut usage) };
-    assert_eq!(pid, child.id() as libc::pid_t);
-    assert!(libc::WIFEXITED(status));
-    (libc::WEXITSTATUS(status), usage.ru_maxrss)
+    assert!(
+        o.status.success(),
+        "histor {} under a {LIMIT_KIB} KiB data limit: {}\n{}",
+        args.join(" "),
+        o.status,
+        String::from_utf8_lossy(&o.stderr)
+    );
 }
 
 /// §FS-append.1 step 4: a file is read once, under the lock, hashed as it is
-/// staged through one fixed buffer, so keeping a 64 MiB file needs memory
-/// nowhere near its size. The object is held exactly, a repeat answers noop
-/// and discards what it staged, and nothing is left in `tmp/`.
+/// staged through one fixed buffer, so keeping a 64 MiB file succeeds within
+/// an 8 MiB data segment. The object holds exactly the file's bytes, a
+/// repeat within the same limit answers noop and discards what it staged,
+/// and nothing is left in `tmp/`.
 #[test]
 fn keeping_a_large_file_streams_it_in_bounded_memory() {
     let env = Env::new("append-large");
@@ -112,25 +107,22 @@ fn keeping_a_large_file_streams_it_in_bounded_memory() {
     let want = write_large(&root.join("big.bin"));
     env.scope("demo", &[&plans], &[], &[]);
 
-    let r = root.to_str().unwrap();
-    let (code, kib) = peak_rss(&env, &["--offline", "keep", "--scope", "demo", r]);
-    assert_eq!(code, 0);
-    assert!(
-        kib < (SIZE as i64 / 1024) / 2,
-        "peak RSS {kib} KiB for a {} KiB file",
-        SIZE / 1024
-    );
+    let keep = [
+        "--offline",
+        "keep",
+        "--scope",
+        "demo",
+        root.to_str().unwrap(),
+    ];
+    streams(&env, &keep, Stdio::null());
     let rec = head(&env.vault("demo"));
     let t = crate::fixture::tree(&env, "demo", &rec);
     let held = t.iter().find(|e| e.0.ends_with("/big.bin")).unwrap();
-    assert_eq!(held.2.as_deref(), Some(format!("object:{want}").as_str()));
+    let id = format!("object:{want}");
+    assert_eq!(held.2.as_deref(), Some(id.as_str()));
+    assert_eq!(object_sha256(&env, &id), want, "the object holds the file");
 
-    let (code, kib) = peak_rss(&env, &["--offline", "keep", "--scope", "demo", r]);
-    assert_eq!(code, 0);
-    assert!(
-        kib < (SIZE as i64 / 1024) / 2,
-        "a repeat peaked at {kib} KiB"
-    );
+    streams(&env, &keep, Stdio::null());
     assert_eq!(head(&env.vault("demo")), rec, "a repeat appends nothing");
     let tmp: Vec<_> = fs::read_dir(env.vault("demo").join("tmp"))
         .unwrap()
@@ -143,10 +135,9 @@ fn keeping_a_large_file_streams_it_in_bounded_memory() {
 /// The size of the large files the streaming tests keep.
 const SIZE: usize = 64 << 20;
 
-/// Writes [`SIZE`] incompressible bytes to `path`, so a whole-file buffer or
-/// frame would show in the RSS, and returns their SHA-256 in hex. Written in
-/// chunks: the test's own peak is inherited by the child's `ru_maxrss`
-/// through exec.
+/// Writes [`SIZE`] incompressible bytes to `path`, so neither a whole-file
+/// buffer nor a whole frame fits under [`LIMIT_KIB`], and returns their
+/// SHA-256 in hex. Written in chunks, so the test never holds them whole.
 fn write_large(path: &std::path::Path) -> String {
     let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
     let mut out = fs::File::create(path).unwrap();
@@ -177,10 +168,18 @@ fn file_sha256(path: &std::path::Path) -> String {
     hex(&hasher.finalize())
 }
 
+/// The SHA-256 of the bytes scope `demo` holds as `id`, decoded in chunks.
+fn object_sha256(env: &Env, id: &str) -> String {
+    let file = fs::File::open(object_path(&env.vault("demo"), id)).unwrap();
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut zstd::Decoder::new(file).unwrap(), &mut hasher).unwrap();
+    hex(&hasher.finalize())
+}
+
 /// §FS-append.1 step 4: reading and exporting stream as keeping does. `show
 /// --raw`, a record's restore and a scope image check a 64 MiB object and
-/// copy it through one fixed buffer, so none needs memory near its size, and
-/// each writes exactly the bytes held.
+/// copy it through one fixed buffer, so each succeeds within an 8 MiB data
+/// segment, and each writes exactly the bytes held.
 #[test]
 fn reading_a_large_object_streams_it_in_bounded_memory() {
     let env = Env::new("read-large");
@@ -200,20 +199,11 @@ fn reading_a_large_object_streams_it_in_bounded_memory() {
     assert_eq!(kept.code, 0, "{}", kept.out());
     fs::remove_file(root.join("big.bin")).unwrap();
     let rec = head(&env.vault("demo"));
-    let bounded = |what: &str, kib: i64| {
-        assert!(
-            kib < (SIZE as i64 / 1024) / 2,
-            "{what} peaked at {kib} KiB for a {} KiB object",
-            SIZE / 1024
-        );
-    };
 
     let raw = env.dir.join("raw.bin");
     let obj = format!("object:{want}");
     let args = ["--offline", "show", "--scope", "demo", "--raw", &obj];
-    let (code, kib) = peak_rss_to(&env, &args, fs::File::create(&raw).unwrap().into());
-    assert_eq!(code, 0);
-    bounded("show --raw", kib);
+    streams(&env, &args, fs::File::create(&raw).unwrap().into());
     assert_eq!(file_sha256(&raw), want);
     fs::remove_file(&raw).unwrap();
 
@@ -226,9 +216,7 @@ fn reading_a_large_object_streams_it_in_bounded_memory() {
         "--to",
         "rr",
     ];
-    let (code, kib) = peak_rss(&env, &args);
-    assert_eq!(code, 0);
-    bounded("restore", kib);
+    streams(&env, &args, Stdio::null());
     let manifest: Value =
         serde_json::from_slice(&fs::read(env.dir.join("rr/manifest.json")).unwrap()).unwrap();
     let rows: Vec<&str> = manifest["files"]
@@ -253,9 +241,7 @@ fn reading_a_large_object_streams_it_in_bounded_memory() {
         "--to",
         "img",
     ];
-    let (code, kib) = peak_rss(&env, &args);
-    assert_eq!(code, 0);
-    bounded("a scope image", kib);
+    streams(&env, &args, Stdio::null());
     let img = env.dir.join("img");
     let v = env.histor(&["--json", "verify", "--store", img.to_str().unwrap()]);
     assert_eq!(v.json()["status"], "ok", "{}", v.out());

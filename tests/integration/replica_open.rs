@@ -243,8 +243,7 @@ fn a_missing_object_no_erasure_withholds_is_bytes_missing() {
 }
 
 /// `len` bytes of a fixed pattern, each XOR-ed with `xor`, read in pieces,
-/// so a large object costs the test process no buffer of its size: the
-/// bounded-memory tests read their own RSS through their child's.
+/// so a large object costs the test process no buffer of its size.
 pub struct Pattern {
     at: usize,
     len: usize,

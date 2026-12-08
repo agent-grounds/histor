@@ -4246,7 +4246,7 @@ fn dispose_refuses_a_change_made_while_its_bytes_are_checked() {
     let wt = fs::canonicalize(&wt).unwrap();
     let big = wt.join("big.bin");
     // 16 MiB of synthetic bytes, so reading them takes many polls, written
-    // in blocks: an allocation this size would raise every test child's RSS.
+    // in blocks rather than held whole.
     let block: Vec<u8> = (0..=255u8).cycle().take(1 << 16).collect();
     let mut out = fs::File::create(&big).unwrap();
     for _ in 0..256 {

@@ -7,7 +7,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -60,9 +60,8 @@ pub fn capture_of(vault: &Path, entries: &[(&str, &str, &str, usize)], digest: &
 }
 
 /// `len` bytes of `chunk` repeated, after `head`, stored as one zstd frame,
-/// streamed at the level whose window is smallest: this process never holds
-/// them, nor much at all, since a sibling test's child counts this process's
-/// peak resident set as its own (`append.rs`). Returns the object id.
+/// streamed at the level whose window is smallest, so this process never
+/// holds them. Returns the object id.
 fn put_streamed(vault: &Path, head: &[u8], len: usize, chunk: &[u8]) -> String {
     let tmp = vault.join("tmp/streamed");
     let mut enc = zstd::stream::write::Encoder::new(fs::File::create(&tmp).unwrap(), 1).unwrap();
@@ -99,19 +98,7 @@ fn pattern() -> Vec<u8> {
 /// `histor verify --json` under a data limit set in the shell that then
 /// becomes histor, with `path` as its `PATH`.
 fn verify_limited(env: &Env, path: &str) -> Output {
-    let inner = env.command(&["verify", "--json"]);
-    let mut cmd = Command::new("/bin/sh");
-    cmd.arg("-c")
-        .arg(format!("ulimit -d {LIMIT_KIB} && exec \"$0\" \"$@\""))
-        .arg(inner.get_program())
-        .args(inner.get_args())
-        .current_dir(&env.dir);
-    for (k, v) in inner.get_envs() {
-        match v {
-            Some(v) => cmd.env(k, v),
-            None => cmd.env_remove(k),
-        };
-    }
+    let mut cmd = data_limited(&env.command(&["verify", "--json"]), LIMIT_KIB);
     cmd.env("PATH", path);
     cmd.output().unwrap()
 }

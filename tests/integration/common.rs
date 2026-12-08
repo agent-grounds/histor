@@ -37,6 +37,28 @@ impl Run {
     }
 }
 
+/// `cmd` run by a shell that limits its data segment to `kib` KiB and then
+/// becomes it, so the limit binds `cmd` from its first allocation and an
+/// allocation past it fails. A test that bounds a child's memory this way
+/// reads nothing the child inherited from the test process when it forked.
+pub fn data_limited(cmd: &Command, kib: usize) -> Command {
+    let mut sh = Command::new("/bin/sh");
+    sh.arg("-c")
+        .arg(format!("ulimit -d {kib} && exec \"$0\" \"$@\""))
+        .arg(cmd.get_program())
+        .args(cmd.get_args());
+    if let Some(dir) = cmd.get_current_dir() {
+        sh.current_dir(dir);
+    }
+    for (k, v) in cmd.get_envs() {
+        match v {
+            Some(v) => sh.env(k, v),
+            None => sh.env_remove(k),
+        };
+    }
+    sh
+}
+
 pub fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
