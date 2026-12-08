@@ -4,6 +4,7 @@
 //! §AR-trace §FS-trace.1 §FS-trace.8
 
 mod artifacts;
+mod heads;
 pub mod render;
 
 use std::cell::RefCell;
@@ -1026,10 +1027,20 @@ pub fn answer(
             .filter_map(|r| r["subject"].as_str())
             .collect()
     };
-    let heads: Vec<String> = named_by("produced-code")
-        .difference(&named_by("superseded-code"))
-        .map(|h| h.to_string())
+    let owned = |source: &str| -> BTreeSet<String> {
+        named_by(source).into_iter().map(String::from).collect()
+    };
+    let (produced, superseded) = (owned("produced-code"), owned("superseded-code"));
+    let mut heads: Vec<String> = produced.difference(&superseded).cloned().collect();
+    // A pull request's head is a head of every work it is part-of, held or
+    // not, unless superseded. §FS-trace.9 item 6 §DF-pr-head-is-a-head
+    let pr_heads = heads::of_prs(&relations, &attributes);
+    let unbound: Vec<String> = pr_heads
+        .keys()
+        .filter(|h| !superseded.contains(*h) && !heads.contains(h))
+        .cloned()
         .collect();
+    heads.extend(unbound);
     // Each entry of `through` is a group of revisions that covers its key once
     // every one of them is covered.
     let mut through: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
@@ -1059,10 +1070,21 @@ pub fn answer(
                 .iter()
                 .any(|x| rel(x, "type") == "lands" && rel(x, "from") == c && rel(x, "to") == work)
         };
-        let group: Vec<String> = relations
+        // The work's heads are those part-of it and its pull requests'.
+        // §DF-pr-head-is-a-head
+        let mut group: BTreeSet<String> = relations
             .iter()
             .filter(|x| rel(x, "type") == "part-of" && rel(x, "to") == work)
             .map(|x| rel(x, "from"))
+            .collect();
+        group.extend(
+            pr_heads
+                .iter()
+                .filter(|(_, works)| works.contains(&work))
+                .map(|(h, _)| h.clone()),
+        );
+        let group: Vec<String> = group
+            .into_iter()
             .filter(|h| heads.contains(h) && !lands_work(h))
             .collect();
         if !group.is_empty() {
@@ -1151,10 +1173,13 @@ pub fn answer(
                 let unseen =
                     |r: &Value| r["subject"] != subject.as_str() || r["source"] != s.as_str();
                 if state.is_none() && coverage.iter().all(unseen) {
+                    let reason = match produced.contains(&subject) {
+                        true => "no retained review of this produced revision",
+                        false => "no retained review of this pull request head",
+                    };
                     coverage.push(json!({
                         "subject": subject, "profile": profile, "source": s, "state": "gap",
-                        "reason": "no retained review of this produced revision",
-                        "evidence": ev,
+                        "reason": reason, "evidence": ev,
                     }));
                 }
                 uncovered.push((subject, state.unwrap_or_else(|| "gap".into())));

@@ -1232,7 +1232,15 @@ Histor-Work: histor:v1:<32hex>
    `superseded-code` row names. A head no `reviewed-code` row names adds a
    coverage row in state `gap` with the head as subject, so approval of a
    predecessor never covers it ([§FS-revisions.1](requirements.md#1-roles) item 2).
-   [§DF-heads-need-review](docs/decisions/functional/heads-need-review.md#df-heads-need-review-every-produced-head-is-graded-on-its-own-review) A revision that `lands` a pull request
+   [§DF-heads-need-review](docs/decisions/functional/heads-need-review.md#df-heads-need-review-every-produced-head-is-graded-on-its-own-review)
+   A pull request's `head_oid`, its newest observation's, is a head too, of
+   every work the pull request is `part-of`, unless a `superseded-code` row
+   names it, whether or not any capture holds it as produced: a head the
+   forge reports that no keep bound to the work, as one an unhooked commit or
+   the forge's "Update branch" made, is `review_absent` until its review is
+   recorded, never left out of a `complete` answer.
+   [§DF-pr-head-is-a-head](docs/decisions/functional/pr-head-is-a-head.md#df-pr-head-is-a-head-a-pull-requests-head-is-a-head-of-every-work-it-is-part-of)
+   A revision that `lands` a pull request
    is also covered by a `reviewed-code` row for that pull request's
    `head_oid`: a rebase or squash copy is graded through the head it merged
    from, so a reconcile that holds the copy never makes the answer worse.

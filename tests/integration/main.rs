@@ -11,6 +11,7 @@ mod audit;
 mod capture;
 mod common;
 mod fixture;
+mod heads;
 mod help;
 mod init;
 mod launch;
