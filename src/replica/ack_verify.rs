@@ -148,6 +148,16 @@ fn key(v: &Value) -> Option<Key> {
     ))
 }
 
+/// The erase-intents a receipt of the scope's accepted epoch covered, by
+/// id: those home received in it. §FS-replica.9 item 6
+/// §FS-replica.11 item 3
+pub fn covered(state: &ScopeState) -> BTreeSet<RecordId> {
+    (state.intents.iter().filter_map(key))
+        .filter(|(n, _)| *n == state.epoch)
+        .map(|(_, id)| id)
+        .collect()
+}
+
 fn key_value((n, intent): &Key) -> Value {
     json!({"epoch": canonical::decimal(*n), "intent": intent.to_string()})
 }

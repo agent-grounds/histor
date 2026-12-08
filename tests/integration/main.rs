@@ -32,6 +32,7 @@ mod replica_epoch_home;
 mod replica_epoch_package;
 mod replica_epoch_readers;
 mod replica_epoch_refusals;
+mod replica_epoch_rewritten;
 mod replica_epochs;
 mod replica_erase;
 mod replica_erasure;

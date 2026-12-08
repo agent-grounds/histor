@@ -1,26 +1,22 @@
 //! The sender's bindings of a relayed control and what an accepted epoch
 //! does next, past the cases of `replica_epoch_accept` (§FS-replica.11
 //! items 3-4, §FS-replica.9 items 5-6): each binding that fails is a fault
-//! that changes nothing, a sticky code included; a rewritten origin is held
-//! only to the erasures home received; the off-chain observations go to
-//! evidence; a carried id is never sized, served or repaired; a scope with
-//! no readable chain judges no control; and a crash before the new state
-//! leaves the old epoch in force until the record is relayed again.
+//! that changes nothing, a sticky code included; the off-chain observations
+//! go to evidence; a carried id is never sized, served or repaired; a scope
+//! with no readable chain judges no control; and a crash before the new
+//! state leaves the old epoch in force until the record is relayed again.
+//! A rewritten origin's erasures are `replica_epoch_rewritten`'s.
 
 use std::fs;
 
 use serde_json::{json, Value};
 
-use crate::common::{append, append_record, canonical, head, object_path, set_head};
-use crate::common::{write_record, WORK_A, WORK_B};
+use crate::common::{canonical, head, object_path, set_head, write_record, WORK_B};
 use crate::replica_epoch_accept::{causes, control, kept, oid, receipted, relayed, X, Z};
-use crate::replica_resume::control_verifier;
 use crate::replica_sender::*;
 
-const W: &[u8] = b"TOKEN=SYNTHETIC-BINDING-W\n";
-
 /// An erase-intent's header erasing `bytes`' object.
-fn erasing(bytes: &[u8]) -> Value {
+pub fn erasing(bytes: &[u8]) -> Value {
     json!({"targets": [oid(bytes)], "reason_code": "owner_request",
            "authority_ref": null, "intent": null})
 }
@@ -34,7 +30,7 @@ fn edited(statement: &[u8], key: &str, value: Value) -> Vec<u8> {
 
 /// One session that answers the scope `verdict` at home's `head` on epoch
 /// `epoch`, with no unit sent: the exit.
-fn quiet(o: &Origin, verdict: &str, head: Value, epoch: &str) -> i32 {
+pub fn quiet(o: &Origin, verdict: &str, head: Value, epoch: &str) -> i32 {
     let mut p = o.stdio(&[]);
     p.expect(HELLO);
     let mut st = state(&o.scope, verdict, head);
@@ -95,45 +91,6 @@ fn every_binding_that_fails_is_a_fault_and_changes_nothing() {
     assert_eq!(result["code"], "replica_home_regressed");
     assert_eq!(kept(&o, "state.json"), before, "the sticky code stays");
     assert_eq!(causes(&o), vec![json!("control")]);
-}
-
-/// §FS-replica.11 item 3: an origin rewound under its receipt to the
-/// corrected head, which names and erases W past it, is held only to the
-/// erasures through that head: W, which home never received, is not asked
-/// of the carried set, and the control is accepted.
-#[test]
-fn a_rewritten_origin_is_held_only_to_the_erasures_home_received() {
-    let o = Origin::new("bindings-rewound");
-    control_verifier(&o);
-    let r1 = append(&o.vault, &[WORK_A], Some(X));
-    append_record(
-        &o.vault,
-        "erase-intent",
-        &[WORK_A],
-        None,
-        None,
-        &[],
-        erasing(X),
-    );
-    let r3 = append(&o.vault, &[WORK_A], Some(Z));
-    assert_eq!(quiet(&o, "noop", head_of(3, &r3), "1"), 0);
-    assert_eq!(o.stored()["receipt"], head_of(3, &r3));
-    set_head(&o.vault, &r1);
-    append(&o.vault, &[WORK_B], Some(W));
-    append_record(
-        &o.vault,
-        "erase-intent",
-        &[WORK_B],
-        None,
-        None,
-        &[],
-        erasing(W),
-    );
-    let c = control(&o, 2, head_of(3, &r3), head_of(1, &r1), &[X]);
-    let (code, result) = relayed(&o, &c, "histor-control");
-    assert_eq!((code, &result["code"]), (1, &json!("epoch_unaccepted")));
-    assert_eq!(o.stored()["epoch"], "2");
-    assert!(causes(&o).is_empty());
 }
 
 /// §FS-replica.11 item 3 §FS-replica.9 item 4: an accepted epoch moves the

@@ -22,6 +22,7 @@ use super::state::{ScopeState, StateDir};
 use super::state_frame::{Relayed, State};
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
 use crate::store::canonical;
+use crate::store::records::Kind;
 use crate::witness::verifier::{self, Auth, Env};
 
 /// What came of a relayed control.
@@ -98,28 +99,42 @@ fn judge(s: &mut Scope, r: &Relayed, config: &Config, dir: &StateDir, until: Ins
 /// its accepted one, `receipted` its stored receipt, `corrected` on its
 /// chain at the cut, the next epoch, no rejected id on that chain at or
 /// below `corrected`, and a carried set holding its previous one and every
-/// erase-intent target of its receipted range: through the receipt while
-/// the chain holds it, else only through the lower of the receipt and
-/// `corrected`, past which the rewritten chain's records are none home
-/// received.
+/// erasure target of its chain that home received.
 fn binds(c: &Control, s: &Scope, state: &ScopeState, previous: &BTreeSet<ObjectId>) -> bool {
     let chain = s.chain.as_ref().expect("judged with its chain");
     let Some(corrected) = c.corrected.as_ref().filter(|h| chain.holds(h)) else {
         return false;
     };
     let below: BTreeSet<&RecordId> = (0..=corrected.seq).filter_map(|q| chain.at(q)).collect();
-    let received = state.receipt.as_ref().map(|r| match chain.holds(r) {
-        true => r.seq,
-        false => r.seq.min(corrected.seq),
-    });
-    let erased = received.map(|r| chain.erased_through(r).cloned().collect::<BTreeSet<_>>());
     c.scope == s.row.id
         && c.old_epoch == Some(state.epoch)
         && c.receipted == state.receipt
         && c.epoch == state.epoch + 1
         && c.rejected.iter().all(|r| !below.contains(r))
         && previous.is_subset(&c.carried)
-        && erased.unwrap_or_default().is_subset(&c.carried)
+        && received(chain, state).is_subset(&c.carried)
+}
+
+/// The targets of the erase-intents of `chain` home received: those of the
+/// receipted range while the chain holds the receipt; on a chain rewritten
+/// under it, whose `seq` says nothing of what home holds, those of each
+/// erase-intent a receipt of the accepted epoch covered, wherever the chain
+/// still holds it and whatever `corrected` is. §FS-replica.11 item 3
+fn received(chain: &Chain, state: &ScopeState) -> BTreeSet<ObjectId> {
+    let Some(r) = &state.receipt else {
+        return BTreeSet::new();
+    };
+    if chain.holds(r) {
+        return chain.erased_through(r.seq).cloned().collect();
+    }
+    let covered = ack_verify::covered(state);
+    (1..=chain.head().seq)
+        .filter(|&q| chain.at(q).is_some_and(|id| covered.contains(id)))
+        .map(|q| chain.record(q))
+        .filter(|r| r.kind == Kind::EraseIntent)
+        .filter_map(|r| r.erasure.as_ref())
+        .flat_map(|h| h.targets.iter().cloned())
+        .collect()
 }
 
 /// The one durable transition: the old epoch's state, its off-chain
