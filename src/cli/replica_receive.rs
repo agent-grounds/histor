@@ -70,8 +70,8 @@ fn cut(entry: Option<Receiver>) -> impl FnOnce() + Send + 'static {
 /// included. §FS-replica.1 item 2 §FS-replica.2 §FS-replica.3 item 3
 /// §FS-replica.13 item 1 §FS-cli.4
 pub(super) fn receive_on(enrollment: &Path, p: &Process) -> Outcome {
-    if !p.umask_allows_group_read() {
-        let d = "the umask masks group read or search; receive needs one such as 027";
+    if !p.umask_keeps_modes() {
+        let d = "the umask masks a bit of 0750; receive needs one such as 027";
         return Outcome::refuse(ErrorEnv::new(OP, "usage", d));
     }
     let e = match enroll::load(enrollment, p) {

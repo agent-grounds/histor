@@ -66,8 +66,14 @@ runner every signature check shares ([§AR-witness](witness.md#ar-witness-checkp
    further byte of the peer moves; any commit or repair under way finishes
    with its ledger line, the session's buffers are removed, and the line and
    the error the cut writes hold the exit for at most 5 s.
-4. Every directory and file the replica path creates gets its mode explicitly,
-   through `DirBuilderExt::mode` and `OpenOptionsExt::mode`.
+4. Every directory and file the receiving side creates, in a vault and
+   beside it, gets its mode explicitly, through `DirBuilderExt::mode` and
+   `OpenOptionsExt::mode`, and is never `chmod`ed; receive and erase-confirm
+   refuse a umask that would mask a bit of those modes
+   ([§FS-replica.3](../../requirements.md#3-layout-and-staging) item 5). The sender's state directory, outside any vault,
+   creates each directory and file with its mode and then sets it with a
+   `chmod`, so it holds 0755 and 0644 whatever the sender's umask
+   ([§FS-replica.9](../../requirements.md#9-the-sender) item 6).
 5. The `failpoints` Cargo feature exists only in test builds. `failpoint!`
    compiles to nothing without it; with it, a point named in
    `HISTOR_FAILPOINT` aborts the process, injects ENOSPC or EDQUOT, or pauses

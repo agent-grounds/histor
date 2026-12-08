@@ -119,19 +119,21 @@ pub fn a_missing_or_self_owned_enrollment_is_usage_with_no_frame() {
     refused(&h);
 }
 
-/// §FS-replica.1 item 2: a umask that masks group read or search refuses
-/// before stdin is read; 022 and 027 go on to the enrollment.
+/// §FS-replica.1 item 2: a umask that masks any bit of 0750, the group's
+/// read or search or the owner's read, write or search, refuses before
+/// stdin is read; 022, 027 and 007 go on to the enrollment.
 #[cfg_attr(not(feature = "replica-proof"), test)]
-pub fn a_umask_masking_group_read_refuses_before_reading_stdin() {
+pub fn a_umask_masking_a_bit_of_0750_refuses_before_reading_stdin() {
     let h = Home::new("rx-umask");
     h.enroll(&[]);
-    let (mut child, _stdin) = spawn_idle(&mut under_umask(&h, "077"));
-    assert_eq!(exits_within(&mut child, LIMIT), Some(2));
-    let r = output(child);
-    assert!(r.frames.is_empty());
-    let umask = |r: &Received| r.error_text().contains("the umask masks group read");
-    assert!(umask(&r));
-    for mask in ["022", "027"] {
+    let umask = |r: &Received| r.error_text().contains("the umask masks a bit of 0750");
+    for mask in ["077", "050", "400", "200", "100"] {
+        let (mut child, _stdin) = spawn_idle(&mut under_umask(&h, mask));
+        assert_eq!(exits_within(&mut child, LIMIT), Some(2), "{mask}");
+        let r = output(child);
+        assert!(r.frames.is_empty() && umask(&r), "{mask}");
+    }
+    for mask in ["022", "027", "007"] {
         let r = h.receive(&mut under_umask(&h, mask), session(vec![]));
         assert!(!umask(&r), "{mask}");
         assert_eq!(

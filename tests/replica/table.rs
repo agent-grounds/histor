@@ -140,7 +140,7 @@ pub const TESTS: &[(&str, fn())] = &[
     t!(replica_handshake::an_extra_argument_or_a_global_option_exits_2_before_reading_stdin),
     t!(replica_handshake::ssh_original_command_changes_nothing),
     t!(replica_handshake::a_missing_or_self_owned_enrollment_is_usage_with_no_frame),
-    t!(replica_handshake::a_umask_masking_group_read_refuses_before_reading_stdin),
+    t!(replica_handshake::a_umask_masking_a_bit_of_0750_refuses_before_reading_stdin),
     t!(replica_handshake::sessions::an_enrollment_missing_a_limit_is_refused),
     t!(replica_handshake::sessions::a_retired_or_unknown_uid_is_refused_scope_forbidden_exit_1),
     t!(replica_handshake::sessions::protocol_2_is_unsupported_with_no_state_frame),

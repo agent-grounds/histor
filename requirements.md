@@ -2026,9 +2026,9 @@ scope id and the epoch: one sibling vault per epoch of the scope. It is
 group-readable, its directories 02750 and its files 0640, whatever the process
 umask: the setgid bit and the group come from the tree's root, which the site
 creates setgid, and histor creates every file and directory with an explicit
-mode and refuses to receive under a umask that masks group read. Buffers, the
-ledger and the epoch's control live outside the vault directory; `tmp/` keeps
-its staging role. [§FS-replica.3](requirements.md#3-layout-and-staging)
+mode and refuses to receive under a umask that masks any bit of those modes.
+Buffers, the ledger and the epoch's control live outside the vault directory;
+`tmp/` keeps its staging role. [§FS-replica.3](requirements.md#3-layout-and-staging)
 
 ### 2. Readable without histor
 
@@ -3016,8 +3016,11 @@ nothing in an origin vault. Every example here is synthetic.
    `usage`, exit 2; `--offline` is accepted, since receive opens no channel
    of its own. Before it reads the enrollment or any frame, receive reads the
    `Umask:` line of `/proc/self/status` and refuses with `usage`, exit 2, a
-   umask that masks group read or search (`umask & 0o050` not zero), since
-   admitted files would not be group-readable ([§FS-replica.3](requirements.md#3-layout-and-staging) item 5).
+   umask that masks any bit of 0750 (`umask & 0o750` not zero), its owner's
+   or its group's: admitted files would not be group-readable, or the
+   receiving uid could not write, search or read what it made, and without
+   `chmod` nothing would set their modes right ([§FS-replica.3](requirements.md#3-layout-and-staging) item 5).
+   Such umasks as 022, 027 and 007 pass.
 3. `receive` and `erase-confirm` refuse a vault that is not an enrolled
    replica epoch. That guards against an accident, such as the owner naming an
    origin vault; it authenticates nothing.
@@ -3168,9 +3171,11 @@ nothing in an origin vault. Every example here is synthetic.
 5. Every directory the replica path creates, in a vault and beside it, is
    created with mode 0750 and every file with 0640, explicitly and whatever
    the process umask. The site creates `tree` setgid and owned by the
-   reading group, so directories read 02750 and inherit that group. Histor
-   never calls `chmod` or sets the umask; it refuses a umask that masks group
-   read ([§FS-replica.1](requirements.md#1-roles-and-forms) item 2). Only the receiving uid can write a replica
+   reading group, so directories read 02750 and inherit that group. Here,
+   on the receiving side, histor never calls `chmod` or sets the umask, so
+   it refuses a umask that masks any bit of those modes ([§FS-replica.1](requirements.md#1-roles-and-forms)
+   item 2). The sender's state directory, which no reader shares, sets its
+   own modes ([§FS-replica.9](requirements.md#9-the-sender) item 6). Only the receiving uid can write a replica
    epoch: its files are that uid's, readers get group read alone, and the site
    gives that uid no command but `receive`, beside the `erase-confirm` the
    host runs as it.
@@ -3797,8 +3802,8 @@ nothing in an origin vault. Every example here is synthetic.
    `usage`, before any scope, one that is not a directory, that another uid
    owns, or that is group- or world-writable; where it lies is the site's to
    check. Every directory it creates is set to mode 0755 and every file it
-   writes to 0644, whatever the umask. Every write is a temporary file,
-   fsync, rename and directory fsync, and
+   writes to 0644, whatever the umask, by a `chmod` once it is made. Every
+   write is a temporary file, fsync, rename and directory fsync, and
    `log.jsonl` is appended with `O_APPEND`, after a LF when the file does
    not end in one, as a ledger is ([§FS-replica.7](requirements.md#7-ledger) item 1), so a line a full
    device or a kill cut short never joins the next run's first line and
@@ -3901,7 +3906,7 @@ nothing in an origin vault. Every example here is synthetic.
    is the full 32-hex scope id, EPOCH a decimal epoch of at least 1 and
    INTENT the 64-hex id of an `erase-intent` record; anything else is
    `usage`, exit 2, and so are the global `--scope` and `--store`, and a
-   umask that masks group read or search, as for receive ([§FS-replica.1](requirements.md#1-roles-and-forms)
+   umask that masks any bit of 0750, as for receive ([§FS-replica.1](requirements.md#1-roles-and-forms)
    item 2). It reads the enrollment as receive does, `--enrollment`
    and the file guard included, takes the entry whose `uid` is its own,
    retired or not, since retiring a machine ends its sessions and not the

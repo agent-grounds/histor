@@ -227,7 +227,7 @@
     {
       "case": "a refused receive umask, and, in a default build, the refusal of a self-owned enrollment, of a self-owned control file and of `allow_same_device = true`",
       "proof": [
-        "replica_handshake::a_umask_masking_group_read_refuses_before_reading_stdin",
+        "replica_handshake::a_umask_masking_a_bit_of_0750_refuses_before_reading_stdin",
         "replica_receive::a_shared_device_refuses_to_start",
         "default:tests/integration/replica_handshake.rs::a_missing_or_self_owned_enrollment_is_usage_with_no_frame",
         "default:src/replica/guard.rs::a_self_owned_file_passes_only_a_failpoints_build_at_0444",

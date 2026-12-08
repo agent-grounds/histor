@@ -53,11 +53,12 @@ impl Process {
         self.uids.filter(|(r, e)| r == e).map(|(r, _)| r)
     }
 
-    /// Whether the umask lets admitted files be group-readable: it must not
-    /// mask group read or search (`umask & 0o050`). An unknown umask does
-    /// not. §FS-replica.1 item 2
-    pub fn umask_allows_group_read(&self) -> bool {
-        self.umask.is_some_and(|m| m & 0o050 == 0)
+    /// Whether the umask keeps the replica's modes, 0750 and 0640, which no
+    /// `chmod` sets: it masks no bit of 0750, the group's read or search for
+    /// readers nor the owner's for the receiving uid (`umask & 0o750`). An
+    /// unknown umask does not. §FS-replica.1 item 2 §FS-replica.3 item 5
+    pub fn umask_keeps_modes(&self) -> bool {
+        self.umask.is_some_and(|m| m & 0o750 == 0)
     }
 
     /// Whether the process can write a file whatever its mode: it is root,
@@ -159,7 +160,7 @@ mod tests {
             (p.uid(), p.caps, p.umask),
             (Some(1000), Some(0), Some(0o027))
         );
-        assert!(p.umask_allows_group_read() && !p.privileged());
+        assert!(p.umask_keeps_modes() && !p.privileged());
         let setuid = Process::parse(&STATUS.replace("Uid:\t1000\t1000", "Uid:\t1000\t0"));
         assert_eq!(
             (setuid.uid(), setuid.privileged()),
@@ -172,18 +173,18 @@ mod tests {
             ("0077", false),
             ("0022", true),
             ("0027", true),
+            ("0007", true),
             ("0057", false),
+            ("0100", false),
+            ("0200", false),
+            ("0400", false),
         ] {
             let p = Process::parse(&STATUS.replace("0027", mask));
-            assert_eq!(p.umask_allows_group_read(), ok, "umask {mask}");
+            assert_eq!(p.umask_keeps_modes(), ok, "umask {mask}");
         }
         let blank = Process::parse("");
         assert_eq!(
-            (
-                blank.uid(),
-                blank.umask_allows_group_read(),
-                blank.privileged()
-            ),
+            (blank.uid(), blank.umask_keeps_modes(), blank.privileged()),
             (None, false, true)
         );
         assert!(Process::current().uid().is_some() && Process::current().caps.is_some());

@@ -86,7 +86,7 @@ pub fn erase_confirm_erases_in_a_frozen_epoch_and_for_a_retired_entry() {
 }
 
 /// Each refusal before the store: the global `--scope`, a umask that masks
-/// group read, an enrollment the guard refuses, and a uid no entry names.
+/// a bit of 0750, an enrollment the guard refuses, and a uid no entry names.
 /// None prints a result, deletes a byte or writes a ledger line.
 #[cfg_attr(not(feature = "replica-proof"), test)]
 pub fn erase_confirm_refuses_before_the_store() {
@@ -108,18 +108,21 @@ pub fn erase_confirm_refuses_before_the_store() {
     let out = run(&mut h.env.command(&args));
     assert_eq!(ended(&out), (Some(2), json!("usage")), "--scope");
 
-    // The histor binary under `umask 077`, in the test's own scratch home.
-    let mut umask = Command::new("sh");
-    umask
-        .arg("-c")
-        .arg("umask 077; exec \"$0\" \"$@\"")
-        .arg(env!("CARGO_BIN_EXE_histor"))
-        .args(["--json", "replica", "erase-confirm", "--enrollment", e])
-        .current_dir(&h.env.dir)
-        .env("HOME", h.env.dir.join("home"))
-        .env("XDG_DATA_HOME", h.env.dir.join("data"))
-        .env("XDG_CONFIG_HOME", h.env.dir.join("config"));
-    assert_eq!(ended(&run(&mut umask)), (Some(2), json!("usage")), "umask");
+    // The histor binary under a umask that masks the group's read or the
+    // owner's write, in the test's own scratch home.
+    for mask in ["077", "200"] {
+        let mut umask = Command::new("sh");
+        umask
+            .arg("-c")
+            .arg(format!("umask {mask}; exec \"$0\" \"$@\""))
+            .arg(env!("CARGO_BIN_EXE_histor"))
+            .args(["--json", "replica", "erase-confirm", "--enrollment", e])
+            .current_dir(&h.env.dir)
+            .env("HOME", h.env.dir.join("home"))
+            .env("XDG_DATA_HOME", h.env.dir.join("data"))
+            .env("XDG_CONFIG_HOME", h.env.dir.join("config"));
+        assert_eq!(ended(&run(&mut umask)), (Some(2), json!("usage")), "{mask}");
+    }
 
     let text = h.enrollment_text(&[&scope], &verifier());
     fs::remove_file(&h.enrollment).unwrap();

@@ -71,9 +71,9 @@ pub fn run(
     p: &Process,
 ) -> Result<RecordId, Failed> {
     let (scope, n, intent) = arguments(scope, epoch, intent)?;
-    if !p.umask_allows_group_read() {
+    if !p.umask_keeps_modes() {
         return Err(usage(
-            "the umask masks group read or search; erase-confirm needs one such as 027",
+            "the umask masks a bit of 0750; erase-confirm needs one such as 027",
         ));
     }
     let e = enroll::load(enrollment, p).map_err(|why| {

@@ -141,7 +141,7 @@ jobs:
             dir="$RUNNER_TEMP/refused-$case"
             mkdir "$dir"
             case $case in
-              umask) want="the umask masks group read or search"
+              umask) want="the umask masks a bit of 0750"
                 (umask 077; TMPDIR="$dir" cargo test --locked --features replica-proof --test replica -- $args) > "$dir.out" 2> "$dir.err" && exit 1 ;;
               histor) want="carries no admit.after_head failpoint"
                 TMPDIR="$dir" cargo test --locked --features replica-proof --test replica -- $args --histor /bin/true > "$dir.out" 2> "$dir.err" && exit 1 ;;

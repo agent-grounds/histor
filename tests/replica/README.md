@@ -43,8 +43,8 @@ cargo test --locked --release --no-run --features replica-proof --test replica \
 The three limits are required; `--seed N` replaces the noise's seed and `--work
 DIR` names the scratch directory, which must not exist. No manifest is read
 and no other section runs. Before it makes anything the run refuses, exit 1,
-root or any effective capability, a umask that masks group read or search,
-which the receive refuses, a missing `git`, `/bin/sh`, `/bin/cat`,
+root or any effective capability, a umask that masks a bit of 0750, which
+the receive refuses, a missing `git`, `/bin/sh`, `/bin/cat`,
 `/usr/bin/sha256sum` or `/usr/bin/cut`, and a histor without the
 `admit.after_head` failpoint it pauses at. It then sets the isolated run's
 fixed environment, makes the scratch directory, mode 0700, points `TMPDIR`,

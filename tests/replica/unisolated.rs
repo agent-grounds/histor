@@ -90,9 +90,9 @@ fn refused(args: &Args) -> Result<PathBuf, String> {
     }
     let umask = field("Umask:").and_then(|f| u32::from_str_radix(f.first()?, 8).ok());
     match umask {
-        Some(m) if m & 0o050 == 0 => {}
+        Some(m) if m & 0o750 == 0 => {}
         _ => {
-            let why = "the umask masks group read or search, which the receive refuses";
+            let why = "the umask masks a bit of 0750, which the receive refuses";
             return Err(format!("{why}: run it under umask 022 or 027"));
         }
     }
