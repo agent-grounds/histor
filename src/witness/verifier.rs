@@ -53,8 +53,10 @@ pub fn well_formed(pin: &str) -> bool {
 }
 
 /// The program of `pin` when it is an absolute path whose bytes are the
-/// pin: a bare name is never searched in `PATH`, so the file hashed is the
-/// file run. §DF-verifier-path
+/// pin: a bare name is never searched in `PATH`, so the path hashed is the
+/// path run. The path is read again to run it, so the pin holds against a
+/// file replaced at rest, and the site keeps the path writable by root
+/// alone. §DF-verifier-path §FS-replica.2 item 4
 fn program(pin: &str) -> Option<&Path> {
     let (program, digest) = pin.rsplit_once("@sha256:")?;
     let program = Path::new(program);
@@ -84,7 +86,7 @@ fn command(program: &Path, file: &Path, env: Env) -> std::process::Command {
 
 /// Runs the pinned verifier `<program>@sha256:<64hex>` with `file` as its
 /// one argument, no shell and no input, its output discarded, in `env`.
-/// `<program>` must be an absolute path, so the file hashed is the file
+/// `<program>` must be an absolute path, so the path hashed is the path
 /// run: a bare name is never searched in `PATH`. A pin mismatch, or a
 /// program that cannot be started, never ran; exit 0 authenticates, and
 /// any other end of a program that ran rejects. §FS-witness.4

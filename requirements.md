@@ -3081,7 +3081,12 @@ nothing in an origin vault. Every example here is synthetic.
    rejects it: its signature failed. A
    program that is not an absolute path, whose bytes differ from its pin, or
    that cannot be started never ran, as for a witness verifier: the
-   statement is not authenticated, and its signature has not failed.
+   statement is not authenticated, and its signature has not failed. The
+   pin is checked by reading the program's path, and that path is then
+   run, so it holds the program to its bytes as installed, not against a
+   writer that replaces it between the read and the run: the site installs
+   every verifier, and each directory above it, writable by root alone, so
+   neither a receiving uid nor an agent can replace one.
    [§DF-verifier-not-run](docs/decisions/functional/verifier-not-run.md#df-verifier-not-run-a-verifier-that-cannot-be-started-leaves-the-witness-unavailable)
 5. The connection belongs to the entry whose `uid` is the process's, read
    from the `Uid:` line of `/proc/self/status`, whose real and effective uids
