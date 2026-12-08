@@ -17,6 +17,9 @@ pub struct Args {
     pub max_object_bytes: Option<u64>,
     pub kills: Option<u64>,
     pub seed: Option<u64>,
+    /// The span, in ms, the kills' delays are drawn within, in place of
+    /// the calibrating send's.
+    pub span: Option<u64>,
     pub jobs: Option<usize>,
 }
 
@@ -46,6 +49,7 @@ impl Args {
         );
         put("--kills", self.kills.map(|n| n.to_string()));
         put("--seed", self.seed.map(|n| n.to_string()));
+        put("--span", self.span.map(|n| n.to_string()));
         put("--jobs", self.jobs.map(|n| n.to_string()));
         for o in &self.only {
             out.extend(["--only".to_string(), o.clone()]);
@@ -74,6 +78,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--max-object-bytes" => a.max_object_bytes = Some(number(&x, it.next())?),
             "--kills" => a.kills = Some(number(&x, it.next())?),
             "--seed" => a.seed = Some(number(&x, it.next())?),
+            "--span" => a.span = Some(number(&x, it.next())?),
             "--jobs" => a.jobs = Some(number(&x, it.next())?),
             _ => return Err(format!("unknown argument {x:?}")),
         }

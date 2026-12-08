@@ -6,8 +6,11 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -47,9 +50,13 @@ fn outer(args: &Args) -> i32 {
             return 2;
         }
     };
-    let default = std::env::temp_dir().join(format!("histor-replica-{}", std::process::id()));
-    let work = args.work.clone().unwrap_or(default);
-    let _ = fs::remove_dir_all(&work);
+    let work = match work_dir(args.work.as_deref()) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("replica: {e}");
+            return 2;
+        }
+    };
     for d in ["home", "tmp", "xdg"] {
         fs::create_dir_all(work.join(d)).unwrap();
     }
@@ -86,6 +93,30 @@ fn outer(args: &Args) -> i32 {
         eprintln!("replica: the work directory is kept at {}", work.display());
     }
     code
+}
+
+/// Makes the work directory, mode 0700, failing where anything is already
+/// there: `work`, which must not exist, or a fresh name under the
+/// temporary directory. A run so removes only what it made, and nothing
+/// another user placed at a name it could guess is ever reused.
+fn work_dir(work: Option<&Path>) -> Result<PathBuf, String> {
+    let make = |d: &Path| fs::DirBuilder::new().mode(0o700).create(d);
+    if let Some(w) = work {
+        let made = make(w).map(|_| w.to_path_buf());
+        return made.map_err(|e| format!("--work {}, which must not exist: {e}", w.display()));
+    }
+    let clock = SystemTime::now().duration_since(UNIX_EPOCH);
+    let nanos = clock.map_or(0, |d| d.subsec_nanos());
+    for n in 0..64 {
+        let name = format!("histor-replica-{}-{nanos:x}-{n}", std::process::id());
+        let d = std::env::temp_dir().join(name);
+        match make(&d) {
+            Ok(()) => return Ok(d),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("the work directory {}: {e}", d.display())),
+        }
+    }
+    Err("no fresh work directory under the temporary directory".into())
 }
 
 /// Inside the wrapper: isolation, the manifest, then every section.
@@ -160,7 +191,8 @@ fn sections(args: &Args, m: &Manifest) -> (Vec<Outcome>, Value) {
     }
     let seed = args.seed.unwrap_or(m.seed);
     if args.runs("kills") {
-        let calibrate = move || crate::kills::calibrate(seed);
+        let span = args.span.map(std::time::Duration::from_millis);
+        let calibrate = move || span.unwrap_or_else(|| crate::kills::calibrate(seed));
         let name = format!("calibrate, seed {seed}");
         if let Some(span) = alone("kill", name, calibrate, &mut out) {
             let count = args.kills.unwrap_or(m.kills);

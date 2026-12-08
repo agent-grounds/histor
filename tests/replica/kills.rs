@@ -1,18 +1,26 @@
 //! External kills at random points: a send of several units over the pipe
 //! pair, the sender, its receive or both killed with SIGKILL after a delay
 //! drawn from a seeded generator, then the checks a crash owes and the
-//! retry. The seed and the count come from the manifest, or `--seed` and
-//! `--kills`, so a failing draw can be run again. §FS-acceptance.7 item 3
+//! retry. A draw whose kill finds nothing alive to stop, a send already
+//! over or a receive not yet started, is drawn again below the time that
+//! send took. The seed and the count come from the manifest, or `--seed`
+//! and `--kills`, and the span the delays are drawn within from the
+//! calibrating send, or `--span`, so a kill's first draw can be run again.
+//! §FS-acceptance.7 items 3 and 6
 #![warn(dead_code, unused_imports)]
 
+use std::os::unix::process::ExitStatusExt;
 use std::process::Stdio;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::after::{after_crash, home_head, retried};
+use crate::after::{after_crash, home_head, kept_index, retried};
 use crate::pool::Job;
 use crate::procs::{children, exit_within, gone_within, kill};
 use crate::replica_pair::Pair;
+
+/// How many draws a kill has to stop something alive.
+const DRAWS: u64 = 8;
 
 /// A small generator, xorshift64*, so the proof needs no crate.
 #[derive(Clone, Debug)]
@@ -78,7 +86,8 @@ pub fn calibrate(seed: u64) -> Duration {
     let (code, r) = p.send();
     assert_eq!(code, 0, "the calibrating send: {r}");
     let span = start.elapsed();
-    println!("kills: an unkilled send takes {} ms", span.as_millis());
+    let ms = span.as_millis();
+    println!("kills: an unkilled send takes {ms} ms; --span {ms} draws these delays again");
     span
 }
 
@@ -99,32 +108,74 @@ pub fn jobs(count: u64, seed: u64, span: Duration) -> Vec<Job> {
         .collect()
 }
 
-fn killed(i: u64, delay: Duration, target: Target, rng: &mut Rng) {
+fn killed(i: u64, first: Duration, target: Target, rng: &mut Rng) {
     let what = format!("kill {i}");
-    let p = workload(&format!("kill-{i}"), rng);
-    let before = home_head(&p);
+    let mut delay = first;
+    for draw in 0..DRAWS {
+        let p = workload(&format!("kill-{i}-{draw}"), rng);
+        let before = home_head(&p);
+        match stopped(&p, delay, target, &what) {
+            Ok(()) => {
+                let ms = delay.as_millis();
+                println!("{what}: the {target:?} stopped after {ms} ms, draw {draw}");
+                after_crash(&p, before.as_deref(), &what);
+                let kept = kept_index(&p);
+                retried(
+                    &p,
+                    &kept.iter().map(String::as_str).collect::<Vec<_>>(),
+                    &what,
+                );
+                return;
+            }
+            Err(took) => delay = Duration::from_millis(rng.below(took.as_millis() as u64)),
+        }
+    }
+    panic!("{what}: in {DRAWS} draws no kill found the {target:?} alive");
+}
+
+/// Runs `p`'s send and kills `target` `delay` after its start, then waits
+/// until both sides are gone: or, when the kill found nothing of `target`
+/// alive and the send ran to its end, how long that send took.
+fn stopped(p: &Pair, delay: Duration, target: Target, what: &str) -> Result<(), Duration> {
     let mut cmd = p.command(&[]);
+    let start = Instant::now();
     let mut run = cmd
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    sleep(delay);
+    // The send's own time, should it end before the delay.
+    let mut took = None;
+    while took.is_none() && start.elapsed() < delay {
+        match run.try_wait() {
+            Ok(Some(_)) => took = Some(start.elapsed()),
+            _ => sleep(Duration::from_millis(5).min(delay.saturating_sub(start.elapsed()))),
+        }
+    }
+    let (sender, receiver) = match target {
+        Target::Sender => (true, false),
+        Target::Receiver => (false, true),
+        Target::Both => (true, true),
+    };
     let receivers = children(run.id());
-    if matches!(target, Target::Receiver | Target::Both) {
+    if receiver {
         receivers.iter().for_each(|r| kill(*r));
     }
-    if matches!(target, Target::Sender | Target::Both) {
+    if sender && run.try_wait().is_ok_and(|s| s.is_none()) {
         kill(run.id());
     }
     let limit = Duration::from_secs(120);
-    assert!(exit_within(&mut run, limit).is_some(), "{what}: the send");
-    for r in receivers {
+    let status = exit_within(&mut run, limit);
+    assert!(status.is_some(), "{what}: the send");
+    for r in &receivers {
         assert!(
-            gone_within(r, limit),
+            gone_within(*r, limit),
             "{what}: the receive outlived its sender"
         );
     }
-    after_crash(&p, before.as_deref(), &what);
-    retried(&p, &[], &what);
+    let killed = status.and_then(|s| s.signal()) == Some(9);
+    match (sender && killed) || (receiver && !receivers.is_empty()) {
+        true => Ok(()),
+        false => Err(took.unwrap_or_else(|| start.elapsed())),
+    }
 }

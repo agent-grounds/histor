@@ -104,10 +104,10 @@ fn unit(p: &Pair, what: &str) -> Value {
         .unwrap();
     let flag = pause.join("admit.after_head");
     let limit = Duration::from_secs(1800);
-    assert!(
-        reached(&flag, limit),
-        "the {what} unit never reached its HEAD"
-    );
+    if let Err(why) = reached(&flag, &mut run, limit) {
+        let out = run.stdout.take().map(io::read_to_string);
+        panic!("the {what} unit never reached its HEAD: {why}: {out:?}");
+    }
     let wall = start.elapsed();
     let receive = children(run.id()).first().and_then(|r| peak_kib(*r));
     let send = peak_kib(run.id());

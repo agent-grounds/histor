@@ -3,18 +3,20 @@
 //! killed with SIGKILL, so nothing it would have done next is done. Then
 //! the checks a crash owes, and the retry. The two points no pipe pair
 //! reaches, a restore's publication and the sender's acceptance of an
-//! epoch, are crashed by the integration tests the manifest names.
-//! §FS-acceptance.7 items 2 and 3
+//! epoch, are crashed by the integration tests the manifest names, with the
+//! checks that apply there. §FS-acceptance.7 items 2, 3 and 6
 #![warn(dead_code, unused_imports)]
 
 use std::process::Stdio;
 use std::time::Duration;
 
 use crate::after::{after_crash, home_head, retried, scratch};
+use crate::common::{object_path, sha256};
 use crate::fixture::has_git;
 use crate::pool::Job;
 use crate::procs::{children, exit_within, gone_within, kill, reached};
 use crate::replica_pair::Pair;
+use crate::units::chain;
 
 /// What home and the origin hold before the crashing run.
 #[derive(Clone, Copy, Debug)]
@@ -25,8 +27,13 @@ pub enum Stage {
     Later,
     /// Home holds them, one object corrupt and listed for repair.
     Repair,
-    /// Home holds a body its origin erased since; erase-confirm deletes it.
+    /// Home holds two bodies its origin erased since under one intent, the
+    /// bundles of both revisions carrying b.txt's blob; erase-confirm
+    /// deletes them. §FS-revisions.6 item 4 §FS-erase.4
     Confirm,
+    /// Home holds the first two records; the run sends one unit of three, a
+    /// capture extended through the erasure of its body. §FS-replica.5 item 1
+    Extended,
 }
 
 /// Each crash: the point, what home holds first, and the directives.
@@ -67,6 +74,8 @@ pub const CRASHES: &[(&str, Stage, &str)] = &[
     ("send.after_commit_before_receipt_read", Stage::Later, ""),
     ("send.after_receipt_read_before_state", Stage::Later, ""),
     ("send.mid_state_rename", Stage::Later, ""),
+    ("admit.after_records_publish", Stage::Extended, ""),
+    ("admit.after_head_rename", Stage::Extended, ""),
     ("repair.after_replace", Stage::Repair, ""),
     ("erase_confirm.after_delete_one", Stage::Confirm, ""),
 ];
@@ -110,12 +119,18 @@ fn staged(point: &str, stage: Stage) -> (Pair, Option<String>) {
             crate::replica_repair::repair_list(&p.home, &p.o.scope, vec![body]);
         }
         Stage::Confirm => {
-            let body = p.body(&p.keep("c.txt"));
+            let bundles = [p.body(&p.keep("c.txt")), p.body(&chain(&p)[1].0)];
             assert_eq!(p.send().0, 0, "the capture's send");
-            p.erase(&body);
+            p.erase(&format!("object:{}", sha256(b"b.txt\n")));
             assert_eq!(p.send().0, 0, "the erasure's send");
+            let held = |b: &String| object_path(&p.epoch(), b).exists();
+            assert!(bundles.iter().all(held), "two targets at home");
             let intent = p.o.stored()["intents"][0]["intent"].clone();
             return (p, intent.as_str().map(String::from));
+        }
+        Stage::Extended => {
+            let capture = p.keep("x.txt");
+            p.erase(&p.body(&capture));
         }
         Stage::First => unreachable!(),
     }
@@ -130,11 +145,16 @@ fn crash(point: &str, stage: Stage, extra: &str) {
     }
     let (p, intent) = staged(point, stage);
     let what = format!("{point} ({stage:?})");
-    // A crash after `HEAD` and before the derived files leaves them stale,
-    // informational, until the next append: the retry of a single unit has
-    // none to make. §FS-verify.3 §FS-append.1
-    let stale = point == "admit.after_head_rename" && matches!(stage, Stage::Later);
-    let left: &[&str] = if stale { &["index_stale"] } else { &[] };
+    // The extended unit's body travels `gone`, so home holds it erased.
+    let mut left = Vec::new();
+    if matches!(stage, Stage::Extended) {
+        left.push("erased");
+    }
+    // After `HEAD`, the derived files stay stale until an append, which the
+    // retry of a last unit has none of. §FS-verify.3 §FS-append.1
+    if point == "admit.after_head_rename" && matches!(stage, Stage::Later | Stage::Extended) {
+        left.push("index_stale");
+    }
     let before = home_head(&p);
     let pause = scratch(&p, "pause");
     let directives = [extra, &format!("{point}=pause")].join(",");
@@ -150,10 +170,10 @@ fn crash(point: &str, stage: Stage, extra: &str) {
     cmd.envs(env).stdout(Stdio::null()).stderr(Stdio::null());
     let mut run = cmd.spawn().unwrap();
     let limit = Duration::from_secs(60);
-    if !reached(&pause.join(point), limit) {
+    if let Err(why) = reached(&pause.join(point), &mut run, limit) {
         let _ = run.kill();
         let _ = run.wait();
-        panic!("{what}: the point was never reached");
+        panic!("{what}: the point was never reached: {why}");
     }
     let receivers = children(run.id());
     let home_side = !point.starts_with("send.") && intent.is_none();
@@ -175,7 +195,7 @@ fn crash(point: &str, stage: Stage, extra: &str) {
             assert_eq!(out.status.code(), Some(0), "{what}: erase-confirm again");
             retried(&p, &erased(&p), &what);
         }
-        None => retried(&p, left, &what),
+        None => retried(&p, &left, &what),
     }
 }
 

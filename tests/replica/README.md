@@ -16,9 +16,13 @@ cargo clippy --features replica-proof --test replica -- -D warnings
 ```
 
 `--only tests|crash|kills|bound` (repeatable) runs some sections, `--kills N`
-and `--seed N` replace the manifest's draw, `--jobs N` bounds the threads,
-`--work DIR` places the work directory (default
-`$TMPDIR/histor-replica-<pid>`), and `--report FILE` copies the report out.
+and `--seed N` replace the manifest's draw, `--span MS` replaces the span the
+kills' delays are drawn within, which the run prints, `--jobs N` bounds the
+threads, and `--report FILE` copies the report out. `--work DIR` names the
+work directory itself, which must not exist: the runner makes it, mode 0700,
+and removes it after a pass. The default is a fresh
+`$TMPDIR/histor-replica-<pid>-<n>`, made the same way, so the runner never
+empties or reuses a directory it did not make.
 
 ## Isolation
 
@@ -52,12 +56,14 @@ those tests would run.
 - `kills`: the count and seed of the random kills.
 - `failpoints`: every point the build declares, each with `crash`, the
   runner's own crash there, or the integration test that crashes there.
-- `cases`: each case of [§FS-acceptance.7](../../requirements.md#7-the-replicas-proof) item 4 with what proves it: an
-  integration test, `crash:<point>`, `kills`, `bound`, or
+- `cases`: each case of [§FS-acceptance.7](../../requirements.md#7-the-replicas-proof) item 4, in that item's own words,
+  each bullet on one line without its closing `;` or `.`, with what proves
+  it: an integration test, `crash:<point>`, `kills`, `bound`, or
   `default:<file>::<test>`, a test a default build runs for a refusal only a
   default build makes.
 
-A failpoint the source declares and the manifest does not name, one the
+A case of item 4 the manifest leaves out, or one it names that item 4 does
+not, a failpoint the source declares and the manifest does not name, one the
 build does not carry, a case with no proof, or a proof that does not resolve
 fails the run before anything runs.
 
@@ -66,11 +72,15 @@ fails the run before anything runs.
 - `tests`: every replica integration test, inside the isolation.
 - `crash`: each point a pipe pair reaches is armed to pause, which proves it
   was reached, and the process stopped there, the receive for a point on
-  home's side, else the run, is killed with SIGKILL. The two points no pipe
-  pair reaches, a restore's publication and the sender's acceptance of an
-  epoch, are crashed by the integration tests the manifest names.
+  home's side, else the run, is killed with SIGKILL. A run that ends before
+  its point fails at once. The two points no pipe pair reaches, a restore's
+  publication and the sender's acceptance of an epoch, are crashed by the
+  integration tests the manifest names, which check what item 3 asks that
+  applies there.
 - `kills`: a send of several units, the sender, its receive or both killed
-  after a delay drawn from the seed, within an unkilled send's time.
+  after a delay drawn from the seed, within an unkilled send's time. A draw
+  whose kill finds nothing alive to stop is drawn again, below the time that
+  send took.
 - `bound`, last and alone: a unit whose one record nears `max_record_bytes`
   and one whose object nears `max_object_bytes`, each paused at its `HEAD`.
   The report records the wall time to there and both sides' peak resident
@@ -78,7 +88,11 @@ fails the run before anything runs.
 
 After every crash and kill [§FS-acceptance.7](../../requirements.md#7-the-replicas-proof) item 3: `verify`, run as an audit
 runs it with the scope's `[replica]` table and its control, has only
-informational findings; `HEAD` is the old or a later unit head; no file is
-left but those [§FS-replica.14](../../requirements.md#14-refusals-and-error-codes) item 5 allows; the sender's state parses with
-no sticky code and no fault; and a retry admits and leaves home level with
-the origin.
+informational findings, or `head_missing` alone in an epoch's vault the
+crash left with no `HEAD`, and `scope_unknown` where it left no vault;
+`HEAD` is the old head or the last record of a unit the session sends, as
+the sender cuts units from the origin's chain; no file is left but those
+[§FS-replica.14](../../requirements.md#14-refusals-and-error-codes) item 5 allows; the sender's state parses with no sticky code
+and no fault; and a retry admits, leaves home level with the origin, and
+leaves no staged file after a unit, no session directory and no temporary
+file at the sender.

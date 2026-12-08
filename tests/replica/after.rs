@@ -1,32 +1,23 @@
 //! What the runner checks after every crash and every kill: verify of the
 //! epoch with its scope file's `[replica]` table, as the site's audit runs
-//! it, finds only informational findings; `HEAD` is the old or a new unit
-//! head; the only leftovers are the kinds a crash may leave; the sender's
-//! state parses with no false sticky code; and a retry admits.
+//! it, finds only informational findings, or `head_missing` alone in a
+//! vault the crash left with no `HEAD`; `HEAD` is the old head or the last
+//! record of a unit; the only leftovers are the kinds a crash may leave;
+//! the sender's state parses with no false sticky code; and a retry admits
+//! and reclaims what it says it reclaims.
 //! §FS-acceptance.7 item 3 §FS-replica.14 item 5 §FS-replica.12 item 3
 #![warn(dead_code, unused_imports)]
 
-use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::common::{read_record, record_path};
+use crate::common::record_path;
 use crate::replica_epoch_readers::reader_verifier;
 use crate::replica_pair::{ended, level, Pair};
-
-/// The origin's chain from its `HEAD`: each record's id and `seq`.
-pub fn chain(p: &Pair) -> BTreeMap<String, u64> {
-    let mut out = BTreeMap::new();
-    let mut next = Some(crate::common::head(&p.o.vault));
-    while let Some(id) = next {
-        let r = read_record(&p.o.vault, &id);
-        out.insert(id, r["seq"].as_str().unwrap().parse().unwrap());
-        next = r["parent"].as_str().map(String::from);
-    }
-    out
-}
+use crate::replica_wire::{files, sessions_left};
+use crate::units::{chain, ends, seq_of};
 
 /// Home's `HEAD` of the scope's epoch 1, when there is one.
 pub fn home_head(p: &Pair) -> Option<String> {
@@ -37,7 +28,8 @@ pub fn home_head(p: &Pair) -> Option<String> {
 /// `histor --scope work --store V verify`, with an isolated
 /// `XDG_CONFIG_HOME` that holds the origin's scope file and a `[replica]`
 /// table naming an epoch directory with home's epoch 1 control: the run's
-/// exit and its document. §FS-replica.12 item 3 §FS-replica.11 item 5
+/// exit and its document, or its error envelope when it printed none.
+/// §FS-replica.12 item 3 §FS-replica.11 item 5
 pub fn audit(p: &Pair) -> (i32, Value) {
     let dir = p.home.env.dir.join("audit");
     let _ = fs::remove_dir_all(&dir);
@@ -73,7 +65,9 @@ pub fn audit(p: &Pair) -> (i32, Value) {
         .env("XDG_DATA_HOME", dir.join("data"))
         .output()
         .unwrap();
-    let doc = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    let doc = serde_json::from_slice(&out.stdout)
+        .or_else(|_| serde_json::from_slice(&out.stderr))
+        .unwrap_or(Value::Null);
     (out.status.code().unwrap_or(-1), doc)
 }
 
@@ -83,17 +77,43 @@ pub fn audited(p: &Pair, what: &str) {
     assert_eq!((code, &doc["status"]), (0, &json!("ok")), "{what}: {doc}");
 }
 
+/// The codes of an audit's findings, in its order.
+fn codes(doc: &Value) -> Vec<&str> {
+    let all = doc["findings"].as_array().into_iter().flatten();
+    all.map(|f| f["code"].as_str().unwrap_or_default())
+        .collect()
+}
+
+/// The audit of an epoch a crash left with no `HEAD`: `head_missing`
+/// alone in a vault, `scope_unknown` where no `VAULT_FORMAT` was written
+/// either. §FS-acceptance.7 item 3 §FS-replica.14 item 5 §FS-vault.1
+fn headless(p: &Pair, what: &str) {
+    let (code, doc) = audit(p);
+    if p.epoch().join("VAULT_FORMAT").exists() {
+        let found = (code, &doc["status"], codes(&doc));
+        let want = (1, &json!("failed"), vec!["head_missing"]);
+        assert_eq!(found, want, "{what}: a vault with no HEAD: {doc}");
+    } else {
+        let found = (code, &doc["code"]);
+        assert_eq!(found, (1, &json!("scope_unknown")), "{what}: {doc}");
+    }
+}
+
 /// Every check but the retry, after a crash or a kill. `before` is home's
 /// `HEAD` before the session, `None` when the epoch had none.
 pub fn after_crash(p: &Pair, before: Option<&str>, what: &str) {
     let chain = chain(p);
-    let floor = before.map_or(0, |b| chain[b]);
+    let floor = before.map_or(0, |b| {
+        seq_of(&chain, b).expect("the old head is the origin's")
+    });
+    // Home makes its genesis from the pinned scope: units start after it.
+    let old = before.unwrap_or(&chain[0].0);
+    let units = ends(&chain, floor);
     match home_head(p) {
         Some(h) => {
-            let seq = chain.get(&h).copied();
             assert!(
-                seq.is_some_and(|s| s >= floor),
-                "{what}: home's HEAD {h} is neither the old head nor a later unit's"
+                h == old || units.contains(&h),
+                "{what}: home's HEAD {h} is neither the old head nor a unit's last record"
             );
             assert!(
                 record_path(&p.epoch(), &h).exists(),
@@ -102,7 +122,10 @@ pub fn after_crash(p: &Pair, before: Option<&str>, what: &str) {
             audited(p, what);
         }
         // A first commit, or its removal, leaves a vault with no HEAD.
-        None => assert!(before.is_none(), "{what}: home lost its HEAD"),
+        None => {
+            assert!(before.is_none(), "{what}: home lost its HEAD");
+            headless(p, what);
+        }
     }
     let strays = crate::orphans::strays(p);
     assert!(
@@ -117,9 +140,32 @@ pub fn after_crash(p: &Pair, before: Option<&str>, what: &str) {
     );
 }
 
+/// The informational index findings a crash after `HEAD` left that the
+/// retry keeps: those of a home already at the origin's head, where the
+/// retry appends nothing to rebuild them by. §FS-verify.3 §FS-append.1
+pub fn kept_index(p: &Pair) -> Vec<String> {
+    let at = p.origin_head()["head"].as_str().map(String::from);
+    if home_head(p) != at {
+        return Vec::new();
+    }
+    let found = crate::replica_repair::findings(&p.home, &p.epoch());
+    let index = |f: &String| f == "index_missing" || f == "index_stale";
+    found.into_iter().filter(index).collect()
+}
+
+/// The files below `dir` whose name ends `.tmp`.
+fn temporary(dir: &Path) -> Vec<PathBuf> {
+    let all = files(dir).into_iter();
+    all.filter(|f| f.to_string_lossy().ends_with(".tmp"))
+        .collect()
+}
+
 /// The retry: a send with no failpoint admits through the origin's head,
 /// home holds the chain level, with only `expected` findings, and the
-/// audit passes.
+/// audit passes. What a crash may leave for the next lock, receive or
+/// write to reclaim is gone once the retry has done it: the vault's `tmp/`
+/// after a unit, every session directory, and the sender's temporary
+/// files, since every send writes its state. §FS-replica.14 item 5
 pub fn retried(p: &Pair, expected: &[&str], what: &str) {
     let (code, r) = p.send();
     let head = p.origin_head();
@@ -131,6 +177,17 @@ pub fn retried(p: &Pair, expected: &[&str], what: &str) {
     assert_eq!(r["receipt"], head, "{what}: the retry's receipt");
     level(p, &head, expected);
     audited(p, what);
+    if r["units"] != json!(0) {
+        let staged = files(&p.epoch().join("tmp"));
+        assert!(staged.is_empty(), "{what}: V/tmp after a unit: {staged:?}");
+    }
+    let sessions = sessions_left(&p.home);
+    assert_eq!(sessions, 0, "{what}: session directories in incoming");
+    let left = temporary(&p.o.state);
+    assert!(
+        left.is_empty(),
+        "{what}: the sender's temporary files: {left:?}"
+    );
 }
 
 /// A fresh directory for a pause directory or other scratch of `p`'s.

@@ -123,10 +123,59 @@ fn default_test(repo: &Path, name: &str) -> bool {
     text.contains(&format!("fn {function}("))
 }
 
+/// The cases of §FS-acceptance.7 item 4, as `requirements.md` words them:
+/// each bullet on one line, without its closing `;` or `.`.
+pub fn spec_cases(repo: &Path) -> Result<Vec<String>, String> {
+    let text = fs::read_to_string(repo.join("requirements.md")).map_err(|e| e.to_string())?;
+    let item = (text.split_once("\n## FS-acceptance:").map(|(_, s)| s))
+        .and_then(|s| s.split_once("\n### 7. The replica's proof\n"))
+        .and_then(|(_, s)| s.split_once("\n4. Every case runs on a synthetic scope:\n"))
+        .and_then(|(_, s)| s.split_once("\n5. "))
+        .map(|(item, _)| item)
+        .ok_or("requirements.md has no item 4 of the replica's proof")?;
+    let mut cases: Vec<String> = Vec::new();
+    for line in item.lines() {
+        match (line.strip_prefix("   - "), cases.last_mut()) {
+            (Some(first), _) => cases.push(first.trim().to_string()),
+            (None, Some(case)) if line.starts_with("     ") => {
+                case.push(' ');
+                case.push_str(line.trim());
+            }
+            _ if line.trim().is_empty() => {}
+            _ => return Err(format!("item 4 of the replica's proof: {line:?}")),
+        }
+    }
+    let one = |c: &String| c.split_whitespace().collect::<Vec<_>>().join(" ");
+    let close = |c: String| c.trim_end_matches([';', '.']).to_string();
+    Ok(cases.iter().map(one).map(close).collect())
+}
+
+/// Every case of item 4 the manifest leaves out, and every case it names
+/// that item 4 does not.
+fn cases_held(m: &Manifest, repo: &Path) -> Vec<String> {
+    let spec = match spec_cases(repo) {
+        Ok(s) => s,
+        Err(e) => return vec![e],
+    };
+    let spec: BTreeSet<&str> = spec.iter().map(String::as_str).collect();
+    let named: BTreeSet<&str> = m.cases.iter().map(|(c, _)| c.as_str()).collect();
+    let mut out: Vec<String> = (spec.difference(&named))
+        .map(|c| format!("the manifest leaves out item 4's case {c:?}"))
+        .collect();
+    out.extend(
+        (named.difference(&spec)).map(|c| format!("the manifest's case {c:?} is not item 4's")),
+    );
+    if named.len() != m.cases.len() {
+        out.push("the manifest names a case twice".into());
+    }
+    out
+}
+
 /// Everything the manifest names that does not resolve, and every
 /// failpoint, case or test it leaves out.
 pub fn check(m: &Manifest, repo: &Path, binary: &[u8], tests: &BTreeSet<&str>) -> Vec<String> {
     let mut out = crate::table::check(repo);
+    out.extend(cases_held(m, repo));
     let declared = declared(repo);
     let named: BTreeSet<String> = m.failpoints.iter().map(|(p, _)| p.clone()).collect();
     out.extend((declared.difference(&named)).map(|p| format!("the failpoint {p} has no crash")));

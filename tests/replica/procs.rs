@@ -4,6 +4,7 @@
 #![warn(dead_code, unused_imports)]
 
 use std::fs;
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -73,14 +74,26 @@ pub fn peak_kib(pid: u32) -> Option<u64> {
     line.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// Waits at most `limit` for the file `flag` a paused failpoint creates.
-pub fn reached(flag: &std::path::Path, limit: Duration) -> bool {
+/// Waits at most `limit` for the file `flag` a paused failpoint creates,
+/// while `run` lives: why it never appeared, a run that ended first, at
+/// once, or the limit, after which the run is killed.
+pub fn reached(flag: &Path, run: &mut Child, limit: Duration) -> Result<(), String> {
     let start = Instant::now();
-    while !flag.exists() {
+    loop {
+        if flag.exists() {
+            return Ok(());
+        }
+        if let Ok(Some(s)) = run.try_wait() {
+            return match flag.exists() {
+                true => Ok(()),
+                false => Err(format!("the run ended first, {s}")),
+            };
+        }
         if start.elapsed() > limit {
-            return false;
+            let _ = run.kill();
+            let _ = run.wait();
+            return Err(format!("not within {limit:?}"));
         }
         sleep(Duration::from_millis(5));
     }
-    true
 }

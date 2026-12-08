@@ -6,7 +6,7 @@
 //! ```text
 //! cargo test --features replica-proof --test replica -- --manifest fixtures/replica/manifest.json
 //!     [--only tests|crash|kills|bound]... [--max-record-bytes N] [--max-object-bytes N]
-//!     [--kills N] [--seed N] [--jobs N] [--work DIR] [--report FILE]
+//!     [--kills N] [--seed N] [--span MS] [--jobs N] [--work DIR] [--report FILE]
 //! ```
 //!
 //! The outer process finds a wrapper, `unshare`, else `bwrap`, else fails
@@ -34,6 +34,7 @@ mod pool;
 mod procs;
 mod run;
 mod table;
+mod units;
 
 #[allow(dead_code)]
 #[path = "../integration/common.rs"]

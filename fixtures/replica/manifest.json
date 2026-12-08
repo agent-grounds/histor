@@ -92,7 +92,7 @@
   ],
   "cases": [
     {
-      "case": "fast-forward, noop, behind, diverged at an equal seq, and diverged by a longer fork",
+      "case": "fast-forward, noop, behind, diverged at an equal `seq`, and diverged by a longer fork",
       "proof": [
         "replica_e2e::send_admits_records_then_nothing_then_what_is_new",
         "replica_receive::a_unit_fast_forwards_a_new_epoch_and_then_is_noop",
@@ -101,7 +101,7 @@
       ]
     },
     {
-      "case": "a lost receipt adopted at or below the offer, and home heads on the origin's chain past the offer and past the origin's head, each replica_behind, with no receipt moved and no held object served",
+      "case": "a lost receipt adopted at or below the offer, and home heads on the origin's chain but past the offer and past the origin's head, each refused `replica_behind`, not `replica_diverged`, with no receipt moved and no held object served",
       "proof": [
         "replica_offer::a_lost_receipt_is_taken_up_and_a_head_past_the_offer_is_behind",
         "replica_judge::a_lost_receipt_resumes_with_no_duplicate",
@@ -110,7 +110,7 @@
       ]
     },
     {
-      "case": "a null offer against a home whose epoch vault holds only genesis, answered noop and refused by neither side",
+      "case": "a null offer against a home whose epoch vault holds only genesis, answered `noop` and refused by neither side",
       "proof": [
         "replica_judge::send_over_the_real_receive_agrees_a_level_scope"
       ]
@@ -130,7 +130,7 @@
       ]
     },
     {
-      "case": "an unpinned policy, a null-policy capture, a declare with a policy, and a bad erase-complete link",
+      "case": "an unpinned policy, a null-policy capture, a declare with a policy, and a bad `erase-complete` link",
       "proof": [
         "replica_receive::each_record_is_checked_before_any_need",
         "replica_e2e::a_refused_unit_leaves_home_as_it_was",
@@ -138,7 +138,7 @@
       ]
     },
     {
-      "case": "gone without an erasure, and gone covered by an extended unit",
+      "case": "`gone` without an erasure, and `gone` covered by an extended unit",
       "proof": [
         "replica_receive::a_gone_object_needs_an_erasure_of_the_unit",
         "replica_erase::a_later_record_asks_again_for_an_object_answered_gone",
@@ -146,7 +146,7 @@
       ]
     },
     {
-      "case": "an unknown kind in one scope's kinds while another scope proceeds, and an unknown kind before any need",
+      "case": "an unknown kind in one scope's `kinds` while another scope proceeds, and an unknown kind before any need",
       "proof": [
         "replica_verdict::an_unknown_kind_refuses_one_scope_while_a_second_proceeds",
         "replica_receive::each_record_is_checked_before_any_need"
@@ -194,7 +194,7 @@
       ]
     },
     {
-      "case": "a repair id a pending erasure past the receipt withholds answered gone, and repair pages offered to a sticky sender and for a scope the sender judged regressed, each answered gone with no object byte",
+      "case": "a repair id that a pending erasure past the receipt withholds answered `gone`, and repair pages offered to a sticky sender and for a scope the sender judged regressed, each answered `gone` with no object byte",
       "proof": [
         "replica_send_repair::an_intent_past_the_receipt_withholds_its_target_from_repair",
         "replica_send_repair::a_refused_scope_answers_repair_ids_gone",
@@ -203,7 +203,7 @@
       ]
     },
     {
-      "case": "a carried id in a repair page for a scope judged behind or diverged, or held sticky for origin_rewritten, which ends the session and makes the organization sticky, and an id outside the receipted range neither held, erased nor carried, answered gone with no fault",
+      "case": "a carried id in a repair page for a scope the sender judged behind or diverged, or holds sticky for `origin_rewritten`, which ends the session and makes the organization sticky, and an id outside such a scope's receipted range that is neither held, erased nor carried, answered `gone` with no fault",
       "proof": [
         "replica_epoch_bindings::a_carried_id_is_never_sized_served_or_repaired",
         "replica_sticky_repair::a_rewritten_scope_answers_every_repair_id_gone_with_no_fault",
@@ -214,7 +214,7 @@
       ]
     },
     {
-      "case": "disk_full by EDQUOT",
+      "case": "`disk_full` by EDQUOT",
       "proof": [
         "replica_limits::a_full_quota_refuses_the_unit_and_the_next_scope_goes_on",
         "replica_first::a_refused_first_commit_keeps_what_a_vault_without_head_holds"
@@ -228,7 +228,7 @@
       ]
     },
     {
-      "case": "a refused receive umask, and, in a default build, the refusal of a self-owned enrollment, of a self-owned control file and of allow_same_device = true",
+      "case": "a refused receive umask, and, in a default build, the refusal of a self-owned enrollment, of a self-owned control file and of `allow_same_device = true`",
       "proof": [
         "replica_handshake::a_umask_masking_group_read_refuses_before_reading_stdin",
         "replica_receive::a_shared_device_refuses_to_start",
@@ -238,7 +238,7 @@
       ]
     },
     {
-      "case": "acknowledgements relayed until echoed, more than 1024 echoed over later hellos, an acknowledgement of a frozen epoch, forged acknowledgements, one that fails only a binding relayed every session until the host removes it and shown in status, and an acknowledgement and a control record whose verifier never ran, neither a fault",
+      "case": "acknowledgements relayed until echoed, more than 1024 of them echoed over later hellos, an acknowledgement of a frozen epoch, forged acknowledgements, an acknowledgement that fails only a binding, relayed in every session until the host removes it and shown in status, and an acknowledgement and a control record whose verifier never ran, neither of which makes a fault",
       "proof": [
         "replica_relay::an_acknowledgement_is_relayed_verbatim_until_echoed_and_never_after",
         "replica_ack_bounds::a_hello_echoes_at_most_1024_and_the_rest_wait",
@@ -266,7 +266,7 @@
       ]
     },
     {
-      "case": "scope ids that share an 8-hex prefix; budgets; ledger bounds, a refused unit's refused line, and the monthly ledger file",
+      "case": "scope ids that share an 8-hex prefix; budgets; ledger bounds, a refused unit's `refused` line, and the monthly ledger file",
       "proof": [
         "replica_verdict::ids_sharing_an_8_hex_prefix_get_distinct_paths",
         "replica_e2e_home::a_spent_day_budget_waits_for_the_next_day",
@@ -291,7 +291,7 @@
       ]
     },
     {
-      "case": "the hold, --hold 0 from a terminal only, observations recorded before a failed transport, the three fork cases, and --offline",
+      "case": "the hold, `--hold 0` from a terminal only, observations recorded before a failed transport, the three fork cases, and `--offline`",
       "proof": [
         "replica_hold::a_record_seen_25_hours_ago_is_sent_and_one_seen_23_hours_ago_is_held",
         "replica_hold::a_zero_hold_from_a_terminal_sends_what_was_just_seen",
