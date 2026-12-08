@@ -3333,7 +3333,11 @@ nothing in an origin vault. Every example here is synthetic.
    records and those objects together exceed its `session_bytes`, which no
    session could carry, is `unit_too_large` with its `limit`, reported on
    every run and never retried as transient. The pass stops at the first
-   limit passed and decodes no object past what is left of `session_bytes`.
+   limit passed and decodes no object past what is left of `session_bytes`,
+   though it reads the object's frame up to the compress bound of the object
+   limit ([§FS-replica.9](requirements.md#9-the-sender) item 2), not of what is left: an object that decodes
+   past what is left is `unit_too_large` for the unit, not a frame cut short
+   and taken for `object_mismatch`.
    An object an earlier record names, which home asks for only when it has
    lost it, is sized the same way when home asks for it, with the unit's
    bytes so far. Home
@@ -3569,10 +3573,12 @@ nothing in an origin vault. Every example here is synthetic.
 2. **Opening origin files.** Each file is opened `O_NOFOLLOW|O_NONBLOCK`;
    then `fstat` must show a regular file owned by `origin_uid` with one link;
    then a capped read is hashed. The caps are 80 bytes for `HEAD`, 32 for
-   `VAULT_FORMAT`, `max_record_bytes` for a record and its compress bound for
-   an object. An object decodes through a bounded decoder: exactly one zstd
-   frame, no dictionary, no trailing bytes, a window log of at most 27,
-   at most `max_object_bytes` decoded, and a hash equal to its id. A refused
+   `VAULT_FORMAT`, `max_record_bytes` for a record, and for an object, in
+   both passes, the compress bound of the object limit, however few of its
+   bytes a decode may yield ([§FS-replica.5](requirements.md#5-commit-units) item 4). An object decodes
+   through a bounded decoder: exactly one zstd frame, no dictionary, no
+   trailing bytes, a window log of at most 27, at most `max_object_bytes`
+   decoded, and a hash equal to its id. A refused
    open is `origin_file_refused` with its `case`, reported and never skipped.
    The sender never takes a vault's lock and never writes in a vault. This
    gives neither path containment nor provenance: a symlinked parent
