@@ -13,12 +13,13 @@ use serde_json::json;
 use crate::common::*;
 use crate::verify_objects::{capture_of, codes};
 
-/// A `rhei` in `dir/<name>` running `body`, with `mode`.
+/// A `rhei` in `dir/<name>` running `body`, with `mode`, written through a
+/// child shell so no child of another test thread fails its exec (#60).
 pub fn rhei(dir: &Path, name: &str, body: &str, mode: u32) -> PathBuf {
     let bin = dir.join(name);
     fs::create_dir_all(&bin).unwrap();
     let p = bin.join("rhei");
-    fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    executable(&p, &format!("#!/bin/sh\n{body}\n"));
     fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
     bin
 }
@@ -119,7 +120,7 @@ fn an_archive_no_verifier_was_shown_is_unchecked() {
 
     // Its interpreter is gone, so it never starts.
     let gone = rhei(&env.dir, "gone", "exit 0", 0o755);
-    fs::write(gone.join("rhei"), "#!/nonexistent/interpreter\n").unwrap();
+    executable(&gone.join("rhei"), "#!/nonexistent/interpreter\n");
     let want = "native verification: no native verifier is installed";
     assert_eq!(verify(&[&gone], &stage), unchecked(0, want));
 
@@ -142,7 +143,7 @@ fn an_archive_no_verifier_was_shown_is_unchecked() {
 
     let not_started = "native verification: no native verifier could be started: ";
     let bare = rhei(&env.dir, "bare", "", 0o755);
-    fs::write(bare.join("rhei"), "exit 0\n").unwrap();
+    executable(&bare.join("rhei"), "exit 0\n");
     assert_eq!(verify(&[&bare, &rejecting], &stage), rejected);
     let want = format!("{not_started}Exec format error (os error 8)");
     assert_eq!(verify(&[&bare], &stage), unchecked(0, &want));

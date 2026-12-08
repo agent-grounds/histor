@@ -199,11 +199,27 @@ mod tests {
     use super::*;
     use crate::store::testing::TempDir;
 
+    /// Writes `text` as `path` with `mode` through a child shell, so this
+    /// process never holds it open for writing: a child another test thread
+    /// forks meanwhile cannot inherit that descriptor and fail the file's
+    /// exec `ETXTBSY` until it execs itself (#60).
+    fn write(path: &Path, text: &str, mode: u32) {
+        use std::io::Write;
+        let mut sh = Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod \"$2\" \"$1\"", "sh"])
+            .arg(path)
+            .arg(format!("{mode:o}"))
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        sh.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        assert!(sh.wait().unwrap().success(), "writing {path:?}");
+    }
+
     fn script(dir: &Path, name: &str, body: &str, mode: u32) -> PathBuf {
         fs::create_dir_all(dir).unwrap();
         let p = dir.join(name);
-        fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
+        write(&p, &format!("#!/bin/sh\n{body}\n"), mode);
         p
     }
 
@@ -240,10 +256,10 @@ mod tests {
         // Its owner may not run it, though others may.
         let denied = script(&t.0.join("denied"), "rhei", "exit 1", 0o655);
         let gone = script(&t.0.join("gone"), "rhei", "exit 1", 0o755);
-        fs::write(&gone, "#!/nonexistent/interpreter\n").unwrap();
+        write(&gone, "#!/nonexistent/interpreter\n", 0o755);
         // No `#!` line: `execvp` would run it through `/bin/sh`.
         let bare = script(&t.0.join("bare"), "rhei", "", 0o755);
-        fs::write(&bare, "exit 0\n").unwrap();
+        write(&bare, "exit 0\n", 0o755);
         let works = script(&t.0.join("works"), "rhei", "exit 0", 0o755);
         let tar = t.0.join("a.tar");
         let run = |paths: &[&PathBuf]| {
