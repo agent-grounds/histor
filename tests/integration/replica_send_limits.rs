@@ -55,6 +55,37 @@ fn home_s_lower_limits_are_checked_before_any_record() {
     }
 }
 
+/// A unit whose records leave less of the session than its object's first
+/// compressed block is `unit_too_large` for the unit, on each run: the
+/// decode stops at what is left, and a frame cut there is not a mismatch.
+#[test]
+fn an_object_past_a_session_s_small_remainder_is_too_large_for_the_unit() {
+    let o = Origin::new("limits-left");
+    // Sixteen letters, one block that compresses to some 32 KiB.
+    let mut x = 7u64;
+    let body: Vec<u8> = (0..64 << 10)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            b'a' + (x & 15) as u8
+        })
+        .collect();
+    let r1 = append(&o.vault, &[WORK_A], Some(&body));
+    let session = (o.record_bytes(&r1).len() + 2000).to_string();
+    for _ in 0..2 {
+        let r = limited(&o, "session_bytes", &session);
+        assert_eq!(
+            (&r["status"], &r["code"], &r["detail"]),
+            (
+                &json!("refused"),
+                &json!("unit_too_large"),
+                &json!({"limit": "unit"})
+            )
+        );
+    }
+}
+
 /// A capture that names an object an earlier unit brought home sizes only
 /// what is new: it fits a session smaller than all it names. Home that
 /// has lost the old object asks for it, and it is sized then, against

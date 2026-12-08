@@ -102,7 +102,8 @@ fn serve(t: &mut Transport, s: &mut Scope, id: &ObjectId, max_object: u64) -> Re
             return gone(t, id);
         }
     }
-    let opened = measure(s, id, max_object).and_then(|size| Ok((size, s.origin.object(id, size)?)));
+    let opened = measure(s, id, max_object, max_object)
+        .and_then(|size| Ok((size, s.origin.object(id, max_object, size)?)));
     let (size, r) = match opened {
         Ok(o) => o,
         Err(f) => {

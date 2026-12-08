@@ -250,13 +250,13 @@ fn unit(
                             return Ok(aborted(s));
                         }
                         let flow = match sized.sizes.get(id).copied() {
-                            Some(size) => stream(t, s, id, size)?,
+                            Some(size) => stream(t, s, id, lim.max_object, size)?,
                             // An object an earlier record names, which home
                             // has lost: sized now. §FS-replica.5 item 4
                             None => match size_of(s, id, lim, sized.total) {
                                 Ok(size) => {
                                     sized.total += size;
-                                    stream(t, s, id, size)?
+                                    stream(t, s, id, lim.max_object, size)?
                                 }
                                 Err(f) => give_up(t, s, id, f)?,
                             },

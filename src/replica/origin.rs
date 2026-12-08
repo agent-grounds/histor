@@ -182,10 +182,11 @@ impl Origin {
     }
 
     /// An object for streaming: opened safely, then decoded through the
-    /// bounded decoder, at most `max` bytes. §FS-replica.9 item 2
-    pub fn object(&self, id: &ObjectId, max: u64) -> Result<CheckedReader, Fault> {
+    /// bounded decoder, its frame within the compress bound of `limit`, the
+    /// object limit, and at most `max` bytes. §FS-replica.9 item 2
+    pub fn object(&self, id: &ObjectId, limit: u64, max: u64) -> Result<CheckedReader, Fault> {
         let f = self.open(&objects::path(&self.vault, id), Fault::Missing)?;
-        checked::bounded(f, id, max).map_err(|_| Fault::Mismatch)
+        checked::bounded(f, id, limit, max).map_err(|_| Fault::Mismatch)
     }
 }
 

@@ -14,10 +14,11 @@ use super::transport::Transport;
 use crate::model::ids::ObjectId;
 use crate::store::checked::CheckedReader;
 
-/// Decodes one object through the bounded decoder, at most `max` bytes, to
-/// its end: its size. §FS-replica.9 item 2
-pub fn measure(s: &Scope, id: &ObjectId, max: u64) -> Result<u64, Fault> {
-    let mut r = s.origin.object(id, max)?;
+/// Decodes one object through the bounded decoder, its frame within the
+/// compress bound of `limit` and at most `max` bytes, to its end: its size.
+/// §FS-replica.9 item 2
+pub fn measure(s: &Scope, id: &ObjectId, limit: u64, max: u64) -> Result<u64, Fault> {
+    let mut r = s.origin.object(id, limit, max)?;
     let mut buf = vec![0u8; 64 << 10];
     let mut n: u64 = 0;
     loop {
@@ -32,11 +33,13 @@ pub fn measure(s: &Scope, id: &ObjectId, max: u64) -> Result<u64, Fault> {
 
 /// Sizes one object of a unit that holds `total` bytes so far: decoded no
 /// further than the smaller of `max_object` and what is left of
-/// `session_bytes`, past the first `object`, past the second `unit`.
+/// `session_bytes`, past the first `object`, past the second `unit`. Its
+/// frame is read within the bound of `max_object` whatever is left, so an
+/// object past a small remainder is not a frame cut short there.
 /// §FS-replica.5 item 4
 pub fn size_of(s: &Scope, id: &ObjectId, lim: Limits, total: u64) -> Result<u64, Fault> {
     let cap = lim.max_object.min(lim.session.saturating_sub(total));
-    match measure(s, id, cap) {
+    match measure(s, id, lim.max_object, cap) {
         Err(Fault::TooLarge(_)) if cap < lim.max_object => Err(Fault::TooLarge(Limit::Unit)),
         other => other,
     }
@@ -107,10 +110,17 @@ pub enum Flow {
     Ended,
 }
 
-/// Streams one object of a unit, opened before its header; a read that
-/// fails, before or after it, aborts the unit. §FS-replica.5 items 2 and 4
-pub fn stream(t: &mut Transport, s: &mut Scope, id: &ObjectId, size: u64) -> Result<Flow, Stop> {
-    let r = match s.origin.object(id, size) {
+/// Streams one object of a unit, opened before its header, its frame read
+/// within the same bound as its pre-pass's; a read that fails, before or
+/// after the header, aborts the unit. §FS-replica.5 items 2 and 4
+pub fn stream(
+    t: &mut Transport,
+    s: &mut Scope,
+    id: &ObjectId,
+    limit: u64,
+    size: u64,
+) -> Result<Flow, Stop> {
+    let r = match s.origin.object(id, limit, size) {
         Ok(r) => r,
         Err(f) => return give_up(t, s, id, f),
     };

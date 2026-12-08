@@ -47,15 +47,18 @@ pub fn open(vault: &Vault, id: &ObjectId) -> Result<CheckedReader, (&'static str
 /// before its hash is known: the sender's read of an origin object, from a
 /// file the safe opener judged. Beyond [`open`]'s checks, the frame's window
 /// may be at most 2^27 bytes, the frame at most the compress bound of
-/// `max_bytes`, and its bytes at most `max_bytes`: one byte more is
-/// `unit_too_large`. Only the sender uses it; home never decodes what a peer
-/// chose. §FS-replica.9 item 2 §FS-replica.6 item 5
+/// `limit`, the object limit, and its bytes at most `max_bytes`: one byte
+/// more is `unit_too_large`. The frame's cap stays the limit's when fewer
+/// bytes may be decoded, so a decode stopped early meets its cap before a
+/// frame cut short. Only the sender uses it; home never decodes what a peer
+/// chose. §FS-replica.9 item 2 §FS-replica.5 item 4 §FS-replica.6 item 5
 pub fn bounded(
     file: File,
     id: &ObjectId,
+    limit: u64,
     max_bytes: u64,
 ) -> Result<CheckedReader, (&'static str, String)> {
-    let frame = usize::try_from(max_bytes)
+    let frame = usize::try_from(limit.max(max_bytes))
         .ok()
         .map(zstd::zstd_safe::compress_bound)
         .filter(|b| *b > 0)
@@ -234,20 +237,22 @@ mod tests {
     /// §FS-replica.9 item 2: the bounded decoder yields bytes within its
     /// bounds and refuses a window past 2^27, a frame naming a dictionary,
     /// two frames, a trailing byte, bytes past its cap, a frame longer than
-    /// the compress bound of its cap and bytes that are not the id's.
+    /// the compress bound of its limit and bytes that are not the id's; a
+    /// cap below the limit is met before the frame's (§FS-replica.5 item 4).
     #[test]
     fn the_bounded_decoder_refuses_what_passes_its_bounds() {
         let t = TempDir::new("objects-bounded");
         let p = t.0.join("frame");
-        let run = |frame: &[u8], id: &ObjectId, max: u64| -> Result<Vec<u8>, &'static str> {
+        let within = |frame: &[u8], id: &ObjectId, limit: u64, max: u64| {
             fs::write(&p, frame).unwrap();
-            let mut r = bounded(File::open(&p).unwrap(), id, max).map_err(|(c, _)| c)?;
+            let mut r = bounded(File::open(&p).unwrap(), id, limit, max).map_err(|(c, _)| c)?;
             let mut out = Vec::new();
             match r.read_to_end(&mut out) {
                 Ok(_) => Ok(out),
                 Err(_) => Err(r.failure_code().expect("a failed read says why")),
             }
         };
+        let run = |frame: &[u8], id: &ObjectId, max: u64| within(frame, id, max, max);
         let hi = hash(b"hi");
         // A window descriptor of exponent 17 is 2^27, of 18 is 2^28.
         assert_eq!(run(&raw_frame(0, &[17 << 3]), &hi, 2), Ok(b"hi".to_vec()));
@@ -284,5 +289,24 @@ mod tests {
         assert_eq!(long.len(), 101);
         assert_eq!(run(&long, &hi, 2), Err("object_mismatch"));
         assert_eq!(run(&long, &hi, 64), Ok(b"hi".to_vec()));
+
+        // A first block that compresses to more than the compress bound of a
+        // small cap: under a larger limit it is read on and decoded one byte
+        // past the cap; under that cap alone its frame is cut short.
+        let mut x = 7u64;
+        let text: Vec<u8> = (0..64 << 10)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                b'a' + (x & 15) as u8
+            })
+            .collect();
+        let frame = zstd::stream::encode_all(&text[..], 3).unwrap();
+        assert!(frame.len() > 4096, "{}", frame.len());
+        let id = hash(&text);
+        assert_eq!(within(&frame, &id, 1 << 20, 1000), Err("unit_too_large"));
+        assert_eq!(run(&frame, &id, 1000), Err("object_mismatch"));
+        assert_eq!(within(&frame, &id, 1 << 20, 64 << 10), Ok(text));
     }
 }
