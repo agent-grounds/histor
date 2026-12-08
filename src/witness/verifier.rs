@@ -8,6 +8,8 @@
 //! §FS-replica.2 item 4
 
 use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
@@ -58,6 +60,13 @@ pub fn well_formed(pin: &str) -> bool {
 /// any other end of a program that ran rejects. §FS-witness.4
 /// §DF-verifier-path §DF-verifier-not-run §FS-replica.2 item 4
 pub fn run(verifier: &str, file: &Path, env: Env) -> Auth {
+    run_within(verifier, file, env, None)
+}
+
+/// [`run`], with a program that has not exited within `limit` killed: it
+/// then counts as one that never ran, neither accepting nor rejecting.
+/// §FS-replica.9 item 8 §DF-verifier-not-run
+pub fn run_within(verifier: &str, file: &Path, env: Env, limit: Option<Duration>) -> Auth {
     let Some((program, pin)) = verifier.rsplit_once("@sha256:") else {
         return Auth::NotRun;
     };
@@ -71,21 +80,46 @@ pub fn run(verifier: &str, file: &Path, env: Env) -> Auth {
     if hex(&Sha256::digest(&bytes)) != pin {
         return Auth::NotRun;
     }
-    let mut cmd = std::process::Command::new(program);
+    let mut cmd = Command::new(program);
     if env == Env::Fixed {
         cmd.env_clear().env("PATH", FIXED_PATH);
     }
-    let status = cmd
+    let child = cmd
         .arg(file)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return Auth::NotRun;
+    };
+    let status = match limit {
+        None => child.wait().ok(),
+        Some(l) => waited(&mut child, l),
+    };
     match status {
-        Ok(s) if s.success() => Auth::Accepted,
-        Ok(_) => Auth::Rejected,
-        Err(_) => Auth::NotRun,
+        Some(s) if s.success() => Auth::Accepted,
+        Some(_) => Auth::Rejected,
+        None => Auth::NotRun,
     }
+}
+
+/// How `child` exited within `limit`; `None` when it had not, and it is
+/// then killed and reaped.
+fn waited(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
+    let until = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => return Some(s),
+            Ok(None) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
 }
 
 #[cfg(test)]
@@ -130,6 +164,38 @@ mod tests {
         assert!(!set("HOME", Env::Fixed) && !set("CARGO_MANIFEST_DIR", Env::Fixed));
         assert!(std::env::var_os("CARGO_MANIFEST_DIR")
             .is_none_or(|_| set("CARGO_MANIFEST_DIR", Env::Inherited)));
+    }
+
+    /// §FS-replica.9 item 8: a verifier still running at its limit is
+    /// killed and never ran; one that exits within it decides by its exit.
+    /// `cat` of a FIFO nobody writes blocks in its open, so no script is
+    /// written.
+    #[test]
+    fn a_verifier_past_its_limit_never_ran() {
+        let dir = std::env::temp_dir().join(format!("histor-unit-verifier-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("statement");
+        assert!(Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let start = Instant::now();
+        let short = Some(Duration::from_millis(200));
+        let auth = run_within(&pin_of("/bin/cat"), &fifo, Env::Inherited, short);
+        assert_eq!(auth, Auth::NotRun);
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "killed at its limit"
+        );
+        let (long, null) = (Some(Duration::from_secs(60)), Path::new("/dev/null"));
+        let within = |p: &str| run_within(&pin_of(p), null, Env::Inherited, long);
+        assert_eq!(
+            (within("/bin/true"), within("/bin/false")),
+            (Auth::Accepted, Auth::Rejected)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// §FS-replica.2 item 4: the form, not the program's presence.

@@ -193,6 +193,12 @@ impl Transport {
     }
 
     /// Writes a control frame of `v`'s canonical bytes. §FS-canonical-json
+    /// What is left of the session before its stall or its deadline: how
+    /// long anything the sender runs within it may take. §FS-replica.9 item 8
+    pub fn left(&self) -> Duration {
+        self.clock.left()
+    }
+
     pub fn send_json(&mut self, kind: Type, v: &Value) -> Result<(), Broken> {
         let bytes = canonical::to_bytes(v).map_err(|_| Broken::Transport)?;
         self.send(kind, &bytes)

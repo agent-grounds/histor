@@ -39,6 +39,21 @@ impl Scope<'_> {
         self.ended.as_ref().is_some_and(|e| !e.status.ok())
     }
 
+    /// Whether the scope ended with its own sticky code, which nothing
+    /// later in the run replaces. §FS-replica.13 item 6
+    pub fn own(&self) -> bool {
+        let code = self.ended.as_ref().and_then(|e| e.code);
+        code.is_some_and(|c| STICKY.contains(&c))
+    }
+
+    /// Whether the sender holds the scope's origin rewritten: its chain then
+    /// says nothing of what home holds. §FS-replica.9 items 4-5
+    pub fn rewritten(&self) -> bool {
+        let rewritten = Some("origin_rewritten");
+        self.ended.as_ref().and_then(|e| e.code) == rewritten
+            || self.state.as_ref().and_then(|s| s.sticky) == rewritten
+    }
+
     /// The receipt's `seq`: the receipted range is the records at or below it.
     pub fn receipted(&self) -> Option<u64> {
         self.state.as_ref()?.receipt.as_ref().map(|h| h.seq)
@@ -71,16 +86,16 @@ impl Scope<'_> {
 pub type Org = Option<(&'static str, FaultId)>;
 
 /// Reads one scope before the transport starts: its state, then the cut,
-/// observed and checked against every retained observation and the
-/// receipt. A sticky code ends the scope: its own, then the organization's.
-/// The offer is the later of the eligible head and the receipt.
-/// §FS-replica.4 item 2 §FS-replica.5 item 2 §FS-replica.9 items 3-4
+/// observed under `hold` and checked against every retained observation
+/// and the receipt. A sticky code ends the scope: its own, then the
+/// organization's. The offer is the later of the eligible head and the
+/// receipt. §FS-replica.4 item 2 §FS-replica.5 item 2 §FS-replica.9 items 3-4
 /// §FS-replica.13 item 6
 pub fn prepare<'c>(
     row: &'c Row,
     config: &Config,
     dir: &StateDir,
-    clock: (Duration, SystemTime),
+    hold: Duration,
     org: &Org,
 ) -> Scope<'c> {
     let mut s = Scope {
@@ -99,10 +114,11 @@ pub fn prepare<'c>(
         return s;
     };
     let (receipt, own) = (state.receipt.clone(), state.sticky);
+    failpoint!("send.before_cut");
     match Chain::read(&s.origin, &row.id) {
         Err(f) => s.ended = Some(f.ended()),
         Ok(chain) => {
-            match hold::observe(dir, &row.id, &chain, receipt.as_ref(), clock) {
+            match hold::observe(dir, &row.id, &chain, receipt.as_ref(), (hold, seen())) {
                 Err(()) => s.ended = Some(Ended::code("io_failed", None)),
                 Ok(Seen {
                     rewritten,
@@ -130,6 +146,32 @@ pub fn prepare<'c>(
         (e, r) => e.or(r),
     };
     s
+}
+
+/// The time the sender saw a cut it has just read: never the run's start,
+/// which earlier scopes' reads would make earlier. §FS-replica.9 item 3
+fn seen() -> SystemTime {
+    SystemTime::now()
+}
+
+/// Observes a configured scope the run does not offer, as it observes one
+/// it does: its cut recorded, and a chain that left what was observed
+/// stored as its own `origin_rewritten`. Nothing is reported for it, so a
+/// scope it cannot read is passed over. §FS-replica.9 items 3-4
+pub fn observe(row: &Row, config: &Config, dir: &StateDir, hold: Duration) {
+    let Ok(mut state) = dir.scope(&row.id) else {
+        return;
+    };
+    let origin = Origin::new(&row.vault, config.origin_uid, config.max_record_bytes);
+    let Ok(chain) = Chain::read(&origin, &row.id) else {
+        return;
+    };
+    let receipt = state.receipt.clone();
+    let found = hold::observe(dir, &row.id, &chain, receipt.as_ref(), (hold, seen()));
+    if found.is_ok_and(|s| s.rewritten.is_some()) && state.sticky.is_none() {
+        state.sticky = Some("origin_rewritten");
+        let _ = dir.store(&row.id, &state);
+    }
 }
 
 /// Stores the code that ended `s` as its own sticky code, when it is one

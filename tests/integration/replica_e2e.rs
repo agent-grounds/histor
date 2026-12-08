@@ -178,3 +178,38 @@ fn a_refused_unit_leaves_home_as_it_was() {
     assert_eq!(p.events(from), lines);
     assert_eq!(buffers(&p.home), Vec::<PathBuf>::new());
 }
+
+/// §FS-replica.6 item 2 §FS-replica.9 item 9 §FS-scope-file.1: a `[witness]`
+/// verifier added to the scope file enters the policy object, so the next
+/// kept record names a policy home does not pin: `policy_unpinned` with the
+/// new id, which the sender keeps and status shows.
+#[test]
+fn a_witness_verifier_added_to_the_scope_file_is_policy_unpinned() {
+    if !has_git() {
+        return;
+    }
+    let p = Pair::new("e2e-witness");
+    assert_eq!(p.send().0, 0);
+    let scope_file = p.o.env.scope_file("work");
+    let text = fs::read_to_string(&scope_file).unwrap();
+    let table = "[witness]\nmode = \"off\"\n";
+    let pin = format!("verifier = \"/usr/bin/true@sha256:{}\"\n", "0".repeat(64));
+    let edited = text.replace(table, &format!("{table}{pin}"));
+    assert_ne!(edited, text, "the scope file has a [witness] table");
+    fs::write(&scope_file, edited).unwrap();
+    let unpinned = read_record(&p.o.vault, &p.begin())["policy"].clone();
+    assert_ne!(
+        unpinned,
+        json!(p.policy),
+        "the witness table is in the policy"
+    );
+    let (code, r) = p.send();
+    assert_eq!(
+        (code, ended(&r)),
+        (1, ("refused", &json!("policy_unpinned"))),
+        "{r}"
+    );
+    assert_eq!(r["detail"], json!({ "policy": unpinned }));
+    let shown = crate::replica_status::status(&p.o);
+    assert_eq!(shown["policy"], unpinned, "status shows the new id");
+}

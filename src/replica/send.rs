@@ -21,7 +21,7 @@ use super::output::{Detail, Ended, Report, Status};
 use super::proto::empty;
 use super::resume::{self, Cause, Faults};
 pub use super::scope::Scope;
-use super::scope::{offered, prepare, stick, Org};
+use super::scope::{self, offered, prepare, stick, Org};
 use super::state::StateDir;
 use super::transport::{Broken, Transport};
 use super::{exchange, repair};
@@ -70,7 +70,8 @@ pub struct Limits {
 
 /// Runs one send over `form` under a hold of `hold_hours` and returns one
 /// result per scope, in the order offered: `rows` from the stored rotation
-/// on. Faults that cannot be read offer no scope. §FS-replica.9 items 3, 6
+/// on. Every configured scope is observed, the rows `--scope` leaves out
+/// too. Faults that cannot be read offer no scope. §FS-replica.9 items 3, 6
 /// and 7 §FS-replica.13 item 6
 pub fn run(
     config: &Config,
@@ -92,10 +93,13 @@ pub fn run(
         .collect();
     let read = Faults::read(dir);
     let org = read.as_ref().ok().and_then(Faults::sticky);
-    let clock = (hold::hours(hold_hours), now);
+    let hold = hold::hours(hold_hours);
     let mut scopes: Vec<Scope> = (order.iter())
-        .map(|r| prepare(r, config, dir, clock, &org))
+        .map(|r| prepare(r, config, dir, hold, &org))
         .collect();
+    for row in (config.scopes.iter()).filter(|r| !rows.iter().any(|s| s.id == r.id)) {
+        scope::observe(row, config, dir, hold);
+    }
     let mut faults = read.unwrap_or_else(|()| {
         for s in &mut scopes {
             (s.state, s.ended) = (None, Some(Ended::code("io_failed", None)));
@@ -116,13 +120,11 @@ pub fn run(
                     Stop::Transport => answered(&mut t),
                     other => other,
                 };
-                if let (Stop::Forbidden, Some(i)) = (&stop, current) {
-                    let s = &scopes[i];
-                    let fault = (Cause::Request, &s.row.id, s.epoch());
-                    let at = canonical::utc_time(SystemTime::now());
-                    let _ = faults.add(dir, &config.organization, fault, &at);
-                }
+                let forbidden = current.filter(|_| stop == Stop::Forbidden);
                 finish(&mut scopes, current, stop);
+                if let Some(i) = forbidden {
+                    record(&mut scopes[i], config, dir, &mut faults);
+                }
             }
             t.late.apply(&mut scopes, dir);
             t.close();
@@ -144,6 +146,18 @@ pub fn run(
     reports
 }
 
+/// Appends the fault a forbidden request on `s` made. One that cannot be
+/// appended ends the scope `io_failed`, its own code stored first, so the
+/// run says the fault went unrecorded. §FS-replica.13 item 6
+fn record(s: &mut Scope, config: &Config, dir: &StateDir, faults: &mut Faults) {
+    let fault = (Cause::Request, &s.row.id, s.epoch());
+    let at = canonical::utc_time(SystemTime::now());
+    if faults.add(dir, &config.organization, fault, &at).is_err() {
+        stick(s, dir);
+        s.ended = Some(Ended::code("io_failed", None));
+    }
+}
+
 /// A session whose write failed: home's scope-less refusal, read from what
 /// it sent before it closed, names why; otherwise the transport failed.
 /// §FS-replica.9 item 8
@@ -158,11 +172,14 @@ fn answered(t: &mut Transport) -> Stop {
 }
 
 /// Ends every scope a stopped session left unended. The scope it stopped
-/// in names a violation as `protocol_violation`. §FS-replica.9 items 5 and 8
+/// in names a violation as `protocol_violation`, unless it keeps its own
+/// sticky code. §FS-replica.9 items 5 and 8 §FS-replica.13 item 6
 fn finish(scopes: &mut [Scope], current: Option<usize>, stop: Stop) {
     if let (Stop::Violation | Stop::Forbidden, Some(i)) = (&stop, current) {
-        let detail = Some(Detail::ProtocolViolation);
-        scopes[i].ended = Some(Ended::code("replica_refused", detail));
+        if !scopes[i].own() {
+            let detail = Some(Detail::ProtocolViolation);
+            scopes[i].ended = Some(Ended::code("replica_refused", detail));
+        }
     }
     let ended = match stop {
         Stop::Transport => Ended::code("transport_failed", None),
@@ -207,7 +224,7 @@ fn session(
         states.push(st);
     }
     if let Some(r) = states.first().and_then(|st| st.resume.as_ref()) {
-        resume::resume(dir, config, faults, r);
+        resume::resume(dir, config, faults, r, t.left());
     }
     let mut plans = Vec::new();
     for (&i, st) in offer.iter().zip(&states) {

@@ -171,7 +171,8 @@ fn nothing_sent(o: &Origin, verdict: &str, home: Value) -> Value {
 
 /// A receipt the origin's chain no longer holds is `origin_rewritten`,
 /// `truncated` for a shorter chain and null for a fork, with no record
-/// sent; a `HEAD` moved to a fork inside a unit aborts it the same way.
+/// sent; a `HEAD` moved to a fork inside a unit aborts it the same way, and
+/// that code sticks too.
 #[test]
 fn a_rewritten_origin_is_origin_rewritten() {
     let o = Origin::new("limits-truncated");
@@ -197,6 +198,16 @@ fn a_rewritten_origin_is_origin_rewritten() {
         (&json!("rewritten"), &Value::Null)
     );
     assert_eq!(o.stored()["receipt"], head_of(1, &r1));
+    // It sticks like one found before the transport (§FS-replica.9 item 4):
+    // with `HEAD` back on the observed chain, the scope is still rewritten.
+    assert_eq!(o.stored()["sticky"], json!({"code": "origin_rewritten"}));
+    set_head(&o.vault, &r2);
+    let (code, hello, r) = crate::replica_hold::quiet(&o, "noop", head_of(1, &r1));
+    let sticky = json!({"code": "origin_rewritten", "fault": null});
+    assert_eq!(
+        (code, &r["code"], &hello["sticky"]),
+        (1, &sticky["code"], &sticky)
+    );
 
     set_head(&o.vault, genesis.as_str().unwrap());
     let r = nothing_sent(&o, "noop", head_of(1, &r1));

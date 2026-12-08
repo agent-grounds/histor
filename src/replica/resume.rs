@@ -8,6 +8,7 @@
 //! §FS-replica.9 item 6
 
 use std::io;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -183,11 +184,18 @@ fn decode(bytes: &[u8]) -> Option<(String, FaultId)> {
 }
 
 /// Reads a resume home relayed while the organization is sticky: written
-/// privately, verified with `control_verifier`, then held to its shape,
-/// this organization and the last fault id. One that passes removes
-/// `faults.json` in one durable step; anything else changes nothing and is
-/// no fault. Whether it cleared. §FS-replica.13 item 6
-pub fn resume(dir: &StateDir, config: &Config, faults: &mut Faults, r: &Relayed) -> bool {
+/// privately, verified with `control_verifier` within `limit`, what is left
+/// of the session, then held to its shape, this organization and the last
+/// fault id. One that passes removes `faults.json` in one durable step;
+/// anything else changes nothing and is no fault. Whether it cleared.
+/// §FS-replica.13 item 6 §FS-replica.9 item 8
+pub fn resume(
+    dir: &StateDir,
+    config: &Config,
+    faults: &mut Faults,
+    r: &Relayed,
+    limit: Duration,
+) -> bool {
     let Some((_, last)) = faults.sticky() else {
         return false;
     };
@@ -202,7 +210,8 @@ pub fn resume(dir: &StateDir, config: &Config, faults: &mut Faults, r: &Relayed)
     let Ok((path, _)) = wrote else {
         return false;
     };
-    if verifier::run(&config.control_verifier, &path, Env::Inherited) != Auth::Accepted {
+    let auth = verifier::run_within(&config.control_verifier, &path, Env::Inherited, Some(limit));
+    if auth != Auth::Accepted {
         return false;
     }
     match decode(&r.statement) {

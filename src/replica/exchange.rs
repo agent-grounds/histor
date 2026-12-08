@@ -195,8 +195,9 @@ pub fn fresh(t: &mut Transport, s: &mut Scope, named: &BTreeSet<ObjectId>) -> Re
 }
 
 /// A `refused` frame in a scope: one that names it ends it, with home's
-/// code and typed detail; a scope-less one ends the session. An unpinned
-/// policy is kept for status. §FS-replica.4 item 4 §FS-replica.9 item 6
+/// code and typed detail, unless it keeps its own sticky code; a scope-less
+/// one ends the session. An unpinned policy is kept for status.
+/// §FS-replica.4 item 4 §FS-replica.9 item 6 §FS-replica.13 item 6
 pub fn refused(s: &mut Scope, payload: &[u8], dir: &StateDir) -> Result<(), Stop> {
     let v = parse(payload).map_err(|_| Stop::Violation)?;
     let r = Refused::from_value(&v).map_err(|_| Stop::Violation)?;
@@ -211,7 +212,9 @@ pub fn refused(s: &mut Scope, payload: &[u8], dir: &StateDir) -> Result<(), Stop
         let state = s.state().clone();
         let _ = dir.store(&s.row.id, &state);
     }
-    s.ended = Some(Ended::home(r.code.as_str(), detail));
+    if !s.own() {
+        s.ended = Some(Ended::home(r.code.as_str(), detail));
+    }
     Ok(())
 }
 

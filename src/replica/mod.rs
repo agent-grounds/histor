@@ -56,6 +56,8 @@ mod proto_tests;
 #[cfg(test)]
 mod receive_tests;
 #[cfg(test)]
+mod resume_tests;
+#[cfg(test)]
 mod sender_tests;
 #[cfg(test)]
 mod stage_tests;

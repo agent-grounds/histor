@@ -14,10 +14,39 @@ use serde_json::{json, Value};
 use crate::common::{append, sha256, WORK_A};
 use crate::replica_sender::*;
 
-/// Ends a session home broke: the sender sends nothing more and exits 1
-/// with `replica_refused`, the scope's result names the violation, and
-/// `marker` appears in nothing the sender wrote.
-pub fn violated(o: &Origin, mut p: Peer, marker: &str) {
+/// Ends a session home broke with a frame outside the protocol: the sender
+/// sends nothing more and exits 1 with `replica_refused`, the scope's
+/// result names the violation, `marker` appears in nothing the sender
+/// wrote, and no fault is recorded.
+pub fn violated(o: &Origin, p: Peer, marker: &str) {
+    broken(o, p, marker);
+    assert_eq!(faults(o), Vec::<Value>::new(), "a frame alone is no fault");
+}
+
+/// Ends a session in which home asked for what §FS-replica.9 item 5
+/// forbids: a violation that also records one fault of the organization,
+/// a request in this scope at epoch 1. §FS-replica.13 item 6
+pub fn forbidden(o: &Origin, p: Peer, marker: &str) {
+    broken(o, p, marker);
+    let f = faults(o);
+    assert_eq!(f.len(), 1, "{f:?}");
+    let entry = (
+        &f[0]["cause"],
+        &f[0]["scope"],
+        &f[0]["epoch"],
+        &f[0]["prior"],
+    );
+    let want = (json!("request"), json!(o.scope), json!("1"), Value::Null);
+    assert_eq!(entry, (&want.0, &want.1, &want.2, &want.3));
+}
+
+/// The organization's fault entries; none while it is not sticky.
+pub fn faults(o: &Origin) -> Vec<Value> {
+    fs::read(o.state.join("faults.json"))
+        .map_or(Vec::new(), |b| serde_json::from_slice(&b).unwrap())
+}
+
+fn broken(o: &Origin, mut p: Peer, marker: &str) {
     assert!(p.next().is_none(), "nothing is sent after a violation");
     let (code, err) = p.finish();
     assert_eq!(code, 1);
@@ -69,8 +98,7 @@ fn a_misbehaving_home_ends_the_session_with_nothing_sent() {
     let marker = "HOME-MESSAGE-MARKER-41c9";
     let outside = format!("object:{}", sha256(marker.as_bytes()));
     p.send(NEED, &json!({ "ids": [outside] }));
-    violated(&o, p, marker);
-    assert!(o.state.join("faults.json").exists(), "a fault");
+    forbidden(&o, p, marker);
 
     let o = Origin::new("hostile-frames");
     append(&o.vault, &[WORK_A], Some(b"in the unit\n"));
@@ -88,7 +116,6 @@ fn a_misbehaving_home_ends_the_session_with_nothing_sent() {
     v["message"] = json!(marker);
     p.send(STATE, &v);
     violated(&o, p, marker);
-    assert!(!o.state.join("faults.json").exists(), "no fault");
 }
 
 /// An erasure between an object and `commit` aborts the unit: no receipt,
@@ -150,7 +177,7 @@ fn an_erasure_in_flight_aborts_the_unit_and_the_next_carries_it() {
     v["repair"] = json!(true);
     p.send(STATE, &v);
     p.send(NEED, &json!({ "ids": [x] }));
-    violated(&o, p, "TOKEN=SYNTHETIC");
+    forbidden(&o, p, "TOKEN=SYNTHETIC");
 }
 
 /// §FS-replica.9 item 6 §FS-replica.14 item 5: a sender killed at any step

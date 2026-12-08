@@ -11,7 +11,7 @@
 use serde_json::{json, Value};
 
 use crate::common::{append, append_record, read_record, sha256, WORK_A};
-use crate::replica_hostile::violated;
+use crate::replica_hostile::{forbidden, violated};
 use crate::replica_peer::frame;
 use crate::replica_sender::*;
 
@@ -54,6 +54,8 @@ fn a_frame_outside_the_protocol_ends_the_session() {
     let o = Origin::new("frames-outside");
     append(&o.vault, &[WORK_A], Some(b"frames body\n"));
     let marker = "HOME-FRAME-MARKER-5d2e";
+    // Only a served id asked again is a request the sender forbids, and a
+    // fault of the organization (§FS-replica.13 item 6); it comes last.
     let cases: [(&str, Misbehave); 4] = [
         ("unknown type", |p, _, m| p.raw(&frame(0x0e, m.as_bytes()))),
         ("data from home", |p, _, m| {
@@ -72,10 +74,13 @@ fn a_frame_outside_the_protocol_ends_the_session() {
             p.send(NEED, &json!({ "ids": [ids[0]] }));
         }),
     ];
-    for (_what, case) in cases {
+    for (what, case) in cases {
         let (mut p, ids) = at_record(&o);
         case(&mut p, &ids, marker);
-        violated(&o, p, marker);
+        match what {
+            "a served id again" => forbidden(&o, p, marker),
+            _ => violated(&o, p, marker),
+        }
         no_receipt(&o);
     }
 }
@@ -108,7 +113,7 @@ fn a_later_record_asking_again_for_a_served_id_ends_the_session() {
     p.send(NEED, &json!({"ids": []}));
     p.record();
     p.send(NEED, &json!({ "ids": [policy] }));
-    violated(&o, p, "no marker");
+    forbidden(&o, p, "no marker");
     no_receipt(&o);
 }
 

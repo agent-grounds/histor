@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::common::{append, append_record, object_path, read_record, sha256, WORK_A};
-use crate::replica_hostile::violated;
+use crate::replica_hostile::forbidden;
 use crate::replica_peer::{exits_within, json as frame};
 use crate::replica_sender::*;
 
@@ -115,7 +115,7 @@ fn a_repair_of_an_id_named_past_the_receipt_is_a_violation() {
         NEED,
         &json!({ "ids": [format!("object:{}", sha256(later))] }),
     );
-    violated(&o, p, "TOKEN=SYNTHETIC-HELD");
+    forbidden(&o, p, "TOKEN=SYNTHETIC-HELD");
 }
 
 /// A scope the sender judged regressed serves no byte: an id of its
@@ -164,22 +164,23 @@ fn an_unreadable_repair_object_is_gone_and_ends_the_scope() {
 
 /// A scope's repair pages name at most the repair list's 4096 ids: a home
 /// that pages on past them, even for a refused scope that answers each
-/// `gone`, ends the session.
+/// `gone`, here one judged diverged, ends the session with a fault.
 #[test]
 fn more_repair_ids_than_a_list_holds_is_a_violation() {
     let (o, _, _) = receipted("repair-endless", &[b"repair cap\n"]);
+    let fork = head_of(1, &format!("record:{}", "e".repeat(64)));
     let mut ids: Vec<String> = (0..4097u32)
         .map(|i| format!("object:{}", sha256(&i.to_be_bytes())))
         .collect();
     ids.sort();
     let last = ids.pop().unwrap();
-    let mut p = repairing(&o, "send", Value::Null);
+    let mut p = repairing(&o, "send", fork);
     p.send(NEED, &json!({ "ids": ids }));
     for id in &ids {
         assert_eq!(p.answer(), Sent::Gone(id.clone()));
     }
     p.send(NEED, &json!({ "ids": [last] }));
-    violated(&o, p, "no marker");
+    forbidden(&o, p, "no marker");
 }
 
 /// Incompressible bytes of a seed, read in pieces, so a large object costs

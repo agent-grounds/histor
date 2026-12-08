@@ -2,7 +2,8 @@
 //! id a record of the receipted range names is served, unless an erasure
 //! past the receipt withholds it, which is answered `gone`; an id erased in
 //! that range, or one no record of it names, is a request outside the
-//! protocol. A scope the sender refuses serves no byte and answers `gone`.
+//! protocol. A scope the sender refuses serves no byte and answers `gone`;
+//! one whose origin it holds rewritten is judged by its carried set alone.
 //! A scope's pages name at most the repair list's 4096 ids.
 //! §FS-replica.8 item 2 §FS-replica.9 item 5
 
@@ -21,10 +22,11 @@ use super::state::StateDir;
 use super::transport::Transport;
 use crate::model::ids::ObjectId;
 
-/// Judges a repair id. A scope whose chain the sender cannot read is judged
-/// by its carried set alone, so its ids are `gone`. §FS-replica.9 item 5
+/// Judges a repair id. A scope whose chain the sender cannot read, or holds
+/// rewritten, is judged by its carried set alone, so its ids are `gone`: a
+/// rewritten chain says nothing of what home holds. §FS-replica.9 item 5
 fn judge(s: &Scope, id: &ObjectId) -> Answer {
-    let Some(chain) = &s.chain else {
+    let Some(chain) = s.chain.as_ref().filter(|_| !s.rewritten()) else {
         return Answer::Gone;
     };
     let receipted = s.receipted();

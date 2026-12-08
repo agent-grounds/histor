@@ -20,11 +20,18 @@ use crate::replica_status::status;
 /// A synthetic `control_verifier`: it accepts a statement whose `.sig`
 /// holds `histor-control:` and its SHA-256, the namespace a pinned program
 /// fixes for itself.
-fn control_verifier(o: &Origin) {
-    let pin = script(
-        "#!/bin/sh\n[ \"histor-control:$(sha256sum < \"$1\" | cut -d ' ' -f 1)\" = \
-         \"$(cat \"$1.sig\")\" ]\n",
+pub fn control_verifier(o: &Origin) {
+    pinned(
+        o,
+        &script(
+            "#!/bin/sh\n[ \"histor-control:$(sha256sum < \"$1\" | cut -d ' ' -f 1)\" = \
+             \"$(cat \"$1.sig\")\" ]\n",
+        ),
     );
+}
+
+/// Pins `pin` as `o`'s `control_verifier`.
+pub fn pinned(o: &Origin, pin: &str) {
     let text = fs::read_to_string(&o.config).unwrap();
     let lines: Vec<String> = (text.lines())
         .map(|l| match l.starts_with("control_verifier = ") {
@@ -54,15 +61,23 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// The relay of `statement` signed under `namespace`, as a state frame
+/// carries it.
+pub fn relay(statement: &[u8], namespace: &str) -> Value {
+    let sig = format!("{namespace}:{}", sha256(statement));
+    json!({"statement": base64(statement), "sig": base64(sig.as_bytes())})
+}
+
+/// A resume of `(organization, fault)`, canonical.
+pub fn statement(organization: &str, fault: &str) -> Vec<u8> {
+    canonical(&json!({"schema": "histor.resume.v1", "organization": organization, "fault": fault}))
+}
+
 /// A state frame of `o`'s scope relaying a resume of `(organization,
 /// fault)` signed under `namespace`.
 fn resuming(o: &Origin, organization: &str, fault: &str, namespace: &str) -> Value {
-    let statement = canonical(
-        &json!({"schema": "histor.resume.v1", "organization": organization, "fault": fault}),
-    );
-    let sig = format!("{namespace}:{}", sha256(&statement));
     let mut v = state(&o.scope, "send", Value::Null);
-    v["resume"] = json!({"statement": base64(&statement), "sig": base64(sig.as_bytes())});
+    v["resume"] = relay(&statement(organization, fault), namespace);
     v
 }
 
@@ -90,8 +105,10 @@ fn planted(o: &Origin) -> String {
 /// A forbidden need makes the organization sticky: the hello carries the
 /// fault id, status shows the entry, and no unit is offered. A resume
 /// naming another fault, another organization, or signed under another
-/// namespace changes nothing; the right one clears the fault for the next
-/// run, which sends.
+/// namespace changes nothing, nor does one signed rightly that is not the
+/// exact canonical shape: an extra key, another schema, or other bytes of
+/// the same object. The right one clears the fault for the next run, which
+/// sends.
 #[test]
 fn only_a_resume_of_this_fault_clears_the_organization() {
     let o = Origin::new("resume-org");
@@ -133,6 +150,22 @@ fn only_a_resume_of_this_fault_clears_the_organization() {
             bytes,
             "{org} {ns}"
         );
+    }
+    let (schema, org) = ("histor.resume.v1", "demo");
+    let spaced = format!(
+        "{{\"fault\": \"{fault}\", \"organization\": \"{org}\", \"schema\": \"{schema}\"}}\n"
+    );
+    let shapes = [
+        canonical(&json!({"schema": schema, "organization": org, "fault": fault, "x": 1})),
+        canonical(&json!({"schema": "histor.resume.v2", "organization": org, "fault": fault})),
+        spaced.into_bytes(),
+    ];
+    for shape in shapes {
+        let mut frame = state(&o.scope, "send", Value::Null);
+        frame["resume"] = relay(&shape, "histor-control");
+        assert_eq!(relayed(&o, &frame)["sticky"], sticky);
+        let kept = fs::read(o.state.join("faults.json")).unwrap();
+        assert_eq!(kept, bytes, "{}", String::from_utf8_lossy(&shape));
     }
     let hello = relayed(&o, &resuming(&o, "demo", &fault, "histor-control"));
     assert_eq!(
