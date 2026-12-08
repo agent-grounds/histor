@@ -185,6 +185,7 @@ pub const TESTS: &[(&str, fn())] = &[
     t!(replica_limits::a_refused_unit_exposes_only_its_own_restaged_objects),
     t!(replica_lock::a_held_vault_lock_refuses_the_unit),
     t!(replica_lock::a_vault_lock_freed_within_the_wait_lets_the_unit_commit),
+    t!(replica_lock::a_repair_waits_for_the_vault_lock_within_its_bound),
     t!(replica_offer::a_lost_receipt_is_taken_up_and_a_head_past_the_offer_is_behind),
     t!(replica_open::a_fifo_a_symlink_and_a_hardlink_are_refused),
     t!(replica_open::a_file_another_uid_owns_is_refused),

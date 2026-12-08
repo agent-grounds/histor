@@ -159,6 +159,8 @@
         "replica_e2e_home::a_held_session_lock_and_a_suspension_refuse_and_leave_nothing",
         "replica_lock::a_held_vault_lock_refuses_the_unit",
         "replica_lock::a_vault_lock_freed_within_the_wait_lets_the_unit_commit",
+        "replica_lock::a_repair_waits_for_the_vault_lock_within_its_bound",
+        "replica_confirm::erase_confirm_waits_for_the_vault_lock_within_its_bound",
         "replica_timers::a_home_that_never_answers_is_transport_failed_within_the_stall"
       ]
     },

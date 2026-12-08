@@ -168,33 +168,60 @@ pub fn erase_confirm_refuses_a_vault_of_another_scope() {
 }
 
 /// The vault lock is waited for as admission waits it, within the bound a
-/// `failpoints` build scales: one still held then is `lock_failed`, exit 1,
-/// with nothing deleted; once it is free a rerun deletes. §FS-replica.13 item 1
+/// `failpoints` build scales: one still held at its end, 60 s scaled to
+/// 600 ms, is `lock_failed`, exit 1, no sooner, with nothing deleted; one
+/// freed half a second into a wait scaled to 3 s lets the run delete.
+/// §FS-replica.10 item 2 §FS-replica.13 item 1
 #[cfg_attr(not(feature = "replica-proof"), test)]
 pub fn erase_confirm_waits_for_the_vault_lock_within_its_bound() {
+    use std::time::{Duration, Instant};
+
     let h = Home::new("rx-confirm-lock");
     let (scope, vault, objects, intent) = epoch(&h, 2);
     let hex = intent.trim_start_matches("record:");
-    let held = fs::File::options()
-        .read(true)
-        .write(true)
-        .open(vault.join("lock"))
-        .unwrap();
-    held.lock().unwrap();
-    let start = std::time::Instant::now();
+    let lock = || {
+        let f = fs::File::open(vault.join("lock")).unwrap();
+        f.lock().unwrap();
+        f
+    };
+    let held = lock();
+    let start = Instant::now();
     let out = confirm(
         &h,
         &[&scope, "1", hex],
         &[("HISTOR_FAILPOINT", "timers=100")],
     );
+    let waited = start.elapsed();
     assert_eq!(ended(&out), (Some(1), json!("lock_failed")));
     assert!(
-        start.elapsed().as_secs() < 30,
-        "the bound is scaled as admission's"
+        waited >= Duration::from_millis(540) && waited < Duration::from_secs(30),
+        "lock_failed after {waited:?}, not after the scaled 60 s wait"
     );
     assert!(objects.iter().all(|o| object_path(&vault, o).exists()));
     drop(held);
-    assert_eq!(code(&confirm(&h, &[&scope, "1", hex], &[])), Some(0));
+    let held = lock();
+    let freed = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(held);
+    });
+    let start = Instant::now();
+    let out = confirm(
+        &h,
+        &[&scope, "1", hex],
+        &[("HISTOR_FAILPOINT", "timers=20")],
+    );
+    let waited = start.elapsed();
+    freed.join().unwrap();
+    assert_eq!(
+        code(&out),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        waited >= Duration::from_millis(450),
+        "deleted after {waited:?}, under a held lock"
+    );
     assert!(objects.iter().all(|o| !object_path(&vault, o).exists()));
 }
 
