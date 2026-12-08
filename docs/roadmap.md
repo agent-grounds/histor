@@ -61,7 +61,7 @@ this order.
 
 Every histor text change, and its grounding, before any replica code: the
 privacy rule and its decision, this milestone, and the replica's contract.
-[§FS-privacy.3](../requirements.md#3-what-histor-never-takes)
+[§FS-privacy.3](../requirements.md#3-what-histor-never-takes) [§FS-replica](../requirements.md#fs-replica-custody-copies-at-an-enrolled-home) [§DF-replica-verb](decisions/functional/replica-verb.md#df-replica-verb-replica-is-a-thirteenth-verb-in-the-one-binary)
 
 ## 2. Verify fixes
 
@@ -75,24 +75,25 @@ must follow, and a full quota read as `disk_full`. Depends on 1.
 
 The store's entry for foreign admission beside the one durable append, the
 `replica` verb, its frame codec, enrollment, and the receiver's admission of
-bounded units. Depends on 1. [§FS-append.1](../requirements.md#1-order)
+bounded units. Depends on 1. [§FS-append.1](../requirements.md#1-order) [§FS-replica.2](../requirements.md#2-enrollment) [§FS-replica.4](../requirements.md#4-protocol)
+[§FS-replica.6](../requirements.md#6-admission) [§FS-replica.7](../requirements.md#7-ledger) [§FS-replica.8](../requirements.md#8-repair)
 
 ## 4. Sender and receiver with safe access
 
 The sender engine, its hold and its observations, and the receiver's limits.
 The discipline by which the sender opens origin files is a gate before
-cutover, not a residual. Depends on 3.
+cutover, not a residual. Depends on 3. [§FS-replica.9](../requirements.md#9-the-sender) [§FS-replica.13](../requirements.md#13-limits-and-suspension)
 
 ## 5. Authenticated erasure and epoch recovery
 
 Host-signed acknowledgements of live removal, the owner's confirmed deletion
 at home, and recovery epochs with their carried set through verify, restore
-and handoff. Depends on 3 and 4.
+and handoff. Depends on 3 and 4. [§FS-replica.10](../requirements.md#10-erasure-at-home) [§FS-replica.11](../requirements.md#11-recovery-epochs-and-control-records)
 
 ## 6. Isolated synthetic proof
 
 The replica's own offline proof, between two histor processes over a pipe
-pair inside the acceptance isolation. Depends on 3 to 5.
+pair inside the acceptance isolation. Depends on 3 to 5. [§FS-acceptance.7](../requirements.md#7-the-replicas-proof)
 
 ## 7. Deployment, outside this repository
 
@@ -100,6 +101,7 @@ Deployed disabled, then a canary; then an independent checkpoint, audit,
 recovery and reach canary; then an attended migration with a comparison
 against the rsync archive. The archive is retired last, only after
 independent custody and audit evidence and resolved differences. Depends on 6.
+[§FS-replica.12](../requirements.md#12-outside-evidence)
 
 ## 8. Worker pull
 
