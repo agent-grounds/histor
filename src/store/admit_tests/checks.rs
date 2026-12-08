@@ -193,19 +193,6 @@ fn other_id() -> RecordId {
     RecordId::from_hex(&"e".repeat(64)).unwrap()
 }
 
-/// A tree of one file entry naming `object`.
-fn tree_of(object: &[u8]) -> Vec<u8> {
-    let t = Tree::new(vec![Entry {
-        path: b"f".to_vec(),
-        kind: "file".into(),
-        mode: Mode::File,
-        object: Some(objects::hash(object)),
-        bytes: object.len() as u64,
-    }])
-    .unwrap();
-    crate::store::canonical::to_bytes(&t.to_value()).unwrap()
-}
-
 /// §FS-replica.6 item 6 step 5 §FS-records.4: a tree entry its record's
 /// `objects` lacks is `record_invalid`, whether the tree arrives in a
 /// buffer or the vault already holds it.

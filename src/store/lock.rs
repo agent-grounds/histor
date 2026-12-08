@@ -60,3 +60,13 @@ pub fn exclusive_bounded(vault: &Vault, limit: Duration) -> Result<Lock, Error> 
         std::thread::sleep(POLL.min(limit - waited));
     }
 }
+
+/// The lock a writer of `vault` takes: a replica vault's within `limit`,
+/// as [`exclusive_bounded`], and a local vault's without bound.
+/// §FS-replica.13 item 1 §FS-append.2 item 3
+pub fn exclusive_for(vault: &Vault, limit: Duration) -> Result<Lock, Error> {
+    match vault.modes() {
+        Some(_) => exclusive_bounded(vault, limit),
+        None => exclusive(vault),
+    }
+}

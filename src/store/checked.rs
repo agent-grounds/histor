@@ -233,8 +233,8 @@ mod tests {
 
     /// §FS-replica.9 item 2: the bounded decoder yields bytes within its
     /// bounds and refuses a window past 2^27, a frame naming a dictionary,
-    /// two frames, a trailing byte, bytes past its cap and bytes that are
-    /// not the id's.
+    /// two frames, a trailing byte, bytes past its cap, a frame longer than
+    /// the compress bound of its cap and bytes that are not the id's.
     #[test]
     fn the_bounded_decoder_refuses_what_passes_its_bounds() {
         let t = TempDir::new("objects-bounded");
@@ -274,5 +274,15 @@ mod tests {
         let mut trailing = good.clone();
         trailing.push(0);
         assert_eq!(run(&trailing, &id, 800), Err("object_mismatch"));
+
+        // Within the output cap but past the compress bound of 2 bytes, 65:
+        // 30 empty raw blocks before the last one, 101 bytes in all.
+        let mut long = vec![0x28, 0xb5, 0x2f, 0xfd, 0, 17 << 3];
+        (0..30).for_each(|_| long.extend([0, 0, 0]));
+        long.extend([(2 << 3) | 1, 0, 0]);
+        long.extend(b"hi");
+        assert_eq!(long.len(), 101);
+        assert_eq!(run(&long, &hi, 2), Err("object_mismatch"));
+        assert_eq!(run(&long, &hi, 64), Ok(b"hi".to_vec()));
     }
 }

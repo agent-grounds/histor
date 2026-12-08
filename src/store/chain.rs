@@ -128,9 +128,20 @@ pub fn erasures(vault: &Vault, head: &RecordId) -> Result<Erasures, Error> {
     Ok(Erasures::of(&chain))
 }
 
-/// Writes a fresh vault's genesis record and `HEAD`. §FS-init.1 item 1
+/// Writes a fresh vault's genesis record and `HEAD`; a replica epoch's
+/// waits for the lock within the bound. §FS-init.1 item 1
+/// §FS-replica.13 item 1
 pub fn genesis(vault: &Vault, scope: &ScopeId) -> Result<RecordId, Error> {
-    let _lock = lock::exclusive(vault)?;
+    genesis_within(vault, scope, crate::failpoint::scaled(lock::BOUND))
+}
+
+/// [`genesis`], whose lock a replica vault waits for at most `limit`.
+pub(super) fn genesis_within(
+    vault: &Vault,
+    scope: &ScopeId,
+    limit: Duration,
+) -> Result<RecordId, Error> {
+    let _lock = lock::exclusive_for(vault, limit)?;
     if vault.head_file().exists() {
         return Err(Error::new(
             "identity_conflict",
@@ -398,9 +409,10 @@ where
 
 /// The publish both entries share, §FS-append.1's order written once: the
 /// staged objects not yet held, the records in `seq` order, `HEAD` last,
-/// then the derived files. A record that fails takes the call's earlier
-/// ones along; `admitting` arms admission's failpoints.
-/// §FS-replica.6 item 6 steps 7-10 §FS-replica.14 item 5
+/// then the derived files. A record that fails takes itself and the call's
+/// earlier ones along, and an admission whose `HEAD` fails takes all its
+/// records and the objects it created; `admitting` also arms admission's
+/// failpoints. §FS-replica.6 item 6 steps 7-10 §FS-replica.14 item 5
 fn publish(
     txn: &mut Txn<'_>,
     staged: Vec<objects::Staged>,
@@ -409,29 +421,41 @@ fn publish(
 ) -> Result<Appended, Error> {
     let vault = txn.vault;
     for s in staged.into_iter().filter(|s| !objects::held(vault, &s.id)) {
-        txn.created.push(objects::place(vault, s)?);
+        // Named before its rename, so one whose fsync fails is still removed.
+        txn.created.push(s.id.clone());
+        objects::place(vault, s)?;
     }
     failpoint_io!("admit.after_object_publish" if admitting)
         .map_err(|e| Error::io("publish", e))?;
     for (n, e) in unit.iter().enumerate() {
         if let Err(err) = publish_file(vault, &records::path(vault, &e.id), &e.bytes) {
-            unit[..n]
-                .iter()
-                .for_each(|e| drop(fs::remove_file(records::path(vault, &e.id))));
+            // Record n too: its rename may stand though its fsync failed.
+            admit::unpublish(vault, &unit[..=n]);
             return Err(err);
         }
     }
     failpoint!("admit.after_records_publish" if admitting);
-    // The records name their objects now: they stay, even if `HEAD` fails.
-    txn.created.clear();
     #[cfg(test)]
     if CRASH_BEFORE_HEAD.with(|c| c.get()) {
+        txn.created.clear();
         return Err(Error::new("io_failed", "simulated crash before HEAD"));
+    }
+    if !admitting {
+        // A local append's records name their objects now: they stay, even
+        // if `HEAD` fails. §FS-append.2
+        txn.created.clear();
     }
     let last = &unit.last().expect("a unit holds a record").id;
     // Once `HEAD` is renamed the store has changed, even when fsyncing it
     // fails. §FS-append.2 item 4
-    let unsynced = replace_file(vault, &vault.head_file(), format!("{last}\n").as_bytes())?;
+    let unsynced = replace_file(vault, &vault.head_file(), format!("{last}\n").as_bytes())
+        .inspect_err(|_| {
+            // A refused unit leaves no orphan: `HEAD` did not move. §FS-replica.14 item 5
+            if admitting {
+                admit::unpublish(vault, unit);
+            }
+        })?;
+    txn.created.clear();
     failpoint!("admit.after_head_rename" if admitting);
     let mut old = txn.head.clone();
     for e in unit {

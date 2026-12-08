@@ -143,6 +143,10 @@ fn replica_vaults_have_their_own_paths_and_explicit_modes() {
     let (store_a, mut view) = epoch(&tree, &a);
     let (store_b, _) = epoch(&tree, &b);
     assert_ne!(store_a.vault.root(), store_b.vault.root());
+    for (s, store) in [(&a, &store_a), (&b, &store_b)] {
+        let name = format!("{}.e1", s.hex());
+        assert_eq!(store.vault.root(), tree.join(name), "the full id names it");
+    }
     assert_eq!(store_a.scope_id().unwrap(), a);
     assert_eq!(store_b.scope_id().unwrap(), b);
 
@@ -178,6 +182,21 @@ fn replica_vaults_have_their_own_paths_and_explicit_modes() {
         dirs >= 10 && files >= 8,
         "{dirs} directories, {files} files"
     );
+}
+
+/// §FS-replica.13 item 1: a replica epoch's genesis waits for the vault
+/// lock within its bound, then gives up `lock_failed` and writes no `HEAD`.
+#[test]
+fn a_replica_genesis_waits_for_the_lock_within_its_bound() {
+    let t = TempDir::new("genesis-bound");
+    let root = vault::replica_root(&t.0, &scope(), 1);
+    let v = Vault::create_replica(&root, Modes::REPLICA).unwrap();
+    let held = lock::exclusive(&v).unwrap();
+    let err = chain::genesis_within(&v, &scope(), Duration::from_millis(200)).unwrap_err();
+    assert_eq!(err.code, "lock_failed");
+    assert_eq!(chain::read_head(&v).unwrap_err().code, "head_missing");
+    drop(held);
+    chain::genesis(&v, &scope()).unwrap();
 }
 
 fn mode(p: &Path) -> u32 {

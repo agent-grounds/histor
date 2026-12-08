@@ -11,7 +11,7 @@ use super::admit::{Unit, UnitCheck};
 use super::chain::{self, Appended, Draft, Plan, CRASH_BEFORE_HEAD};
 use super::records::{ErasureHeader, Kind, Record};
 use super::testing::TempDir;
-use super::vault::{Modes, Vault};
+use super::vault::{self, Modes, Vault};
 use super::view::{Pins, SessionView};
 use super::{lock, objects, records, Error, Store};
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
@@ -40,7 +40,7 @@ pub(super) fn pins(scope: ScopeId) -> Pins {
 /// A replica epoch of `scope()` holding its genesis, its view, and an
 /// `.incoming` directory for buffers.
 pub(super) struct Home {
-    _t: TempDir,
+    _t: Option<TempDir>,
     pub store: Store,
     pub view: SessionView,
     incoming: PathBuf,
@@ -49,13 +49,19 @@ pub(super) struct Home {
 
 pub(super) fn home(tag: &str) -> Home {
     let t = TempDir::new(tag);
-    let tree = t.0.join("tree");
-    let incoming = t.0.join("incoming");
+    let h = home_in(&t.0);
+    Home { _t: Some(t), ..h }
+}
+
+/// [`home`] in a directory the caller keeps: `dir/tree` and `dir/incoming`.
+pub(super) fn home_in(dir: &Path) -> Home {
+    let tree = dir.join("tree");
+    let incoming = dir.join("incoming");
     fs::create_dir(&tree).unwrap();
     fs::create_dir(&incoming).unwrap();
     let (store, view) = epoch(&tree, &scope());
     Home {
-        _t: t,
+        _t: None,
         store,
         view,
         incoming,
@@ -65,7 +71,7 @@ pub(super) fn home(tag: &str) -> Home {
 
 /// Creates epoch 1 of `scope` in `tree`, its genesis from the pinned id.
 fn epoch(tree: &Path, scope: &ScopeId) -> (Store, SessionView) {
-    let root = tree.join(format!("{}.e1", scope.hex()));
+    let root = vault::replica_root(tree, scope, 1);
     let v = Vault::create_replica(&root, Modes::REPLICA).unwrap();
     chain::genesis(&v, scope).unwrap();
     let store = Store::open_replica(&root, Modes::REPLICA).unwrap();
@@ -171,6 +177,34 @@ pub(super) fn erasure(
     r
 }
 
+/// A tree of one file entry naming `object`.
+fn tree_of(object: &[u8]) -> Vec<u8> {
+    let t = Tree::new(vec![Entry {
+        path: b"f".to_vec(),
+        kind: "file".into(),
+        mode: Mode::File,
+        object: Some(objects::hash(object)),
+        bytes: object.len() as u64,
+    }])
+    .unwrap();
+    crate::store::canonical::to_bytes(&t.to_value()).unwrap()
+}
+
+/// Sets `p`'s permission bits.
+fn set_mode(p: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Whether the read-only mode a test gave `dir` binds this process: it
+/// does not bind root, and a test that relies on it then passes over.
+fn read_only_binds(dir: &Path) -> bool {
+    let probe = dir.join("probe");
+    let bypassed = fs::write(&probe, b"").is_ok();
+    let _ = fs::remove_file(&probe);
+    !bypassed
+}
+
 fn code(r: Result<Appended, Error>) -> &'static str {
     r.expect_err("refused").code
 }
@@ -203,4 +237,6 @@ fn under_umask_022(name: &str) -> bool {
 }
 
 mod checks;
+mod cleanup;
 mod commit;
+mod sessions;

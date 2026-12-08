@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::{ensure_dir, fsync_dir, publish_file, Error};
+use crate::model::ids::ScopeId;
 
 /// The one vault format this version reads and writes. §FS-vault.1
 pub const VAULT_FORMAT: &str = "histor.vault.v1\n";
@@ -55,6 +56,13 @@ fn xdg_home(var: &str, fallback: &str) -> Option<PathBuf> {
             .filter(|h| h.is_absolute())
             .map(|h| h.join(fallback)),
     }
+}
+
+/// A replica epoch's vault in a receiving tree, `<tree>/<scope_id>.e<N>`:
+/// the full 32-hex scope id, so two ids sharing a prefix never share a
+/// directory, and the epoch's decimal number. §FS-replica.3 item 1
+pub fn replica_root(tree: &Path, scope: &ScopeId, epoch: u64) -> PathBuf {
+    tree.join(format!("{}.e{epoch}", scope.hex()))
 }
 
 /// The default vault of a scope name. §FS-init.1 item 1

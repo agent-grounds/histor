@@ -73,8 +73,9 @@ mod tests {
     use std::fs;
 
     use super::repair_objects;
-    use crate::store::admit_tests::{capture, erasure, home, tip, LIMIT, POLICY};
-    use crate::store::{objects, Store};
+    use crate::store::admit_tests::{capture, erasure, home, pins, scope, tip, LIMIT, POLICY};
+    use crate::store::view::SessionView;
+    use crate::store::{chain, objects, Store};
 
     /// §FS-replica.8 item 3: a repaired missing object is still held once
     /// the session's view and store are gone, and a corrupt one is
@@ -126,5 +127,29 @@ mod tests {
         }
         assert_eq!(h.files(), before);
         assert!(!objects::held(&h.store.vault, &carried));
+    }
+
+    /// §FS-replica.8 item 2: an erasure another writer committed after the
+    /// session's view was built is seen once the view is rechecked under the
+    /// lock, and its target is refused `erased`, never put back.
+    #[test]
+    fn repair_refuses_an_id_erased_after_the_view_was_built() {
+        let mut h = home("repair-stale");
+        let c = capture(&h.tip(), b"body", &[]);
+        let unit = h.unit(&[&c], &[POLICY, b"body"]);
+        h.admit(&unit).unwrap();
+        let body = objects::hash(b"body");
+        let mut other = SessionView::build(&h.store.vault, pins(scope())).unwrap();
+        let i = erasure(&tip(&c), &[&body], None);
+        let e = erasure(&tip(&i), &[&body], Some(tip(&i).0));
+        let unit = h.unit(&[&i, &e], &[]);
+        chain::admit(&h.store, &mut other, &unit, LIMIT).unwrap();
+        fs::remove_file(objects::path(&h.store.vault, &body)).unwrap();
+        assert!(!h.view.withheld(&body), "the session's view is stale");
+        let fix = [h.buffer(b"body")];
+        let err = repair_objects(&h.store, &mut h.view, &fix, LIMIT).unwrap_err();
+        assert_eq!(err.code, "erased");
+        assert!(!objects::held(&h.store.vault, &body));
+        assert!(h.view.withheld(&body));
     }
 }

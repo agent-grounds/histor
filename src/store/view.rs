@@ -2,7 +2,7 @@
 //! unit against: built once from `HEAD`, extended by each committed unit,
 //! and rechecked under the lock. §FS-replica.6 item 7 §AR-store item 4
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use super::admit::Encoded;
 use super::chain::{read_head, walk};
@@ -11,6 +11,11 @@ use super::records::{Kind, Record};
 use super::vault::Vault;
 use super::Error;
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
+
+/// The most object ids the view keeps for the trees closure has read,
+/// counting each tree as one more; past it, a tree is read again by the
+/// next unit that names it.
+const TREE_IDS: usize = 1 << 18;
 
 /// What the owner pinned for a scope at enrollment, and the session's
 /// limits. §FS-replica.2 item 4 §FS-replica.6 item 1
@@ -48,6 +53,9 @@ pub struct SessionView {
     /// The epoch's rejected suffix, from the same control.
     /// §FS-replica.11 item 2
     pub rejected: BTreeSet<RecordId>,
+    /// The object ids of each tree closure has read, by tree id, and how
+    /// many ids they hold: a tree's entries are a fact of its id.
+    trees: (HashMap<ObjectId, BTreeSet<ObjectId>>, usize),
 }
 
 impl SessionView {
@@ -83,6 +91,7 @@ impl SessionView {
             intents: Intents::default(),
             carried: BTreeSet::new(),
             rejected: BTreeSet::new(),
+            trees: Default::default(),
         };
         for (id, r) in erasures.iter().rev() {
             view.take(id, r)
@@ -101,13 +110,15 @@ impl SessionView {
 
     /// Rechecks the view under the lock: when `HEAD` has moved since it was
     /// built, it is built again from the new `HEAD`, keeping the epoch's
-    /// carried set and rejected suffix. §FS-replica.6 item 6 step 3
+    /// carried set, its rejected suffix and the trees read.
+    /// §FS-replica.6 item 6 step 3
     pub(super) fn recheck(&mut self, vault: &Vault) -> Result<(), Error> {
         if &read_head(vault)? != self.head() {
             let fresh = SessionView::build(vault, self.pins.clone())?;
             *self = SessionView {
                 carried: std::mem::take(&mut self.carried),
                 rejected: std::mem::take(&mut self.rejected),
+                trees: std::mem::take(&mut self.trees),
                 ..fresh
             };
         }
@@ -144,6 +155,23 @@ impl SessionView {
     /// The record of the chain at `seq`.
     pub fn at(&self, seq: u64) -> Option<&RecordId> {
         usize::try_from(seq).ok().and_then(|s| self.ids.get(s))
+    }
+
+    /// The object ids `tree` lists, when closure read it this session and
+    /// the view kept it. §FS-replica.6 item 6 step 5
+    pub(super) fn tree(&self, tree: &ObjectId) -> Option<&BTreeSet<ObjectId>> {
+        self.trees.0.get(tree)
+    }
+
+    /// Keeps the object ids a tree lists, within [`TREE_IDS`], so the
+    /// session reads and parses it once.
+    pub(super) fn keep_tree(&mut self, tree: ObjectId, objects: BTreeSet<ObjectId>) {
+        let (map, ids) = &mut self.trees;
+        let cost = objects.len() + 1;
+        if *ids + cost <= TREE_IDS && !map.contains_key(&tree) {
+            *ids += cost;
+            map.insert(tree, objects);
+        }
     }
 
     /// Whether the view withholds an object: an effective erasure target or
