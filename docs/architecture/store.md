@@ -4,7 +4,7 @@
 
 | File | Holds | Realizes |
 |---|---|---|
-| `vault.rs` | Vault paths, `VAULT_FORMAT`, create and open, mode 0700, `--store` and scope-name resolution. | [§FS-vault.1](../../requirements.md#1-layout) |
+| `vault.rs` | Vault paths, `VAULT_FORMAT`, create and open, mode 0700, `--store` and scope-name resolution; a replica vault's creation with its explicit modes. | [§FS-vault.1](../../requirements.md#1-layout) |
 | `canonical.rs` | The hand-written canonical serializer and the canonicality check on read, decimal-string and time formatting. | [§FS-canonical-json](../../requirements.md#fs-canonical-json-one-byte-form-for-everything-histor-writes) |
 | `objects.rs` | Hashing, staging in `tmp/`, zstd frames, fsync of files and directories, reading with hash check. | [§FS-objects.1](../../requirements.md#1-objects) |
 | `records.rs` | The record shape, kinds, genesis, event bodies, the erasure header, and shape validation. | [§FS-records](../../requirements.md#fs-records-the-immutable-chain) |
@@ -12,9 +12,22 @@
 | `lock.rs` | The advisory exclusive lock on `lock`, waited for, never stolen. | [§FS-append.2](../../requirements.md#2-crashes) |
 | `index.rs` | `refs/work/` and `index/`, derived only, and their rebuild. | [§FS-reindex](../../requirements.md#fs-reindex-rebuild-what-is-derived) |
 | `erasure.rs` | The containment closure, intent, deletion and completion. | [§FS-erase.2](../../requirements.md#2-sequence) |
+| `admit.rs` | Validation of a foreign unit: id, canonical bytes, scope, fast-forward, coverage and tree closure. | [§FS-replica.6](../../requirements.md#6-admission) |
+| `kinds.rs` | Each record kind's policy rule and the erasure links. | [§FS-replica.6](../../requirements.md#6-admission) |
+| `safe.rs` | The safe opener: `O_NOFOLLOW`, `O_NONBLOCK`, `fstat` checks and capped reads. | [§FS-replica.9](../../requirements.md#9-the-sender) |
+| `repair.rs` | Repair of a missing or corrupt held object in place. | [§FS-replica.8](../../requirements.md#8-repair) |
+| `withheld.rs` | `Withheld`, an epoch's verified carried set, folded into the erasures every reader uses. | [§FS-replica.11](../../requirements.md#11-recovery-epochs-and-control-records) |
 
 1. Every append goes through one function in `chain.rs`, which takes the lock
    and performs [§FS-append.1](../../requirements.md#1-order)'s steps in order; no other code writes `HEAD`.
 2. Every byte histor hashes or prints as JSON goes through `canonical.rs`.
 3. Readers do not take the lock: they read `HEAD`, which is replaced
    atomically, and follow parents.
+4. Foreign admission is a second entry into the one append path:
+   `chain::admit`, beside `append`, takes the lock within a bound and checks
+   the unit against a view built once per session. Both call one private
+   commit helper that publishes the objects, then the records in `seq` order,
+   then `HEAD` last, so the order of [§FS-append.1](../../requirements.md#1-order) is written once and only
+   `chain.rs` moves `HEAD`. `chain::repair_objects` publishes a re-staged
+   replacement for a missing or corrupt held object under the same bounded
+   lock, appends no record, and refuses an erased or carried id first.

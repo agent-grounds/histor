@@ -17,5 +17,6 @@ By convention every declaration under this directory is linked from this README,
 | [§AR-trace](trace.md#ar-trace-the-walk-and-the-projections-of-its-answer) | The walk and its projections |
 | [§AR-restore](restore.md#ar-restore-recovery-trees-and-scope-images) | Recovery trees and scope images |
 | [§AR-witness](witness.md#ar-witness-checkpoints-are-compared-locally-and-published-outward) | Checkpoints compared and published |
+| [§AR-replica](replica.md#ar-replica-the-replicas-two-sides-built-on-the-stores-one-append-path) | The replica's receiver and sender |
 
 This index is navigational — citations should target the spec ID directly, never this file.

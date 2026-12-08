@@ -21,12 +21,13 @@ The shared surface every verb uses:
 ## 3. src/cli/<verb>.rs
 
 One file per verb: `init.rs`, `begin.rs`, `keep.rs`, `link.rs`, `trace.rs`,
-`log.rs`, `show.rs`, `restore.rs`, `verify.rs`, `erase.rs`, `reindex.rs` and
-`hook.rs`. Each holds the verb's `clap` `Args`, which match its FS point
+`log.rs`, `show.rs`, `restore.rs`, `verify.rs`, `erase.rs`, `reindex.rs`,
+`hook.rs` and `replica.rs`. Each holds the verb's `clap` `Args`, which match its FS point
 option for option, and `run(&Global, Args) -> Outcome`. A verb file
 validates its arguments and orchestrates; the work happens in the modules of
-[§AR-crate.2](crate.md#2-layout). The forms of `keep` and `hook` are subcommand-free flag sets and
-subcommands respectively, exactly as [§FS-keep.1](../../requirements.md#1-forms) and [§FS-hook](../../requirements.md#fs-hook-commit-trailers-and-pre-push-custody) write them.
+[§AR-crate.2](crate.md#2-layout). The forms of `keep` are subcommand-free flag sets, and those of
+`hook` and `replica` subcommands, exactly as [§FS-keep.1](../../requirements.md#1-forms), [§FS-hook](../../requirements.md#fs-hook-commit-trailers-and-pre-push-custody) and
+[§FS-replica.1](../../requirements.md#1-roles-and-forms) write them.
 
 `src/cli/capture.rs` is what `keep`, `begin` and `hook` share: the one scope
 a write lands in, resolved by which declarations own the target, and the

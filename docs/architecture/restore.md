@@ -9,3 +9,8 @@ publishes it with one no-replace rename. [§FS-restore](../../requirements.md#fs
    prerequisites verify against the supplied `--code-base`. [§FS-restore.5](../../requirements.md#5-missing-bytes)
 3. A scope image copies the chain prefix and the objects it needs, omitting
    tombstoned bytes, into a fresh vault. [§FS-restore.6](../../requirements.md#6-scope-images)
+4. The image of a replica epoch is a package: the vault, unchanged, beside an
+   `epoch/` directory holding its control and checkpoint evidence, a sibling
+   artifact copied byte for byte through the store's safe opener. Both are
+   staged under one staging directory and published by the same one rename.
+   [§FS-restore.6](../../requirements.md#6-scope-images)
