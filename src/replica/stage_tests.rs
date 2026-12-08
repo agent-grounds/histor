@@ -81,8 +81,9 @@ fn sources(dir: &Path) -> Vec<std::path::PathBuf> {
 
 /// §FS-replica.6 item 5: no receive code decodes an object or reads a held
 /// one: no file below `src/replica/`, however deep, names the compressor's
-/// crate at all, under any import path, nor the store's object readers or
-/// the module they live in. The needles are split so no file holds them.
+/// crate at all, under any import path, nor the store's object readers,
+/// those that open, read or check one, or the module they live in. The
+/// needles are split so no file holds them.
 /// The sender's origin reader and the server of its objects alone name the
 /// store's bounded decoder, through which the sender decodes origin objects
 /// (§FS-replica.9 item 2, §AR-replica.2 item 1); every other needle holds
@@ -94,6 +95,8 @@ fn no_replica_code_decodes_an_object() {
         concat!("zs", "td"),
         concat!("Deco", "der"),
         concat!("objects::", "open"),
+        concat!("objects::", "read"),
+        concat!("objects::", "check"),
         concat!("objects::", "{"),
         concat!("checked::", "open"),
         bounded,
