@@ -3091,7 +3091,8 @@ nothing in an origin vault. Every example here is synthetic.
    is written to the sessions ledger of the tree it names ([§FS-replica.7](requirements.md#7-ledger)
    item 2), so the owner sees a retired sender that still connects.
 6. The owner enrolls limits only at or below an admission bound measured by
-   the replica's proof in the home's own resource limits. A scope does not
+   the replica's proof in the home's own resource limits, unisolated there
+   ([§FS-acceptance.7](requirements.md#7-the-replicas-proof) item 7). A scope does not
    cross its admitted bound: a record past `max_record_bytes` is refused, and
    the origin keeps custody, until the owner enrolls a new measured bound or
    capture changes and is tested. A unit's records are held in memory until
@@ -4592,7 +4593,7 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
    isolation it runs the replica's integration tests, a crash at every
    failpoint a pipe pair reaches and the random kills, each followed by item
    3's checks, and the measured bound, whose wall time and peak resident
-   memory it reports. A kill that stops no live process is drawn again. The
+   memory it reports, as item 7's run reports them. A kill that stops no live process is drawn again. The
    two points no pipe pair reaches are crashed by the integration tests the
    manifest names, each followed by what item 3 asks that applies there: a
    restore's publication leaves nothing published and no file but its
@@ -4608,3 +4609,38 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
    runs. The runner is a `failpoints` build, so the refusals item 4 names
    for a default build are proved by that build's own tests, which the
    manifest names.
+7. The same runner measures the bound alone and unisolated, where a home's
+   container allows no namespace, so the bound is measured inside the home's
+   own limits ([§FS-replica.2](requirements.md#2-enrollment) item 6). It runs as `replica-<hash>
+   --unisolated-bound --max-record-bytes R --max-object-bytes O [--histor
+   FILE] [--seed N] [--work DIR]`, R and O required, no manifest read and no
+   other section run. It makes a scratch directory, mode 0700, a fresh name
+   under the temporary directory or the `--work` that must not exist, and
+   removes it when it ends, pass or fail. The synthetic origin, home and
+   sender, their verifier scripts, the `HOME`, XDG and temporary
+   directories every process it starts is given, and the pause file all lie
+   in it, so it writes nothing outside it; it opens no socket and enters no
+   namespace. Before it makes anything it refuses, exit 1 with a message, to
+   run as root or with any effective capability, under a umask the receive
+   refuses ([§FS-replica.1](requirements.md#1-roles-and-forms) item 2), with no `git`, or with a `--histor` that
+   carries no `admit.after_head` failpoint, where its pause waits. It prints
+   one `histor.replica.report.v1` document on stdout, the report the
+   isolated run writes, with `isolated` false: `passed`, `failed`, and
+   `bound`, which holds `max_record_bytes`, `max_object_bytes`, `record`
+   `{files, record_bytes, measured}` and `object` `{object_bytes,
+   measured}`, each `measured` being `{wall_ms, receive_peak_kib,
+   send_peak_kib}`; anything else it says goes to stderr. Isolation is not
+   needed there because this run proves nothing: it judges no answer a
+   hidden original, the network or the host's configuration could make pass
+   ([§FS-acceptance.4](requirements.md#4-isolation) item 1), every path it reads or writes is its own, and
+   what it yields is a measurement the owner reads before enrolling. Every
+   claim of items 3 and 4 stays with the isolated run, which still measures
+   the bound too. The owner builds it from the reviewed commit with `cargo
+   test --locked --release --no-run --features replica-proof --test replica
+   --target-dir target/replica-proof`, whose `Executable tests/replica/main.rs
+   (target/replica-proof/release/deps/replica-<hash>)` line names it, and
+   copies it with the `failpoints` histor built beside it,
+   `target/replica-proof/release/histor`, which `--histor` then names. That
+   histor is never installed, the check of the release artifact (item 2)
+   refuses it, and its own target directory keeps it from replacing a
+   release build's.
