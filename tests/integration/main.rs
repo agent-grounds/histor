@@ -17,6 +17,7 @@ mod replica_chain;
 mod replica_config;
 mod replica_cut;
 mod replica_e2e;
+mod replica_e2e_acks;
 mod replica_e2e_home;
 mod replica_e2e_resume;
 mod replica_e2e_wire;

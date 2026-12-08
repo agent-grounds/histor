@@ -1,0 +1,105 @@
+//! An erasure delivered end to end over a real send and a real receive
+//! (§FS-replica.10): the intent goes home, home's host deletes its targets
+//! with `erase-confirm` and signs an acknowledgement, home relays it, the
+//! sender verifies, stores and echoes it, and home relays it no more.
+//! Only a `failpoints` build reads the self-owned enrollment a test can
+//! write.
+#![cfg(feature = "failpoints")]
+
+use std::fs;
+
+use serde_json::json;
+
+use crate::common::{canonical, object_path, sha256};
+use crate::fixture::has_git;
+use crate::replica_acks::{ack, digest, verifier};
+use crate::replica_pair::Pair;
+use crate::replica_peer::read_only;
+
+/// The pin the scratch configuration starts with, which runs nothing.
+const UNRUN: &str =
+    "/usr/bin/true@sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+#[test]
+fn an_erasure_home_confirmed_is_acknowledged_verified_echoed_and_relayed_no_more() {
+    if !has_git() {
+        return;
+    }
+    let p = Pair::with("e2e-ack", &[(UNRUN, &verifier())]);
+    let body = p.body(&p.keep("secret.txt"));
+    assert_eq!(p.send().0, 0);
+    p.erase(&body);
+    assert_eq!(p.send().0, 0);
+    let (epoch, scope) = (p.epoch(), p.o.scope.clone());
+    assert!(
+        object_path(&epoch, &body).exists(),
+        "home deletes nothing itself"
+    );
+    let stored = p.o.stored();
+    let entry = stored["intents"][0].clone();
+    assert_eq!(stored["intents"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        (&entry["targets_digest"], &entry["ack"]),
+        (&json!(digest(&[&body])), &json!(null))
+    );
+    let intent = entry["intent"].as_str().unwrap().to_string();
+    let hex = intent.trim_start_matches("record:").to_string();
+
+    let mut cmd = p
+        .home
+        .env
+        .command(&["--json", "replica", "erase-confirm", "--enrollment"]);
+    let out = cmd
+        .arg(&p.home.enrollment)
+        .args([&scope, "1", &hex])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!object_path(&epoch, &body).exists());
+    let statement = canonical(&ack(
+        &scope,
+        "1",
+        &intent,
+        &digest(&[&body]),
+        "live_removed",
+    ));
+    let path = p
+        .home
+        .control
+        .join("acks")
+        .join(format!("{scope}.e1.{hex}.json"));
+    read_only(&path, &statement);
+    read_only(
+        &path.with_extension("json.sig"),
+        sha256(&statement).as_bytes(),
+    );
+
+    let (code, r) = p.send();
+    assert_eq!(
+        (code, &r["status"], &r["acks_rejected"]),
+        (0, &json!("noop"), &json!(0))
+    );
+    let stored = p.o.stored();
+    assert_eq!(
+        stored["intents"][0]["ack"]["snapshot"],
+        "tank/replica@daily-1"
+    );
+    assert_eq!(stored["echo"], json!([{"epoch": "1", "intent": intent}]));
+
+    for _ in 0..2 {
+        let (code, r) = p.send();
+        assert_eq!((code, &r["acks_rejected"]), (0, &json!(0)));
+        let acked = fs::read_to_string(p.home.tree.join(format!("{scope}.e1.acked")));
+        assert_eq!(acked.unwrap(), format!("{hex}\n"));
+        assert_eq!(
+            p.o.stored()["echo"],
+            json!([]),
+            "echoed once, then relayed no more"
+        );
+    }
+}
