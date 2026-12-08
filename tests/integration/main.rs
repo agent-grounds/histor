@@ -16,6 +16,7 @@ mod replica_chain;
 mod replica_config;
 mod replica_cut;
 mod replica_e2e;
+mod replica_e2e_resume;
 mod replica_erase;
 mod replica_first;
 mod replica_frames;
