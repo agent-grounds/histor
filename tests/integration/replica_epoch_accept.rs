@@ -260,3 +260,31 @@ pub fn a_shrinking_carried_set_is_refused() {
     );
     assert_eq!(kept(&o, "evidence/e2.epoch.json"), Some(two));
 }
+
+/// §FS-replica.11 item 3: a refused record leaves nothing but its fault, so
+/// the corrected record of the same epoch that takes its place is judged
+/// afresh and accepted once the fault is cleared; and a record the sender
+/// accepted is never replaced, since another record of that epoch, relayed
+/// once the sender is on it, fails `old_epoch`, a fault that changes
+/// nothing.
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_corrected_record_is_judged_afresh_and_an_accepted_one_never_replaced() {
+    let (o, r) = receipted("accept-replaced", true);
+    let (at, tip) = (head_of(2, &r[1]), head_of(3, &r[2]));
+    let refused = control(&o, 2, head_of(1, &r[0]), tip.clone(), &[X]);
+    let (_, result) = relayed(&o, &refused, "histor-control");
+    assert_eq!(result["code"], "epoch_control_invalid");
+    fs::remove_file(o.state.join("faults.json")).unwrap();
+    let two = control(&o, 2, at.clone(), tip.clone(), &[X]);
+    let (_, result) = relayed(&o, &two, "histor-control");
+    assert_eq!(result["code"], "epoch_unaccepted");
+    let before = kept(&o, "state.json");
+    let (code, result) = relayed(&o, &control(&o, 2, at, tip, &[X, Z]), "histor-control");
+    assert_eq!(
+        (code, &result["code"]),
+        (1, &json!("epoch_control_invalid"))
+    );
+    assert_eq!(kept(&o, "state.json"), before);
+    assert_eq!(kept(&o, "epoch.json"), Some(two));
+    assert_eq!(causes(&o), vec![json!("control")]);
+}

@@ -75,6 +75,8 @@ mod replica_e2e;
 mod replica_e2e_ack_refusals;
 #[path = "../integration/replica_e2e_acks.rs"]
 mod replica_e2e_acks;
+#[path = "../integration/replica_e2e_epoch.rs"]
+mod replica_e2e_epoch;
 #[path = "../integration/replica_e2e_hold.rs"]
 mod replica_e2e_hold;
 #[path = "../integration/replica_e2e_home.rs"]
