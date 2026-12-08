@@ -1,6 +1,6 @@
-//! What a home's audit relies on `histor verify` for (§FS-verify):
-//! `erased_present`, a missing native verifier looked up before any copy is
-//! staged, and objects read in bounded memory.
+//! What a home's audit relies on `histor verify` for (§FS-verify): the kind
+//! rules, `erased_present`, a missing native verifier looked up before any
+//! copy is staged, and objects read in bounded memory.
 
 use std::fs;
 use std::io::Write;
@@ -20,6 +20,41 @@ fn codes(v: &Value) -> Vec<String> {
         .iter()
         .map(|f| f["code"].as_str().unwrap().to_string())
         .collect()
+}
+
+/// A hand append whose policy is exactly `policy`, as an older or a forged
+/// writer may leave it.
+fn append_with_policy(vault: &Path, kind: &str, policy: Option<&str>) -> String {
+    let parent = head(vault);
+    let p = read_record(vault, &parent);
+    let seq: u64 = p["seq"].as_str().unwrap().parse().unwrap();
+    let v = json!({
+        "schema": "histor.record.v1", "scope": p["scope"], "seq": (seq + 1).to_string(),
+        "parent": parent, "kind": kind, "work": [WORK_A], "policy": policy, "tree": null,
+        "body": null, "objects": policy.into_iter().collect::<Vec<_>>(), "erasure": null,
+    });
+    let id = write_bytes(vault, &canonical(&v));
+    set_head(vault, &id);
+    id
+}
+
+/// §FS-verify.2 item 1 §DF-replica-policy-kinds: a capture without a policy
+/// and a declare with one each fail `record_invalid`, naming the record.
+#[test]
+fn a_policy_against_its_kind_is_record_invalid() {
+    for (kind, with_policy) in [("capture", false), ("declare", true)] {
+        let env = Env::new(&format!("kinds-{kind}"));
+        let vault = env.init("demo");
+        let policy = with_policy.then(|| put_object(&vault, b"{\"synthetic\":true}\n"));
+        let bad = append_with_policy(&vault, kind, policy.as_deref());
+        assert_eq!(env.histor(&["reindex"]).code, 0);
+        let r = env.histor(&["verify", "--json"]);
+        assert_eq!(r.code, 1, "{kind}: {}", r.out());
+        assert_eq!(r.error()["code"], "record_invalid", "{kind}");
+        let doc = r.json();
+        assert_eq!(codes(&doc), vec!["record_invalid"], "{kind}");
+        assert_eq!(doc["findings"][0]["record"], bad.as_str(), "{kind}");
+    }
 }
 
 /// §FS-verify.3 §FS-replica.10: a vault still holding the bytes of a target

@@ -19,7 +19,7 @@ use crate::model::ids::{ObjectId, RecordId, ScopeId};
 use crate::store::chain::{self, Erasures};
 use crate::store::records::{self, Record};
 use crate::store::vault::{Vault, VAULT_FORMAT};
-use crate::store::{index, objects, sort_findings, Finding, Store};
+use crate::store::{index, kinds, objects, sort_findings, Finding, Store};
 use crate::trace::Walk;
 use crate::witness::checkpoint;
 
@@ -227,6 +227,8 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             cut
         }
     };
+    // The kind rules that need no pin. §FS-verify.2 item 1
+    findings.extend(kinds::check(&cut));
 
     let store = target.open(OP)?;
     let erasures = Erasures::of(&full);

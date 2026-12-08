@@ -157,11 +157,23 @@ pub fn put_object(vault: &Path, bytes: &[u8]) -> String {
     id
 }
 
-/// Writes a record file by hand, after `parent`, without moving `HEAD`.
+/// Stores the synthetic policy object a hand-written `bind`, `capture` or
+/// `loss` names, as histor's writer names one, and returns its id; other
+/// kinds name none. §FS-verify.2 item 1
+pub fn policy_for(vault: &Path, kind: &str) -> Option<String> {
+    let policy = json!({"schema": "histor.policy.v1",
+                        "scope": {"name": "synthetic", "sources": {"rhei": true}}});
+    matches!(kind, "bind" | "capture" | "loss").then(|| put_object(vault, &canonical(&policy)))
+}
+
+/// Writes a capture record file by hand, after `parent`, without moving `HEAD`.
 pub fn write_record(vault: &Path, parent: &str, work: &[&str], body: Option<&str>) -> String {
     let p = read_record(vault, parent);
     let seq: u64 = p["seq"].as_str().unwrap().parse().unwrap();
-    let objects: Vec<&str> = body.into_iter().collect();
+    let policy = policy_for(vault, "capture");
+    let mut objects: Vec<&str> = body.into_iter().chain(policy.as_deref()).collect();
+    objects.sort();
+    objects.dedup();
     let v = json!({
         "schema": "histor.record.v1",
         "scope": p["scope"],
@@ -169,7 +181,7 @@ pub fn write_record(vault: &Path, parent: &str, work: &[&str], body: Option<&str
         "parent": parent,
         "kind": "capture",
         "work": work,
-        "policy": null,
+        "policy": policy,
         "tree": null,
         "body": body,
         "objects": objects,
@@ -198,8 +210,9 @@ pub fn append(vault: &Path, work: &[&str], body: Option<&[u8]>) -> String {
 pub const WORK_A: &str = "histor:v1:0123456789abcdef0123456789abcdef";
 pub const WORK_B: &str = "histor:v1:fedcba9876543210fedcba9876543210";
 
-/// A hand append of any kind: `objects` is the sorted union of the tree, the
-/// body and `extra`, as histor writes it.
+/// A hand append of any kind: `objects` is the sorted union of the policy
+/// [`policy_for`] gives the kind, the tree, the body and `extra`, as histor
+/// writes it.
 pub fn append_record(
     vault: &Path,
     kind: &str,
@@ -212,9 +225,11 @@ pub fn append_record(
     let parent = head(vault);
     let p = read_record(vault, &parent);
     let seq: u64 = p["seq"].as_str().unwrap().parse().unwrap();
+    let policy = policy_for(vault, kind);
     let mut objects: Vec<&str> = tree
         .into_iter()
         .chain(body)
+        .chain(policy.as_deref())
         .chain(extra.iter().copied())
         .collect();
     objects.sort();
@@ -226,7 +241,7 @@ pub fn append_record(
         "parent": parent,
         "kind": kind,
         "work": work,
-        "policy": null,
+        "policy": policy,
         "tree": tree,
         "body": body,
         "objects": objects,

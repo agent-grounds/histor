@@ -154,7 +154,15 @@ fn a_torn_append_confers_nothing() {
         .iter()
         .map(|f| f["code"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(codes, vec!["orphan_staging", "unreferenced_object"]);
+    // The orphan's body and its policy.
+    assert_eq!(
+        codes,
+        vec![
+            "orphan_staging",
+            "unreferenced_object",
+            "unreferenced_object"
+        ]
+    );
 
     // A retry publishes HEAD and only then confers the record.
     set_head(&vault, &orphan);

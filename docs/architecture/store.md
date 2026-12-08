@@ -13,7 +13,7 @@
 | `index.rs` | `refs/work/` and `index/`, derived only, and their rebuild. | [§FS-reindex](../../requirements.md#fs-reindex-rebuild-what-is-derived) |
 | `erasure.rs` | The containment closure, intent, deletion and completion. | [§FS-erase.2](../../requirements.md#2-sequence) |
 | `admit.rs` | Validation of a foreign unit: id, canonical bytes, scope, fast-forward, coverage and tree closure. | [§FS-replica.6](../../requirements.md#6-admission) |
-| `kinds.rs` | Each record kind's policy rule and the erasure links. | [§FS-replica.6](../../requirements.md#6-admission) |
+| `kinds.rs` | Each record kind's policy rule and the erasure links: the part that needs no pin, which verify enforces, and at admission the pin. | [§FS-verify.2](../../requirements.md#2-what-it-checks) [§FS-replica.6](../../requirements.md#6-admission) |
 | `safe.rs` | The safe opener: `O_NOFOLLOW`, `O_NONBLOCK`, `fstat` checks and capped reads. | [§FS-replica.9](../../requirements.md#9-the-sender) |
 | `repair.rs` | Repair of a missing or corrupt held object in place. | [§FS-replica.8](../../requirements.md#8-repair) |
 | `withheld.rs` | `Withheld`, an epoch's verified carried set, folded into the erasures every reader uses. | [§FS-replica.11](../../requirements.md#11-recovery-epochs-and-control-records) |
