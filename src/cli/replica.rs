@@ -1,21 +1,26 @@
-//! `histor replica receive [--enrollment FILE]`, the home's forced command;
-//! `send`, `status` and `erase-confirm` follow with their slices.
-//! §FS-replica.1 §AR-replica
+//! `histor replica receive [--enrollment FILE]`, the home's forced command,
+//! and `send`, the origin's; `status` and `erase-confirm` follow with their
+//! slices. §FS-replica.1 §AR-replica
 
-use std::io::{BufWriter, Write};
+use std::ffi::OsString;
+use std::io::{BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use clap::Subcommand;
 
-use super::{ErrorEnv, Global, Outcome};
+use super::{emit, Cli, ErrorEnv, Global, Outcome};
 use crate::replica::admit_session;
+use crate::replica::config::{self, MIN_HOLD_HOURS};
 use crate::replica::enroll::{self, Receiver, DEFAULT_PATH};
 use crate::replica::guard::Process;
 use crate::replica::ledger::Event;
 use crate::replica::limits::{self, Progress, Tracked};
+use crate::replica::output::{self, Report};
 use crate::replica::proto::Code;
+use crate::replica::send::{self, Form as Over};
+use crate::replica::state::{Refusal, StateDir};
 use crate::replica::{receive, stage};
 use crate::store::canonical;
 
@@ -36,29 +41,154 @@ pub enum Form {
         #[arg(long, value_name = "FILE")]
         enrollment: Option<PathBuf>,
     },
+    /// Send each configured scope's eligible records home, over a program or stdio.
+    Send {
+        /// The sender's configuration, a root-installed histor.sender.v1 file.
+        // §FS-replica.9 item 1
+        #[arg(long, value_name = "FILE")]
+        config: PathBuf,
+        /// Run the protocol over PROGRAM, an absolute path, and its arguments: the rest of the line.
+        // §FS-replica.1 item 1
+        #[arg(long, num_args = 1.., allow_hyphen_values = true, value_name = "PROGRAM")]
+        via: Option<Vec<OsString>>,
+        /// Run the protocol over histor's own stdin and stdout, as a forced command.
+        #[arg(long)]
+        stdio: bool,
+        /// Hold new records this long, such as 48h; below 24h only from a terminal.
+        // §FS-replica.1 item 5 §FS-replica.9 item 3
+        #[arg(long, value_name = "DURATION")]
+        hold: Option<String>,
+    },
 }
 
 /// `receive` takes none of the global options but `--offline`, since it
-/// opens no channel of its own; each other is `usage`, exit 2, before
-/// anything is read. `--offline` needs no check. §FS-replica.1 item 2
-pub fn refuse_globals(a: &Args, given: bool) -> Option<ErrorEnv> {
+/// opens no channel of its own; `send` takes its vaults from its
+/// configuration, so `--store` is refused. Each is `usage`, exit 2, before
+/// anything is read. §FS-replica.1 item 2 §FS-replica.9 item 1
+pub fn refuse_globals(a: &Args, g: &Cli) -> Option<ErrorEnv> {
+    let refuse = |d: &str| Some(ErrorEnv::new(OP, "usage", d));
     match a.form {
-        Form::Receive { .. } if given => Some(ErrorEnv::new(
-            OP,
-            "usage",
-            "replica receive takes no --scope, --store, --format or --json",
-        )),
-        Form::Receive { .. } => None,
+        Form::Receive { .. }
+            if g.scope.is_some() || g.store.is_some() || g.format.is_some() || g.json =>
+        {
+            refuse("replica receive takes no --scope, --store, --format or --json")
+        }
+        Form::Send { .. } if g.store.is_some() => {
+            refuse("replica send reads its vaults from its configuration, never --store")
+        }
+        _ => None,
     }
 }
 
-pub fn run(_g: &Global, a: Args) -> Outcome {
+pub fn run(g: &Global, a: Args) -> Outcome {
     match a.form {
         Form::Receive { enrollment } => receive_on(
             enrollment.as_deref().unwrap_or(Path::new(DEFAULT_PATH)),
             &Process::current(),
         ),
+        Form::Send {
+            config,
+            via,
+            stdio,
+            hold,
+        } => send_on(g, &config, via, stdio, hold.as_deref()),
     }
+}
+
+fn usage(detail: impl Into<String>) -> Outcome {
+    Outcome::refuse(ErrorEnv::new(OP, "usage", detail))
+}
+
+/// The transport the call names: exactly one of `--via` and `--stdio`, and
+/// `--via` with an absolute program, never under `--offline`.
+/// §FS-replica.1 item 1 §FS-cli.2 item 3
+fn over(g: &Global, via: Option<Vec<OsString>>, stdio: bool) -> Result<Over, &'static str> {
+    let form = match (via, stdio) {
+        (None, true) => Over::Stdio,
+        (Some(v), false) => {
+            let (program, args) = v.split_first().expect("clap takes at least one value");
+            let program = PathBuf::from(program);
+            if !program.is_absolute() {
+                return Err("--via needs an absolute PROGRAM; histor searches no PATH");
+            }
+            Over::Via(program, args.to_vec())
+        }
+        _ => return Err("replica send takes one of --via PROGRAM [ARG]... and --stdio"),
+    };
+    if g.offline && form != Over::Stdio {
+        return Err("--offline forbids --via, which opens a channel; --stdio is allowed");
+    }
+    Ok(form)
+}
+
+/// Runs `send`: the form, then the configuration, the scope and the state
+/// directory, each a single `histor.error.v1` before any scope; then one
+/// result per scope. `--via` prints them with an empty stderr; `--stdio`
+/// prints none and leaves one error when a scope failed.
+/// §FS-replica.9 items 1, 6 and 7 §FS-cli.5 item 2 §FS-cli.3 item 5
+fn send_on(
+    g: &Global,
+    path: &Path,
+    via: Option<Vec<OsString>>,
+    stdio: bool,
+    hold: Option<&str>,
+) -> Outcome {
+    let form = match over(g, via, stdio) {
+        Ok(f) => f,
+        Err(d) => return usage(d),
+    };
+    if let Some(h) = hold {
+        match config::duration(h, true) {
+            None => return usage("--hold takes a DURATION such as 24h or 48h, or 0"),
+            Some(n) if n < MIN_HOLD_HOURS && !std::io::stdin().is_terminal() => {
+                return usage("--hold below 24h needs a terminal on stdin");
+            }
+            Some(_) => {}
+        }
+    }
+    let c = match config::load(path) {
+        Ok(c) => c,
+        Err(why) => {
+            let d = format!("the configuration {} is refused: {}", path.display(), why.0);
+            return usage(d);
+        }
+    };
+    let Some(rows) = c.select(g.scope.as_deref()) else {
+        let d = "--scope names no row of the configuration";
+        return Outcome::refuse(ErrorEnv::new(OP, "scope_unknown", d).with_exit(2));
+    };
+    let dir = match StateDir::open(&c.state, &Process::current()) {
+        Ok(d) => d,
+        Err(Refusal::Usage(d)) => return usage(d),
+        Err(Refusal::Locked) => {
+            let d = "another send holds the state directory's lock";
+            return Outcome::refuse(ErrorEnv::new(OP, "lock_failed", d));
+        }
+    };
+    let reports = send::run(&c, &rows, &form, &dir);
+    let exit = output::exit(&reports);
+    if form == Over::Stdio {
+        return match reports.iter().find(|r| !r.ended.status.ok()) {
+            None => Outcome::answer(Vec::new()),
+            Some(r) => Outcome::refuse(failed(r)),
+        };
+    }
+    let stdout = reports
+        .iter()
+        .flat_map(|r| emit(g, &r.to_value()))
+        .collect();
+    Outcome {
+        exit,
+        ..Outcome::answer(stdout)
+    }
+}
+
+/// The one error a forced command leaves: the first failing scope's code,
+/// with no byte home sent. §FS-replica.9 item 7 §FS-replica.14 item 4
+fn failed(r: &Report) -> ErrorEnv {
+    let code = r.ended.code.unwrap_or("replica_refused");
+    let d = format!("scope {} ended {}", r.scope.hex(), r.ended.status.as_str());
+    ErrorEnv::new(OP, code, d).with_exit(1)
 }
 
 /// The fixed detail of each session refusal: never a byte the peer sent.

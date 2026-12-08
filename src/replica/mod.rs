@@ -1,23 +1,33 @@
 //! The replica's two sides, built on the store's one append path: the
-//! home's receiver and, later, the origin's sender. Nothing here writes a
+//! home's receiver and the origin's sender. Nothing here writes a
 //! vault's `HEAD`, and only `cli` depends on this module. §AR-replica
 
 pub mod admit_session;
 mod commit;
+pub mod config;
 pub mod control;
+mod cut;
 pub mod enroll;
 pub mod epoch;
+mod exchange;
 pub mod frame;
 pub mod guard;
 pub mod hello;
+mod judge;
 pub mod layout;
 pub mod ledger;
 pub mod limits;
 mod need;
+mod origin;
+pub mod output;
 pub mod proto;
 pub mod receive;
+mod repair;
+pub mod send;
 pub mod stage;
+pub mod state;
 pub mod state_frame;
+mod transport;
 mod unit;
 mod verdict;
 
@@ -32,9 +42,13 @@ mod ledger_tests;
 #[cfg(test)]
 mod limits_tests;
 #[cfg(test)]
+mod origin_tests;
+#[cfg(test)]
 mod proto_tests;
 #[cfg(test)]
 mod receive_tests;
+#[cfg(test)]
+mod sender_tests;
 #[cfg(test)]
 mod stage_tests;
 #[cfg(test)]

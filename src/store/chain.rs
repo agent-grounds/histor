@@ -19,6 +19,13 @@ use super::{
 use crate::model::ids::{ObjectId, RecordId, ScopeId, WorkId};
 use crate::model::trees::Tree;
 
+/// The path of a vault's `HEAD`, for a reader that opens it itself, as the
+/// sender's safe opener does; only this file writes it. §AR-store item 1
+/// §FS-replica.9 item 2
+pub fn head_path(vault: &Vault) -> std::path::PathBuf {
+    vault.head_file()
+}
+
 /// Reads `HEAD`: exactly `record:<64hex>` and a LF, else `head_missing`.
 /// §FS-vault.1
 pub fn read_head(vault: &Vault) -> Result<RecordId, Error> {

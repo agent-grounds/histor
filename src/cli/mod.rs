@@ -181,8 +181,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Cli, Outcome> 
 pub fn dispatch(cli: Cli) -> Outcome {
     let op = cli.verb.name();
     if let Verb::Replica(a) = &cli.verb {
-        let given = cli.scope.is_some() || cli.store.is_some() || cli.format.is_some() || cli.json;
-        if let Some(e) = replica::refuse_globals(a, given) {
+        if let Some(e) = replica::refuse_globals(a, &cli) {
             return Outcome::refuse(e);
         }
     }

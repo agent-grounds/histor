@@ -1,0 +1,259 @@
+//! The sender's state directory: one `histor.sender-state.v1` per scope, the
+//! run log, the rotation and the lock. It holds no key. Every write is a
+//! temporary file, fsync, rename and a directory fsync; `store::publish_file`
+//! needs a vault, so it is not reused. §FS-replica.9 item 6
+
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use super::guard::Process;
+use super::proto::{decimal, epoch, fields, object_id, opt, parse, Head};
+use crate::model::ids::{ObjectId, ScopeId};
+use crate::store::canonical;
+use crate::store::safe::{self, Rule};
+
+pub const SCHEMA: &str = "histor.sender-state.v1";
+
+/// The modes of every directory and file the sender writes. §FS-replica.9 item 6
+const DIR_MODE: u32 = 0o755;
+const FILE_MODE: u32 = 0o644;
+
+/// The cap of a state file read back.
+const CAP: u64 = 16 << 20;
+
+/// Why the state directory cannot be used: `usage` before any scope, or a
+/// second run's `lock_failed`. §FS-replica.9 item 6
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Usage(&'static str),
+    Locked,
+}
+
+/// One scope's durable state. The lists and the sticky code are kept as
+/// read; this build writes them empty. §FS-replica.9 item 6
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeState {
+    pub epoch: u64,
+    pub receipt: Option<Head>,
+    pub sticky: Value,
+    pub intents: Vec<Value>,
+    pub echo: Vec<Value>,
+    pub rejected: Vec<Value>,
+    /// The largest record sent. §FS-replica.9 item 9
+    pub record_bytes: u64,
+    /// The policy id home last refused as unpinned.
+    pub policy: Option<ObjectId>,
+}
+
+impl Default for ScopeState {
+    fn default() -> ScopeState {
+        ScopeState {
+            epoch: 1,
+            receipt: None,
+            sticky: Value::Null,
+            intents: Vec::new(),
+            echo: Vec::new(),
+            rejected: Vec::new(),
+            record_bytes: 0,
+            policy: None,
+        }
+    }
+}
+
+impl ScopeState {
+    pub fn to_value(&self) -> Value {
+        json!({
+            "schema": SCHEMA,
+            "epoch": canonical::decimal(self.epoch),
+            "receipt": self.receipt.as_ref().map(Head::to_value),
+            "sticky": self.sticky,
+            "intents": self.intents,
+            "echo": self.echo,
+            "rejected": self.rejected,
+            "capacity": {
+                "record_bytes": canonical::decimal(self.record_bytes),
+                "policy": self.policy.as_ref().map(ToString::to_string),
+            },
+        })
+    }
+
+    /// Decodes a state file strictly: exactly its fields, typed.
+    pub fn from_bytes(bytes: &[u8]) -> Option<ScopeState> {
+        let v = parse(bytes).ok()?;
+        let keys = [
+            "schema", "epoch", "receipt", "sticky", "intents", "echo", "rejected", "capacity",
+        ];
+        let m = fields(&v, &keys).ok()?;
+        let list = |k: &str| m[k].as_array().cloned();
+        let capacity = fields(&m["capacity"], &["record_bytes", "policy"]).ok()?;
+        let sticky = &m["sticky"];
+        (m["schema"] == SCHEMA && (sticky.is_null() || sticky.is_object())).then_some(())?;
+        Some(ScopeState {
+            epoch: epoch(&m["epoch"]).ok()?,
+            receipt: opt(&m["receipt"], Head::from_value).ok()?,
+            sticky: sticky.clone(),
+            intents: list("intents")?,
+            echo: list("echo")?,
+            rejected: list("rejected")?,
+            record_bytes: decimal(&capacity["record_bytes"]).ok()?,
+            policy: opt(&capacity["policy"], object_id).ok()?,
+        })
+    }
+}
+
+/// The state directory, its lock held for the run. §FS-replica.9 item 6
+pub struct StateDir {
+    root: PathBuf,
+    uid: u32,
+    _lock: File,
+}
+
+impl StateDir {
+    /// Opens `root`, creating it when absent, and refuses one that is not a
+    /// directory, another uid owns, or that is group- or world-writable;
+    /// then takes `<root>/lock` without waiting. §FS-replica.9 item 6
+    pub fn open(root: &Path, p: &Process) -> Result<StateDir, Refusal> {
+        let uid = p
+            .uids
+            .map(|(_, e)| e)
+            .ok_or(Refusal::Usage("the process's uid cannot be read"))?;
+        let absent =
+            matches!(fs::symlink_metadata(root), Err(e) if e.kind() == io::ErrorKind::NotFound);
+        if absent {
+            DirBuilder::new()
+                .mode(DIR_MODE)
+                .create(root)
+                .map_err(|_| Refusal::Usage("the state directory cannot be created"))?;
+        }
+        let meta = fs::symlink_metadata(root)
+            .map_err(|_| Refusal::Usage("the state directory cannot be read"))?;
+        if !meta.is_dir() {
+            return Err(Refusal::Usage("the state directory is not a directory"));
+        }
+        if meta.uid() != uid {
+            return Err(Refusal::Usage("another uid owns the state directory"));
+        }
+        if meta.mode() & 0o022 != 0 {
+            return Err(Refusal::Usage(
+                "the state directory is group- or world-writable",
+            ));
+        }
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(FILE_MODE)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(root.join("lock"))
+            .map_err(|_| Refusal::Locked)?;
+        lock.try_lock().map_err(|_| Refusal::Locked)?;
+        Ok(StateDir {
+            root: root.to_path_buf(),
+            uid,
+            _lock: lock,
+        })
+    }
+
+    fn scope_dir(&self, id: &ScopeId) -> PathBuf {
+        self.root.join("scopes").join(id.hex())
+    }
+
+    /// Reads a file of the directory, one this uid owns with one link; `None`
+    /// when it is absent.
+    fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        let rule = Rule {
+            owner: Some(self.uid),
+            one_link: true,
+        };
+        match safe::open(path, rule) {
+            Ok((f, _)) => safe::read_capped(f, CAP).map(Some),
+            Err(safe::Refusal::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(safe::Refusal::Io(e)) => Err(e),
+            Err(safe::Refusal::Case(c)) => Err(io::Error::other(c.as_str())),
+        }
+    }
+
+    /// A scope's state: the stored one, or a fresh one at epoch 1. A state
+    /// file that cannot be read or decoded is `io_failed`.
+    pub fn scope(&self, id: &ScopeId) -> Result<ScopeState, ()> {
+        match self.read(&self.scope_dir(id).join("state.json")) {
+            Ok(None) => Ok(ScopeState::default()),
+            Ok(Some(bytes)) => ScopeState::from_bytes(&bytes).ok_or(()),
+            Err(_) => Err(()),
+        }
+    }
+
+    /// Stores a scope's state durably. §FS-replica.9 item 6
+    pub fn store(&self, id: &ScopeId, s: &ScopeState) -> io::Result<()> {
+        let scopes = self.root.join("scopes");
+        let dir = self.scope_dir(id);
+        for d in [&scopes, &dir] {
+            match DirBuilder::new().mode(DIR_MODE).create(d) {
+                Ok(()) => File::open(d.parent().expect("under the root"))?.sync_all()?,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let bytes = canonical::to_bytes(&s.to_value()).map_err(io::Error::other)?;
+        durable(&dir, "state.json", &bytes)
+    }
+
+    /// Appends one canonical line `{at, result}` per scope to `log.jsonl`.
+    /// §FS-replica.9 item 6
+    pub fn log(&self, at: &str, results: &[Value]) -> io::Result<()> {
+        let mut lines = Vec::new();
+        for r in results {
+            let line = canonical::to_bytes(&json!({"at": at, "result": r}));
+            lines.extend(line.map_err(io::Error::other)?);
+        }
+        let mut f = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(FILE_MODE)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(self.root.join("log.jsonl"))?;
+        f.write_all(&lines)?;
+        f.sync_data()
+    }
+
+    /// The scope the next run offers first, if one is stored.
+    pub fn rotation(&self) -> Option<ScopeId> {
+        let bytes = self.read(&self.root.join("rotation")).ok()??;
+        let text = std::str::from_utf8(&bytes).ok()?;
+        ScopeId::from_hex(text.strip_suffix('\n')?)
+    }
+
+    pub fn set_rotation(&self, id: &ScopeId) -> io::Result<()> {
+        durable(&self.root, "rotation", format!("{}\n", id.hex()).as_bytes())
+    }
+}
+
+/// Writes `name` in `dir`: a temporary file beside it, fsync, rename and a
+/// directory fsync. A temporary file a crash left is replaced here.
+/// §FS-replica.9 item 6 §FS-replica.14 item 5
+fn durable(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    let wrote = (|| {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(FILE_MODE)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        failpoint!("send.mid_state_rename" if name == "state.json");
+        fs::rename(&tmp, dir.join(name))
+    })();
+    if wrote.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    wrote?;
+    File::open(dir)?.sync_all()
+}
