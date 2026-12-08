@@ -3283,6 +3283,15 @@ nothing in an origin vault. Every example here is synthetic.
    repair page is no unit: neither frame may come before its empty page. A `refused` frame that names a scope ends that scope: home reads
    and discards the object, `gone`, data and `abort` frames the sender had
    already sent, and the sender's next frame after them is its `next`.
+   The sender reads nothing between a page's answers, so one that leaves a
+   unit by `abort` before home's empty page may not have read home's refusal
+   of the scope, sent at an earlier answer of that page: it sends the
+   scope's `next` and nothing else of it ([§FS-replica.5](requirements.md#5-commit-units) item 2),
+   and the first frame it reads after that `next`, in a later scope or, past
+   the last, in the 10 s it waits after `bye` ([§FS-replica.1](requirements.md#1-roles-and-forms) item 1),
+   may be that refusal. It is no frame outside the protocol: it ends the
+   scope with home's code in place of `sent` or `held`, never in place of a
+   code of the sender's own, and the sender reads on.
 5. An unknown frame type, a frame out of sequence or a length over its cap
    ends the session with a scope-less `refused{protocol_violation}`. A record
    frame longer than the session's `max_record_bytes` is the one exception:
@@ -3320,7 +3329,9 @@ nothing in an origin vault. Every example here is synthetic.
    erasure that targets an object of the current unit sends `abort`, restarts
    from the new cut and counts in `erased_in_flight`. A session sends no
    record past its hello's offer, so a unit that the new erasure extends past
-   the offer waits for a later session. A missing object that
+   the offer waits for a later session, and so does a unit aborted before
+   home's empty page, whose scope home may have refused at an earlier answer
+   of that page ([§FS-replica.4](requirements.md#4-protocol) item 4). A missing object that
    no erasure withholds is `bytes_missing`.
 3. A unit is eligible only when every record in it has passed the hold
    ([§FS-replica.9](requirements.md#9-the-sender) item 3).
@@ -3627,7 +3638,9 @@ nothing in an origin vault. Every example here is synthetic.
    held bytes, objects that only records
    past the offer name, for a target of an erasure in the receipted range, or
    for a carried id. Any other request, or a frame outside the protocol, is
-   `replica_refused` with detail `protocol_violation`, and the session ends;
+   `replica_refused` with detail `protocol_violation`, and the session ends,
+   though home's refusal of a scope the sender left before home's empty page,
+   read late, is no such frame ([§FS-replica.4](requirements.md#4-protocol) item 4);
    a code the sender does not know, or one only the sender judges
    (`replica_behind`, `replica_diverged`, `replica_home_regressed`,
    `origin_rewritten`, `origin_file_refused`, `transport_failed`, `usage`,
