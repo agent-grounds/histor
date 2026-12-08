@@ -306,6 +306,7 @@ pub fn check_archives(
                     detail,
                 )),
                 Ok(Native::Unsupported(u)) if u == native::NOT_INSTALLED => unchecked(&u),
+                Ok(Native::NotStarted(why)) => unchecked(&why),
                 Ok(_) => {}
                 Err(e) => unchecked(&format!("its copy could not be staged: {}", e.detail)),
             }

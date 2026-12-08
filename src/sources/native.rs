@@ -19,18 +19,25 @@ pub enum Native {
     Verified,
     Unsupported(String),
     Failed(String),
+    /// A verifier was found but none of its paths started, so nothing read
+    /// the archive: never a rejection. §FS-verify.2 item 3
+    NotStarted(String),
 }
 
 /// Why an archive went unverified when no verifier is installed.
 pub const NOT_INSTALLED: &str = "no native verifier is installed";
 
+/// Why an archive went unverified when no verifier found could be started.
+pub const NOT_STARTED: &str = "no native verifier could be started";
+
 /// The search path `execvp` uses when `PATH` is unset.
 const DEFAULT_PATH: &str = "/bin:/usr/bin";
 
 /// The installed native verifier: every regular file named `rhei` in `PATH`
-/// with an execute bit, in search order. Each is tried in turn as `execvp`
-/// tries them, so one this user cannot run is passed over for the next, and
-/// only these paths are ever run. §FS-verify.2 item 3
+/// with an execute bit, in search order. Each is tried in turn until one
+/// starts, so one this user cannot run, or one the kernel cannot execute, is
+/// passed over for the next, and only these paths are ever run.
+/// §FS-verify.2 item 3
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verifier(Vec<PathBuf>);
 
@@ -74,14 +81,16 @@ fn reason_codes(v: &Value, out: &mut Vec<String>) {
 }
 
 /// Runs `PROGRAM verify TAR --digest DIGEST --json` with the first of the
-/// verifier's paths that starts, passing over one that is gone or that this
-/// user may not run, as `execvp` does. None started is `unsupported` as no
-/// verifier at all, unless one was refused, which fails as `execvp`'s
-/// EACCES does. A verifier that refuses the invocation or cannot read the
-/// archive is `unsupported`, never verified; any other rejection is a
-/// failure. §FS-keep.6 items 2-3 §FS-verify.2 item 3
+/// verifier's paths that starts, passing over every one that does not: gone
+/// since it was found, not this user's to run, or not a program the kernel
+/// executes, since a file with no `#!` line is never handed to `/bin/sh`.
+/// With all of them gone it is `unsupported` as no verifier at all; with
+/// none started otherwise it is `NotStarted`, naming the first other reason.
+/// A verifier that refuses the invocation or cannot read the archive is
+/// `unsupported`, never verified; any other rejection is a failure.
+/// §FS-keep.6 items 2-3 §FS-verify.2 item 3
 pub fn verify_archive(verifier: &Verifier, tar: &Path, digest: &str) -> Native {
-    let mut denied = None;
+    let mut why = None;
     for program in &verifier.0 {
         let out = Command::new(program)
             .arg("verify")
@@ -92,14 +101,13 @@ pub fn verify_archive(verifier: &Verifier, tar: &Path, digest: &str) -> Native {
         match out {
             Ok(o) => return judge(o),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                denied.get_or_insert(e);
+            Err(e) => {
+                why.get_or_insert(e);
             }
-            Err(e) => return Native::Failed(format!("rhei verify: {e}")),
         }
     }
-    match denied {
-        Some(e) => Native::Failed(format!("rhei verify: {e}")),
+    match why {
+        Some(e) => Native::NotStarted(format!("{NOT_STARTED}: {e}")),
         None => Native::Unsupported(NOT_INSTALLED.into()),
     }
 }
@@ -222,10 +230,10 @@ mod tests {
         assert_eq!(find(&none), None);
     }
 
-    /// As `execvp` does, a `rhei` this user may not run, or one that is gone
-    /// by the time it is started, is passed over for the next; with none
-    /// started, a refused one fails and a gone one is no verifier at all.
-    /// §FS-verify.2 item 3
+    /// A `rhei` this user may not run, one the kernel cannot execute, or one
+    /// that is gone by the time it is started is passed over for the next;
+    /// with none started, all gone is no verifier at all, and otherwise it is
+    /// not started, naming why, never a rejection. §FS-verify.2 item 3
     #[test]
     fn a_verifier_that_does_not_start_is_passed_over() {
         let t = TempDir::new("native-start");
@@ -233,22 +241,31 @@ mod tests {
         let denied = script(&t.0.join("denied"), "rhei", "exit 1", 0o655);
         let gone = script(&t.0.join("gone"), "rhei", "exit 1", 0o755);
         fs::write(&gone, "#!/nonexistent/interpreter\n").unwrap();
+        // No `#!` line: `execvp` would run it through `/bin/sh`.
+        let bare = script(&t.0.join("bare"), "rhei", "", 0o755);
+        fs::write(&bare, "exit 0\n").unwrap();
         let works = script(&t.0.join("works"), "rhei", "exit 0", 0o755);
         let tar = t.0.join("a.tar");
         let run = |paths: &[&PathBuf]| {
             let v = Verifier(paths.iter().map(|p| p.to_path_buf()).collect());
             verify_archive(&v, &tar, "d")
         };
+        let not_started = |n: &Native, why: &str| {
+            let want = format!("{NOT_STARTED}: {why}");
+            assert!(
+                matches!(n, Native::NotStarted(d) if d.starts_with(&want)),
+                "{n:?}"
+            );
+        };
         assert_eq!(run(&[&gone, &works]), Native::Verified);
         assert_eq!(run(&[&gone]), Native::Unsupported(NOT_INSTALLED.into()));
+        assert_eq!(run(&[&bare, &gone, &works]), Native::Verified);
+        not_started(&run(&[&gone, &bare]), "Exec format error");
         // A superuser may run any file with an execute bit.
         if Command::new(&denied).status().is_err() {
             assert_eq!(run(&[&denied, &gone, &works]), Native::Verified);
-            let refused = run(&[&denied, &gone]);
-            assert!(
-                matches!(&refused, Native::Failed(d) if d.contains("ermission denied")),
-                "{refused:?}"
-            );
+            not_started(&run(&[&denied, &gone]), "Permission denied");
+            not_started(&run(&[&denied, &bare]), "Permission denied");
         }
     }
 

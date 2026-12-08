@@ -813,14 +813,16 @@ fn archive(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     let members = rhei::archive_members(&id, &bytes)
         .map_err(|d| ErrorEnv::new(OP, "native_verify_failed", d))?;
     let native = match verify_held(&w, tar, &bytes, &digest)? {
-        Native::Failed(d) => return Err(ErrorEnv::new(OP, "native_verify_failed", d)),
+        Native::Failed(d) | Native::NotStarted(d) => {
+            return Err(ErrorEnv::new(OP, "native_verify_failed", d))
+        }
         n => n,
     };
     let mut p = Part::new(target.clone(), Hold::Held);
     let (state, verdict, detail) = match &native {
         Native::Verified => ("present", "verified", String::new()),
         Native::Unsupported(d) => ("unsupported", "unsupported", d.clone()),
-        Native::Failed(_) => unreachable!("refused above"),
+        Native::Failed(_) | Native::NotStarted(_) => unreachable!("refused above"),
     };
     p.coverage
         .push(coverage(&target, "native-verify", state, &detail));

@@ -77,10 +77,12 @@ fn a_missing_verifier_is_unchecked_and_stages_nothing() {
     );
 }
 
-/// §FS-verify.2 item 3: an archive no verifier was shown is reported
-/// unchecked, whether its copy could not be staged or no `rhei` found
-/// started; a `rhei` this user may not run is passed over for the next, and
-/// the name a tree entry gives an archive never keeps it from its verifier.
+/// §FS-verify.2 item 3 §FS-verify.3: an archive no verifier was shown is
+/// reported unchecked and verify answers `ok`, whether its copy could not be
+/// staged or no `rhei` found started, never `native_verify_failed` as if one
+/// had read it; a `rhei` this user may not run, or one with no `#!` line, is
+/// passed over for the next, and the name a tree entry gives an archive
+/// never keeps it from its verifier.
 #[test]
 fn an_archive_no_verifier_was_shown_is_unchecked() {
     let env = Env::new("unshown");
@@ -137,9 +139,22 @@ fn an_archive_no_verifier_was_shown_is_unchecked() {
     );
     assert!(r.2[0].starts_with("native verification: its copy could not be staged: "));
 
+    let not_started = "native verification: no native verifier could be started: ";
+    let bare = rhei(&env.dir, "bare", "", 0o755);
+    fs::write(bare.join("rhei"), "exit 0\n").unwrap();
+    assert_eq!(verify(&[&bare, &rejecting], &stage), rejected);
+    let want = format!("{not_started}Exec format error (os error 8)");
+    assert_eq!(verify(&[&bare], &stage), unchecked(0, &want));
+
     // Its owner may not run it, though others may; a superuser runs it.
     let denied = rhei(&env.dir, "denied", "exit 0", 0o655);
     if Command::new(denied.join("rhei")).status().is_err() {
         assert_eq!(verify(&[&denied, &gone, &rejecting], &stage), rejected);
+        let want = format!("{not_started}Permission denied (os error 13)");
+        assert_eq!(verify(&[&denied], &stage), unchecked(0, &want));
+        assert_eq!(
+            verify(&[&denied, &gone, &bare], &stage),
+            unchecked(0, &want)
+        );
     }
 }
