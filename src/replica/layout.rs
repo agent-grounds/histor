@@ -64,11 +64,24 @@ pub fn control_epoch(control: &Path, scope: &ScopeId, epoch: u64) -> PathBuf {
         .join(format!("{}.json", epoch_name(scope, epoch)))
 }
 
+/// The acknowledgements' directory, `<control>/acks/`. §FS-replica.10 item 4
+pub fn control_acks(control: &Path) -> PathBuf {
+    control.join("acks")
+}
+
 /// An acknowledgement, `<control>/acks/<scope_id>.e<N>.<intent hex>.json`.
 /// §FS-replica.10 item 4
 pub fn control_ack(control: &Path, scope: &ScopeId, epoch: u64, intent: &RecordId) -> PathBuf {
     let name = format!("{}.{}.json", epoch_name(scope, epoch), intent.hex());
-    control.join("acks").join(name)
+    control_acks(control).join(name)
+}
+
+/// The scope id, epoch and intent an acknowledgement's name gives, when it
+/// is one in exactly the form [`control_ack`] makes. §FS-replica.10 item 5
+pub fn parse_ack_name(name: &str) -> Option<(ScopeId, u64, RecordId)> {
+    let (epoch, intent) = name.strip_suffix(".json")?.rsplit_once('.')?;
+    let (scope, n) = parse_epoch_name(epoch)?;
+    Some((scope, n, RecordId::from_hex(intent)?))
 }
 
 /// The organization's resume record, `<control>/resume/<organization>.json`.
@@ -176,6 +189,19 @@ mod tests {
             "x.e1",
         ] {
             assert_eq!(parse_epoch_name(bad), None, "{bad}");
+        }
+        let r = RecordId::from_hex(&"9".repeat(64)).unwrap();
+        let ack = control_ack(Path::new("/c"), &a, 3, &r);
+        let name = ack.file_name().unwrap().to_str().unwrap();
+        assert_eq!(parse_ack_name(name), Some((a.clone(), 3, r.clone())));
+        for bad in [
+            format!("{name}.sig"),
+            name.replace(".e3.", ".e03."),
+            name.replace(".json", ".JSON"),
+            format!("{}.e3.{}.json", a.hex(), "9".repeat(63)),
+            format!("{}.{}.json", a.hex(), "9".repeat(64)),
+        ] {
+            assert_eq!(parse_ack_name(&bad), None, "{bad}");
         }
         assert!(is_session_name(&"a".repeat(32)));
         assert!(!is_session_name(&"A".repeat(32)));

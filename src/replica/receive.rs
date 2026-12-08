@@ -12,6 +12,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
+use super::acks;
 use super::admit_session::{self, Session};
 use super::control::Suspension;
 use super::enroll::{Enrollment, Receiver};
@@ -224,10 +225,15 @@ fn session(
     })?;
     let suspended = Suspension::read(&entry.control);
     let ledger = admit_session::ledger(entry);
+    acks::echoed(entry, &hello.acked);
+    let mut relay = acks::Relay::read(entry, &hello.scopes, p);
     let (mut unenrolled, mut scopes) = (0, Vec::with_capacity(hello.scopes.len()));
     for o in &hello.scopes {
         let (state, opened) = verdict::state(entry, p, hello.max_record_bytes, o, &suspended);
+        let mut state = relay.fill(state);
         frame::write_json(w, Type::State, &state.to_value()).map_err(|_| "io_failed")?;
+        // What it relayed is sent; admission keeps none of it. §FS-replica.10 item 5
+        (state.acks, state.resume) = (Vec::new(), None);
         match entry.row(&o.scope) {
             None => unenrolled += 1,
             Some(row) => {

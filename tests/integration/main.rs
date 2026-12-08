@@ -37,6 +37,7 @@ mod replica_open;
 mod replica_pair;
 mod replica_peer;
 mod replica_receive;
+mod replica_relay;
 mod replica_repair;
 mod replica_resume;
 mod replica_send;
