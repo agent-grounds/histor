@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use sha2::{Digest, Sha256};
 
 use super::vault::Vault;
-use super::{ensure_dir, fsync_dir, publish_file, staging_name, Error};
+use super::{ensure_dir, fsync_renamed, publish_file, staging_name, Error};
 use crate::model::ids::{hex, ObjectId};
 
 /// The zstd level histor writes; compression parameters are not hashed.
@@ -155,7 +155,7 @@ pub fn place(vault: &Vault, mut s: Staged) -> Result<ObjectId, Error> {
     ensure_dir(vault, dir)?;
     fs::rename(&s.tmp, &target).map_err(|e| Error::io("publish", e))?;
     s.published = true;
-    fsync_dir(dir)?;
+    fsync_renamed(vault, &target)?;
     Ok(id)
 }
 

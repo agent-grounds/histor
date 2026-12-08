@@ -13,7 +13,7 @@ use super::records::{ErasureHeader, Kind, Record};
 use super::testing::TempDir;
 use super::vault::{self, Modes, Vault};
 use super::view::{Pins, SessionView};
-use super::{lock, objects, records, Error, Store};
+use super::{lock, objects, records, Error, Store, FAIL_FSYNC_AFTER};
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
 use crate::model::trees::{Entry, Mode, Tree};
 

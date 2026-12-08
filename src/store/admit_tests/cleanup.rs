@@ -1,5 +1,6 @@
 //! What a refusal leaves: nothing of its unit, whichever step refused it.
-//! A `HEAD` or a record that fails to publish, a buffer judged unfit after
+//! A `HEAD` or a record that fails to publish, a record or an object whose
+//! directory fsync fails after its rename, a buffer judged unfit after
 //! others, and an object over the cap. §FS-replica.14 item 5
 //! §FS-replica.13 items 2 and 3
 
@@ -54,6 +55,52 @@ fn a_record_that_fails_to_publish_takes_the_units_files_along() {
     assert_eq!(h.files(), before);
     assert!(objects::held(&h.store.vault, &held));
     assert!(!objects::held(&h.store.vault, &objects::hash(b"one")));
+}
+
+/// Runs `f` with the directory fsync after a rename into `target` failing.
+fn failing_fsync_after<T>(target: PathBuf, f: impl FnOnce() -> T) -> T {
+    FAIL_FSYNC_AFTER.with(|t| t.replace(Some(target)));
+    let out = f();
+    FAIL_FSYNC_AFTER.with(|t| t.replace(None));
+    out
+}
+
+/// §FS-replica.14 item 5: a record renamed into place whose directory
+/// fsync then fails is the unit's too, and goes with the unit's earlier
+/// record and the objects it created; a retry admits.
+#[test]
+fn a_record_whose_fsync_fails_after_its_rename_goes_with_the_unit() {
+    let mut h = home("admit-record-fsync");
+    let g = h.tip();
+    let before = h.files();
+    let r1 = capture(&g, b"one", &[]);
+    let r2 = capture(&tip(&r1), b"two", &[]);
+    let unit = h.unit(&[&r1, &r2], &[POLICY, b"one", b"two"]);
+    let second = records::path(&h.store.vault, &tip(&r2).0);
+    let err = failing_fsync_after(second, || h.admit(&unit)).unwrap_err();
+    assert_eq!(err.code, "io_failed", "{}", err.detail);
+    assert_eq!(h.store.head().unwrap(), g.0);
+    assert_eq!(h.files(), before);
+    assert_eq!(h.admit(&unit).unwrap().record, tip(&r2).0);
+}
+
+/// §FS-replica.14 item 5: an object renamed into place whose directory
+/// fsync then fails was created by the unit, and is removed with it.
+#[test]
+fn an_object_whose_fsync_fails_after_its_rename_is_removed() {
+    let mut h = home("admit-object-fsync");
+    let g = h.tip();
+    let before = h.files();
+    let r = capture(&g, b"one", &[]);
+    let unit = h.unit(&[&r], &[POLICY, b"one"]);
+    let first = objects::path(&h.store.vault, &policy());
+    let err = failing_fsync_after(first, || h.admit(&unit)).unwrap_err();
+    assert_eq!(err.code, "io_failed", "{}", err.detail);
+    assert_eq!(h.store.head().unwrap(), g.0);
+    assert_eq!(h.files(), before);
+    assert!(!objects::held(&h.store.vault, &policy()));
+    assert!(h.tmp_is_empty());
+    assert_eq!(h.admit(&unit).unwrap().record, tip(&r).0);
 }
 
 /// §FS-replica.6 item 6: every buffer is judged before the first is

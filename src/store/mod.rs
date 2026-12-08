@@ -154,6 +154,23 @@ pub fn fsync_dir(dir: &Path) -> Result<(), Error> {
         .map_err(|e| Error::io(&format!("fsync {}", dir.display()), e))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A target whose directory fsync fails after its rename, as EIO would.
+    pub static FAIL_FSYNC_AFTER: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// fsyncs the directory a rename just put `target` in, which a test can
+/// make fail for one target. §FS-append.1 step 5 §FS-replica.14 item 5
+pub fn fsync_renamed(vault: &Vault, target: &Path) -> Result<(), Error> {
+    #[cfg(test)]
+    if FAIL_FSYNC_AFTER.with(|t| t.borrow().as_deref() == Some(target)) {
+        return Err(Error::new("io_failed", "simulated fsync after a rename"));
+    }
+    fsync_dir(target.parent().unwrap_or(vault.root()))
+}
+
 /// Creates `dir` in `vault` if missing, with the vault's directory mode, and
 /// when it was created fsyncs its parent. §FS-replica.3 item 5
 pub fn ensure_dir(vault: &Vault, dir: &Path) -> Result<(), Error> {
@@ -235,7 +252,7 @@ fn replace_from(
         let _ = fs::remove_file(&staged);
     }
     renamed?;
-    Ok(fsync_dir(dir).err())
+    Ok(fsync_renamed(vault, target).err())
 }
 
 /// An open vault, for reading and for the one append path in [`chain`].
