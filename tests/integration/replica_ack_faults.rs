@@ -31,19 +31,25 @@ fn two(tag: &str) -> (Origin, String, String, String, String, Value) {
 }
 
 /// Answers each scope of the hello with `frame` of its id, then reads one
-/// `next` per scope and `bye`: no unit frame comes between them.
-fn answer(o: &Origin, frame: impl Fn(&str) -> Value) -> (i32, Vec<Value>) {
+/// `next` per scope and `bye`: no unit frame comes between them. The
+/// exit, the results and the scopes in the order the hello offered them.
+fn answer(o: &Origin, frame: impl Fn(&str) -> Value) -> (i32, Vec<Value>, Vec<String>) {
     let mut p = o.stdio(&[]);
     let hello = p.expect(HELLO);
-    let scopes = hello["scopes"].as_array().unwrap();
-    for offered in scopes {
-        p.send(STATE, &frame(offered["scope"].as_str().unwrap()));
+    let offered: Vec<String> = hello["scopes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["scope"].as_str().unwrap().to_string())
+        .collect();
+    for id in &offered {
+        p.send(STATE, &frame(id));
     }
-    for _ in scopes {
+    for _ in &offered {
         p.expect(NEXT);
     }
     p.expect(BYE);
-    (p.finish().0, o.logged())
+    (p.finish().0, o.logged(), offered)
 }
 
 fn ended(results: &[Value], scope: &str) -> (Value, Value, Value) {
@@ -55,22 +61,35 @@ fn refused() -> (Value, Value, Value) {
     (json!("refused"), json!("replica_refused"), Value::Null)
 }
 
-/// The fault is recorded, and the run held, before any scope's unit: a
-/// scope whose verdict is `send` gets `next` with no unit, and its receipt
-/// does not move.
+/// The fault is recorded, and the run held, before any scope's unit,
+/// whichever scope the hello offers first: a scope whose verdict is `send`
+/// gets `next` with no unit, and its receipt does not move, offered after
+/// the scope the fault is found on or before it.
 #[test]
 fn a_forged_acknowledgement_holds_every_unit_of_its_run() {
-    let (o, s, t, a, _, forged) = two("acks-before-units");
-    let (exit, results) = answer(&o, |id| match id == s {
-        true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
-        false => state(&t, "send", Value::Null),
-    });
-    assert_eq!(exit, 1);
-    assert_eq!(ended(&results, &t), refused(), "held by the organization");
-    assert_eq!(ended(&results, &s), refused());
-    let t_state = o.state.join("scopes").join(&t).join("state.json");
-    assert!(!t_state.exists(), "no receipt was stored for it");
-    assert!(o.state.join("faults.json").exists());
+    for sending_first in [false, true] {
+        let (o, s, t, a, _, forged) = two(&format!("acks-before-units-{sending_first}"));
+        if sending_first {
+            // The rotation offers `other` first. §FS-replica.9 item 6
+            fs::create_dir_all(&o.state).unwrap();
+            fs::write(o.state.join("rotation"), format!("{t}\n")).unwrap();
+        }
+        let (exit, results, offered) = answer(&o, |id| match id == s {
+            true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
+            false => state(&t, "send", Value::Null),
+        });
+        let order = match sending_first {
+            true => [t.clone(), s.clone()],
+            false => [s.clone(), t.clone()],
+        };
+        assert_eq!(offered, order, "the order the hello offers");
+        assert_eq!(exit, 1);
+        assert_eq!(ended(&results, &t), refused(), "held by the organization");
+        assert_eq!(ended(&results, &s), refused());
+        let t_state = o.state.join("scopes").join(&t).join("state.json");
+        assert!(!t_state.exists(), "no receipt was stored for it");
+        assert!(o.state.join("faults.json").exists());
+    }
 }
 
 /// The scope the fault was found on ends `refused` with the fault's code
@@ -79,13 +98,13 @@ fn a_forged_acknowledgement_holds_every_unit_of_its_run() {
 #[test]
 fn a_fault_ends_every_scope_refused_but_one_whose_own_code_sticks() {
     let (o, s, t, a, t1, forged) = two("acks-own-code");
-    let (exit, _) = answer(&o, |id| match id == s {
+    let (exit, _, _) = answer(&o, |id| match id == s {
         true => state(&s, "noop", head_of(2, &a)),
         false => state(&t, "noop", head_of(1, &t1)),
     });
     assert_eq!(exit, 0, "both receipts are taken up");
 
-    let (exit, results) = answer(&o, |id| match id == s {
+    let (exit, results, _) = answer(&o, |id| match id == s {
         true => {
             let mut v = relaying(&s, "diverged", head_of(2, &a), vec![forged.clone()]);
             v["fork_seq"] = json!("2");
@@ -102,7 +121,7 @@ fn a_fault_ends_every_scope_refused_but_one_whose_own_code_sticks() {
     );
     assert_eq!(ended(&results, &t), regressed);
 
-    let (_, results) = answer(&o, |id| match id == s {
+    let (_, results, _) = answer(&o, |id| match id == s {
         true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
         false => refused_state(&t, "home_suspended"),
     });
@@ -113,13 +132,13 @@ fn a_fault_ends_every_scope_refused_but_one_whose_own_code_sticks() {
 #[test]
 fn a_fault_ends_a_scope_home_refused_with_its_code() {
     let (o, s, t, a, t1, forged) = two("acks-home-refused");
-    let (exit, _) = answer(&o, |id| match id == s {
+    let (exit, _, _) = answer(&o, |id| match id == s {
         true => state(&s, "noop", head_of(2, &a)),
         false => state(&t, "noop", head_of(1, &t1)),
     });
     assert_eq!(exit, 0, "both receipts are taken up");
 
-    let (_, results) = answer(&o, |id| match id == s {
+    let (_, results, _) = answer(&o, |id| match id == s {
         true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
         false => refused_state(&t, "home_suspended"),
     });
@@ -134,7 +153,7 @@ fn a_fault_that_cannot_be_recorded_ends_the_run_io_failed() {
     // A directory where the fault's temporary file goes: no fault is read,
     // and none can be written.
     fs::create_dir_all(o.state.join("faults.json.tmp")).unwrap();
-    let (exit, results) = answer(&o, |id| match id == s {
+    let (exit, results, _) = answer(&o, |id| match id == s {
         true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
         false => state(&t, "noop", head_of(1, &t1)),
     });
