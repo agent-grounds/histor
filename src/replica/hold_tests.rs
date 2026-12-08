@@ -119,3 +119,37 @@ fn the_observations_file_decodes_strictly() {
         "past the cap"
     );
 }
+
+/// §FS-replica.9 item 4: a scope whose chain left its observations still
+/// merges past the cap, though nothing is pruned, so it stores no more
+/// than it reads back: the oldest off-chain head goes, the cut is kept and
+/// the next run reads the file and finds the scope rewritten again.
+#[test]
+fn a_rewritten_scope_still_merges_past_the_cap() {
+    use std::os::unix::fs::MetadataExt;
+
+    use super::cut::Chain;
+    use super::guard::Process;
+    use super::hold::observe;
+    use super::origin::Origin;
+    use super::state::StateDir;
+    use crate::model::ids::ScopeId;
+    use crate::store::{chain, testing::TempDir, vault::Vault};
+
+    let t = TempDir::new("hold-rewritten-cap");
+    let v = Vault::create(&t.0.join("v")).unwrap();
+    let scope = ScopeId::from_hex(&"7".repeat(32)).unwrap();
+    chain::genesis(&v, &scope).unwrap();
+    let uid = std::fs::metadata(v.root()).unwrap().uid();
+    let c = Chain::read(&Origin::new(v.root(), uid, 1 << 16), &scope).unwrap();
+    let dir = StateDir::open(&t.0.join("state"), &Process::current()).unwrap();
+    let off = Observations((1..=MAX as u64).map(|s| seen(s, s)).collect());
+    dir.store_observations(&scope, &off).unwrap();
+    for run in 0..2 {
+        let seen = observe(&dir, &scope, &c, None, (hours(24), at(MAX as u64 + 1))).unwrap();
+        assert_eq!(seen.rewritten, Some(true), "run {run}");
+        let kept = dir.observations(&scope).unwrap().0;
+        assert_eq!(kept.len(), MAX, "run {run}");
+        assert_eq!((kept[0].seq, kept.last().unwrap().head()), (2, c.head()));
+    }
+}

@@ -124,7 +124,8 @@ impl Observations {
     }
 
     /// Merges the oldest adjacent pair while past [`MAX`], keeping the later
-    /// head and the later `first_seen`. Whether any was. §FS-replica.9 item 4
+    /// head and the later `first_seen`, whether or not the chain still holds
+    /// the older head. Whether any was. §FS-replica.9 item 4
     pub fn merge(&mut self) -> bool {
         let merged = self.0.len() > MAX;
         while self.0.len() > MAX {
@@ -190,8 +191,9 @@ pub struct Seen {
 }
 
 /// Checks ancestry and records the cut durably, before the transport
-/// starts; a chain that left what was observed is pruned of nothing. A
-/// state that cannot be read or written is `io_failed`.
+/// starts; a chain that left what was observed is pruned of nothing, and
+/// merged past [`MAX`] all the same. A state that cannot be read or written
+/// is `io_failed`.
 /// §FS-replica.9 items 3-4
 pub fn observe(
     dir: &StateDir,

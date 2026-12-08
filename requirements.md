@@ -3677,9 +3677,14 @@ nothing in an origin vault. Every example here is synthetic.
    longer. A `HEAD` read again during the session that left the cut's chain
    ([§FS-replica.5](requirements.md#5-commit-units) item 2) is `origin_rewritten` too, and sticks the same
    way. The cut is observed even then, and nothing is pruned. Otherwise the
-   sender prunes observations at or below the receipt and, past 4096, merges
-   the oldest adjacent pair, keeping the later head and the later
-   `first_seen`. A fork made and undone between two runs is not seen, and neither is a
+   sender prunes observations at or below the receipt. Rewritten or not,
+   past 4096 it merges the oldest adjacent pair, keeping the later head and
+   the later `first_seen`, so it never stores more observations than it
+   reads back (item 6). A merge drops the older head whether or not the
+   chain still holds it: past 4096 heads observed while the scope is
+   rewritten, the oldest off the chain are kept no longer, nor moved to
+   evidence when an epoch is accepted ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 3), and the scope's
+   sticky code, kept in its state, still says the rewrite. A fork made and undone between two runs is not seen, and neither is a
    history substituted before the sender's first observation of a scope: an
    origin already rewritten then shows a consistent chain, and the first
    observation trusts it.
