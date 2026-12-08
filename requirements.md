@@ -1241,13 +1241,13 @@ Histor-Work: histor:v1:<32hex>
    it as produced: a head the forge reports that no keep bound to the work,
    as one an unhooked commit or the forge's "Update branch" made, is
    `review_absent` until its review is recorded, never left out of a
-   `complete` answer. Only a supersession recorded after every observation
-   that names it as its pull request's head leaves it out: a
-   `superseded-code` row for it in a record later in chain order than the
-   newest of those observations. One recorded before, or by the same
-   record, does not, so a head the forge still reports after a keep declared
-   it rewritten, as when the push of its successor never landed, is graded,
-   and so is one a later `produced` keep names again.
+   `complete` answer. No `superseded-code` row leaves it out, whenever it
+   was recorded: a keep that declares the head rewritten says what the
+   branch holds, not what the forge ships, so the head stays graded until
+   an observation of the pull request names another one, and a merged pull
+   request's head stays graded for good. Only a pull request whose newest
+   observation's `state` is `closed`, one closed without merging, ships
+   nothing, and its head is not graded.
    [§DF-pr-head-is-a-head](docs/decisions/functional/pr-head-is-a-head.md#df-pr-head-is-a-head-a-pull-requests-head-is-a-head-of-every-work-it-is-part-of)
    A revision that `lands` a pull request
    is also covered by a `reviewed-code` row for that pull request's

@@ -51,19 +51,40 @@ fn keep(env: &Env, args: &[&str]) {
     );
 }
 
-/// Observes the pull request as the forge reports it, its body the block of
-/// work `w`.
-fn observe(env: &Env, w: &str, state: &str, base: &str, head: &str, merge: Option<&str>) {
+/// Observes pull request `pr` as the forge reports it, its body the block of
+/// work `w`, and returns the keep's status.
+fn observe_pr(
+    env: &Env,
+    pr: &str,
+    w: &str,
+    state: &str,
+    heads: [&str; 2],
+    merge: Option<&str>,
+) -> String {
     let block = env.histor(&["trace", "--scope", "demo", w, "--format", "pr"]);
     assert_eq!(block.code, 0, "{}", block.out());
-    let pr = json!({
+    let v = json!({
         "state": state, "body": String::from_utf8(block.stdout).unwrap(),
-        "baseRefName": "main", "baseRefOid": base, "headRefName": "f",
-        "headRefOid": head, "mergeCommit": merge.map(|m| json!({"oid": m})),
+        "baseRefName": "main", "baseRefOid": heads[0], "headRefName": "f",
+        "headRefOid": heads[1], "mergeCommit": merge.map(|m| json!({"oid": m})),
     });
     let pull = env.dir.join("pull.json");
-    fs::write(&pull, pr.to_string()).unwrap();
-    keep(env, &[PR, "--from-json", pull.to_str().unwrap()]);
+    fs::write(&pull, v.to_string()).unwrap();
+    let args = ["--json", "keep", "--scope", "demo", pr, "--from-json"];
+    let r = env.histor(&[&args[..], &[pull.to_str().unwrap()]].concat());
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    r.json()["status"].as_str().unwrap().to_string()
+}
+
+/// Observes the pull request [`PR`] at `head` over `base`.
+fn observe(env: &Env, w: &str, state: &str, base: &str, head: &str, merge: Option<&str>) -> String {
+    observe_pr(env, PR, w, state, [base, head], merge)
+}
+
+/// `trace PR --require-complete`'s exit code.
+fn gate(env: &Env) -> i32 {
+    env.histor(&["trace", "--scope", "demo", PR, "--require-complete"])
+        .code
 }
 
 fn trace(env: &Env, q: &str) -> Value {
@@ -149,12 +170,13 @@ fn an_unbound_pull_request_head_is_a_gap_not_a_false_complete() {
 }
 
 /// §FS-trace.9 item 6 §DF-pr-head-is-a-head: the head the pull request's
-/// newest observation names is the one graded. An open pull request at an
-/// unbound head B is a gap; a keep that supersedes B with a reviewed C leaves
-/// B out even before the forge is observed again; the forge's "Update
-/// branch" then moves the head to an unbound D, which is a gap of its own.
+/// newest observation names is the one graded, whatever supersedes it. An
+/// open pull request at an unbound head B is a gap, and stays one after a
+/// keep supersedes B with a reviewed C, until the forge reports C. The
+/// forge's "Update branch" then moves the head to an unbound D, which is a
+/// gap of its own even once D is kept and a settle supersedes it with C.
 #[test]
-fn the_newest_unsuperseded_pull_request_head_is_graded() {
+fn the_newest_pull_request_head_is_graded_whatever_supersedes_it() {
     if !has_git() {
         return;
     }
@@ -179,11 +201,16 @@ fn the_newest_unsuperseded_pull_request_head_is_graded() {
             &format!("C\n\nHistor-Work: {w}"),
         ],
     );
-    let gc = format!("git:sha1:{}", git(&app, &["rev-parse", "HEAD"]));
+    let c = git(&app, &["rev-parse", "HEAD"]);
+    let gc = format!("git:sha1:{c}");
     let sup = ["--as", "produced", "--supersedes", &gb, "--work", &w];
     keep(&env, &[&["--repo", dir, &gc][..], &sup].concat());
     let review = ["--as", "reviewed", "--review", "o/r/t/2", "--work", &w];
     keep(&env, &[&["--repo", dir, &gc][..], &review].concat());
+    let t = trace(&env, &w);
+    assert_eq!(t["status"], "partial", "{t}");
+    assert_eq!(absent(&t), std::slice::from_ref(&gb), "{t}");
+    observe(&env, &w, "OPEN", &base, &c, None);
     let t = trace(&env, &w);
     assert_eq!(t["status"], "complete", "{t}");
 
@@ -196,17 +223,31 @@ fn the_newest_unsuperseded_pull_request_head_is_graded() {
     let gd = format!("git:sha1:{d}");
     let t = trace(&env, &w);
     assert_eq!(t["status"], "partial", "{t}");
-    assert_eq!(absent(&t), [gd], "{t}");
+    assert_eq!(absent(&t), std::slice::from_ref(&gd), "{t}");
+
+    keep(
+        &env,
+        &["--repo", dir, &gd, "--as", "produced", "--work", &w],
+    );
+    let settle = ["--as", "produced", "--supersedes", &gd, "--work", &w];
+    keep(&env, &[&["--repo", dir, &gc][..], &settle].concat());
+    for q in [w.as_str(), PR] {
+        let t = trace(&env, q);
+        assert_eq!(t["status"], "partial", "{q}: {t}");
+        assert_eq!(absent(&t), std::slice::from_ref(&gd), "{q}: {t}");
+    }
+    assert_eq!(gate(&env), 3);
 }
 
-/// §FS-trace.9 item 6 §DF-pr-head-is-a-head: a supersession only retires a
-/// pull request head the forge named before it. A keep declares B
-/// superseded by a reviewed C, as a caller does before it force-pushes, but
-/// the push never lands and the forge squash-merges at B: its newer
-/// observation names B, so B is graded and `review_absent`, as it is after
-/// B is kept as produced again, rather than a false `complete`.
+/// §FS-trace.9 item 6 §DF-pr-head-is-a-head: a supersession never retires
+/// a head the forge still reports. A keep declares B superseded by a
+/// reviewed C, as a caller does before it force-pushes, but the push never
+/// lands: asking the forge again gets the same answer, a `noop`, and B
+/// stays graded. The forge then squash-merges at B, and B is
+/// `review_absent`, as it is after B is kept as produced again, rather than
+/// a false `complete`.
 #[test]
-fn a_head_the_forge_names_after_its_supersession_is_graded() {
+fn a_head_the_forge_still_reports_is_graded() {
     if !has_git() {
         return;
     }
@@ -235,7 +276,9 @@ fn a_head_the_forge_names_after_its_supersession_is_graded() {
     keep(&env, &[&["--repo", dir, &gc][..], &sup].concat());
     let review = ["--as", "reviewed", "--review", "o/r/t/2", "--work", &w];
     keep(&env, &[&["--repo", dir, &gc][..], &review].concat());
-    assert_eq!(trace(&env, &w)["status"], "complete");
+    assert_eq!(observe(&env, &w, "OPEN", &base, &b, None), "noop");
+    assert_eq!(absent(&trace(&env, PR)), std::slice::from_ref(&gb));
+    assert_eq!(gate(&env), 3);
 
     git(&app, &["checkout", "-q", "main"]);
     git(&app, &["merge", "-q", "--squash", "shipped"]);
@@ -256,6 +299,62 @@ fn a_head_the_forge_names_after_its_supersession_is_graded() {
         assert_eq!(t["status"], "partial", "{q}: {t}");
         assert_eq!(absent(&t), std::slice::from_ref(&gb), "{q}: {t}");
     }
-    let r = env.histor(&["trace", "--scope", "demo", PR, "--require-complete"]);
-    assert_eq!(r.code, 3, "{}", r.out());
+    assert_eq!(gate(&env), 3);
+}
+
+/// §FS-trace.9 item 6 §DF-pr-head-is-a-head: a merged pull request's head
+/// stays graded for good. A keep after the merge supersedes the shipped B
+/// with a reviewed C that never shipped, as a settle step does for a head
+/// that is not an ancestor of the local `HEAD`; asking the forge again is a
+/// `noop`, and B stays `review_absent` until B's own review is recorded. A
+/// pull request of the same work closed without merging ships nothing, so
+/// its unreviewed head is not graded.
+#[test]
+fn a_merged_head_is_graded_after_any_supersession() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hd-merged");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let w = setup(&env, &app);
+    let dir = app.to_str().unwrap();
+    let base = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["checkout", "-q", "-b", "f"]);
+    let b = commit(&app, "g.txt", "g\n", "B, with no trailer");
+    git(&app, &["checkout", "-q", "main"]);
+    git(&app, &["merge", "-q", "--squash", "f"]);
+    git(&app, &["commit", "-qm", "squash"]);
+    let sq = git(&app, &["rev-parse", "HEAD"]);
+    assert_eq!(observe(&env, &w, "MERGED", &base, &b, Some(&sq)), "held");
+    let gb = format!("git:sha1:{b}");
+    assert_eq!(absent(&trace(&env, &w)), std::slice::from_ref(&gb));
+
+    git(&app, &["checkout", "-q", "f"]);
+    let msg = format!("C\n\nHistor-Work: {w}");
+    git(&app, &["commit", "-q", "--amend", "-m", &msg]);
+    let gc = format!("git:sha1:{}", git(&app, &["rev-parse", "HEAD"]));
+    let sup = ["--as", "produced", "--supersedes", &gb, "--work", &w];
+    keep(&env, &[&["--repo", dir, &gc][..], &sup].concat());
+    let review = ["--as", "reviewed", "--review", "o/r/t/2", "--work", &w];
+    keep(&env, &[&["--repo", dir, &gc][..], &review].concat());
+    assert_eq!(observe(&env, &w, "MERGED", &base, &b, Some(&sq)), "noop");
+    keep(&env, &["--all"]);
+    for q in [w.as_str(), PR] {
+        let t = trace(&env, q);
+        assert_eq!(t["status"], "partial", "{q}: {t}");
+        assert_eq!(absent(&t), std::slice::from_ref(&gb), "{q}: {t}");
+    }
+    assert_eq!(gate(&env), 3);
+
+    let e = commit(&app, "h.txt", "h\n", "E, closed unmerged");
+    let closed = "pr:forge.example/acme/app#4";
+    observe_pr(&env, closed, &w, "CLOSED", [&base, &e], None);
+    assert_eq!(absent(&trace(&env, &w)), std::slice::from_ref(&gb));
+    let review = ["--as", "reviewed", "--review", "o/r/t/3", "--work", &w];
+    keep(&env, &[&["--repo", dir, &gb][..], &review].concat());
+    for q in [w.as_str(), PR, closed] {
+        let t = trace(&env, q);
+        assert_eq!(t["status"], "complete", "{q}: {t}");
+    }
+    assert_eq!(gate(&env), 0);
 }

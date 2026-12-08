@@ -833,8 +833,6 @@ pub fn answer(
     let mut observed: BTreeMap<(String, String), (usize, Vec<Value>)> = BTreeMap::new();
     let mut retired: Vec<(String, usize, &Loaded<'_>)> = Vec::new();
     let mut launches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    // Each pull request's newest record naming its head. §DF-pr-head-is-a-head
-    let mut pr_seen: BTreeMap<String, usize> = BTreeMap::new();
     let mut seen_gaps: BTreeSet<(String, String, String)> = BTreeSet::new();
     let mut push_gap = |gaps: &mut Vec<Value>, g: Value| {
         let key = (
@@ -897,9 +895,6 @@ pub fn answer(
         if let Some(Value::Object(a)) = body.get("details").and_then(|d| d.get("attributes")) {
             for (id, attrs) in a {
                 if let (true, Value::Object(m)) = (w.component.contains(id), attrs) {
-                    if node_kind(id) == Some("pr") && m.contains_key("head_oid") {
-                        pr_seen.insert(id.clone(), i);
-                    }
                     let slot = attributes.entry(id.clone()).or_default();
                     merge_attributes(slot, m);
                 }
@@ -983,13 +978,6 @@ pub fn answer(
             }
         }
     }
-    // The newest record that declared each revision superseded. §DF-pr-head-is-a-head
-    let superseded_at: BTreeMap<String, usize> = observed
-        .values()
-        .flat_map(|(i, rows)| rows.iter().map(move |r| (i, r)))
-        .filter(|(_, r)| r["source"] == "superseded-code")
-        .filter_map(|(i, r)| Some((r["subject"].as_str()?.to_string(), *i)))
-        .collect();
     coverage.extend(observed.into_values().flat_map(|(_, rows)| rows));
     let mut models: Vec<Value> = model_rows.into_values().flat_map(|(_, r)| r).collect();
     // Each work's launches, in chain order. §FS-trace.9 item 3
@@ -1046,10 +1034,13 @@ pub fn answer(
     let (produced, superseded) = (owned("produced-code"), owned("superseded-code"));
     let mut heads: Vec<String> = produced.difference(&superseded).cloned().collect();
     // A pull request's head is a head of every work it is part-of, held or
-    // not, unless superseded after the forge last named it.
-    // §FS-trace.9 item 6 §DF-pr-head-is-a-head
-    let pr_heads = heads::of_prs(&relations, &attributes, &pr_seen);
-    let unbound = heads::unbound(&pr_heads, &heads, &superseded_at);
+    // not, superseded or not. §FS-trace.9 item 6 §DF-pr-head-is-a-head
+    let pr_heads = heads::of_prs(&relations, &attributes);
+    let unbound: Vec<String> = pr_heads
+        .keys()
+        .filter(|h| !heads.contains(h))
+        .cloned()
+        .collect();
     heads.extend(unbound);
     // Each entry of `through` is a group of revisions that covers its key once
     // every one of them is covered.
@@ -1090,7 +1081,7 @@ pub fn answer(
         group.extend(
             pr_heads
                 .iter()
-                .filter(|(_, ph)| ph.works.contains(&work))
+                .filter(|(_, works)| works.contains(&work))
                 .map(|(h, _)| h.clone()),
         );
         let group: Vec<String> = group
