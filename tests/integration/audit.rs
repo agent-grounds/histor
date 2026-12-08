@@ -5,7 +5,6 @@
 //! objects themselves is in `verify_objects.rs`.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -157,8 +156,7 @@ fn the_audit_passes_only_with_its_scope_file() {
     assert_eq!(env.histor(&["reindex"]).code, 0);
 
     let verifier = env.dir.join("verify-witness");
-    fs::write(&verifier, "#!/bin/sh\ntest -s \"$1\"\n").unwrap();
-    fs::set_permissions(&verifier, fs::Permissions::from_mode(0o755)).unwrap();
+    executable(&verifier, "#!/bin/sh\ntest -s \"$1\"\n");
     let pin = sha256(&fs::read(&verifier).unwrap());
     let text = fs::read_to_string(env.scope_file("demo")).unwrap().replace(
         "[witness]\n",

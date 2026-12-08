@@ -1415,9 +1415,7 @@ fn checkpoint(fx: &Fx) -> PathBuf {
 
 fn verifier(fx: &Fx, name: &str, exit: u8, pin: Option<&str>) {
     let p = fx.env.dir.join(name);
-    fs::write(&p, format!("#!/bin/sh\nexit {exit}\n")).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    executable(&p, &format!("#!/bin/sh\nexit {exit}\n"));
     let pin = pin.map_or_else(|| sha256(&fs::read(&p).unwrap()), str::to_string);
     let file = fx.env.scope_file("demo");
     let text = fs::read_to_string(&file).unwrap();
@@ -2193,14 +2191,12 @@ fn a_prerequisite_another_held_bundle_carries_needs_no_code_base() {
 /// `unavailable`, and an unpinned program on `PATH` cannot authenticate.
 #[test]
 fn a_verifier_named_without_an_absolute_path_never_authenticates() {
-    use std::os::unix::fs::PermissionsExt;
     let fx = fixture("witness-path");
     let cp = checkpoint(&fx);
     let cp = cp.to_str().unwrap();
     let write = |p: &Path, exit: u8| {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(p, format!("#!/bin/sh\nexit {exit}\n")).unwrap();
-        fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+        executable(p, &format!("#!/bin/sh\nexit {exit}\n"));
     };
     let pinned = fx.env.dir.join("vf");
     write(&pinned, 3);

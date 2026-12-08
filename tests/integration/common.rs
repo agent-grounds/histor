@@ -2,8 +2,9 @@
 //! the chains histor's own verbs do not write yet.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -69,6 +70,21 @@ pub fn data_limited(cmd: &Command, kib: usize) -> Command {
         };
     }
     sh
+}
+
+/// Writes `body` as the executable `path`, mode 0755, through a child
+/// shell, so the file is never open for writing in this process: a child
+/// another test thread forks meanwhile cannot inherit that descriptor and
+/// fail the script's exec `ETXTBSY` until it execs itself (#60).
+pub fn executable(path: &Path, body: &str) {
+    let mut sh = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+    assert!(sh.wait().unwrap().success(), "writing {path:?}");
 }
 
 pub fn sha256(bytes: &[u8]) -> String {

@@ -148,8 +148,7 @@ pub fn script(body: &str) -> String {
     let path = dir.join(format!("histor-verify-{}", &pin[..16]));
     if !path.exists() {
         let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&tmp, body).unwrap();
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::common::executable(&tmp, body);
         fs::rename(&tmp, &path).unwrap();
     }
     format!("{}@sha256:{pin}", path.display())
