@@ -3633,6 +3633,11 @@ nothing in an origin vault. Every example here is synthetic.
    trailing bytes, a window log of at most 27, at most `max_object_bytes`
    decoded, and a hash equal to its id. A refused
    open is `origin_file_refused` with its `case`, reported and never skipped.
+   So is, with a null `detail`, a chain the sender cannot read: a vault file
+   that is absent where the chain needs it or fails to read, a
+   `VAULT_FORMAT` other than the supported one, a `HEAD` that names no
+   record, a record that fails its checks, or a walk whose `seq` skips or
+   that does not end at genesis.
    The sender never takes a vault's lock and never writes in a vault. This
    gives neither path containment nor provenance: a symlinked parent
    directory passes, and what is read must still hash to the id a record
@@ -4287,7 +4292,7 @@ remains off.
    | `epoch_unaccepted` | the hello's epoch is not the live epoch |
    | `record_rejected` | the record id is in the rejected suffix |
    | `home_suspended` | home has suspended admission |
-   | `origin_file_refused` | the sender's open refused a file |
+   | `origin_file_refused` | the sender's open refused a file, with its `case`, or the sender cannot read the origin's chain, with a null detail |
 
 2. It reuses `usage`, `scope_forbidden`, `scope_unknown`, `identity_conflict`,
    `bytes_missing`, `disk_full`, `lock_failed`, `io_failed` and

@@ -116,6 +116,36 @@ pub fn a_file_another_uid_owns_is_refused() {
     );
 }
 
+/// A chain the sender cannot read, a `VAULT_FORMAT` it does not support, a
+/// `HEAD` that names no record or a record that fails its checks, is
+/// `origin_file_refused` with a null detail, never skipped and never `held`.
+/// §FS-replica.9 item 2 §FS-replica.14 item 1
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_chain_it_cannot_read_is_refused_with_no_case() {
+    let cases: [(&str, &[u8]); 3] = [
+        ("VAULT_FORMAT", b"histor-vault-v99\n"),
+        ("HEAD", b"not a record id\n"),
+        ("record", b"{}\n"),
+    ];
+    for (case, bytes) in cases {
+        let tag = format!("open-chain-{}", case.to_lowercase());
+        let (o, _) = with_body(&tag, b"chain body\n");
+        let file = match case {
+            "record" => record_path(&o.vault, &head(&o.vault)),
+            name => o.vault.join(name),
+        };
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, bytes).unwrap();
+        let mut p = o.stdio(&[]);
+        p.expect(HELLO);
+        p.send(STATE, &state(&o.scope, "noop", Value::Null));
+        p.expect(NEXT);
+        p.expect(BYE);
+        assert_eq!(p.finish().0, 1, "{case}");
+        refused(&o.logged()[0], "origin_file_refused", Value::Null);
+    }
+}
+
 /// An intermediate directory swapped for a symlink to files the owner owns
 /// is read: the gate gives no path containment, and what is read still
 /// hashes to its id. A non-owner file behind it is refused, in `origin`'s

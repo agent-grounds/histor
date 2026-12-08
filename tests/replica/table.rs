@@ -188,6 +188,7 @@ pub const TESTS: &[(&str, fn())] = &[
     t!(replica_offer::a_lost_receipt_is_taken_up_and_a_head_past_the_offer_is_behind),
     t!(replica_open::a_fifo_a_symlink_and_a_hardlink_are_refused),
     t!(replica_open::a_file_another_uid_owns_is_refused),
+    t!(replica_open::a_chain_it_cannot_read_is_refused_with_no_case),
     t!(replica_open::a_swapped_intermediate_directory_is_read),
     t!(replica_open::an_object_rewritten_mid_read_is_object_mismatch),
     t!(replica_open::crafted_frames_end_the_scope_before_any_record),
