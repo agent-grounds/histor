@@ -130,9 +130,12 @@ line:<repo-relative-path>:<start>[-<end>]   lines (path:start[-end] is shorthand
 workspace:<encoded-absolute-path>           a disposal's uncommitted files
 ```
 
-A run and a review are named under their root:
-`rhei:<origin>/<root-id>/run/<run-id>` and
-`rhei:<origin>/<root-id>/review/<task-id>/<attempt>`. A review identity, as
+A run, a review and an agent invocation are named under their root:
+`rhei:<origin>/<root-id>/run/<run-id>`,
+`rhei:<origin>/<root-id>/review/<task-id>/<attempt>` and
+`rhei:<origin>/<root-id>/invocation/<record>`, where `<record>` is the file
+name of the invocation's accounting record without `.json`
+([§FS-sources.3](requirements.md#3-sessions-in-phase-1)). A review identity, as
 `keep --review` takes it, is `<origin>/<root-id>/<task-id>/<attempt>`.
 
 A `workspace:` selector is the target a disposal prints
@@ -1077,7 +1080,7 @@ when no resolver answered ([§FS-trace.10](requirements.md#10-resolving-the-quer
 
 Ties break on canonical row bytes, with `null` before any value. Source event
 sequences keep their order. A node's `kind` is `work`, `revision`, `pr`,
-`issue`, `root`, `run`, `review`, `session`, `matter` or `mail`, and its `id`
+`issue`, `root`, `run`, `review`, `invocation`, `session`, `matter` or `mail`, and its `id`
 is its canonical selector. A review row keeps the reviewed oid apart from the
 landed oid; its `review_id` is the review's selector, and its `verdict` is
 the retained verdict or `null` when none is retained, which the text line
@@ -2807,6 +2810,20 @@ records the session `part-of` the root, from its own first record naming it,
 so that root's answers, and a work's bound to it, reach the session and grade
 it with its naming root's `accounting-transcripts` row.
 [§DF-session-part-of-every-naming-root](docs/decisions/functional/session-part-of-every-naming-root.md#df-session-part-of-every-naming-root-every-root-that-names-a-session-relates-it)
+An invocation record of a session-bearing harness, `claude-code`, `codex` or
+`pi`, that names no `cli_session.id` ran a session histor cannot name, as an
+attempt killed, timed out or stopped by a provider limit before its harness
+reported one did. Its harness is the record's `agent_family`, or its `agent`
+when it names no family, as a named session's is. With sessions
+enrolled, a keep of its root records the invocation as a node,
+`rhei:<origin>/<root-id>/invocation/<record>` ([§FS-identifiers.1](requirements.md#1-grammar)),
+`part-of` the root and the run the record names, the record its evidence and
+its `invocation_id`, `task_id`, `state` and harness its attributes, with an
+`accounting-transcripts` row in state `gap`, reason `no session id`, whose
+subject is the invocation. The record's bytes are held like any other and the
+call reports no finding for it, so the receipt stands: nothing histor can
+fetch later would name that session. An invocation of any other harness, or
+of none, adds nothing. [§DF-unnamed-session-is-a-gap](docs/decisions/functional/unnamed-session-is-a-gap.md#df-unnamed-session-is-a-gap-an-agent-invocation-that-names-no-session-is-a-gap)
 
 ### 4. Decoding is not histor's
 

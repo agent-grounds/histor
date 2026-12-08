@@ -25,7 +25,7 @@ use crate::sources::capture::{coverage, evidence, relation, Body, File, Hold, Pa
 use crate::sources::revisions::{self, Ask, Revision};
 use crate::sources::rhei::{self, Native, Root, Session};
 use crate::sources::scope::Declarations;
-use crate::sources::{forge, sessions, workspace};
+use crate::sources::{forge, sessions, unnamed, workspace};
 use crate::store::{self, canonical, objects, Error, Finding};
 use crate::trace;
 use crate::witness::publish;
@@ -350,6 +350,10 @@ fn root_part(root: &Root, naming: &Naming) -> Result<(Part, Vec<Failure>), Error
             .map(|s| sessions::part_of_root(root, s)),
     );
     p.models = rhei::models(&p.files, root);
+    // An invocation that names no session is a gap of its own. §DF-unnamed-session-is-a-gap
+    if naming.enrolled {
+        unnamed::add(&mut p, root);
+    }
     Ok((p, lost))
 }
 
@@ -370,6 +374,7 @@ fn failure(target: String, e: Error) -> Failure {
 pub struct Naming {
     own: BTreeSet<String>,
     elsewhere: Vec<Session>,
+    enrolled: bool,
 }
 
 /// The naming of `root`'s sessions over the scope's roots in `keep --all`
@@ -404,7 +409,12 @@ fn named_by(d: &Declarations, named: &[sessions::Named], i: usize, root: &Root) 
             .collect(),
         false => Vec::new(),
     };
-    Naming { own, elsewhere }
+    let enrolled = d.sessions_enrolled;
+    Naming {
+        own,
+        elsewhere,
+        enrolled,
+    }
 }
 
 pub fn push_root(b: &mut Batch, root: &Root, naming: &Naming) {

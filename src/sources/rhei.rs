@@ -44,6 +44,15 @@ impl Root {
     pub fn run_selector(&self, run: &str) -> String {
         format!("{}/run/{}", self.selector(), encode_component(run))
     }
+
+    /// `rhei:<origin>/<root-id>/invocation/<record>`. §FS-identifiers.1
+    pub fn invocation_selector(&self, record: &str) -> String {
+        format!(
+            "{}/invocation/{}",
+            self.selector(),
+            encode_component(record)
+        )
+    }
 }
 
 /// `*` and `?` within one path component.
@@ -256,13 +265,13 @@ fn session_selector(origin: &str, harness: &str, native_id: &str) -> String {
 /// An id a record field names: a non-empty string. An empty one names
 /// nothing, as an absent one does, so no selector histor prints has an empty
 /// component. §FS-identifiers.2 §DF-empty-id-names-none
-fn id_of(v: &Value) -> Option<&str> {
+pub(super) fn id_of(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty())
 }
 
 /// The harness an invocation record names: `agent_family`, else `agent`.
 /// §DF-session-harness-is-the-family §DF-empty-id-names-none
-fn harness(v: &Value) -> Option<&str> {
+pub(super) fn harness(v: &Value) -> Option<&str> {
     id_of(&v["agent_family"]).or(id_of(&v["agent"]))
 }
 
@@ -432,7 +441,7 @@ fn report_run(path: &[u8]) -> Option<String> {
     Some(id.to_owned()).filter(|id| !id.is_empty())
 }
 
-fn is_invocation(path: &[u8]) -> bool {
+pub(super) fn is_invocation(path: &[u8]) -> bool {
     path.strip_prefix(INVOCATIONS)
         .is_some_and(|n| n.ends_with(b".json") && !n.contains(&b'/'))
 }

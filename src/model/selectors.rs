@@ -53,11 +53,13 @@ pub enum ForgeKind {
     Issue,
 }
 
-/// A run or a review named under a rhei root. §FS-identifiers.1
+/// A run, a review or an agent invocation named under a rhei root.
+/// §FS-identifiers.1
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RheiSub {
     Run(String),
     Review { task: String, attempt: String },
+    Invocation(String),
 }
 
 /// One parsed selector. Components are held decoded.
@@ -196,13 +198,15 @@ fn rhei(rest: &str) -> Result<Selector, Refusal> {
     let sub = match parts.len() {
         2 => None,
         4 if parts[2] == "run" => Some(RheiSub::Run(decoded(3)?)),
+        4 if parts[2] == "invocation" => Some(RheiSub::Invocation(decoded(3)?)),
         5 if parts[2] == "review" => Some(RheiSub::Review {
             task: decoded(3)?,
             attempt: decoded(4)?,
         }),
         _ => {
             return refuse(
-                "expected rhei:<origin>/<root-id>[/run/<run-id>|/review/<task-id>/<attempt>]",
+                "expected rhei:<origin>/<root-id>[/run/<run-id>|/review/<task-id>/<attempt>\
+                 |/invocation/<record>]",
             )
         }
     };
@@ -451,6 +455,10 @@ impl Selector {
                 sub: Some(RheiSub::Review { .. }),
                 ..
             } => "review",
+            Selector::Rhei {
+                sub: Some(RheiSub::Invocation(_)),
+                ..
+            } => "invocation",
             Selector::Session { .. } => "session",
             Selector::Matter { .. } => "matter",
             Selector::Mail { .. } => "mail",
@@ -499,6 +507,7 @@ impl fmt::Display for Selector {
                     Some(RheiSub::Review { task, attempt }) => {
                         write!(f, "/review/{}/{}", e(task), e(attempt))
                     }
+                    Some(RheiSub::Invocation(i)) => write!(f, "/invocation/{}", e(i)),
                 }
             }
             Selector::Session {
@@ -639,6 +648,11 @@ mod tests {
         assert_eq!(ok("rhei:plans/r1").kind(), "rhei");
         assert_eq!(ok("rhei:plans/r1/run/9").to_string(), "rhei:plans/r1/run/9");
         assert_eq!(ok("rhei:plans/r1/review/t2/1").kind(), "review");
+        let inv = ok("rhei:plans/r1/invocation/0a1b");
+        assert_eq!(
+            (inv.kind(), inv.to_string()),
+            ("invocation", "rhei:plans/r1/invocation/0a1b".into())
+        );
         bad("rhei:plans");
         bad("rhei:plans/r1/run");
         bad("rhei:plans/r1/other/x");

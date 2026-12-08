@@ -91,6 +91,7 @@ pub fn node_kind(id: &str) -> Option<&'static str> {
         "issue" => "issue",
         "rhei" if rest.contains("/run/") => "run",
         "rhei" if rest.contains("/review/") => "review",
+        "rhei" if rest.contains("/invocation/") => "invocation",
         "rhei" => "root",
         "session" => "session",
         "matter" => "matter",
@@ -1411,6 +1412,7 @@ mod tests {
         assert_eq!(node_kind("git:sha1:ab"), Some("revision"));
         assert_eq!(node_kind("rhei:o/r/run/x"), Some("run"));
         assert_eq!(node_kind("rhei:o/r/review/t/1"), Some("review"));
+        assert_eq!(node_kind("rhei:o/r/invocation/x"), Some("invocation"));
         assert_eq!(node_kind("rhei:o/r"), Some("root"));
         assert_eq!(node_kind("object:aa"), None);
     }

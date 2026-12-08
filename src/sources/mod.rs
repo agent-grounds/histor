@@ -9,4 +9,5 @@ pub mod revisions;
 pub mod rhei;
 pub mod scope;
 pub mod sessions;
+pub mod unnamed;
 pub mod workspace;
