@@ -6,6 +6,7 @@
 
 use std::fs::{self, File};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -13,47 +14,16 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::common::canonical;
 use crate::replica_chain::{enroll, objects, oid, scope, Chain, Limits, LIMITS, POLICY};
 use crate::replica_peer::frame;
 use crate::replica_peer::{hello, offered, read_only, Home, HELLO, REFUSED};
+use crate::replica_repair::{admit, findings, repair_list};
 use crate::replica_wire::{
-    armed, bye, files, held, isolated, ledger, object_file, receipt, refused, sessions_left, vault,
-    Peer, ABORT, DATA, NEED, OBJECT, RECORD,
+    armed, buffers, bye, files, held, isolated, ledger, object_file, receipt, refused,
+    sessions_left, vault, Peer, ABORT, DATA, NEED, OBJECT, RECORD,
 };
 
 const KINDS: [&str; 2] = ["capture", "erase-intent"];
-
-/// The codes of `histor verify`'s findings over a vault's chain and objects.
-fn findings(h: &Home, v: &Path) -> Vec<String> {
-    let r = h
-        .env
-        .histor(&["--json", "verify", "--store", v.to_str().unwrap()]);
-    let found = r.json()["findings"].as_array().cloned().unwrap_or_default();
-    found
-        .iter()
-        .map(|f| f["code"].as_str().unwrap().to_string())
-        .collect()
-}
-
-/// Writes epoch 1's repair list of `scope` naming `ids`.
-fn repair_list(h: &Home, scope: &str, mut ids: Vec<String>) {
-    ids.sort();
-    let v = json!({"schema": "histor.replica.repair.v1", "scope": scope, "epoch": "1", "ids": ids});
-    read_only(
-        &h.control.join("repair").join(format!("{scope}.e1")),
-        &canonical(&v),
-    );
-}
-
-/// Admits one unit of `records` in a session of its own.
-fn admit(h: &Home, c: &Chain, records: &[&[u8]], have: &crate::replica_chain::Objects) {
-    let mut p = Peer::start(&mut h.command(&[]));
-    p.hello(vec![offered(&c.scope, c.offer(), &KINDS)]);
-    receipt(&p.unit(records, have));
-    p.next();
-    bye(p);
-}
 
 /// §FS-replica.8 items 1-3: the repair pages ask for the listed ids a
 /// record names, less erased ones: a corrupt object is replaced, a missing
@@ -347,8 +317,14 @@ fn a_crash_leaves_buffers_the_next_session_reclaims() {
     p.hello(vec![offered(&a, c.offer(), &KINDS)]);
     p.record(&r2, &objects(&[x])).unwrap();
     p.send(ABORT, &json!({"scope": a}));
-    assert_ne!(p.exit_within(Duration::from_secs(10)).0, Some(0));
-    assert_eq!(sessions_left(&h), 1, "the dead session's buffer");
+    let died = p
+        .status_within(Duration::from_secs(10))
+        .and_then(|s| s.signal());
+    assert_eq!(
+        (died, buffers(&h).len()),
+        (Some(libc::SIGABRT), 1),
+        "aborted, its buffer left"
+    );
     let v = vault(&h, &a);
     fs::write(object_file(&v, &oid(y)), b"corrupt").unwrap();
     repair_list(&h, &a, vec![oid(y)]);

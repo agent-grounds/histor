@@ -192,20 +192,29 @@ mod sessions {
 
     /// §FS-replica.2 item 5: a uid no unretired entry names is a session
     /// `refused{scope_forbidden}`, exit 1, not a usage error, sent before
-    /// any frame is read: the peer has sent nothing.
+    /// any frame is read: the peer has sent nothing. A retired entry's
+    /// refusal is a line of its tree's sessions ledger.
     #[test]
     fn a_retired_or_unknown_uid_is_refused_scope_forbidden_exit_1() {
         let h = Home::new("rx-uid");
         let text = h.enrollment_text(&[A], &verifier());
         let uid = format!("uid = {}", h.uid());
-        for t in [
-            text.replace(&uid, &format!("uid = {}", h.uid() + 1)),
-            text.replace("retired = false", "retired = true"),
+        for (t, logged) in [
+            (text.replace(&uid, &format!("uid = {}", h.uid() + 1)), 0),
+            (text.replace("retired = false", "retired = true"), 1),
         ] {
             read_only(&h.enrollment, t.as_bytes());
             let r = unread(&mut h.command(&[]));
             assert_eq!((r.code, &r.frames), (1, &vec![refused("scope_forbidden")]));
             assert_eq!(r.error()["code"], "scope_forbidden");
+            let lines = crate::replica_wire::ledger(&h);
+            let line = json!({"code": "scope_forbidden", "detail": null, "event": "refused"});
+            let same = |l: &Value| ["code", "detail", "event"].iter().all(|k| l[k] == line[k]);
+            assert_eq!(
+                lines.iter().filter(|l| same(l)).count(),
+                logged,
+                "{lines:?}"
+            );
         }
     }
 

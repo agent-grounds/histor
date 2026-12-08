@@ -177,6 +177,21 @@ impl Peer {
         (code, err)
     }
 
+    /// Waits at most `limit` for home to exit, killing it after: its status
+    /// when it exited on its own, `None` when it had to be killed.
+    pub fn status_within(mut self, limit: Duration) -> Option<std::process::ExitStatus> {
+        let start = std::time::Instant::now();
+        while start.elapsed() < limit {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return Some(status);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        None
+    }
+
     /// Closes the input and returns the exit, the frames left and stderr.
     pub fn finish(mut self) -> (i32, Vec<(u8, Value)>, String) {
         drop(self.stdin.take());
