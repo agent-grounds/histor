@@ -59,7 +59,7 @@ fn a_record_that_fails_to_publish_takes_the_units_files_along() {
 
 /// Runs `f` with the directory fsync after a rename into `target` failing.
 fn failing_fsync_after<T>(target: PathBuf, f: impl FnOnce() -> T) -> T {
-    FAIL_FSYNC_AFTER.with(|t| t.replace(Some(target)));
+    FAIL_FSYNC_AFTER.with(|t| t.replace(Some((target, 0))));
     let out = f();
     FAIL_FSYNC_AFTER.with(|t| t.replace(None));
     out

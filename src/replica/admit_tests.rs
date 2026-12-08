@@ -8,7 +8,7 @@ use std::fs;
 use serde_json::{json, Value};
 
 use super::frame::{self, Type};
-use super::proto::{empty, Head};
+use super::proto::{empty, Code, Head};
 use super::receive::{self, Ended};
 use super::receive_tests::{entry, hello, id, offered, row, serve, wire};
 use super::state_frame::Verdict;
@@ -35,7 +35,8 @@ fn sent(mut out: &[u8]) -> Vec<(Type, Value)> {
 /// renamed but not fsynced gets no receipt: its scope is refused
 /// `io_failed`, its ledger line naming the unit's first `seq`, while `HEAD`
 /// names it and its `unit` line is written, so the next session's state
-/// frame names it.
+/// frame names it once it has fsynced it, and refuses the scope `io_failed`
+/// while that fsync fails. §FS-replica.4 item 3
 #[test]
 fn a_head_whose_fsync_fails_gets_no_receipt() {
     let t = TempDir::new("admit-unsynced");
@@ -68,8 +69,8 @@ fn a_head_whose_fsync_fails_gets_no_receipt() {
     for t in [Type::Commit, Type::Next, Type::Bye] {
         frame::write_json(&mut input, t, &empty()).unwrap();
     }
-    // HEAD, named here: no replica file calls the store's HEAD path.
-    FAIL_FSYNC_AFTER.with(|f| f.replace(Some(root.join("HEAD"))));
+    // The state frame's fsync of HEAD passes, the commit's fails.
+    FAIL_FSYNC_AFTER.with(|f| f.replace(Some((root.join("HEAD"), 1))));
     let mut out = Vec::new();
     let got = receive::serve(&e, &Process::current(), &mut &input[..], &mut out);
     FAIL_FSYNC_AFTER.with(|f| f.replace(None));
@@ -115,6 +116,16 @@ fn a_head_whose_fsync_fails_gets_no_receipt() {
         (Type::Next, empty()),
         (Type::Bye, empty()),
     ]);
+    // A state frame reports no head it could not make durable. §FS-replica.4 item 3
+    FAIL_FSYNC_AFTER.with(|f| f.replace(Some((root.join("HEAD"), 0))));
+    let (got, states, _) = serve(&e, &input);
+    FAIL_FSYNC_AFTER.with(|f| f.replace(None));
+    assert_eq!(got.map(|s| s.ended), Ok(Ended::Bye));
+    let refused = (states[0].verdict, states[0].code, &states[0].head);
+    assert_eq!(
+        refused,
+        (Verdict::Refused, Some(Code::of("io_failed")), &None)
+    );
     let (got, states, _) = serve(&e, &input);
     assert_eq!(got.map(|s| s.ended), Ok(Ended::Bye));
     assert_eq!(

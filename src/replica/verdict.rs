@@ -22,7 +22,7 @@ use crate::model::ids::{ObjectId, RecordId};
 use crate::store::records::Kind;
 use crate::store::vault::Modes;
 use crate::store::view::{Pins, SessionView};
-use crate::store::{chain, Store};
+use crate::store::{chain, fsync_renamed, Store};
 
 /// What a scope home admits into keeps from its state frame: its row, its
 /// epoch's vault path, the live control's carried set and rejected suffix,
@@ -181,7 +181,9 @@ fn repair_ids(
 /// The live epoch's vault and view, read-only, or `None` while its vault
 /// does not exist: no directory, no `VAULT_FORMAT` and no `HEAD`, or a vault
 /// whose genesis is not yet written. A vault home cannot build a view of
-/// refuses the scope with the code it failed with. §FS-replica.6 item 7
+/// refuses the scope with the code it failed with. The `HEAD` read is made
+/// durable before it is reported, as a refused commit may have left its
+/// rename unsynced. §FS-replica.6 item 7 §FS-replica.4 item 3
 fn view(root: &std::path::Path, pins: Pins) -> Result<Option<(Store, SessionView)>, &'static str> {
     let store = match Store::open_replica(root, Modes::REPLICA) {
         Ok(s) => s,
@@ -192,6 +194,8 @@ fn view(root: &std::path::Path, pins: Pins) -> Result<Option<(Store, SessionView
         return Ok(None);
     }
     let view = SessionView::build(&store.vault, pins).map_err(|e| e.code)?;
+    let head = chain::head_path(&store.vault);
+    fsync_renamed(&store.vault, &head).map_err(|_| "io_failed")?;
     Ok(Some((store, view)))
 }
 

@@ -3258,8 +3258,14 @@ nothing in an origin vault. Every example here is synthetic.
 3. Home answers the hello with one state frame per offered scope, in the
    hello's order, before any unit. `epoch` is the enrolled live epoch, null
    for a scope home has not enrolled, and `head` home's head in it, null
-   while its vault does not exist and for a `refused` verdict. `verdict`,
-   computed from that vault opened read-only, is:
+   while its vault does not exist and for a `refused` verdict. A head is
+   reported only once it is durable: home fsyncs the vault's directory
+   after it reads `HEAD`, as a local retry does ([§FS-append.2](requirements.md#2-crashes) item 4), so a
+   `HEAD` that a commit refused `io_failed` left unsynced ([§FS-replica.5](requirements.md#5-commit-units)
+   item 5) is durable before a sender takes it for a lost receipt
+   ([§FS-replica.9](requirements.md#9-the-sender) item 5), and a fsync that fails refuses the scope
+   `io_failed` as the view's code. `verdict`, computed from that vault
+   opened read-only, is:
    - `send` when home's head is below the offer's `seq`, or null while the
      offer is not: the sender sends from home's head, or from genesis;
    - `noop` when home's head is the offer, or the offer is null and home
