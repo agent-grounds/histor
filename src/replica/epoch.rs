@@ -20,7 +20,7 @@ use super::proto::{
 use super::state_frame::{Relayed, SIG_CAP, STATEMENT_CAP};
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
 use crate::store::canonical;
-use crate::witness::verifier::{self, Auth};
+use crate::witness::verifier::{self, Auth, Env};
 
 pub const SCHEMA: &str = "histor.epoch.v1";
 
@@ -124,9 +124,10 @@ pub struct Invalid(pub &'static str);
 
 /// Checks the live epoch's control of `row`, in `control`: the record and
 /// its signature through the file guard, the pinned verifier on the
-/// record's path, both read again and unchanged, then the record bound to
-/// the row's scope and epoch. It returns the record and the bytes to relay.
-/// §FS-replica.11 item 2 §FS-replica.3 item 6
+/// record's path in home's fixed environment, both read again and
+/// unchanged, then the record bound to the row's scope and epoch. It
+/// returns the record and the bytes to relay. §FS-replica.11 item 2
+/// §FS-replica.3 item 6 §FS-replica.2 item 4
 pub fn check(control: &Path, row: &Row, p: &Process) -> Result<(Control, Relayed), Invalid> {
     let path = layout::control_epoch(control, &row.id, row.epoch);
     let read = || -> Result<Relayed, Invalid> {
@@ -139,7 +140,7 @@ pub fn check(control: &Path, row: &Row, p: &Process) -> Result<(Control, Relayed
         })
     };
     let before = read()?;
-    match verifier::run(&row.control_verifier, &path) {
+    match verifier::run(&row.control_verifier, &path, Env::Fixed) {
         Auth::Accepted => {}
         Auth::Rejected => return Err(Invalid("the control verifier rejected its signature")),
         Auth::NotRun => return Err(Invalid("the control verifier never ran")),

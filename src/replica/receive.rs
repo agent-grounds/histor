@@ -12,13 +12,12 @@ use std::path::Path;
 
 use super::enroll::{Enrollment, Receiver};
 use super::frame::{self, Header, Type};
-use super::guard::Process;
+use super::guard::{self, Of, Process};
 use super::hello::{Hello, Refusal};
 use super::layout;
 use super::proto::{abort_scope, is_empty, parse, Refused};
 use super::verdict;
 use crate::model::ids::ScopeId;
-use crate::store::safe::{self, Rule};
 
 /// A session-level refusal or failure: its code, exit 1.
 pub type Failed = &'static str;
@@ -47,14 +46,14 @@ struct Started<'e> {
 }
 
 /// Starts a session: the entry whose uid is the process's, else
-/// `scope_forbidden`; its `session_lock` taken without waiting, else
-/// `lock_failed`; then the buffers of dead sessions removed. Nothing is
-/// read from the peer first. §FS-replica.2 item 5 §FS-replica.13 item 1
+/// `scope_forbidden`; its `session_lock`, root's, taken without waiting,
+/// else `lock_failed`; then the buffers of dead sessions removed. Nothing
+/// is read from the peer first. §FS-replica.2 item 5 §FS-replica.13 item 1
 /// §FS-replica.3 item 3
 fn start<'e>(e: &'e Enrollment, p: &Process) -> Result<Started<'e>, Failed> {
     let entry = e.receiver(p.uid()).ok_or("scope_forbidden")?;
     // The site creates the lock; a missing one is never made here.
-    let (lock, _) = safe::open(&entry.session_lock, Rule::default()).map_err(|_| "lock_failed")?;
+    let lock = guard::open(&entry.session_lock, Of::Lock, p).map_err(|_| "lock_failed")?;
     lock.try_lock().map_err(|_| "lock_failed")?;
     reclaim(&entry.incoming);
     Ok(Started { entry, _lock: lock })
@@ -64,7 +63,7 @@ fn start<'e>(e: &'e Enrollment, p: &Process) -> Result<Started<'e>, Failed> {
 /// its session is dead. It passes over any entry not named as an epoch's
 /// or a session's, and any that is not a directory. Best effort: one left
 /// is removed by a later session. §FS-replica.3 item 3 §FS-replica.14 item 5
-fn reclaim(incoming: &Path) {
+pub(super) fn reclaim(incoming: &Path) {
     let dirs = |p: &Path| {
         fs::read_dir(p)
             .into_iter()
@@ -135,22 +134,23 @@ pub fn run(
     w: &mut impl Write,
 ) -> Result<Summary, Failed> {
     let s = start(e, p).map_err(|code| refuse(w, code))?;
-    serve(&s, p, r, w)
+    serve(s.entry, p, r, w)
 }
 
-/// Serves one session on `r` and `w`: the hello, its state frames, then
-/// each scope to its `next`, and `bye`. A refusal that ends the session is
-/// sent as a scope-less `refused` and returned. §FS-replica.4 items 3-5
-fn serve(
-    s: &Started,
+/// Serves one session on `r` and `w`, once it has started: the hello, its
+/// state frames, then each scope to its `next`, and `bye`. A refusal that
+/// ends the session is sent as a scope-less `refused` and returned.
+/// §FS-replica.4 items 3-5
+pub(super) fn serve(
+    entry: &Receiver,
     p: &Process,
     r: &mut impl Read,
     w: &mut impl Write,
 ) -> Result<Summary, Failed> {
-    session(s.entry, p, r, w).map_err(|code| refuse(w, code))
+    session(entry, p, r, w).map_err(|code| refuse(w, code))
 }
 
-pub(super) fn session(
+fn session(
     entry: &Receiver,
     p: &Process,
     r: &mut impl Read,

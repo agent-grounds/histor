@@ -1,19 +1,18 @@
-//! The receiver's handshake on in-memory streams: start-up, the session
-//! lock, the reclaim, the hello's sequence and each scope's state frame.
-//! §FS-replica.1 item 2 §FS-replica.4 §FS-replica.13 item 1
+//! The receiver's handshake on in-memory streams, once its session has
+//! started: the hello's sequence and each scope's state frame. The start is
+//! in `start_tests.rs`. §FS-replica.4
 
-use std::fs::{self, File};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::enroll::{Enrollment, Limits, Receiver, Row};
+use super::enroll::{Limits, Receiver, Row};
 use super::frame::{self, Type};
 use super::guard::Process;
 use super::hello::{Hello, KindName, Offered};
-use super::layout;
 use super::proto::{abort, empty, Code, Head, Refused};
 use super::receive::{self, Ended, Summary};
 use super::state_frame::{State, Verdict};
@@ -49,7 +48,10 @@ pub(super) fn entry(dir: &Path, rows: Vec<Row>) -> Receiver {
     for d in ["tree", "incoming", "control/epochs"] {
         fs::create_dir_all(dir.join(d)).unwrap();
     }
-    fs::write(dir.join("session.lock"), b"").unwrap();
+    // The one lock a test can own that a `failpoints` build takes.
+    let lock = dir.join("session.lock");
+    fs::write(&lock, b"").unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o444)).unwrap();
     Receiver {
         user: "replica-test".into(),
         uid: Process::current().uid().unwrap(),
@@ -101,7 +103,7 @@ pub(super) fn wire(frames: &[(Type, Value)]) -> Vec<u8> {
 }
 
 /// Home's frames, decoded: each state frame and a closing refusal.
-fn frames(out: &[u8]) -> (Vec<State>, Option<Refused>) {
+pub(super) fn frames(out: &[u8]) -> (Vec<State>, Option<Refused>) {
     let (mut r, mut states, mut refused) = (out, Vec::new(), None);
     while let Ok(h) = frame::read_header(&mut r) {
         let v = canonical::parse(&frame::read_payload(&mut r, &h).unwrap()).unwrap();
@@ -114,29 +116,16 @@ fn frames(out: &[u8]) -> (Vec<State>, Option<Refused>) {
     (states, refused)
 }
 
-/// Starts and serves one session over `input`, as `receive` does. A flock
-/// belongs to the open file, and a child another test thread is forking
-/// holds a copy of it until it execs, so a lock this process released can
-/// read as held for that instant: `lock_failed` is retried for 2 s.
+/// Serves one started session over `input`, as `receive` does once it
+/// holds the entry's session lock.
 pub(super) fn serve(
     e: &Receiver,
     input: &[u8],
 ) -> (Result<Summary, &'static str>, Vec<State>, Option<Refused>) {
-    let en = Enrollment {
-        receivers: vec![e.clone()],
-    };
-    let p = Process::current();
-    let start = Instant::now();
-    loop {
-        let mut out = Vec::new();
-        let got = receive::run(&en, &p, &mut &input[..], &mut out);
-        if got == Err("lock_failed") && start.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(10));
-            continue;
-        }
-        let (states, refused) = frames(&out);
-        return (got, states, refused);
-    }
+    let mut out = Vec::new();
+    let got = receive::serve(e, &Process::current(), &mut &input[..], &mut out);
+    let (states, refused) = frames(&out);
+    (got, states, refused)
 }
 
 /// §FS-replica.4 items 5-6: before any state frame, another protocol is
@@ -258,60 +247,4 @@ fn after_the_state_frames_only_next_abort_and_bye_are_in_sequence() {
         );
         assert_eq!(refused, None);
     }
-}
-
-/// §FS-replica.2 item 5 §FS-replica.13 item 1: a uid no unretired entry
-/// names is `scope_forbidden`, and a held or missing session lock
-/// `lock_failed`, each before any frame is read.
-#[test]
-fn a_session_needs_its_entry_and_its_free_lock() {
-    let t = TempDir::new("receive-start");
-    let e = entry(&t.0, vec![row('a')]);
-    let input = wire(&[(Type::Hello, hello(vec![]))]);
-    let other = Receiver {
-        uid: e.uid.wrapping_add(1),
-        ..e.clone()
-    };
-    let retired = Receiver {
-        retired: true,
-        ..e.clone()
-    };
-    for (who, code) in [(other, "scope_forbidden"), (retired, "scope_forbidden")] {
-        assert_eq!(serve(&who, &input).0, Err(code));
-    }
-    let held = File::open(&e.session_lock).unwrap();
-    held.try_lock().unwrap();
-    assert_eq!(serve(&e, &input).0, Err("lock_failed"));
-    drop(held);
-    assert!(serve(&e, &input).0.is_ok());
-    fs::remove_file(&e.session_lock).unwrap();
-    assert_eq!(serve(&e, &input).0, Err("lock_failed"));
-    assert!(!e.session_lock.exists(), "receive never creates the lock");
-}
-
-/// §FS-replica.3 item 3: a session directory whose flock is free is a dead
-/// session's and goes; a held one, and anything not named as a session's
-/// directory, stays.
-#[test]
-fn a_dead_sessions_buffers_are_reclaimed() {
-    let t = TempDir::new("receive-reclaim");
-    let e = entry(&t.0, vec![]);
-    let epoch = layout::incoming(&e.incoming, &id('a'), 1);
-    let (dead, live) = (epoch.join("1".repeat(32)), epoch.join("2".repeat(32)));
-    let (named, file, stray) = (
-        epoch.join("notasession"),
-        epoch.join("3".repeat(32)),
-        e.incoming.join("stray"),
-    );
-    for d in [&dead, &live, &named, &stray.join("4".repeat(32))] {
-        fs::create_dir_all(d).unwrap();
-        fs::write(d.join("buffer"), b"bytes").unwrap();
-    }
-    fs::write(&file, b"").unwrap();
-    let held = File::open(&live).unwrap();
-    held.try_lock().unwrap();
-    assert!(serve(&e, &wire(&[(Type::Hello, hello(vec![]))])).0.is_ok());
-    assert!(!dead.exists());
-    assert!(live.join("buffer").exists() && named.exists() && file.exists());
-    assert!(stray.join("4".repeat(32)).exists());
 }

@@ -6,7 +6,7 @@
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use crate::replica_peer::{exits_within, read_only, session, Home, Received};
+use crate::replica_peer::{exits_within, offered, read_only, session, Home, Received};
 
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -65,16 +65,26 @@ fn an_extra_argument_or_a_global_option_exits_2_before_reading_stdin() {
     }
 }
 
-/// §FS-replica.1 item 2: `SSH_ORIGINAL_COMMAND` is never read.
+/// §FS-replica.1 item 2 §FS-replica.2 item 4: `SSH_ORIGINAL_COMMAND` is
+/// never read, and neither it nor a locale the peer passes reaches the
+/// control verifier, which accepts only home's fixed environment.
 #[test]
 fn ssh_original_command_changes_nothing() {
     let h = Home::new("rx-ssh");
-    h.enroll(&[]);
-    let plain = h.receive(&mut h.command(&[]), session(vec![]));
+    const A: &str = "0123456789abcdef0123456789abcdef";
+    h.enroll(&[A]);
+    let offer = || session(vec![offered(A, None, &[])]);
+    let plain = h.receive(&mut h.command(&[]), offer());
     let mut cmd = h.command(&[]);
-    cmd.env("SSH_ORIGINAL_COMMAND", "rm -rf /");
-    let forced = h.receive(&mut cmd, session(vec![]));
-    assert_eq!(plain.code, if cfg!(feature = "failpoints") { 0 } else { 2 });
+    cmd.env("SSH_ORIGINAL_COMMAND", "rm -rf /")
+        .env("LC_ALL", "/peer/locale");
+    let forced = h.receive(&mut cmd, offer());
+    if cfg!(feature = "failpoints") {
+        assert_eq!(plain.code, 0, "{}", plain.error_text());
+        assert_eq!(plain.states()[0]["verdict"], "noop");
+    } else {
+        assert_eq!(plain.code, 2);
+    }
     assert_eq!(
         (plain.code, plain.frames, plain.stderr),
         (forced.code, forced.frames, forced.stderr)
@@ -169,8 +179,20 @@ mod sessions {
         );
     }
 
+    /// Runs `cmd` with its input held open and nothing sent: it must end
+    /// within the limit on its own, having read no frame.
+    fn unread(cmd: &mut std::process::Command) -> crate::replica_peer::Received {
+        let (mut child, stdin) = spawn_idle(cmd);
+        let code = exits_within(&mut child, LIMIT);
+        drop(stdin);
+        let r = super::output(child);
+        assert_eq!(code, Some(r.code), "it ended on its own");
+        r
+    }
+
     /// §FS-replica.2 item 5: a uid no unretired entry names is a session
-    /// `refused{scope_forbidden}`, exit 1, not a usage error.
+    /// `refused{scope_forbidden}`, exit 1, not a usage error, sent before
+    /// any frame is read: the peer has sent nothing.
     #[test]
     fn a_retired_or_unknown_uid_is_refused_scope_forbidden_exit_1() {
         let h = Home::new("rx-uid");
@@ -181,7 +203,7 @@ mod sessions {
             text.replace("retired = false", "retired = true"),
         ] {
             read_only(&h.enrollment, t.as_bytes());
-            let r = h.receive(&mut h.command(&[]), session(vec![offered(A, None, &[])]));
+            let r = unread(&mut h.command(&[]));
             assert_eq!((r.code, &r.frames), (1, &vec![refused("scope_forbidden")]));
             assert_eq!(r.error()["code"], "scope_forbidden");
         }
@@ -222,7 +244,7 @@ mod sessions {
             .unwrap();
         assert_eq!(header[4], STATE, "the first session holds the lock");
         let start = Instant::now();
-        let second = h.receive(&mut h.command(&[]), session(vec![]));
+        let second = unread(&mut h.command(&[]));
         assert!(start.elapsed() < LIMIT);
         assert_eq!(
             (second.code, second.frames),

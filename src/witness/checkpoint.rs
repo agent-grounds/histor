@@ -156,7 +156,7 @@ pub fn compare(
         Some((id, _)) if *id == head => state("behind"),
         _ => state("conflict"),
     };
-    match verifier.map(|v| verifier::run(v, file)) {
+    match verifier.map(|v| verifier::run(v, file, verifier::Env::Inherited)) {
         None => {}
         // A verifier that never ran costs only authentication: a conflict
         // still fails, and only a verdict it could vouch for becomes no

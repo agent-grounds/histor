@@ -13,6 +13,19 @@ use sha2::{Digest, Sha256};
 
 use crate::model::ids::{hex, is_lower_hex};
 
+/// The environment a verifier runs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Env {
+    /// The caller's: on the origin, where it is the owner's.
+    Inherited,
+    /// None but `PATH=/usr/bin:/bin`: at home, where a session's
+    /// environment is partly the peer's. §FS-replica.2 item 4
+    Fixed,
+}
+
+/// The one variable a verifier home runs gets.
+const FIXED_PATH: &str = "/usr/bin:/bin";
+
 /// What came of a pinned verifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Auth {
@@ -38,13 +51,13 @@ pub fn well_formed(pin: &str) -> bool {
 }
 
 /// Runs the pinned verifier `<program>@sha256:<64hex>` with `file` as its
-/// one argument, no shell and no input, its output discarded. `<program>`
-/// must be an absolute path, so the file hashed is the file run: a bare
-/// name is never searched in `PATH`. A pin mismatch, or a program that
-/// cannot be started, never ran; exit 0 authenticates, and any other end of
-/// a program that ran rejects. §FS-witness.4 §DF-verifier-path
-/// §DF-verifier-not-run
-pub fn run(verifier: &str, file: &Path) -> Auth {
+/// one argument, no shell and no input, its output discarded, in `env`.
+/// `<program>` must be an absolute path, so the file hashed is the file
+/// run: a bare name is never searched in `PATH`. A pin mismatch, or a
+/// program that cannot be started, never ran; exit 0 authenticates, and
+/// any other end of a program that ran rejects. §FS-witness.4
+/// §DF-verifier-path §DF-verifier-not-run §FS-replica.2 item 4
+pub fn run(verifier: &str, file: &Path, env: Env) -> Auth {
     let Some((program, pin)) = verifier.rsplit_once("@sha256:") else {
         return Auth::NotRun;
     };
@@ -58,7 +71,11 @@ pub fn run(verifier: &str, file: &Path) -> Auth {
     if hex(&Sha256::digest(&bytes)) != pin {
         return Auth::NotRun;
     }
-    let status = std::process::Command::new(program)
+    let mut cmd = std::process::Command::new(program);
+    if env == Env::Fixed {
+        cmd.env_clear().env("PATH", FIXED_PATH);
+    }
+    let status = cmd
         .arg(file)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -86,6 +103,7 @@ mod tests {
     #[test]
     fn a_verifier_decides_by_its_exit_only_when_it_ran() {
         let file = Path::new("/dev/null");
+        let run = |v: &str, f: &Path| run(v, f, Env::Inherited);
         assert_eq!(run(&pin_of("/bin/true"), file), Auth::Accepted);
         assert_eq!(run(&pin_of("/bin/false"), file), Auth::Rejected);
         let other = format!("/bin/true@sha256:{}", "0".repeat(64));
@@ -99,6 +117,19 @@ mod tests {
         assert_eq!(run("/bin/true", file), Auth::NotRun, "no pin");
         let absent = format!("/nonexistent/verifier@sha256:{}", "0".repeat(64));
         assert_eq!(run(&absent, file), Auth::NotRun);
+    }
+
+    /// §FS-replica.2 item 4: a verifier home runs sees `PATH` and nothing
+    /// else of the environment. `printenv NAME` exits 0 only when `NAME` is
+    /// set, so no script is written.
+    #[test]
+    fn a_fixed_environment_is_path_alone() {
+        let printenv = pin_of("/usr/bin/printenv");
+        let set = |name: &str, env: Env| run(&printenv, Path::new(name), env) == Auth::Accepted;
+        assert!(set("PATH", Env::Fixed));
+        assert!(!set("HOME", Env::Fixed) && !set("CARGO_MANIFEST_DIR", Env::Fixed));
+        assert!(std::env::var_os("CARGO_MANIFEST_DIR")
+            .is_none_or(|_| set("CARGO_MANIFEST_DIR", Env::Inherited)));
     }
 
     /// §FS-replica.2 item 4: the form, not the program's presence.

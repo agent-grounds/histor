@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -112,24 +112,32 @@ impl Received {
     }
 }
 
+/// A synthetic program and its pin. Written once, under its own digest, so
+/// no test writes an executable another test may be starting.
+pub fn script(body: &str) -> String {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let pin = sha256(body.as_bytes());
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("histor-verify-{}", &pin[..16]));
+    if !path.exists() {
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&tmp, body).unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(&tmp, &path).unwrap();
+    }
+    format!("{}@sha256:{pin}", path.display())
+}
+
 /// A synthetic verifier: it accepts a statement whose `.sig` holds its
-/// SHA-256. Written once, under its own digest, so no test writes an
-/// executable another test may be starting.
+/// SHA-256, and only in home's fixed environment, `PATH` alone, so a
+/// variable the peer's session set never reaches it. §FS-replica.2 item 4
 pub fn verifier() -> String {
     static PIN: OnceLock<String> = OnceLock::new();
     PIN.get_or_init(|| {
-        let script =
-            "#!/bin/sh\n[ \"$(sha256sum < \"$1\" | cut -d ' ' -f 1)\" = \"$(cat \"$1.sig\")\" ]\n";
-        let pin = sha256(script.as_bytes());
-        let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("histor-control-verify-{}", &pin[..16]));
-        if !path.exists() {
-            let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-            fs::write(&tmp, script).unwrap();
-            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
-            fs::rename(&tmp, &path).unwrap();
-        }
-        format!("{}@sha256:{pin}", path.display())
+        script(
+            "#!/bin/sh\n[ \"$PATH\" = /usr/bin:/bin ] && [ -z \"$SSH_ORIGINAL_COMMAND$LC_ALL$HOME\" ] \
+             && [ \"$(sha256sum < \"$1\" | cut -d ' ' -f 1)\" = \"$(cat \"$1.sig\")\" ]\n",
+        )
     })
     .clone()
 }
@@ -158,7 +166,8 @@ impl Home {
         for d in ["tree", "incoming", "control/epochs"] {
             fs::create_dir_all(dir.join(d)).unwrap();
         }
-        fs::write(dir.join("session.lock"), b"").unwrap();
+        // The one lock a test can own that a `failpoints` build takes.
+        read_only(&dir.join("session.lock"), b"");
         Home {
             tree: dir.join("tree"),
             control: dir.join("control"),
