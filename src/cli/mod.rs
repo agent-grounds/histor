@@ -12,6 +12,7 @@ pub mod keep;
 pub mod link;
 pub mod log;
 pub mod reindex;
+pub mod replica;
 pub mod restore;
 pub mod show;
 pub mod trace;
@@ -33,7 +34,7 @@ use crate::store::records::Record;
 use crate::store::vault::{config_home, default_root};
 use crate::store::{canonical, Error, Finding, Store};
 
-/// `histor`: twelve verbs and four global options. §FS-cli
+/// `histor`: thirteen verbs and four global options. §FS-cli
 #[derive(Parser, Debug)]
 #[command(name = "histor", version, color = ColorChoice::Never)]
 #[command(about = "The witness of how each change was made")]
@@ -69,7 +70,7 @@ pub enum Format {
     Pr,
 }
 
-/// The twelve verbs, each with the line `histor --help` gives it. §FS-cli.1 §FS-cli.8 item 1
+/// The thirteen verbs, each with the line `histor --help` gives it. §FS-cli.1 §FS-cli.8 item 1
 #[derive(Subcommand, Debug)]
 pub enum Verb {
     /// Create a scope and its vault.
@@ -96,6 +97,8 @@ pub enum Verb {
     Reindex(reindex::Args),
     /// The git hooks: the commit trailer and pre-push custody.
     Hook(hook::Args),
+    /// Keep a custody copy of an origin's scopes at an enrolled home.
+    Replica(replica::Args),
 }
 
 impl Verb {
@@ -113,13 +116,14 @@ impl Verb {
             Verb::Erase(_) => "erase",
             Verb::Reindex(_) => "reindex",
             Verb::Hook(_) => "hook",
+            Verb::Replica(_) => "replica",
         }
     }
 }
 
-const VERBS: [&str; 12] = [
+const VERBS: [&str; 13] = [
     "init", "begin", "keep", "link", "trace", "log", "show", "restore", "verify", "erase",
-    "reindex", "hook",
+    "reindex", "hook", "replica",
 ];
 
 /// The resolved global options a verb runs with.
@@ -176,6 +180,12 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Cli, Outcome> 
 /// Resolves the global options and runs the selected verb.
 pub fn dispatch(cli: Cli) -> Outcome {
     let op = cli.verb.name();
+    if let Verb::Replica(a) = &cli.verb {
+        let given = cli.scope.is_some() || cli.store.is_some() || cli.format.is_some() || cli.json;
+        if let Some(e) = replica::refuse_globals(a, given) {
+            return Outcome::refuse(e);
+        }
+    }
     let format = match (cli.json, cli.format) {
         (true, Some(_)) => {
             return Outcome::refuse(ErrorEnv::new(
@@ -220,11 +230,13 @@ pub fn dispatch(cli: Cli) -> Outcome {
         Verb::Erase(a) => erase::run(&g, a),
         Verb::Reindex(a) => reindex::run(&g, a),
         Verb::Hook(a) => hook::run(&g, a),
+        Verb::Replica(a) => replica::run(&g, a),
     }
 }
 
-/// The error codes of §FS-cli.6, besides verify finding codes.
-pub const ERROR_CODES: [&str; 19] = [
+/// The error codes of §FS-cli.6, besides verify finding codes; the
+/// replica's sixteen last, all exit 1.
+pub const ERROR_CODES: [&str; 35] = [
     "usage",
     "selector_invalid",
     "selector_ambiguous",
@@ -244,6 +256,22 @@ pub const ERROR_CODES: [&str; 19] = [
     "source_unavailable",
     "witness_failed",
     "not_implemented",
+    "replica_behind",
+    "replica_diverged",
+    "replica_home_regressed",
+    "replica_refused",
+    "origin_rewritten",
+    "transport_failed",
+    "protocol_unsupported",
+    "protocol_violation",
+    "policy_unpinned",
+    "budget_exceeded",
+    "unit_too_large",
+    "epoch_control_invalid",
+    "epoch_unaccepted",
+    "record_rejected",
+    "home_suspended",
+    "origin_file_refused",
 ];
 
 /// The usage codes, exit 2; every other error is exit 1. `scope_unknown` is

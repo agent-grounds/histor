@@ -30,6 +30,12 @@ pub fn read_head(vault: &Vault) -> Result<RecordId, Error> {
         .ok_or_else(|| Error::new("head_missing", "HEAD is not record:<64hex> and a LF"))
 }
 
+/// Whether the vault has no `HEAD` at all, as a replica epoch has before
+/// its genesis is admitted: home's head is then null. §FS-replica.4 item 3
+pub fn head_absent(vault: &Vault) -> bool {
+    matches!(fs::symlink_metadata(vault.head_file()), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Walks from a record to genesis, newest first, checking each record and
 /// that every `seq` is its parent's plus one. §FS-records.3
 pub struct Walk<'a> {

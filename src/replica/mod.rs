@@ -3,12 +3,15 @@
 //! vault's `HEAD`, and only `cli` depends on this module. §AR-replica
 
 pub mod enroll;
+pub mod epoch;
 pub mod frame;
 pub mod guard;
 pub mod hello;
 pub mod layout;
 pub mod proto;
+pub mod receive;
 pub mod state_frame;
+mod verdict;
 
 #[cfg(test)]
 mod enroll_tests;
@@ -16,3 +19,7 @@ mod enroll_tests;
 mod frame_tests;
 #[cfg(test)]
 mod proto_tests;
+#[cfg(test)]
+mod receive_tests;
+#[cfg(test)]
+mod verdict_tests;
