@@ -3736,7 +3736,10 @@ nothing in an origin vault. Every example here is synthetic.
    check. Every directory it creates is set to mode 0755 and every file it
    writes to 0644, whatever the umask. Every write is a temporary file,
    fsync, rename and directory fsync, and
-   `log.jsonl` is appended with `O_APPEND`. A flock on `<state>/lock` makes a
+   `log.jsonl` is appended with `O_APPEND`. A `state.json` is read back
+   capped at 16 MiB, and one that would pass the cap is not written: that
+   store fails as a failed write does, so the sender never stores a state
+   it cannot read. A flock on `<state>/lock` makes a
    second run `lock_failed`; a `lock` that is not a regular file the
    sender's uid owns, or that cannot be opened, is `usage`.
 7. **Output.** Send prints one `histor.replica.result.v1` per scope,
@@ -3832,8 +3835,10 @@ nothing in an origin vault. Every example here is synthetic.
    `usage`, exit 2, and so are the global `--scope` and `--store`, and a
    umask that masks group read or search, as for receive ([§FS-replica.1](requirements.md#1-roles-and-forms)
    item 2). It reads the enrollment as receive does, `--enrollment`
-   and the file guard included, takes the entry whose `uid` is its own and
-   that entry's row whose `id` is SCOPE_ID, and opens
+   and the file guard included, takes the entry whose `uid` is its own,
+   retired or not, since retiring a machine ends its sessions and not the
+   owner's erasures ([§FS-replica.2](requirements.md#2-enrollment) item 5), and that entry's row whose `id`
+   is SCOPE_ID, and opens
    `<tree>/<SCOPE_ID>.e<EPOCH>/`, live or frozen. No such entry or row, or
    an EPOCH that is neither the row's `epoch` nor one of its `frozen`, is
    `scope_forbidden`; a path there that is not a vault's directory, a
@@ -3843,9 +3848,10 @@ nothing in an origin vault. Every example here is synthetic.
    waits ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 1), it deletes exactly the intent's target
    files in that epoch, counting a file already gone as done. It writes no
    record and leaves `HEAD`, `refs/` and `index/` as they were. An INTENT
-   that is no erase-intent of the chain `HEAD` reaches in that epoch, or a
-   target that is not an effective erasure target of it, is
-   `selector_invalid`, exit 2. A run that deleted every target writes one
+   that is no erase-intent of the chain `HEAD` reaches in that epoch is
+   `selector_invalid`, exit 2; each target of one is an effective erasure
+   target of that chain, so the intent is all there is to check. A run that
+   deleted every target writes one
    `erase_confirmed` ledger line and prints, as a call that changed the
    store does ([§FS-cli.5](requirements.md#5-the-store-is-never-silent-about-a-change) item 1), a `histor.result.v1` whose `status` is `noop`,
    whose `record` is the intent and which has no item; a file it cannot
@@ -3882,9 +3888,14 @@ nothing in an origin vault. Every example here is synthetic.
    65536 names, and passes over a name not of the form
    `<scope_id>.e<N>.<intent hex>.json`, of a scope the hello does not offer
    or an epoch neither live nor frozen, or of an intent the epoch's `.acked`
-   lists; it reads, in the order of their names, at most 1024 of the rest,
-   each with its `.sig` ([§FS-replica.3](requirements.md#3-layout-and-staging) item 6), and each scope's state frame
-   carries its own in that order while the frame stays within its cap. An
+   lists. It reads at most 1024 of the rest in the session, each with its
+   `.sig` ([§FS-replica.3](requirements.md#3-layout-and-staging) item 6), as it fills the state frames in the order the
+   hello offers the scopes: each frame carries its own scope's in the order
+   of their names while the frame stays within its cap, and the next frame
+   takes what the session has left. The sender's rotation
+   ([§FS-replica.9](requirements.md#9-the-sender) item 6) so gives each scope the first share in turn, and
+   one scope's acknowledgements that never pass do not hold back another's
+   for good. An
    `.acked` is read a line at a time to the same cap, and only for the ids
    home is about to relay or append. The organization's resume record,
    read the same way, goes in the session's first state frame
@@ -3892,7 +3903,15 @@ nothing in an origin vault. Every example here is synthetic.
 6. The sender writes the statement and signature privately in its state
    directory ([§FS-replica.9](requirements.md#9-the-sender) item 6) and runs `ack_verifier` on them as
    [§FS-replica.2](requirements.md#2-enrollment) item 4 says; a statement it cannot write there is one
-   whose verifier never ran. It then requires the exact shape, canonical
+   whose verifier never ran. It verifies a session's acknowledgements within
+   60 s together, half the 120 s home waits for progress ([§FS-replica.13](requirements.md#13-limits-and-suspension)
+   item 1): a verifier still running when they are spent is stopped, and
+   its statement, like each after it, is one whose verifier never ran; so is
+   every one of a session whose verifier's bytes differ from its pin, which
+   the sender checks once, before it writes any. State frames that relay
+   more than 1024 acknowledgements in one session together are a frame
+   outside the protocol ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 4, [§FS-replica.9](requirements.md#9-the-sender) item 5), found
+   before any is verified. It then requires the exact shape, canonical
    JSON whose `schema` is `"histor.ack.v1"`, whose `scope`, `epoch` and
    `intent` are a scope id, an epoch id and a record id as the wire types
    them ([§FS-replica.4](requirements.md#4-protocol) item 1), and whose `targets_digest` and `snapshot`
