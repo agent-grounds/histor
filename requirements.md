@@ -3725,7 +3725,13 @@ nothing in an origin vault. Every example here is synthetic.
    scope that did not end `sent`, `noop` or `held`.
 8. **Time.** `transport_failed` covers a transport that cannot start, ends
    early or makes no progress for 120 s, and the session's 3 h deadline.
-   Transport failures are never sticky.
+   Transport failures are never sticky. Home refuses a session before it
+   reads a frame and then exits ([§FS-replica.2](requirements.md#2-enrollment) item 5, [§FS-replica.13](requirements.md#13-limits-and-suspension) item 1), so a
+   write may fail with home's answer already sent: after a write that
+   fails, the sender reads what home sent until its end, within the same
+   limits, and a scope-less `refused` frame among it ends the session with
+   home's code, never `transport_failed`, however the two processes were
+   scheduled.
 9. **Status.** `replica status` is local, and allowed under `--offline`. Per
    scope it shows the origin's head, the newest observation, the eligible
    head and when the next becomes eligible, the receipt as regression
