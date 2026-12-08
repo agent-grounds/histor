@@ -40,12 +40,19 @@ impl Chain {
             erased: BTreeMap::new(),
             completes: BTreeMap::new(),
         };
-        c.push(walked);
+        c.push(walked)?;
         Ok(c)
     }
 
     /// Appends records given newest first, indexing what they name and erase.
-    fn push(&mut self, newest_first: Vec<(RecordId, Record)>) {
+    /// Each must sit at the next `seq`, so every index the chain keeps is one
+    /// of its records. §FS-replica.5 item 2
+    fn push(&mut self, newest_first: Vec<(RecordId, Record)>) -> Result<(), Fault> {
+        let next = self.ids.len() as u64;
+        let at = newest_first.iter().rev().zip(next..);
+        if !at.into_iter().all(|((_, r), seq)| r.seq == seq) {
+            return Err(Fault::Unreadable);
+        }
         for (id, r) in newest_first.into_iter().rev() {
             for o in &r.objects {
                 self.named.entry(o.clone()).or_insert(r.seq);
@@ -66,6 +73,7 @@ impl Chain {
             self.ids.push(id);
             self.records.push(r);
         }
+        Ok(())
     }
 
     /// Reads `HEAD` again. When it moved, the chain is extended by the new
@@ -84,7 +92,7 @@ impl Chain {
                 targets.extend(h.targets.iter().cloned());
             }
         }
-        self.push(new);
+        self.push(new)?;
         Ok(targets)
     }
 
@@ -126,6 +134,17 @@ impl Chain {
     pub fn named_by(&self, first: u64, last: u64) -> BTreeSet<ObjectId> {
         (first..=last)
             .flat_map(|s| self.record(s).objects.iter().cloned())
+            .collect()
+    }
+
+    /// The objects the records `first..=last` are the first on the chain to
+    /// name and no erasure through `last` withholds: the bytes a unit
+    /// brings to a home that has lost none. §FS-replica.5 item 4
+    pub fn new_in(&self, first: u64, last: u64) -> BTreeSet<ObjectId> {
+        self.named_by(first, last)
+            .into_iter()
+            .filter(|o| self.named_at(o).is_some_and(|n| n >= first))
+            .filter(|o| self.erased_at(o).is_none_or(|e| e > last))
             .collect()
     }
 

@@ -214,7 +214,7 @@ fn finish(scopes: &mut [Scope], current: Option<usize>, stop: Stop) {
     let ended = match stop {
         Stop::Transport => Ended::code("transport_failed", None),
         Stop::Violation => Ended::code("replica_refused", None),
-        Stop::Refused(code, detail) => Ended::code(code, detail),
+        Stop::Refused(code, detail) => Ended::home(code, detail),
     };
     for s in scopes.iter_mut().filter(|s| s.ended.is_none()) {
         s.ended = Some(ended.clone());

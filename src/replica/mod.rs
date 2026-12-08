@@ -24,6 +24,7 @@ pub mod proto;
 pub mod receive;
 mod repair;
 pub mod send;
+mod serve;
 pub mod stage;
 pub mod state;
 pub mod state_frame;

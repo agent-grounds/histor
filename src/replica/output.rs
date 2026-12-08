@@ -108,7 +108,31 @@ impl Ended {
             detail,
         }
     }
+
+    /// A scope ended by home's code. One only the sender judges is
+    /// `replica_refused`, so home's word never makes a scope `rewritten` or
+    /// `regressed`. §FS-replica.9 item 5
+    pub fn home(code: &'static str, detail: Option<Detail>) -> Ended {
+        match SENDER_ONLY.contains(&code) {
+            true => Ended::code("replica_refused", None),
+            false => Ended::code(code, detail),
+        }
+    }
 }
+
+/// The codes only the sender judges, which home never sends.
+/// §FS-replica.9 item 5
+const SENDER_ONLY: [&str; 9] = [
+    "replica_behind",
+    "replica_diverged",
+    "replica_home_regressed",
+    "origin_rewritten",
+    "origin_file_refused",
+    "transport_failed",
+    "usage",
+    "scope_unknown",
+    "selector_invalid",
+];
 
 /// One scope's `histor.replica.result.v1`. §FS-replica.9 item 7
 #[derive(Clone, Debug, PartialEq, Eq)]

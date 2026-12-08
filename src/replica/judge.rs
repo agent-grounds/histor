@@ -65,7 +65,7 @@ pub fn judge(s: &mut Scope, st: &State, dir: &StateDir) -> Result<Plan, Stop> {
     if st.verdict == Verdict::Refused {
         let code = st.code.map_or("replica_refused", |c| c.as_str());
         if s.ended.is_none() {
-            end(s, code)?;
+            s.ended = Some(Ended::home(code, None));
         }
         return Ok(Plan::Skip);
     }

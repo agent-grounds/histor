@@ -133,7 +133,8 @@ impl Origin {
     /// Walks from `from` toward genesis, newest first, checking that each
     /// `seq` is its parent's plus one. With `stop`, it ends before that
     /// record, which must be met at its own `seq`, else the chain was
-    /// rewritten. §FS-replica.5 item 2
+    /// rewritten, and whose child must be at the next `seq`.
+    /// §FS-replica.5 item 2
     pub fn walk(
         &self,
         from: &RecordId,
@@ -144,7 +145,12 @@ impl Origin {
         while let Some(id) = next.take() {
             if let Some((seq, stop_id)) = stop {
                 if &id == stop_id {
-                    return Ok(out);
+                    // A record past the stop whose `seq` skips ahead.
+                    let child = out.last().map(|(_, c)| c.seq);
+                    return match child.is_none_or(|c| Some(c) == seq.checked_add(1)) {
+                        true => Ok(out),
+                        false => Err(Fault::Unreadable),
+                    };
                 }
                 // Another record at the stop's `seq`: the chain forked there.
                 if out.last().and_then(|(_, c)| c.seq.checked_sub(1)) == Some(seq) {
