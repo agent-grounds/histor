@@ -1,16 +1,16 @@
 //! The ledger's files: appended only to a regular file and never past its
-//! cap, a fragment left by a full device closed before the next line, and
-//! the day's budget read from the day's `unit` lines alone, failing closed
-//! near the cap. §FS-replica.7 items 1-3
+//! cap, going on in the month's next file there, a fragment left by a full
+//! device closed before the next line, and the day's budget read from the
+//! day's `unit` lines alone, in every file of the month. §FS-replica.7
+//! items 1-3
 
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use super::layout;
-use super::ledger::{append, line, next_line, Event, Ledger, LINE_CAP, MAX_CAP, MIN_CAP};
+use super::ledger::{append, line, next_line, part, Event, Ledger, LINE_CAP, MAX_CAP, MIN_CAP};
 use super::limits::Sent;
 use super::proto::Head;
 use super::receive_tests::id;
@@ -24,21 +24,29 @@ fn at(secs: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(secs)
 }
 
-/// A `unit` line at `secs` of `records` records and `bytes` bytes.
-fn unit(secs: u64, records: u64, bytes: u64) -> Vec<u8> {
-    let head = Head {
+/// The head every test `unit` line names.
+fn head() -> Head {
+    Head {
         seq: 1,
         head: crate::model::ids::RecordId::from_hex(&"ab".repeat(32)).unwrap(),
-    };
-    let e = Event::Unit {
-        head: &head,
+    }
+}
+
+/// A unit of `records` records and `bytes` bytes, naming `head`.
+fn unit_event(head: &Head, records: u64, bytes: u64) -> Event<'_> {
+    Event::Unit {
+        head,
         records,
         objects: 0,
         bytes,
         record_bytes: 10,
         half: false,
-    };
-    line(at(secs), &e).unwrap()
+    }
+}
+
+/// A `unit` line at `secs` of `records` records and `bytes` bytes.
+fn unit(secs: u64, records: u64, bytes: u64) -> Vec<u8> {
+    line(at(secs), &unit_event(&head(), records, bytes)).unwrap()
 }
 
 fn epoch_file(tree: &Path, n: u64) -> std::path::PathBuf {
@@ -48,8 +56,8 @@ fn epoch_file(tree: &Path, n: u64) -> std::path::PathBuf {
 /// §FS-replica.7 item 3 §FS-replica.6 item 4: the day's budget is what the
 /// day's `unit` lines spent over every epoch file of its month: a line of
 /// another day, another event, a line over 4 KiB, one that does not parse,
-/// the sessions file and a file of no epoch's name add nothing, and a line
-/// after an over-long one is still read.
+/// the sessions file, a file of no epoch's name and one numbered otherwise
+/// than from 2 add nothing, and a line after an over-long one is still read.
 #[test]
 fn the_day_is_read_from_its_unit_lines_alone() {
     let t = TempDir::new("ledger-day");
@@ -64,6 +72,10 @@ fn the_day_is_read_from_its_unit_lines_alone() {
     fs::write(epoch_file(&t.0, 2), unit(DEC_31, 4, 1000)).unwrap();
     fs::write(layout::sessions_ledger(&t.0, "2026-12"), unit(DEC_31, 8, 8)).unwrap();
     fs::write(t.0.join("notes.ledger.2026-12.jsonl"), unit(DEC_31, 16, 16)).unwrap();
+    for k in ["1", "02", "x"] {
+        let name = epoch_file(&t.0, 1).with_extension(format!("{k}.jsonl"));
+        fs::write(name, unit(DEC_31, 32, 32)).unwrap();
+    }
     let ledger = Ledger::new(&t.0, 0);
     let want = Sent {
         bytes: 1110,
@@ -117,39 +129,49 @@ fn a_fragment_left_by_a_full_device_is_closed_first() {
 }
 
 /// §FS-replica.7 items 1 and 3: a file's cap is the larger of 1 MiB and
-/// `max_object_bytes`, at most 64 MiB; a line that would pass it is not
-/// written, and while a file of the month is within a line of its cap the
-/// day reads as spent.
+/// `max_object_bytes`, at most 64 MiB; a line that would pass it is written
+/// to the month's next file instead, and the day counts the `unit` lines of
+/// every file of the month, one past the cap a lower `max_object_bytes`
+/// sets now included.
 #[test]
-fn a_file_at_its_cap_takes_no_line_and_spends_the_day() {
+fn a_file_at_its_cap_goes_on_in_the_next_and_the_day_reads_them_all() {
     assert_eq!(Ledger::new(Path::new("/t"), 10).cap, MIN_CAP);
     assert_eq!(Ledger::new(Path::new("/t"), 5 << 20).cap, 5 << 20);
     assert_eq!(Ledger::new(Path::new("/t"), u64::MAX).cap, MAX_CAP);
     let t = TempDir::new("ledger-cap");
     let ledger = Ledger::new(&t.0, 0);
-    let path = epoch_file(&t.0, 1);
-    let fill = vec![b'\n'; (MIN_CAP - LINE_CAP as u64) as usize];
-    fs::write(&path, &fill).unwrap();
-    let one = unit(DEC_31, 1, 1);
-    append(&path, &one, ledger.cap).unwrap();
-    assert_eq!(
-        fs::metadata(&path).unwrap().len(),
-        (fill.len() + one.len()) as u64
-    );
-    let spent = Sent {
-        bytes: u64::MAX,
-        records: u64::MAX,
-    };
-    assert_eq!(ledger.day(at(DEC_31)), spent, "within a line of the cap");
-    let to_cap = MIN_CAP as usize - fill.len() - one.len() - 1;
-    let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
-    f.write_all(&vec![b'\n'; to_cap]).unwrap();
-    assert!(append(&path, &one, ledger.cap).is_err());
-    assert_eq!(
-        fs::metadata(&path).unwrap().len(),
-        MIN_CAP - 1,
+    let first = epoch_file(&t.0, 1);
+    let mut big = vec![b'\n'; (2 * MIN_CAP) as usize];
+    big.extend(unit(DEC_31, 2, 20));
+    fs::write(&first, &big).unwrap();
+    let h = head();
+    ledger.write(first.clone(), at(DEC_31), &unit_event(&h, 3, 30));
+    assert_eq!(fs::metadata(&first).unwrap().len(), big.len() as u64);
+    let second = part(&first, 2);
+    assert!(second
+        .to_string_lossy()
+        .ends_with(".e1.ledger.2026-12.2.jsonl"));
+    let one = unit(DEC_31, 3, 30);
+    assert_eq!(fs::read(&second).unwrap(), one);
+    let fill = vec![b'\n'; (MIN_CAP - one.len() as u64) as usize - 1];
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&second)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, &fill))
+        .unwrap();
+    let full = fs::metadata(&second).unwrap().len();
+    assert!(
+        !append(&second, &one, ledger.cap).unwrap(),
         "no line past the cap"
     );
+    assert_eq!(fs::metadata(&second).unwrap().len(), full);
+    ledger.write(first.clone(), at(DEC_31), &unit_event(&h, 4, 40));
+    assert_eq!(fs::read(part(&first, 3)).unwrap(), unit(DEC_31, 4, 40));
+    let want = Sent {
+        bytes: 90,
+        records: 9,
+    };
+    assert_eq!(ledger.day(at(DEC_31)), want);
 }
 
 /// §FS-replica.7 item 1: a FIFO planted at a ledger's name neither blocks

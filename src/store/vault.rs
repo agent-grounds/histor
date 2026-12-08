@@ -197,15 +197,29 @@ impl Vault {
     /// `HEAD` follow from the pinned scope id through
     /// [`super::chain::genesis`]. §FS-replica.3 items 1 and 5 §FS-vault.1
     pub fn create_replica(root: &Path, modes: Modes) -> Result<Vault, Error> {
+        Vault::create_replica_root(root, modes)?;
         let v = Vault::at(root).with_modes(modes);
-        match v.create_dir(root) {
-            Ok(()) => fsync_dir(root.parent().unwrap_or(Path::new("/")))?,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(Error::io("create replica vault", e)),
-        }
         v.lay_out()?;
         failpoint!("epoch.after_vault_create");
         Ok(Vault::open(root)?.with_modes(modes))
+    }
+
+    /// Creates a replica epoch's vault directory with `modes.dir`, durable
+    /// in its parent: `true` when this call created it, `false` when it was
+    /// there, so a refused first commit removes only a directory it made.
+    /// §FS-replica.6 item 7
+    pub fn create_replica_root(root: &Path, modes: Modes) -> Result<bool, Error> {
+        match Vault::at(root).with_modes(modes).create_dir(root) {
+            Ok(()) => match fsync_dir(root.parent().unwrap_or(Path::new("/"))) {
+                Ok(()) => Ok(true),
+                Err(e) => {
+                    let _ = fs::remove_dir(root);
+                    Err(e)
+                }
+            },
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(e) => Err(Error::io("create replica vault", e)),
+        }
     }
 
     /// The layout below the root, each piece made only when missing.

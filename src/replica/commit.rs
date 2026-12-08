@@ -1,14 +1,14 @@
 //! A unit's commit: one append through the store's admission entry, the
 //! vault lock waited for within its bound. A new epoch's vault and its
-//! genesis are made here, at its first commit, and removed again when that
-//! commit is refused, so a refused or cut unit leaves no vault. The commit,
-//! the removal of its buffers, its budget and its `unit` line run under the
-//! work lock, so a cut lets them all finish; the receipt goes only once
-//! `HEAD` is fsynced, else the scope is refused `io_failed`.
+//! genesis are made at its first commit, and what that commit made, and
+//! nothing else, is removed again when it is refused, so a refused or cut
+//! unit leaves no vault. The commit, the removal of its buffers, its budget
+//! and its `unit` line run under the work lock, so a cut lets them all
+//! finish; the receipt goes only once `HEAD` is fsynced, else the scope is
+//! refused `io_failed`.
 //! §FS-replica.5 item 5 §FS-replica.6 items 6-7 §FS-replica.7 items 2-3
 //! §FS-replica.13 item 1 §FS-replica.14 item 5
 
-use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -21,11 +21,10 @@ use super::receive::Failed;
 use super::unit::Built;
 use super::verdict::Opened;
 use crate::failpoint;
-use crate::store::admit::Unit;
+use crate::store::admit::{self, Made, Unit};
 use crate::store::chain::{self, Appended};
-use crate::store::records::Record;
-use crate::store::vault::{Modes, Vault};
-use crate::store::{lock, Error, Store};
+use crate::store::vault::Modes;
+use crate::store::{lock, Error};
 
 /// Commits a taken unit and answers it: a receipt, or a refusal of the
 /// scope with the first `seq` of the unit. `None` lets the scope go on.
@@ -87,44 +86,26 @@ fn admit(s: &mut Session<'_>, sc: &mut Scope, b: Built) -> Result<(Head, bool), 
 
 /// Admits `unit`, first making the epoch's vault and its genesis when the
 /// view is the derived genesis alone; a first commit that is refused
-/// removes what it made. §FS-replica.6 item 7 §FS-replica.1 item 4
+/// removes what it made and nothing else. §FS-replica.6 item 7
+/// §FS-replica.1 item 4
 fn admit_unit(o: &mut Opened, unit: Unit) -> Result<Appended, Error> {
-    let first = o.store.is_none();
-    if first {
-        if let Err(e) = make(o) {
-            unmake(o);
-            return Err(e);
+    let mut made = None;
+    if o.store.is_none() {
+        let m = made.insert(Made::default());
+        match admit::make_epoch(&o.root, &o.row.id, Modes::REPLICA, m) {
+            Ok(store) => o.store = Some(store),
+            Err(e) => {
+                admit::unmake_epoch(&o.root, &o.row.id, m);
+                return Err(e);
+            }
         }
     }
     let (store, view) = (o.store.as_ref(), o.view.as_mut());
     let (store, view) = (store.expect("made"), view.expect("opened"));
     let got = chain::admit(store, view, unit, failpoint::scaled(lock::BOUND));
-    if got.is_err() && first {
-        unmake(o);
+    if let (Err(_), Some(m)) = (&got, &made) {
+        o.store = None;
+        admit::unmake_epoch(&o.root, &o.row.id, m);
     }
     got
-}
-
-/// Makes the epoch's vault, with the replica's modes, and its genesis from
-/// the pinned id. §FS-replica.3 item 5 §FS-records.3
-fn make(o: &mut Opened) -> Result<(), Error> {
-    let v = Vault::create_replica(&o.root, Modes::REPLICA)?;
-    if chain::head_absent(&v) {
-        chain::genesis(&v, &o.row.id)?;
-    }
-    o.store = Some(Store::open_replica(&o.root, Modes::REPLICA)?);
-    Ok(())
-}
-
-/// Removes the vault a refused first commit made, while its `HEAD` is the
-/// genesis or absent: nothing was admitted into it. §FS-replica.14 item 5
-fn unmake(o: &mut Opened) {
-    o.store = None;
-    let (genesis, _) = Record::genesis(o.row.id.clone()).encode();
-    match chain::read_head(&Vault::at(&o.root)) {
-        Ok(head) if head != genesis => {}
-        _ => {
-            let _ = fs::remove_dir_all(&o.root);
-        }
-    }
 }

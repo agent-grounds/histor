@@ -4,9 +4,10 @@
 //! and codes only, never a peer's text or an unenrolled scope. It is written
 //! after `HEAD` and at a scope's end, so `HEAD` never depends on it, and a
 //! line that cannot be written changes nothing else. Each file is capped
-//! below the site's file-size limit, however many sessions a peer opens. It
-//! is an untrusted report; the day's budget is read back from it.
-//! §FS-replica.7
+//! below the site's file-size limit, however many sessions a peer opens: a
+//! line that would pass the cap goes on in the month's next file, so none is
+//! dropped for its size. It is an untrusted report; the day's budget is read
+//! back from it. §FS-replica.7
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -132,10 +133,10 @@ fn month(at: SystemTime) -> String {
 
 /// Appends one line, creating the file `O_NOFOLLOW|O_NONBLOCK` with the
 /// replica's file mode, so a FIFO planted at its name never blocks; written
-/// only to a regular file, never past `cap`, and after a LF when a line a
-/// full device cut short left the file without one.
-/// §FS-replica.7 item 1 §FS-replica.3 item 5
-pub(super) fn append(path: &Path, line: &[u8], cap: u64) -> io::Result<()> {
+/// only to a regular file, and after a LF when a line a full device cut
+/// short left the file without one. `false`, writing nothing, when the line
+/// would take the file past `cap`. §FS-replica.7 item 1 §FS-replica.3 item 5
+pub(super) fn append(path: &Path, line: &[u8], cap: u64) -> io::Result<bool> {
     let f = OpenOptions::new()
         .read(true)
         .append(true)
@@ -157,9 +158,33 @@ pub(super) fn append(path: &Path, line: &[u8], cap: u64) -> io::Result<()> {
     }
     out.extend_from_slice(line);
     if m.len().saturating_add(out.len() as u64) > cap {
-        return Err(io::Error::other("the ledger file is at its cap"));
+        return Ok(false);
     }
-    (&f).write_all(&out)
+    (&f).write_all(&out).map(|()| true)
+}
+
+/// The `k`-th file, from 1, of the month's ledger file `path`: the first is
+/// `path` itself, the k-th has `.<k>` before `.jsonl`. §FS-replica.7 item 1
+pub fn part(path: &Path, k: u32) -> PathBuf {
+    match k {
+        1 => path.to_path_buf(),
+        _ => path.with_extension(format!("{k}.jsonl")),
+    }
+}
+
+/// Whether the tree entry `name` is one of the files of an epoch's ledger
+/// for `month`, its first or its k-th, k from 2. §FS-replica.7 items 1 and 3
+fn epoch_file(name: &str, month: &str) -> bool {
+    let Some((epoch, rest)) = name.split_once(format!(".ledger.{month}").as_str()) else {
+        return false;
+    };
+    let k = rest
+        .strip_suffix(".jsonl")
+        .map(|k| match k.strip_prefix('.') {
+            Some(k) => parse_decimal(k).is_some_and(|k| k >= 2),
+            None => k.is_empty(),
+        });
+    k == Some(true) && layout::parse_epoch_name(epoch).is_some()
 }
 
 /// A tree's ledger, written at the clock the run reads, each file within
@@ -180,10 +205,16 @@ impl Ledger {
         }
     }
 
-    fn write(&self, path: PathBuf, at: SystemTime, e: &Event<'_>) {
-        if let Some(line) = line(at, e) {
-            // A line that cannot be written leaves the rest as it was.
-            let _ = append(&path, &line, self.cap);
+    /// Writes the line of `e` to the first of the month's files of `path`
+    /// it fits in; a line that cannot be written leaves the rest as it was.
+    pub(super) fn write(&self, path: PathBuf, at: SystemTime, e: &Event<'_>) {
+        let Some(line) = line(at, e) else {
+            return;
+        };
+        for k in 1u32.. {
+            if !matches!(append(&part(&path, k), &line, self.cap), Ok(false)) {
+                return;
+            }
         }
     }
 
@@ -200,33 +231,21 @@ impl Ledger {
         self.write(layout::sessions_ledger(&self.tree, &month(at)), at, e);
     }
 
-    /// What the `unit` lines of the day of `at` spent, over every epoch file
-    /// of the tree for its month; any other line, or one that does not parse,
-    /// adds nothing. A file within a line of its cap may have dropped a
-    /// `unit` line, so the day then reads as spent. §FS-replica.7 item 3
+    /// What the `unit` lines of the day of `at` spent, over every file of
+    /// every epoch's ledger of the tree for its month, each read to at most
+    /// [`MAX_CAP`], whatever the cap is now; any other line, or one that
+    /// does not parse, adds nothing. §FS-replica.7 item 3
     pub fn day(&self, at: SystemTime) -> Sent {
         let (month, today) = (month(at), canonical::utc_time(at)[..10].to_string());
-        let suffix = format!(".ledger.{month}.jsonl");
         let mut spent = Sent::default();
         for entry in fs::read_dir(&self.tree).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(epoch) = name.strip_suffix(&suffix) else {
-                continue;
-            };
-            if layout::parse_epoch_name(epoch).is_none() {
+            if !epoch_file(&entry.file_name().to_string_lossy(), &month) {
                 continue;
             }
-            let Ok((file, meta)) = safe::open(&entry.path(), Rule::default()) else {
+            let Ok((file, _)) = safe::open(&entry.path(), Rule::default()) else {
                 continue;
             };
-            if meta.len().saturating_add(LINE_CAP as u64) > self.cap {
-                let all = u64::MAX;
-                return Sent {
-                    bytes: all,
-                    records: all,
-                };
-            }
-            let (mut r, mut buf) = (BufReader::new(file.take(self.cap)), Vec::new());
+            let (mut r, mut buf) = (BufReader::new(file.take(MAX_CAP)), Vec::new());
             while next_line(&mut r, &mut buf) {
                 let Ok(v) = canonical::parse(&buf) else {
                     continue;

@@ -1,7 +1,8 @@
 //! `HEAD`, walking parents, the durable append and idempotent reuse.
 //! Every append goes through [`append`], and a foreign unit through
 //! [`admit`] beside it; both publish through one helper, and no other code
-//! writes `HEAD`. §FS-append §AR-store item 4
+//! writes `HEAD`; a refused first commit unlinks its genesis `HEAD` here.
+//! §FS-append §AR-store item 4
 
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
@@ -34,6 +35,19 @@ pub fn read_head(vault: &Vault) -> Result<RecordId, Error> {
 /// its genesis is admitted: home's head is then null. §FS-replica.4 item 3
 pub fn head_absent(vault: &Vault) -> bool {
     matches!(fs::symlink_metadata(vault.head_file()), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Unlinks `HEAD` while it names `genesis`, durably: the first step of
+/// removing what a refused first commit made, so a crash after it leaves a
+/// vault with no `HEAD`. `true` once `HEAD` is absent; a `HEAD` that names
+/// anything else, or does not read, stays. §FS-replica.6 item 7
+pub fn unlink_genesis_head(vault: &Vault, genesis: &RecordId) -> bool {
+    if head_absent(vault) {
+        return true;
+    }
+    read_head(vault).ok().as_ref() == Some(genesis)
+        && fs::remove_file(vault.head_file()).is_ok()
+        && fsync_dir(vault.root()).is_ok()
 }
 
 /// Walks from a record to genesis, newest first, checking each record and

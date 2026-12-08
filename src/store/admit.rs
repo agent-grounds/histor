@@ -2,12 +2,13 @@
 //! checks in their order against the session's view, and, under the lock,
 //! coverage, tree closure and the re-stage of each buffer.
 //! `chain::admit` runs these and then publishes, so `HEAD` moves only in
-//! `chain.rs`. Nothing here decodes a frame a peer chose: buffers are
-//! plaintext, and the only frame read is a tree the vault already holds.
-//! §FS-replica.6 §AR-store item 4
+//! `chain.rs`; here an epoch's first commit makes its vault, and removes
+//! what it made when it is refused. Nothing here decodes a frame a peer
+//! chose: buffers are plaintext, and the only frame read is a tree the
+//! vault already holds. §FS-replica.6 §AR-store item 4
 
 use std::collections::BTreeSet;
-use std::fs::File;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -17,10 +18,10 @@ use super::kinds::{self, Intents};
 use super::lock::{self, Lock};
 use super::objects::{self, Staged};
 use super::records::{self, Kind, Record, RECORD_SCHEMA};
-use super::vault::Vault;
+use super::vault::{Modes, Vault};
 use super::view::SessionView;
-use super::{canonical, closure, reclaim_staging, safe, Error};
-use crate::model::ids::{ObjectId, RecordId};
+use super::{canonical, chain, closure, reclaim_staging, safe, Error, Store};
+use crate::model::ids::{ObjectId, RecordId, ScopeId};
 
 /// A record with its canonical bytes and the id they hash to, as it is
 /// published.
@@ -286,4 +287,58 @@ pub(super) fn restage(
         out.push(s);
     }
     Ok(out)
+}
+
+/// What an epoch's first commit made of its vault, so that a refused one
+/// removes that and nothing else. §FS-replica.6 item 7 §FS-replica.14 item 5
+#[derive(Debug, Default)]
+pub struct Made {
+    /// The vault's directory, absent before the commit.
+    root: bool,
+    /// The genesis record's file, absent before the commit.
+    genesis: bool,
+}
+
+/// Makes a replica epoch's vault at `root` with `modes`, completing what a
+/// crash left there, and, while it has no `HEAD`, its genesis from the
+/// pinned `scope`. `made` says what this call created, even when it fails
+/// part way. §FS-replica.6 item 7 §FS-replica.3 item 5 §FS-records.3
+pub fn make_epoch(
+    root: &Path,
+    scope: &ScopeId,
+    modes: Modes,
+    made: &mut Made,
+) -> Result<Store, Error> {
+    made.root = Vault::create_replica_root(root, modes)?;
+    let v = Vault::create_replica(root, modes)?;
+    if chain::head_absent(&v) {
+        let (genesis, _) = Record::genesis(scope.clone()).encode();
+        made.genesis = fs::symlink_metadata(records::path(&v, &genesis)).is_err();
+        chain::genesis(&v, scope)?;
+    }
+    Store::open_replica(root, modes)
+}
+
+/// Removes what a refused first commit `made`, while `HEAD` is the genesis
+/// or absent, so nothing was admitted: `HEAD` first, durably, so a crash
+/// part way leaves a vault with no `HEAD`, which the next first commit
+/// completes; then the directory when the commit created it, or else the
+/// genesis record it wrote. A `HEAD` past the genesis, or one that does not
+/// read, removes nothing. §FS-replica.6 item 7 §FS-replica.14 item 5
+pub fn unmake_epoch(root: &Path, scope: &ScopeId, made: &Made) {
+    let v = Vault::at(root);
+    let (genesis, _) = Record::genesis(scope.clone()).encode();
+    if !chain::unlink_genesis_head(&v, &genesis) {
+        return;
+    }
+    failpoint!("epoch.after_head_removed");
+    if made.root {
+        let _ = fs::remove_dir_all(root);
+    } else if made.genesis {
+        let path = records::path(&v, &genesis);
+        let _ = fs::remove_file(&path);
+        if let Some(dir) = path.parent() {
+            let _ = fs::remove_dir(dir);
+        }
+    }
 }
