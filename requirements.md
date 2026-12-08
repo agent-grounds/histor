@@ -3110,8 +3110,10 @@ nothing in an origin vault. Every example here is synthetic.
    directory per session, named by 32 random lowercase hex digits, on which
    the session holds an exclusive `flock` for its life. Each buffer is created `O_CREAT|O_EXCL|O_NOFOLLOW`
    with mode 0600 and filled through one fixed buffer, hashed as it is
-   written. Receive refuses to start when `incoming` and `tree` are on one
-   device (`st_dev`). Only a `failpoints` test build accepts
+   written. Receive refuses to start when its entry's `incoming` and `tree`
+   are on one device (`st_dev`), or either cannot be read, as it refuses an
+   invalid enrollment: `usage`, exit 2, and no frame ([§FS-replica.2](requirements.md#2-enrollment) item 1).
+   Only a `failpoints` test build accepts
    `allow_same_device = true`, which lifts that check for the isolated proof
    ([§FS-acceptance.7](requirements.md#7-the-replicas-proof)); a release build refuses an enrollment that sets it, as
    invalid. Nothing is written to the system's temporary directory. A session
@@ -3263,11 +3265,18 @@ nothing in an origin vault. Every example here is synthetic.
    pages, which the sender answers to home's empty page even for a scope it
    refuses or holds sticky ([§FS-replica.8](requirements.md#8-repair) item 2). Then a `send` scope's units
    follow, unless the sender refuses the scope or holds it sticky. A unit
-   ([§FS-replica.5](requirements.md#5-commit-units)) is its record frames in `seq` order, then need pages,
-   each id answered with an object frame and its data or with `gone`, until
-   home's empty page, then `commit`, which home answers with a receipt or a
-   refusal. `abort` discards the current unit. A `refused` frame that names a
-   scope ends that scope, and the sender's next frame is its `next`.
+   ([§FS-replica.5](requirements.md#5-commit-units)) is its record frames in `seq` order, home answering each
+   record with the need pages of the objects that record names, each page's
+   ids answered once, in any order, with an object frame and its data or with
+   `gone`, until home's empty page; the sender then sends the unit's next
+   record or `commit`, which home answers with a receipt or a refusal. Home
+   thus asks for an object before it has seen a later record of the unit
+   that erases it, which the sender answers `gone` ([§FS-replica.5](requirements.md#5-commit-units) item 1). An
+   object's data frames are never empty and end at its `size`. `abort`
+   discards the current unit, at any frame boundary of it, and `next` cuts
+   it short. A `refused` frame that names a scope ends that scope: home reads
+   and discards the object, `gone`, data and `abort` frames the sender had
+   already sent, and the sender's next frame after them is its `next`.
 5. An unknown frame type, a frame out of sequence or a length over its cap
    ends the session with a scope-less `refused{protocol_violation}`. A record
    frame longer than the session's `max_record_bytes` is the one exception:
@@ -3362,13 +3371,17 @@ nothing in an origin vault. Every example here is synthetic.
    own copy. A page leaves out ids the vault holds, as an `lstat` finds a
    regular file, ids already staged in the unit, effective erasure targets
    and carried ids. Repair ids go only in repair pages ([§FS-replica.8](requirements.md#8-repair)).
-4. An object header must name an id of the current page. Before any data
-   frame its size is checked against `max_object_bytes` and, with the unit's
-   bytes so far, against `session_bytes` (`unit_too_large`,
-   [§FS-replica.5](requirements.md#5-commit-units) item 4), and against what is left of the session and day
-   budgets (`budget_exceeded`), and an erased or carried id is refused
-   `erased` before any byte is buffered. A buffer whose hash is not its id is
-   `object_mismatch`, and the unit's buffers are removed.
+4. An object header naming an erased or carried id is refused `erased`
+   before any byte is buffered; any other must name an id of the current
+   page not yet answered. Before any data frame its size is checked against
+   `max_object_bytes` and, with the unit's bytes so far, against
+   `session_bytes` (`unit_too_large`, [§FS-replica.5](requirements.md#5-commit-units) item 4), and against what
+   is left of the session and day budgets (`budget_exceeded`). A record, once
+   item 1's checks pass, is checked the same way by its length, and against
+   what is left of the day's `day_records` (`budget_exceeded`). A unit's
+   bytes are its records' lengths and the sizes of the objects sent for it.
+   A buffer whose hash is not its id is `object_mismatch`, and the unit's
+   buffers are removed.
 5. Home never decompresses what a peer chose: no receive path decodes zstd
    from the wire, a buffer or the control directory. Objects arrive as
    plaintext, and the append path compresses them ([§FS-objects.1](requirements.md#1-objects)).
@@ -3405,16 +3418,19 @@ nothing in an origin vault. Every example here is synthetic.
    month, `<tree>/<scope_id>.e<N>.ledger.<YYYY-MM>.jsonl`, and per tree
    `sessions.ledger.<YYYY-MM>.jsonl` for session refusals and the count of
    unenrolled scopes offered. A monthly file stays far below any file-size
-   limit the site sets.
+   limit the site sets. Each file and line is created and written with the
+   modes of [§FS-replica.3](requirements.md#3-layout-and-staging) item 5.
 2. Each line is `{schema, at, event, ...}`, with `at` its UTC time and
    `event` one of:
    - `offered`, one per offered enrolled scope per session, with the state
-     frame's `verdict`, `code` and `head` and the hello's `sticky` code and
-     `fault`, so the owner reads a sender's sticky fault at home, away from
-     the origin;
-   - `unit`, one per admitted unit, with its new `head`, its `records` and
-     `objects` counts, its `bytes`, the `record_bytes` of its largest record,
-     and `half`, whether that record reached half of `max_record_bytes`;
+     frame's `verdict`, `code` and `head` and, as `sticky` and `fault`, the
+     hello's sticky code and fault id or nulls, so the owner reads a
+     sender's sticky fault at home, away from the origin;
+   - `unit`, one per admitted unit, with its new `head`, its `records`
+     count, its `objects` count of the objects sent for it, its `bytes`
+     ([§FS-replica.6](requirements.md#6-admission) item 4), the `record_bytes` of its largest record, and
+     `half`, whether that record reached half of the session's
+     `max_record_bytes`;
    - `repaired`, one per repair batch that replaced an object, with its
      `objects` count;
    - `erase_confirmed`, one per confirmation, with its `intent`;
@@ -3430,7 +3446,11 @@ nothing in an origin vault. Every example here is synthetic.
    unenrolled id or name.
 3. It is written outside [§FS-append.1](requirements.md#1-order)'s steps, after `HEAD` and at a scope's
    end, so `HEAD` never depends on it. Day budgets come from the current UTC
-   day's lines, and ledger bytes do not count against `day_bytes`.
+   day's lines: the `bytes` and `records` of the `unit` lines in every epoch
+   file of the tree for the current month whose `at` falls on that day, read
+   once as the session starts, at most 4 KiB a line. Ledger bytes do not
+   count against `day_bytes`, and a line that cannot be written leaves the
+   unit or the session as it was.
 4. The ledger is an untrusted report of sessions: the receiving uid can write
    anything in it. It is never evidence of custody or of complete capture,
    and it is shown apart from the last captured head, the last independently
@@ -3835,7 +3855,12 @@ remains off.
    enrollment ([§FS-replica.2](requirements.md#2-enrollment) item 2), only a `failpoints` test build also
    accepts a file of mode 0444 that the running uid owns, for the isolated
    proof. A missing file, or one it refuses, is `lock_failed` too, and
-   receive never creates it. A release build has no clock override.
+   receive never creates it. Progress is a byte read from or written to the
+   peer. At either limit home lets a commit or repair already under way
+   finish, then removes the unit's buffers, writes a `refused` line with
+   `transport_failed` to the sessions ledger, and exits 1 with that code,
+   sending no further frame. A release build has no clock override: only a
+   `failpoints` test build scales these timers or seeds the ledger's clock.
 2. Every size is checked before it is written, so no file-size limit trips: a
    record, object or unit over its limit is `unit_too_large`, a session or
    day budget `budget_exceeded`.
@@ -3846,9 +3871,11 @@ remains off.
    ids in a need page or a repair list, 256 suspension entries.
 5. `<control>/suspend/` holds one empty file per suspension, named by a full
    scope id, or the one file named literally `organization`. Receive reads
-   the names only: a named scope, or every scope of the entry when
-   `organization` is present, is refused `home_suspended`, and nothing held
-   is deleted. The host writes and removes the entries.
+   the names only, once per session: a named scope, or every scope of the
+   entry when `organization` is present, is refused `home_suspended`, and
+   nothing held is deleted. A directory of more than 256 entries, or one
+   that exists and cannot be read, suspends every scope, and an entry named
+   otherwise is passed over. The host writes and removes the entries.
 6. The sender suspends what it can observe. `origin_rewritten` and
    `replica_home_regressed` stick to their scope until an accepted epoch
    ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 4). An acknowledgement whose signature its verifier
