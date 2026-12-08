@@ -86,8 +86,8 @@ pub fn run(
     })?;
     let forbidden = |d: &str| failed("scope_forbidden", d, 1);
     let entry = e
-        .receiver(p.uid())
-        .ok_or_else(|| forbidden("this uid is no enrolled, unretired receiver"))?;
+        .of_uid(p.uid())
+        .ok_or_else(|| forbidden("this uid is no enrolled receiver"))?;
     let row = entry
         .row(&scope)
         .ok_or_else(|| forbidden("the entry enrolls no row of SCOPE_ID"))?;
@@ -102,7 +102,8 @@ pub fn run(
         return Err(unknown());
     }
     let store = Store::open_replica(&root, Modes::REPLICA).map_err(|_| unknown())?;
-    match confirm::delete_targets(&store, &scope, &intent, lock::BOUND) {
+    let wait = crate::failpoint::scaled(lock::BOUND);
+    match confirm::delete_targets(&store, &scope, &intent, wait) {
         Ok(_) => {
             let line = Event::EraseConfirmed { intent: &intent };
             admit_session::ledger(entry).epoch(&scope, n, &line);

@@ -88,6 +88,13 @@ impl Enrollment {
         let uid = uid?;
         self.receivers.iter().find(|r| r.uid == uid && r.retired)
     }
+
+    /// The entry of the process's uid, retired or not: erase-confirm's,
+    /// which no session is. §FS-replica.10 item 2
+    pub fn of_uid(&self, uid: Option<u32>) -> Option<&Receiver> {
+        let uid = uid?;
+        self.receivers.iter().find(|r| r.uid == uid)
+    }
 }
 
 /// Reads the enrollment at `path` through the file guard and validates it.

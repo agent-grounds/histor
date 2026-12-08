@@ -15,6 +15,7 @@ mod replica_acks;
 mod replica_answers;
 mod replica_chain;
 mod replica_config;
+mod replica_confirm;
 mod replica_cut;
 mod replica_e2e;
 mod replica_e2e_acks;

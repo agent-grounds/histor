@@ -13,11 +13,11 @@ use crate::common::{append, append_record, object_path, sha256, WORK_A};
 use crate::replica_peer::{tree_hash, Home};
 use crate::replica_wire::ledger;
 
-const A: &str = "0123456789abcdef0123456789abcdef";
-const B: &str = "fedcba9876543210fedcba9876543210";
+pub const A: &str = "0123456789abcdef0123456789abcdef";
+pub const B: &str = "fedcba9876543210fedcba9876543210";
 
 /// `histor --json replica erase-confirm --enrollment <h's> args`.
-fn confirm(h: &Home, args: &[&str], env: &[(&str, &str)]) -> Output {
+pub fn confirm(h: &Home, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut cmd = h
         .env
         .command(&["--json", "replica", "erase-confirm", "--enrollment"]);
@@ -27,7 +27,7 @@ fn confirm(h: &Home, args: &[&str], env: &[(&str, &str)]) -> Output {
 
 /// What erase-confirm leaves as it was: `HEAD`, `records/`, `refs/` and
 /// `index/`.
-fn kept(v: &Path) -> Vec<String> {
+pub fn kept(v: &Path) -> Vec<String> {
     ["HEAD", "records", "refs", "index"]
         .map(|n| match v.join(n) {
             p if p.is_dir() => tree_hash(&p),
@@ -38,7 +38,7 @@ fn kept(v: &Path) -> Vec<String> {
 
 /// An epoch holding two captured objects and an intent erasing `erased`
 /// of them: its scope, its vault, the objects and the intent.
-fn epoch(h: &Home, erased: usize) -> (String, std::path::PathBuf, Vec<String>, String) {
+pub fn epoch(h: &Home, erased: usize) -> (String, std::path::PathBuf, Vec<String>, String) {
     let (scope, vault) = h.epoch("work");
     let mut objects = Vec::new();
     for b in [
@@ -57,11 +57,11 @@ fn epoch(h: &Home, erased: usize) -> (String, std::path::PathBuf, Vec<String>, S
     (scope, vault, objects, intent)
 }
 
-fn code(out: &Output) -> Option<i32> {
+pub fn code(out: &Output) -> Option<i32> {
     out.status.code()
 }
 
-fn error(out: &Output) -> Value {
+pub fn error(out: &Output) -> Value {
     serde_json::from_slice(&out.stderr).unwrap()
 }
 

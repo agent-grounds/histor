@@ -4,7 +4,6 @@
 //! with. It appends no record and leaves `HEAD`, `refs/` and `index/` as
 //! they were. §FS-replica.10 item 2
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use super::records::Kind;
@@ -15,10 +14,9 @@ use crate::model::ids::{RecordId, ScopeId};
 /// its lock waited for within `wait`, and appends nothing: `HEAD`, `refs/`
 /// and `index/` stay as they were. The chain `HEAD` reaches must end in the
 /// genesis of `scope`, else `identity_conflict`; `intent` must be one of its
-/// erase-intents and each target an effective erasure target of it, else
-/// `selector_invalid`. How many files it deleted, a file already gone
-/// counting as done, so a rerun deletes nothing; on an error, with how many
-/// it had deleted first. §FS-replica.10 item 2
+/// erase-intents, else `selector_invalid`. How many files it deleted, a
+/// file already gone counting as done, so a rerun deletes nothing; on an
+/// error, with how many it had deleted first. §FS-replica.10 item 2
 pub fn delete_targets(
     store: &Store,
     scope: &ScopeId,
@@ -28,14 +26,11 @@ pub fn delete_targets(
     let fail = |e| (0, e);
     let _lock = lock::exclusive_for(&store.vault, wait).map_err(fail)?;
     let head = chain::read_head(&store.vault).map_err(fail)?;
-    let (mut effective, mut targets, mut genesis) = (BTreeSet::new(), None, None);
+    let (mut targets, mut genesis) = (None, None);
     for item in chain::walk(&store.vault, &head) {
         let (id, r) = item.map_err(fail)?;
-        if let (Kind::EraseIntent, Some(h)) = (r.kind, &r.erasure) {
-            effective.extend(h.targets.iter().cloned());
-            if id == *intent {
-                targets = Some(h.targets.clone());
-            }
+        if let (Kind::EraseIntent, Some(h), true) = (r.kind, &r.erasure, id == *intent) {
+            targets = Some(h.targets.clone());
         }
         genesis = (r.seq == 0).then_some(r.scope);
     }
@@ -43,14 +38,10 @@ pub fn delete_targets(
         let d = "the epoch's chain does not end in the genesis of its scope id";
         return Err(fail(Error::new("identity_conflict", d)));
     }
-    let invalid = |d: &str| fail(Error::new("selector_invalid", d));
-    let targets =
-        targets.ok_or_else(|| invalid("INTENT is no erase-intent of the epoch's chain"))?;
-    if !targets.iter().all(|t| effective.contains(t)) {
-        return Err(invalid(
-            "a target is no effective erasure target of the epoch",
-        ));
-    }
+    // Each target of an intent of the chain is an effective erasure target
+    // of it: the intent is all there is to check. §FS-replica.10 item 2
+    let d = "INTENT is no erase-intent of the epoch's chain";
+    let targets = targets.ok_or_else(|| fail(Error::new("selector_invalid", d)))?;
     match erasure::delete(
         &store.vault,
         &targets,
