@@ -36,6 +36,7 @@ append of a call's parts as one capture or one durable loss. [§FS-cli.3](../../
 
 `src/cli/verify_objects.rs` holds the object and erasure checks `verify.rs`
 orchestrates: presence and hash, trees, bundle dependencies, native archives
-and erasures. Only an object whose check passed is read on, through one
-buffer and in one pass that checks it again; a tree or a body is held as the
-JSON it parses into, an archive or a bundle never. [§FS-verify.2](../../requirements.md#2-what-it-checks)
+and erasures. Only an object whose check passed is read on, as
+`src/cli/verify_reads.rs` reads it: through one buffer and in one pass that
+checks it again, a read that then fails refusing verify; a tree or a body is
+held as the JSON it parses into, an archive or a bundle never. [§FS-verify.2](../../requirements.md#2-what-it-checks)
