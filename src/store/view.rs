@@ -100,6 +100,24 @@ impl SessionView {
         Ok(view)
     }
 
+    /// The view of an epoch whose vault does not exist yet: its genesis
+    /// alone, derived from the pinned id, which the first unit's commit
+    /// creates. §FS-replica.6 item 7 §FS-records.3
+    pub fn genesis(pins: Pins) -> SessionView {
+        let record = Record::genesis(pins.scope.clone());
+        let (id, _) = record.encode();
+        SessionView {
+            pins,
+            ids: vec![id],
+            head_record: record,
+            targets: BTreeSet::new(),
+            intents: Intents::default(),
+            carried: BTreeSet::new(),
+            rejected: BTreeSet::new(),
+            trees: Default::default(),
+        }
+    }
+
     /// Takes in a record's erasure, oldest first.
     fn take(&mut self, id: &RecordId, r: &Record) -> Result<(), &'static str> {
         if let (Kind::EraseIntent, Some(h)) = (r.kind, &r.erasure) {

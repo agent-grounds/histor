@@ -1,18 +1,20 @@
 //! The session's limits: the budgets each record and object header is held
 //! to before a byte of it is buffered, and the watchdog that ends a session
 //! after 120 s without progress or at 3 h. The watchdog is a thread that
-//! reads the session's progress from atomics; it calls no `poll(2)`, and it
-//! waits for a commit or repair under way before it cuts.
+//! reads the session's progress from atomics; it calls no `poll(2)`. Once it
+//! decides to cut, no further byte of the peer moves, and it waits for a
+//! commit or repair under way, with its ledger line, before it cuts.
 //! §FS-replica.13 items 1-2 §FS-replica.6 item 4 §AR-replica.2 item 3
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::enroll::Limits;
+use super::ledger::Owed;
 use super::proto::{Detail, Limit};
 use crate::failpoint;
 
@@ -29,16 +31,19 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// What a session and its watchdog share: when a byte last moved, the
-/// lock a commit or repair holds while it runs, and the session
-/// directories a cut removes.
+/// What a session and its watchdog share: when a byte last moved, whether
+/// a cut has begun, the lock a commit, a repair or a new buffer holds while
+/// it runs, the session directories a cut removes, and the ledger line a
+/// cut writes for a repair batch it ends.
 #[derive(Debug)]
 pub struct Progress {
     start: Instant,
     /// Milliseconds from `start` to the last byte read or written.
     last: AtomicU64,
+    cutting: AtomicBool,
     work: Mutex<()>,
     staging: Mutex<Vec<PathBuf>>,
+    owed: Mutex<Option<Owed>>,
 }
 
 impl Progress {
@@ -46,8 +51,10 @@ impl Progress {
         Arc::new(Progress {
             start: Instant::now(),
             last: AtomicU64::new(0),
+            cutting: AtomicBool::new(false),
             work: Mutex::new(()),
             staging: Mutex::new(Vec::new()),
+            owed: Mutex::new(None),
         })
     }
 
@@ -63,12 +70,34 @@ impl Progress {
         self.start.elapsed().saturating_sub(last)
     }
 
-    /// Held while a commit or repair runs, so a cut lets it finish first.
+    /// Whether the watchdog has begun to cut the session.
+    pub fn cutting(&self) -> bool {
+        self.cutting.load(Ordering::SeqCst)
+    }
+
+    /// Held while a commit or repair runs with its ledger line, and while a
+    /// session directory or a buffer is made, so a cut lets the one finish
+    /// first and finds the other.
     pub fn work(&self) -> MutexGuard<'_, ()> {
         locked(&self.work)
     }
 
-    /// A session directory a cut removes, while it lives.
+    /// Sets the line a cut writes for a repair batch it ends, or none;
+    /// called under [`Progress::work`]. §FS-replica.8 item 3
+    pub fn owe(&self, line: Option<Owed>) {
+        *locked(&self.owed) = line;
+    }
+
+    /// Writes the line owed, once. §FS-replica.8 item 3
+    pub fn settle(&self) {
+        let owed = locked(&self.owed).take();
+        if let Some(o) = owed {
+            o.write();
+        }
+    }
+
+    /// A session directory a cut removes, while it lives; registered under
+    /// [`Progress::work`] before the directory is made.
     pub fn stage(&self, dir: &Path) {
         locked(&self.staging).push(dir.to_path_buf());
     }
@@ -78,15 +107,26 @@ impl Progress {
     }
 }
 
-/// A peer's stream whose every byte is progress.
+/// A peer's stream whose every byte is progress, and that moves no byte
+/// once a cut has begun: the cut ends the process. §FS-replica.13 item 1
 pub struct Tracked<T> {
     pub inner: T,
     pub progress: Arc<Progress>,
 }
 
+impl<T> Tracked<T> {
+    fn halt(&self) {
+        while self.progress.cutting() {
+            std::thread::park();
+        }
+    }
+}
+
 impl<R: Read> Read for Tracked<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.halt();
         let n = self.inner.read(buf)?;
+        self.halt();
         if n > 0 {
             self.progress.tick();
         }
@@ -96,6 +136,7 @@ impl<R: Read> Read for Tracked<R> {
 
 impl<W: Write> Write for Tracked<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.halt();
         let n = self.inner.write(buf)?;
         if n > 0 {
             self.progress.tick();
@@ -115,10 +156,12 @@ pub fn timers() -> (Duration, Duration) {
 }
 
 /// Starts the watchdog of `p`. Once the session has gone `stall` without
-/// progress, or `deadline` since it began, it takes the work lock, so a
-/// commit or repair under way finishes first and none starts after; it
-/// removes the session's directories of buffers and calls `cut`, which in
-/// `receive` exits the process. §FS-replica.13 item 1 §FS-replica.5 item 5
+/// progress, or `deadline` since it began, it stops the peer's bytes and
+/// takes the work lock, so a commit or repair under way finishes with its
+/// ledger line first and no work or buffer starts after; it writes the line
+/// a repair batch it ends owes, removes the session's directories of
+/// buffers and calls `cut`, which in `receive` exits the process.
+/// §FS-replica.13 item 1 §FS-replica.5 item 5 §FS-replica.8 item 3
 pub fn watch(
     p: Arc<Progress>,
     (stall, deadline): (Duration, Duration),
@@ -130,7 +173,9 @@ pub fn watch(
         if p.idle() < stall && p.start.elapsed() < deadline {
             continue;
         }
+        p.cutting.store(true, Ordering::SeqCst);
         let _work = p.work();
+        p.settle();
         for dir in locked(&p.staging).drain(..) {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -194,7 +239,9 @@ impl Budget {
     /// checks have passed, and the day's record count. §FS-replica.6 item 4
     pub fn record(&self, len: u64, unit: Sent) -> Result<(), Refusal> {
         self.bytes(len, unit)?;
-        let records = self.today().records.saturating_add(unit.records) + 1;
+        // The day's count is read from the untrusted ledger: never wrap.
+        let records = self.today().records.saturating_add(unit.records);
+        let records = records.saturating_add(1);
         match records > self.limits.day_records {
             true => Err(("budget_exceeded", None)),
             false => Ok(()),
@@ -214,103 +261,5 @@ impl Budget {
     pub fn spend(&mut self, unit: Sent) {
         self.session.bytes = self.session.bytes.saturating_add(unit.bytes);
         self.session.records = self.session.records.saturating_add(unit.records);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::AtomicBool;
-
-    use super::*;
-
-    fn limits() -> Limits {
-        Limits {
-            max_object_bytes: 100,
-            max_record_bytes: 50,
-            session_bytes: 300,
-            day_bytes: 1000,
-            day_records: 10,
-        }
-    }
-
-    /// §FS-replica.6 item 4 §FS-replica.13 item 2: an object over its cap,
-    /// a unit over `session_bytes` alone, and what is left of the session
-    /// and the day, each in its code.
-    #[test]
-    fn each_size_is_held_to_its_limit_and_budget() {
-        let unit = |bytes, records| Sent { bytes, records };
-        let mut b = Budget::new(limits(), unit(600, 8));
-        let object = Some(Detail::Limit(Limit::Object));
-        let whole = Some(Detail::Limit(Limit::Unit));
-        assert_eq!(b.object(101, unit(0, 1)), Err(("unit_too_large", object)));
-        assert_eq!(b.object(100, unit(201, 1)), Err(("unit_too_large", whole)));
-        assert_eq!(b.object(100, unit(200, 1)), Ok(()));
-        assert_eq!(b.record(50, unit(0, 1)), Ok(()));
-        assert_eq!(b.record(1, unit(0, 2)), Err(("budget_exceeded", None)));
-        b.spend(unit(250, 1));
-        assert_eq!(b.object(51, unit(0, 0)), Err(("budget_exceeded", None)));
-        assert_eq!(b.object(50, unit(0, 0)), Ok(()));
-        let mut d = Budget::new(limits(), unit(950, 0));
-        assert_eq!(d.object(51, unit(0, 0)), Err(("budget_exceeded", None)));
-        d.spend(unit(50, 0));
-        assert_eq!(d.record(1, unit(0, 0)), Err(("budget_exceeded", None)));
-    }
-
-    /// §FS-replica.13 item 1: bytes keep a session alive, and once it goes
-    /// a stall without one the watchdog waits for the work under way,
-    /// removes the staging and cuts.
-    #[test]
-    fn the_watchdog_cuts_a_stalled_session_after_its_work() {
-        let t = crate::store::testing::TempDir::new("watchdog");
-        let dir = t.0.join("session");
-        std::fs::create_dir(&dir).unwrap();
-        let p = Progress::new();
-        p.stage(&dir);
-        let cut = Arc::new(AtomicBool::new(false));
-        let work = p.work();
-        let seen = cut.clone();
-        let stall = Duration::from_millis(100);
-        let dog = watch(p.clone(), (stall, Duration::from_secs(60)), move || {
-            seen.store(true, Ordering::SeqCst)
-        });
-        let mut r = Tracked {
-            inner: &b"abc"[..],
-            progress: p.clone(),
-        };
-        for _ in 0..3 {
-            std::thread::sleep(Duration::from_millis(50));
-            r.read_exact(&mut [0u8]).unwrap();
-        }
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(
-            !cut.load(Ordering::SeqCst),
-            "a commit under way finishes first"
-        );
-        assert!(dir.exists());
-        drop(work);
-        dog.join().unwrap();
-        assert!(cut.load(Ordering::SeqCst));
-        assert!(!dir.exists(), "the cut removed the session's buffers");
-    }
-
-    /// §FS-replica.13 item 1: a session that keeps making progress is still
-    /// cut at its deadline.
-    #[test]
-    fn the_watchdog_cuts_a_busy_session_at_its_deadline() {
-        let p = Progress::new();
-        let cut = Arc::new(AtomicBool::new(false));
-        let seen = cut.clone();
-        let deadline = Duration::from_millis(200);
-        let dog = watch(p.clone(), (Duration::from_secs(60), deadline), move || {
-            seen.store(true, Ordering::SeqCst)
-        });
-        let start = std::time::Instant::now();
-        while !cut.load(Ordering::SeqCst) {
-            assert!(start.elapsed() < Duration::from_secs(20), "never cut");
-            p.tick();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(start.elapsed() >= deadline);
-        dog.join().unwrap();
     }
 }

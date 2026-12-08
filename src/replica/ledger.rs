@@ -3,12 +3,14 @@
 //! a sessions file per tree and month. Lines hold typed ids, heads, counts
 //! and codes only, never a peer's text or an unenrolled scope. It is written
 //! after `HEAD` and at a scope's end, so `HEAD` never depends on it, and a
-//! line that cannot be written changes nothing else. It is an untrusted
-//! report; the day's budget is read back from it. §FS-replica.7
+//! line that cannot be written changes nothing else. Each file is capped
+//! below the site's file-size limit, however many sessions a peer opens. It
+//! is an untrusted report; the day's budget is read back from it.
+//! §FS-replica.7
 
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -29,6 +31,12 @@ pub const SCHEMA: &str = "histor.replica.ledger.v1";
 
 /// The longest line, its LF included. §FS-replica.7 item 1
 pub const LINE_CAP: usize = 4096;
+
+/// A file's cap is the larger of this and `max_object_bytes`, at most
+/// [`MAX_CAP`]: below the site's limit of `max_object_bytes` plus 1 MiB.
+/// §FS-replica.7 item 1
+pub const MIN_CAP: u64 = 1 << 20;
+pub const MAX_CAP: u64 = 64 << 20;
 
 /// One line's event and its fields. §FS-replica.7 item 2
 #[derive(Clone, Debug)]
@@ -122,29 +130,60 @@ fn month(at: SystemTime) -> String {
     canonical::utc_time(at)[..7].to_string()
 }
 
-/// Appends one line, creating the file `O_NOFOLLOW` with the replica's
-/// file mode. §FS-replica.7 item 1 §FS-replica.3 item 5
-fn append(path: &Path, line: &[u8]) -> std::io::Result<()> {
-    let mut f = OpenOptions::new()
+/// Appends one line, creating the file `O_NOFOLLOW|O_NONBLOCK` with the
+/// replica's file mode, so a FIFO planted at its name never blocks; written
+/// only to a regular file, never past `cap`, and after a LF when a line a
+/// full device cut short left the file without one.
+/// §FS-replica.7 item 1 §FS-replica.3 item 5
+pub(super) fn append(path: &Path, line: &[u8], cap: u64) -> io::Result<()> {
+    let f = OpenOptions::new()
+        .read(true)
         .append(true)
         .create(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .mode(Modes::REPLICA.file)
         .open(path)?;
-    f.write_all(line)
+    let m = f.metadata()?;
+    if !m.is_file() {
+        return Err(io::Error::other("a ledger is a regular file"));
+    }
+    let mut last = *b"\n";
+    if m.len() > 0 {
+        f.read_exact_at(&mut last, m.len() - 1)?;
+    }
+    let mut out = Vec::with_capacity(line.len() + 1);
+    if last[0] != b'\n' {
+        out.push(b'\n');
+    }
+    out.extend_from_slice(line);
+    if m.len().saturating_add(out.len() as u64) > cap {
+        return Err(io::Error::other("the ledger file is at its cap"));
+    }
+    (&f).write_all(&out)
 }
 
-/// A tree's ledger, written at the clock the run reads.
+/// A tree's ledger, written at the clock the run reads, each file within
+/// its cap.
 #[derive(Clone, Debug)]
 pub struct Ledger {
     pub tree: PathBuf,
+    pub cap: u64,
 }
 
 impl Ledger {
+    /// The ledger of `tree` for an entry of `max_object_bytes`.
+    /// §FS-replica.7 item 1
+    pub fn new(tree: &Path, max_object_bytes: u64) -> Ledger {
+        Ledger {
+            tree: tree.to_path_buf(),
+            cap: max_object_bytes.clamp(MIN_CAP, MAX_CAP),
+        }
+    }
+
     fn write(&self, path: PathBuf, at: SystemTime, e: &Event<'_>) {
         if let Some(line) = line(at, e) {
             // A line that cannot be written leaves the rest as it was.
-            let _ = append(&path, &line);
+            let _ = append(&path, &line, self.cap);
         }
     }
 
@@ -160,11 +199,74 @@ impl Ledger {
         let at = crate::failpoint::now();
         self.write(layout::sessions_ledger(&self.tree, &month(at)), at, e);
     }
+
+    /// What the `unit` lines of the day of `at` spent, over every epoch file
+    /// of the tree for its month; any other line, or one that does not parse,
+    /// adds nothing. A file within a line of its cap may have dropped a
+    /// `unit` line, so the day then reads as spent. §FS-replica.7 item 3
+    pub fn day(&self, at: SystemTime) -> Sent {
+        let (month, today) = (month(at), canonical::utc_time(at)[..10].to_string());
+        let suffix = format!(".ledger.{month}.jsonl");
+        let mut spent = Sent::default();
+        for entry in fs::read_dir(&self.tree).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(epoch) = name.strip_suffix(&suffix) else {
+                continue;
+            };
+            if layout::parse_epoch_name(epoch).is_none() {
+                continue;
+            }
+            let Ok((file, meta)) = safe::open(&entry.path(), Rule::default()) else {
+                continue;
+            };
+            if meta.len().saturating_add(LINE_CAP as u64) > self.cap {
+                let all = u64::MAX;
+                return Sent {
+                    bytes: all,
+                    records: all,
+                };
+            }
+            let (mut r, mut buf) = (BufReader::new(file.take(self.cap)), Vec::new());
+            while next_line(&mut r, &mut buf) {
+                let Ok(v) = canonical::parse(&buf) else {
+                    continue;
+                };
+                let on = |k: &str| v.get(k).and_then(Value::as_str);
+                if on("event") != Some("unit") || !on("at").is_some_and(|a| a.starts_with(&today)) {
+                    continue;
+                }
+                let n = |k: &str| on(k).and_then(parse_decimal).unwrap_or(0);
+                spent.bytes = spent.bytes.saturating_add(n("bytes"));
+                spent.records = spent.records.saturating_add(n("records"));
+            }
+        }
+        spent
+    }
+}
+
+/// A repair batch's `repaired` line, owed once it has replaced an object:
+/// written at the batch's end, or by the cut that ends the batch first.
+/// §FS-replica.8 item 3 §FS-replica.13 item 1
+#[derive(Clone, Debug)]
+pub struct Owed {
+    pub ledger: Ledger,
+    pub scope: ScopeId,
+    pub epoch: u64,
+    pub objects: u64,
+}
+
+impl Owed {
+    pub fn write(&self) {
+        let e = Event::Repaired {
+            objects: self.objects,
+        };
+        self.ledger.epoch(&self.scope, self.epoch, &e);
+    }
 }
 
 /// Reads one line of at most [`LINE_CAP`] bytes into `buf`; a longer one is
 /// read to its end and left empty. `false` at the end of the file.
-fn next_line(r: &mut impl BufRead, buf: &mut Vec<u8>) -> bool {
+pub(super) fn next_line(r: &mut impl BufRead, buf: &mut Vec<u8>) -> bool {
     buf.clear();
     let mut over = false;
     loop {
@@ -185,39 +287,4 @@ fn next_line(r: &mut impl BufRead, buf: &mut Vec<u8>) -> bool {
             Err(_) => return false,
         }
     }
-}
-
-/// What the `unit` lines of the day of `at` spent, over every epoch file of
-/// the tree for its month; any other line, or one that does not parse, adds
-/// nothing. §FS-replica.7 item 3
-pub fn day(tree: &Path, at: SystemTime) -> Sent {
-    let (month, today) = (month(at), canonical::utc_time(at)[..10].to_string());
-    let suffix = format!(".ledger.{month}.jsonl");
-    let mut spent = Sent::default();
-    for entry in fs::read_dir(tree).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(epoch) = name.strip_suffix(&suffix) else {
-            continue;
-        };
-        if layout::parse_epoch_name(epoch).is_none() {
-            continue;
-        }
-        let Ok((file, _)) = safe::open(&entry.path(), Rule::default()) else {
-            continue;
-        };
-        let (mut r, mut buf) = (BufReader::new(file), Vec::new());
-        while next_line(&mut r, &mut buf) {
-            let Ok(v) = canonical::parse(&buf) else {
-                continue;
-            };
-            let on = |k: &str| v.get(k).and_then(Value::as_str);
-            if on("event") != Some("unit") || !on("at").is_some_and(|a| a.starts_with(&today)) {
-                continue;
-            }
-            let n = |k: &str| on(k).and_then(parse_decimal).unwrap_or(0);
-            spent.bytes = spent.bytes.saturating_add(n("bytes"));
-            spent.records = spent.records.saturating_add(n("records"));
-        }
-    }
-    spent
 }

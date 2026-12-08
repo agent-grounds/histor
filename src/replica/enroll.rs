@@ -81,6 +81,13 @@ impl Enrollment {
         let uid = uid?;
         self.receivers.iter().find(|r| r.uid == uid && !r.retired)
     }
+
+    /// The retired entry of the process's uid, whose tree's sessions ledger
+    /// logs its refusal. §FS-replica.2 item 5
+    pub fn retired(&self, uid: Option<u32>) -> Option<&Receiver> {
+        let uid = uid?;
+        self.receivers.iter().find(|r| r.uid == uid && r.retired)
+    }
 }
 
 /// Reads the enrollment at `path` through the file guard and validates it.

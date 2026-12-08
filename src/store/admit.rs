@@ -6,9 +6,8 @@
 //! plaintext, and the only frame read is a tree the vault already holds.
 //! §FS-replica.6 §AR-store item 4
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -20,9 +19,8 @@ use super::objects::{self, Staged};
 use super::records::{self, Kind, Record, RECORD_SCHEMA};
 use super::vault::Vault;
 use super::view::SessionView;
-use super::{canonical, checked, reclaim_staging, safe, Error};
+use super::{canonical, closure, reclaim_staging, safe, Error};
 use crate::model::ids::{ObjectId, RecordId};
-use crate::model::trees::Tree;
 
 /// A record with its canonical bytes and the id they hash to, as it is
 /// published.
@@ -141,6 +139,18 @@ impl<'v> UnitCheck<'v> {
         &self.records
     }
 
+    /// The view the records are checked against.
+    pub(super) fn view(&self) -> &SessionView {
+        self.view
+    }
+
+    /// The records' bytes, oldest first, their parsed forms dropped: what a
+    /// unit hands admission, so a session holds each record once.
+    /// §FS-replica.2 item 6
+    pub fn into_bytes(self) -> Vec<Vec<u8>> {
+        self.records.into_iter().map(|e| e.bytes).collect()
+    }
+
     /// Whether the unit may leave an object out: an effective erasure of
     /// the chain through the unit, or the epoch's carried set, withholds it.
     /// §FS-replica.6 item 6 step 4
@@ -161,7 +171,7 @@ pub(super) struct Ready {
 pub(super) fn locked(
     vault: &Vault,
     view: &mut SessionView,
-    unit: &Unit,
+    unit: Unit,
     limit: Duration,
 ) -> Result<(Lock, Ready), Error> {
     let lock = lock::exclusive_bounded(vault, limit)?;
@@ -175,12 +185,12 @@ pub(super) fn locked(
 /// coverage, tree closure, and last the re-stage of each buffer. Every check
 /// that does not depend on the re-staged bytes runs before the re-stage; a
 /// refusal at or after it is the bounded exposure of §FS-replica.3 item 7.
-/// §FS-replica.6 item 6
-fn prepare(vault: &Vault, view: &mut SessionView, unit: &Unit) -> Result<Ready, Error> {
+/// The unit's records move into the checks, not copied. §FS-replica.6 item 6
+fn prepare(vault: &Vault, view: &mut SessionView, mut unit: Unit) -> Result<Ready, Error> {
     view.recheck(vault)?;
     let mut check = UnitCheck::new(view);
-    for bytes in &unit.records {
-        check.push(bytes.clone())?;
+    for bytes in std::mem::take(&mut unit.records) {
+        check.push(bytes)?;
     }
     if check.records.is_empty() {
         return Err(Error::new(
@@ -188,8 +198,8 @@ fn prepare(vault: &Vault, view: &mut SessionView, unit: &Unit) -> Result<Ready, 
             "a unit holds at least one record",
         ));
     }
-    cover(vault, &check, unit)?;
-    let read = close_trees(vault, &check, unit)?;
+    cover(vault, &check, &unit)?;
+    let read = closure::close_trees(vault, &check, &unit)?;
     let records = check.records;
     read.into_iter().for_each(|(t, o)| view.keep_tree(t, o));
     let staged = restage(vault, &unit.buffers, view.pins().max_object_bytes)?;
@@ -233,51 +243,10 @@ fn cover(vault: &Vault, check: &UnitCheck<'_>, unit: &Unit) -> Result<(), Error>
     }
 }
 
-/// Step 5, tree closure: each tree a record names lists only objects in
-/// that record's `objects`, read from its buffer or, when the vault holds
-/// it, through the store's checked reader, both capped. A withheld tree has
-/// no bytes to read, and no body is parsed. A tree's entries are a fact of
-/// its id, so each is read and parsed once per unit, and not again while
-/// the view keeps it; returns the trees this unit read.
-/// §FS-replica.6 item 6 step 5 §FS-records.4
-fn close_trees(
-    vault: &Vault,
-    check: &UnitCheck<'_>,
-    unit: &Unit,
-) -> Result<HashMap<ObjectId, BTreeSet<ObjectId>>, Error> {
-    let cap = check.view.pins().max_object_bytes;
-    let mut read = HashMap::new();
-    for e in &check.records {
-        let Some(tree) = e.record.tree.as_ref().filter(|t| !check.withheld(t)) else {
-            continue;
-        };
-        if check.view.tree(tree).is_none() && !read.contains_key(tree) {
-            let bytes = match unit.buffers.iter().find(|(id, _)| id == tree) {
-                Some((_, path)) => read_buffer(path, tree, cap)?,
-                None => read_held(vault, tree, cap)?,
-            };
-            let t = canonical::parse(&bytes)
-                .and_then(|v| Tree::from_value(&v))
-                .map_err(|d| Error::new("record_invalid", format!("{}: its tree: {d}", e.id)))?;
-            read.insert(tree.clone(), t.objects());
-        }
-        let entries = check.view.tree(tree).or_else(|| read.get(tree));
-        if let Some(o) = entries
-            .into_iter()
-            .flatten()
-            .find(|o| e.record.objects.binary_search(o).is_err())
-        {
-            let d = format!("{}: its tree names {o}, which its objects lack", e.id);
-            return Err(Error::new("record_invalid", d));
-        }
-    }
-    Ok(read)
-}
-
 /// Opens a buffer through the safe opener: a regular file with one link,
 /// else `object_mismatch` naming the case, and at most `cap` bytes by
 /// `fstat`, else `unit_too_large`. §FS-replica.3 item 3 §FS-replica.13 item 2
-fn open_buffer(path: &Path, id: &ObjectId, cap: u64) -> Result<File, Error> {
+pub(super) fn open_buffer(path: &Path, id: &ObjectId, cap: u64) -> Result<File, Error> {
     let rule = safe::Rule {
         owner: None,
         one_link: true,
@@ -291,36 +260,6 @@ fn open_buffer(path: &Path, id: &ObjectId, cap: u64) -> Result<File, Error> {
         }
         Err(safe::Refusal::Io(e)) => Err(Error::io("open buffer", e)),
     }
-}
-
-/// A buffer's bytes, read capped, which must hash to its declared id.
-fn read_buffer(path: &Path, id: &ObjectId, cap: u64) -> Result<Vec<u8>, Error> {
-    let bytes =
-        safe::read_capped(open_buffer(path, id, cap)?, cap).map_err(|e| match e.kind() {
-            std::io::ErrorKind::FileTooLarge => Error::new("unit_too_large", "object"),
-            _ => Error::io("read buffer", e),
-        })?;
-    if &objects::hash(&bytes) != id {
-        return Err(Error::new(
-            "object_mismatch",
-            format!("{id}: its buffer is other bytes"),
-        ));
-    }
-    Ok(bytes)
-}
-
-/// An object the vault holds, read through the checked reader, capped.
-fn read_held(vault: &Vault, id: &ObjectId, cap: u64) -> Result<Vec<u8>, Error> {
-    let mut r = checked::open(vault, id).map_err(|(c, d)| Error::new(c, d))?;
-    let mut out = Vec::new();
-    (&mut r)
-        .take(cap.saturating_add(1))
-        .read_to_end(&mut out)
-        .map_err(|e| Error::new("object_mismatch", e.to_string()))?;
-    if out.len() as u64 > cap {
-        return Err(Error::new("unit_too_large", "object"));
-    }
-    Ok(out)
 }
 
 /// Step 6: re-stages each buffer into the vault's `tmp/` through the append

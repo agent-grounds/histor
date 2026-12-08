@@ -16,8 +16,8 @@ use crate::common::sha256;
 use crate::replica_chain::{enroll, objects, oid, scope, Chain, Limits, LIMITS, POLICY};
 use crate::replica_peer::{frame, offered, Home};
 use crate::replica_wire::{
-    armed, buffer, bye, held, ledger, paused, receipt, refused, resume, sessions_left, vault, Peer,
-    COMMIT, NEED, OBJECT, RECORD,
+    armed, buffer, buffers, bye, held, ledger, paused, receipt, refused, resume, sessions_left,
+    unchanged, vault, Peer, COMMIT, NEED, OBJECT, RECORD,
 };
 
 const KINDS: [&str; 1] = ["capture"];
@@ -31,13 +31,11 @@ fn home(tag: &str, l: Limits) -> (Home, String, Chain) {
     (h, a, c)
 }
 
-/// The vault and `incoming` after a refusal: the genesis alone, and no
-/// buffer. §FS-replica.14 item 5
+/// What a refusal of a scope's first unit leaves: no vault, no buffer and
+/// no session directory. §FS-replica.14 item 5 §FS-replica.6 item 7
 fn untouched(h: &Home, a: &str) {
-    assert_eq!(held(&vault(h, a)).len(), 1, "the genesis alone");
+    unchanged(h, a, &[]);
     assert_eq!(sessions_left(h), 0);
-    let tmp = vault(h, a).join("tmp");
-    assert_eq!(fs::read_dir(tmp).map(|d| d.count()).unwrap_or(0), 0);
 }
 
 /// §FS-replica.3 item 3 §FS-replica.6 item 6: a buffer swapped for a FIFO
@@ -139,7 +137,7 @@ fn a_held_vault_lock_refuses_the_unit() {
     p.next();
     bye(p);
     drop(lock);
-    assert_eq!(held(&vault(&h, &a)), before);
+    unchanged(&h, &a, &before);
     assert_eq!(sessions_left(&h), 0);
 }
 
@@ -189,6 +187,7 @@ fn half_marks_a_record_of_half_the_cap_and_one_byte_over_is_refused() {
     );
     let (code, _, err) = p.finish();
     assert_eq!(code, 1, "{err}");
+    untouched(&h, &a);
 }
 
 /// Sends the unit of one capture of `x` and returns home's answer.
@@ -221,6 +220,7 @@ fn each_object_is_held_to_its_cap_and_each_unit_to_the_budgets() {
         (refused(&f), &f.1["detail"]),
         ("unit_too_large", &json!({"limit": "object"}))
     );
+    assert!(buffers(&h).is_empty(), "nothing buffered of it");
     p.next();
     bye(p);
     untouched(&h, &a);
@@ -248,11 +248,11 @@ fn each_object_is_held_to_its_cap_and_each_unit_to_the_budgets() {
             &KINDS,
         )]);
         assert_eq!(receipt(&send(&mut p, &mut c, &[b'1'; 600])).0, 1);
+        let first = held(&vault(&h, &a));
         if i == 0 {
-            assert_eq!(
-                refused(&send(&mut p, &mut c, &[b'2'; 600])),
-                "budget_exceeded"
-            );
+            let f = send(&mut p, &mut c, &[b'2'; 600]);
+            assert_eq!(refused(&f), "budget_exceeded");
+            unchanged(&h, &a, &first);
             p.next();
             bye(p);
             continue;
@@ -265,14 +265,12 @@ fn each_object_is_held_to_its_cap_and_each_unit_to_the_budgets() {
             Some((3, &format!("record:{}", "0".repeat(64)))),
             &KINDS,
         )]);
-        assert_eq!(
-            refused(&send(&mut p, &mut c, &[b'2'; 600])),
-            "budget_exceeded",
-            "{i}"
-        );
+        let f = send(&mut p, &mut c, &[b'2'; 600]);
+        assert_eq!(refused(&f), "budget_exceeded", "{i}");
+        unchanged(&h, &a, &first);
         p.next();
         bye(p);
-        assert_eq!(held(&vault(&h, &a)).len(), 4, "the first unit alone");
+        assert_eq!(first.len(), 4, "the first unit alone");
     }
 }
 

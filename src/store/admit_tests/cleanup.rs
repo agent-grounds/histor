@@ -144,7 +144,7 @@ fn every_buffer_is_judged_before_any_is_staged() {
         ..pins(scope())
     };
     let mut view = SessionView::build(&h.store.vault, small).unwrap();
-    let err = chain::admit(&h.store, &mut view, &unit, LIMIT).unwrap_err();
+    let err = chain::admit(&h.store, &mut view, unit.clone(), LIMIT).unwrap_err();
     assert_eq!(
         (err.code, err.detail.as_str()),
         ("unit_too_large", "object")

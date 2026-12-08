@@ -22,7 +22,7 @@ is an SSH forced command with plaintext objects is [§DA-replica-transport](../d
 | `guard.rs` | The file guard for the enrollment, the control directory and the session lock, and the process's ids, capabilities and umask from `/proc/self/status`. | [§FS-replica.2](../../requirements.md#2-enrollment) [§FS-replica.3](../../requirements.md#3-layout-and-staging) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
 | `receive.rs` | The receiver's session: start-up checks, the session lock, the frame loop. | [§FS-replica.1](../../requirements.md#1-roles-and-forms) [§FS-replica.4](../../requirements.md#4-protocol) |
 | `verdict.rs` | Each offered scope's state frame: enrollment, kinds, control, epoch, then the verdict from the vault read-only. | [§FS-replica.4](../../requirements.md#4-protocol) |
-| `admit_session.rs`, `need.rs`, `stage.rs` | Per-record checks, need pages and their answers, repair pages, `.incoming` buffers. | [§FS-replica.6](../../requirements.md#6-admission) [§FS-replica.8](../../requirements.md#8-repair) |
+| `admit_session.rs`, `unit.rs`, `commit.rs`, `need.rs`, `stage.rs` | Per-record checks, need pages and their answers, a unit's commit and the vault its first commit makes, repair pages, `.incoming` buffers. | [§FS-replica.6](../../requirements.md#6-admission) [§FS-replica.8](../../requirements.md#8-repair) |
 | `ledger.rs` | The monthly ledger files. | [§FS-replica.7](../../requirements.md#7-ledger) |
 | `limits.rs` | Budgets, the no-progress watchdog and the deadline. | [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
 | `control.rs` | The control directory's suspension entries and repair list. | [§FS-replica.8](../../requirements.md#8-repair) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
@@ -42,8 +42,9 @@ runner every signature check shares ([§AR-witness](witness.md#ar-witness-checkp
    the wire, a buffer or the control directory. The one object the receiver
    reads back is a tree an earlier unit left held, which tree closure needs
    ([§FS-replica.6](../../requirements.md#6-admission) item 6): it goes through the store's bounded reader,
-   from bytes home itself compressed. The sender decodes origin objects
-   through the store's bounded decoder.
+   from bytes home itself compressed, and closure reads every tree one entry
+   at a time. The sender decodes origin objects through the store's bounded
+   decoder.
 2. The receiver's uid comes from the `Uid:` line of `/proc/self/status`, its
    effective capabilities from the `CapEff:` line, and its umask from the
    `Umask:` line; histor calls no `libc` function for any of them.
@@ -53,8 +54,10 @@ runner every signature check shares ([§AR-witness](witness.md#ar-witness-checkp
    against the negotiated limits, the no-progress watchdog, the session
    deadline and the bounded lock. The watchdog is a thread with atomics, not
    `poll(2)`: a read blocked on a silent peer cannot be woken without one,
-   so it cuts the session by exiting the process, once any commit or repair
-   under way has finished and the session's buffers are removed.
+   so it cuts the session by exiting the process. Once it decides to cut, no
+   further byte of the peer moves; any commit or repair under way finishes
+   with its ledger line, the session's buffers are removed, and the line and
+   the error the cut writes hold the exit for at most 5 s.
 4. Every directory and file the replica path creates gets its mode explicitly,
    through `DirBuilderExt::mode` and `OpenOptionsExt::mode`.
 5. The `failpoints` Cargo feature exists only in test builds. `failpoint!`

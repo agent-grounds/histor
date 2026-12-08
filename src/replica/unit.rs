@@ -1,9 +1,10 @@
 //! A `send` scope's units: each record checked as it arrives, in the
 //! order of §FS-replica.6 item 1, and answered with the need pages of its
-//! own objects; `commit` admits the unit through the store's admission
-//! entry and answers with a receipt only once `HEAD` is fsynced. A unit cut
+//! own objects, until `commit` hands the unit to `commit.rs`. A unit cut
 //! short, by `next`, `abort`, end of input or a refusal, is discarded with
-//! its buffers. §FS-replica.5 item 5 §FS-replica.6 §FS-replica.14 item 5
+//! its buffers. Each record is held once while the unit is taken.
+//! §FS-replica.5 item 5 §FS-replica.6 §FS-replica.14 item 5 §FS-replica.2
+//! item 6
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -11,19 +12,19 @@ use std::io::{Read, Write};
 use serde_json::Value;
 
 use super::admit_session::{detail_of, open_vault, wire, Out, Scope, Session};
+use super::commit::commit;
 use super::enroll::Row;
 use super::frame::{self, Type};
-use super::ledger::Event;
 use super::limits::{Refusal, Sent};
 use super::need::{self, answer, page, Answer};
-use super::proto::{abort_scope, is_empty, Detail, Head, Receipt, MAX_IDS};
+use super::proto::{abort_scope, is_empty, Detail, MAX_IDS};
 use super::receive::{next, payload, Failed};
 use super::stage::{Filled, Staging};
-use crate::failpoint;
 use crate::model::ids::ObjectId;
 use crate::model::trees::parse_decimal;
 use crate::store::admit::{Unit, UnitCheck};
-use crate::store::{chain, lock, objects, records};
+use crate::store::vault::Vault;
+use crate::store::{objects, records};
 
 /// The `seq` a record's bytes name, read leniently for check 2 before its
 /// bytes are judged canonical. §FS-replica.6 item 1
@@ -61,7 +62,7 @@ pub(super) fn units(
         let Ok(bytes) = frame::read_payload(r, &h) else {
             return Ok(Out::Input);
         };
-        if let Err(e) = open_vault(s, &mut sc.opened) {
+        if let Err(e) = open_vault(&mut sc.opened) {
             return Ok(Out::Refused((e.code, None), seq_of(&bytes)));
         }
         match unit(s, sc, bytes, r, w)? {
@@ -75,15 +76,15 @@ pub(super) fn units(
     }
 }
 
-/// A unit as it is taken: its records and buffers, what it has sent, its
-/// largest record, and the `seq` of its first.
+/// A unit as it is taken: its buffers, and its records once it commits;
+/// what it has sent, its largest record, and the `seq` of its first.
 #[derive(Default)]
-struct Built {
-    unit: Unit,
-    sent: Sent,
-    objects: u64,
-    largest: u64,
-    first: Option<u64>,
+pub(super) struct Built {
+    pub unit: Unit,
+    pub sent: Sent,
+    pub objects: u64,
+    pub largest: u64,
+    pub first: Option<u64>,
 }
 
 enum Step {
@@ -131,7 +132,8 @@ fn take(
 ) -> Result<Step, Failed> {
     let Scope { opened, staging } = sc;
     let view = opened.view.as_ref().expect("opened");
-    let vault = &opened.store.as_ref().expect("opened").vault;
+    // A vault not made yet holds nothing: its view is the genesis alone.
+    let vault = Vault::at(&opened.root);
     let mut check = UnitCheck::new(view);
     let mut answered = BTreeSet::new();
     loop {
@@ -152,10 +154,8 @@ fn take(
         }
         (b.sent.bytes, b.sent.records) = (b.sent.bytes + len, b.sent.records + 1);
         (b.largest, b.first) = (b.largest.max(len), b.first.or(Some(record.seq)));
-        let encoded = check.records().last().expect("pushed");
-        b.unit.records.push(encoded.bytes.clone());
         let need: Vec<ObjectId> = (record.objects.iter())
-            .filter(|o| !answered.contains(*o) && !check.withheld(o) && !objects::held(vault, o))
+            .filter(|o| !answered.contains(*o) && !check.withheld(o) && !objects::held(&vault, o))
             .cloned()
             .collect();
         for chunk in need.chunks(MAX_IDS) {
@@ -183,9 +183,11 @@ fn take(
         };
         let bad = |_| "protocol_violation";
         return match h.kind {
-            Type::Commit => is_empty(&v)
-                .map_err(bad)
-                .map(|_| Step::Commit(std::mem::take(b))),
+            Type::Commit => {
+                is_empty(&v).map_err(bad)?;
+                b.unit.records = check.into_bytes();
+                Ok(Step::Commit(std::mem::take(b)))
+            }
             Type::Abort if abort_scope(&v).map_err(bad)? == opened.row.id => Ok(Step::Aborted),
             Type::Abort => Err("protocol_violation"),
             _ => is_empty(&v).map_err(bad).map(|_| Step::Out(Out::Next)),
@@ -227,68 +229,14 @@ fn answers(
             Ok(st) => st,
             Err(rf) => return refuse(rf, first).map(Some),
         };
-        match st.fill(r, &oid, size)? {
+        match st.fill(r, (&oid, size), Some(&row.id))? {
             Filled::Buffer(p) => b.unit.buffers.push((oid, p)),
             Filled::Refused(c) => return refuse((c, Some(Detail::Object(oid))), first).map(Some),
             Filled::End => return Ok(Some(Step::Out(Out::Input))),
+            Filled::Aborted => return Ok(Some(Step::Aborted)),
+            Filled::Next => return Ok(Some(Step::Out(Out::Next))),
         }
         (b.sent.bytes, b.objects) = (b.sent.bytes + size, b.objects + 1);
     }
-    Ok(None)
-}
-
-/// Commits a unit as one append through the store's admission entry, the
-/// vault lock waited for within its bound, then removes its buffers. An
-/// admitted unit writes its ledger line; the receipt goes only once `HEAD`
-/// is fsynced, else the scope is refused `io_failed`. `None` lets the scope
-/// go on.
-/// §FS-replica.5 item 5 §FS-replica.6 item 6 §FS-replica.7 item 3
-fn commit(
-    s: &mut Session<'_>,
-    sc: &mut Scope,
-    b: Built,
-    w: &mut impl Write,
-) -> Result<Option<Out>, Failed> {
-    let o = &mut sc.opened;
-    let got = {
-        let _work = s.progress.work();
-        let (store, view) = (
-            o.store.as_ref().expect("opened"),
-            o.view.as_mut().expect("opened"),
-        );
-        chain::admit(store, view, &b.unit, failpoint::scaled(lock::BOUND))
-    };
-    if let Some(st) = &sc.staging {
-        st.remove(b.unit.buffers.iter().map(|(_, p)| p));
-    }
-    let done = match got {
-        Err(e) => return Ok(Some(Out::Refused((e.code, detail_of(&e, None)), b.first))),
-        Ok(done) => done,
-    };
-    s.budget.spend(b.sent);
-    let view = o.view.as_ref().expect("opened");
-    let head = Head {
-        seq: view.head_record().seq,
-        head: done.record,
-    };
-    let line = Event::Unit {
-        head: &head,
-        records: b.sent.records,
-        objects: b.objects,
-        bytes: b.sent.bytes,
-        record_bytes: b.largest,
-        half: b.largest.saturating_mul(2) >= s.max_record,
-    };
-    s.ledger.epoch(&o.row.id, o.row.epoch, &line);
-    if done.unsynced.is_some() {
-        return Ok(Some(Out::Refused(("io_failed", None), b.first)));
-    }
-    let receipt = Receipt {
-        scope: o.row.id.clone(),
-        epoch: o.row.epoch,
-        head,
-    };
-    frame::write_json(w, Type::Receipt, &receipt.to_value()).map_err(|_| "io_failed")?;
-    w.flush().map_err(|_| "io_failed")?;
     Ok(None)
 }

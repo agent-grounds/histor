@@ -89,7 +89,7 @@ impl Home {
     }
 
     pub fn admit(&mut self, unit: &Unit) -> Result<Appended, Error> {
-        chain::admit(&self.store, &mut self.view, unit, LIMIT)
+        chain::admit(&self.store, &mut self.view, unit.clone(), LIMIT)
     }
 
     /// The head as `(id, seq)`, what the next record extends.

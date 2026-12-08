@@ -174,7 +174,7 @@ fn a_verified_control_lets_home_judge_its_vault() {
 
 /// Places epoch 1's control of `c`, naming `epoch`, and its signature,
 /// each 0444, and returns the record's bytes.
-fn place(e: &Receiver, c: char, epoch: u64) -> Vec<u8> {
+pub(super) fn place(e: &Receiver, c: char, epoch: u64) -> Vec<u8> {
     let path = layout::control_epoch(&e.control, &id(c), 1);
     let rec = Control {
         scope: id(c),

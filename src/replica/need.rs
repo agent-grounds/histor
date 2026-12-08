@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::admit_session::{Out, Scope, Session};
 use super::enroll::Row;
 use super::frame::{self, Header, Type};
-use super::ledger::Event;
+use super::ledger::Owed;
 use super::limits::Refusal;
 use super::proto::{abort_scope, is_empty, Detail, Limit, Need, Object, MAX_IDS};
 use super::receive::{next, payload, Failed};
@@ -110,22 +110,20 @@ pub fn staging<'a>(
 /// The repair pages a scope opens with: each replacement is buffered,
 /// then re-staged and published through the store's repair entry under the
 /// bounded lock as soon as its data is complete; a `gone` replaces nothing.
+/// A replacement is held to `max_object_bytes` alone, outside the budgets.
 /// A batch that replaced an object writes one `repaired` line, however the
-/// scope then ends. `None` when the pages ended at home's empty page.
-/// §FS-replica.8 items 2-3 §FS-replica.7 item 2
+/// scope then ends: owed under the work lock from its first replacement, so
+/// a cut that ends the batch writes it instead. `None` when the pages ended
+/// at home's empty page. §FS-replica.8 items 2-3 §FS-replica.7 item 2
 pub fn repair(
     s: &mut Session<'_>,
     sc: &mut Scope,
     r: &mut impl Read,
     w: &mut impl Write,
 ) -> Result<Option<Out>, Failed> {
-    let mut replaced = 0u64;
-    let out = pages(s, sc, r, w, &mut replaced);
-    if replaced > 0 {
-        let (id, epoch) = (&sc.opened.row.id, sc.opened.row.epoch);
-        let e = Event::Repaired { objects: replaced };
-        s.ledger.epoch(id, epoch, &e);
-    }
+    let out = pages(s, sc, r, w);
+    let _work = s.progress.work();
+    s.progress.settle();
     out
 }
 
@@ -134,8 +132,13 @@ fn pages(
     sc: &mut Scope,
     r: &mut impl Read,
     w: &mut impl Write,
-    replaced: &mut u64,
 ) -> Result<Option<Out>, Failed> {
+    let mut owed = Owed {
+        ledger: s.ledger.clone(),
+        scope: sc.opened.row.id.clone(),
+        epoch: sc.opened.row.epoch,
+        objects: 0,
+    };
     let ids = std::mem::take(&mut sc.opened.repair);
     let scope = sc.opened.row.id.clone();
     for chunk in ids.chunks(MAX_IDS) {
@@ -163,26 +166,27 @@ fn pages(
                 Ok(st) => st,
                 Err(rf) => return Ok(Some(Out::Refused(rf, None))),
             };
-            let path = match st.fill(r, &id, size)? {
+            let path = match st.fill(r, (&id, size), None)? {
                 Filled::Buffer(p) => p,
                 Filled::Refused(code) => {
                     return Ok(Some(Out::Refused((code, Some(Detail::Object(id))), None)))
                 }
-                Filled::End => return Ok(Some(Out::Input)),
+                // A repair page is no unit: nothing but its end cuts it.
+                Filled::End | Filled::Aborted | Filled::Next => return Ok(Some(Out::Input)),
             };
-            let done = {
-                let _work = s.progress.work();
-                let (store, view) = (sc.opened.store.as_ref(), sc.opened.view.as_mut());
-                let (store, view) = (store.expect("held"), view.expect("held"));
-                let fix = [(id.clone(), path.clone())];
-                repair::repair_objects(store, view, &fix, failpoint::scaled(lock::BOUND))
-            };
+            let work = s.progress.work();
+            let (store, view) = (sc.opened.store.as_ref(), sc.opened.view.as_mut());
+            let (store, view) = (store.expect("held"), view.expect("held"));
+            let fix = [(id.clone(), path.clone())];
+            let done = repair::repair_objects(store, view, &fix, failpoint::scaled(lock::BOUND));
             st_remove(sc, &path);
+            if done.is_ok() {
+                owed.objects += 1;
+                s.progress.owe(Some(owed.clone()));
+            }
+            drop(work);
             match done {
-                Ok(_) => {
-                    failpoint!("repair.after_replace");
-                    *replaced += 1;
-                }
+                Ok(_) => failpoint!("repair.after_replace"),
                 Err(e) => return Ok(Some(Out::Refused((e.code, None), None))),
             }
         }

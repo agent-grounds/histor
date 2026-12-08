@@ -19,7 +19,7 @@ use super::frame::{self, Header, Type};
 use super::guard::{self, Of, Process};
 use super::hello::{Hello, Refusal};
 use super::layout;
-use super::ledger::{self, Event};
+use super::ledger::Event;
 use super::limits::{Budget, Progress};
 use super::proto::{is_empty, parse, Code, Detail, Limit, Refused};
 use super::verdict;
@@ -51,12 +51,15 @@ struct Started<'e> {
 }
 
 /// Starts a session: the entry whose uid is the process's, else
-/// `scope_forbidden`; its `session_lock`, root's, taken without waiting,
-/// else `lock_failed`; then the buffers of dead sessions removed. Nothing
-/// is read from the peer first. §FS-replica.2 item 5 §FS-replica.13 item 1
-/// §FS-replica.3 item 3
+/// `scope_forbidden`, written to a retired entry's sessions ledger; its
+/// `session_lock`, root's, taken without waiting, else `lock_failed`; then
+/// the buffers of dead sessions removed. Nothing is read from the peer
+/// first. §FS-replica.2 item 5 §FS-replica.13 item 1 §FS-replica.3 item 3
 fn start<'e>(e: &'e Enrollment, p: &Process) -> Result<Started<'e>, Failed> {
-    let entry = e.receiver(p.uid()).ok_or("scope_forbidden")?;
+    let Some(entry) = e.receiver(p.uid()) else {
+        let code = "scope_forbidden";
+        return Err(e.retired(p.uid()).map_or(code, |r| logged(r, code)));
+    };
     // The site creates the lock; a missing one is never made here.
     let lock = guard::open(&entry.session_lock, Of::Lock, p)
         .map_err(|_| ())
@@ -244,7 +247,7 @@ fn session(
         let count = unenrolled as u64;
         ledger.sessions(&Event::Unenrolled { count });
     }
-    let day = ledger::day(&entry.tree, crate::failpoint::now());
+    let day = ledger.day(crate::failpoint::now());
     let mut s = Session {
         entry,
         progress: progress.clone(),

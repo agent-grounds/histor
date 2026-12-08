@@ -143,7 +143,7 @@ mod tests {
         let i = erasure(&tip(&c), &[&body], None);
         let e = erasure(&tip(&i), &[&body], Some(tip(&i).0));
         let unit = h.unit(&[&i, &e], &[]);
-        chain::admit(&h.store, &mut other, &unit, LIMIT).unwrap();
+        chain::admit(&h.store, &mut other, unit.clone(), LIMIT).unwrap();
         fs::remove_file(objects::path(&h.store.vault, &body)).unwrap();
         assert!(!h.view.withheld(&body), "the session's view is stale");
         let fix = [h.buffer(b"body")];

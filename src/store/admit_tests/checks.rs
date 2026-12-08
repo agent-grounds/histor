@@ -149,7 +149,7 @@ fn records_are_refused_by_their_checks_and_kind_rules() {
             buffers: vec![h.buffer(POLICY), h.buffer(b"one")],
             gone: BTreeSet::new(),
         };
-        let err = chain::admit(&h.store, &mut h.view, &unit, LIMIT).unwrap_err();
+        let err = chain::admit(&h.store, &mut h.view, unit.clone(), LIMIT).unwrap_err();
         assert_eq!(err.code, want, "{}", err.detail);
         if want == "policy_unpinned" {
             assert!(err.detail.ends_with(&unpinned.to_string()));
@@ -182,7 +182,7 @@ fn records_are_refused_by_their_checks_and_kind_rules() {
     };
     let mut view = SessionView::build(&h.store.vault, small).unwrap();
     let unit = h.unit(&[&capture(&g, b"one", &[])], &[POLICY, b"one"]);
-    let err = chain::admit(&h.store, &mut view, &unit, LIMIT).unwrap_err();
+    let err = chain::admit(&h.store, &mut view, unit.clone(), LIMIT).unwrap_err();
     assert_eq!(
         (err.code, err.detail.as_str()),
         ("unit_too_large", "record")

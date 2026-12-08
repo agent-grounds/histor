@@ -15,10 +15,11 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use super::enroll::Receiver;
-use super::frame::{self, Type};
+use super::frame::{self, Header, Type};
 use super::layout;
 use super::limits::Progress;
-use super::receive::Failed;
+use super::proto::{abort_scope, is_empty};
+use super::receive::{payload, Failed};
 use crate::model::ids::{hex, ObjectId, ScopeId};
 use crate::store::vault::Modes;
 use crate::store::{random_hex, Error};
@@ -29,16 +30,20 @@ const CHUNK: usize = 64 * 1024;
 /// A buffer's mode. §FS-replica.3 item 3
 const BUFFER_MODE: u32 = 0o600;
 
-/// Whether receive may start with this entry: `incoming` and `tree` on
-/// two devices, unless a test build's entry allows one. Either one that
-/// cannot be read refuses. §FS-replica.3 item 3
+/// Whether receive may start with this entry: `incoming` and `tree` each a
+/// directory it can list and search, on two devices unless a test build's
+/// entry allows one. §FS-replica.3 item 3
 pub fn separate(entry: &Receiver) -> Result<(), &'static str> {
-    let dev = |p: &Path| fs::metadata(p).map(|m| m.dev());
+    // Listing needs read, and reaching `.` through it needs search.
+    let dev = |p: &Path| match fs::read_dir(p).and_then(|_| fs::metadata(p.join("."))) {
+        Ok(m) if m.is_dir() => Some(m.dev()),
+        _ => None,
+    };
     match (dev(&entry.tree), dev(&entry.incoming)) {
-        (Ok(_), Ok(_)) if entry.allow_same_device => Ok(()),
-        (Ok(t), Ok(i)) if t != i => Ok(()),
-        (Ok(_), Ok(_)) => Err("incoming and tree are on one device"),
-        _ => Err("tree or incoming cannot be read"),
+        (Some(_), Some(_)) if entry.allow_same_device => Ok(()),
+        (Some(t), Some(i)) if t != i => Ok(()),
+        (Some(_), Some(_)) => Err("incoming and tree are on one device"),
+        _ => Err("tree or incoming is not a directory receive can list and search"),
     }
 }
 
@@ -52,6 +57,10 @@ pub enum Filled {
     Refused(&'static str),
     /// End of input inside the object; the buffer is gone.
     End,
+    /// An `abort` of the unit between two data frames; the buffer is gone.
+    Aborted,
+    /// A `next` between two data frames; the buffer is gone.
+    Next,
 }
 
 /// One epoch's session directory, flocked while it lives and removed with
@@ -66,8 +75,10 @@ pub struct Staging {
 
 impl Staging {
     /// Creates a fresh session directory for `scope`'s epoch `epoch` in
-    /// `incoming`, with the replica's directory mode, and takes its flock.
-    /// §FS-replica.3 items 3 and 5
+    /// `incoming`, with the replica's directory mode, and takes its flock;
+    /// under the work lock, registered before it is made, so a cut that
+    /// holds the lock finds it. §FS-replica.3 items 3 and 5
+    /// §FS-replica.13 item 1
     pub fn open(
         incoming: &Path,
         scope: &ScopeId,
@@ -89,14 +100,18 @@ impl Staging {
             ));
         }
         let dir = parent.join(random_hex(16)?);
-        dirs(&dir).map_err(|e| Error::io("create session", e))?;
-        let lock = File::open(&dir).map_err(|e| Error::io("open session", e));
+        let _work = progress.work();
+        progress.stage(&dir);
+        let made = dirs(&dir).map_err(|e| Error::io("create session", e));
+        let lock = made.and_then(|_| File::open(&dir).map_err(|e| Error::io("open session", e)));
         let lock = lock.and_then(|f| match f.try_lock() {
             Ok(()) => Ok(f),
             Err(_) => Err(Error::new("io_failed", "the session's flock is held")),
         });
-        let lock = lock.inspect_err(|_| drop(fs::remove_dir(&dir)))?;
-        progress.stage(&dir);
+        let lock = lock.inspect_err(|_| {
+            let _ = fs::remove_dir(&dir);
+            progress.unstage(&dir);
+        })?;
         Ok(Staging {
             dir,
             _lock: lock,
@@ -113,16 +128,27 @@ impl Staging {
     /// on `r`, each in sequence, non-empty and within what is left, through
     /// one fixed buffer, hashing as it writes. A write that fails, a full
     /// device or quota among them, still reads the object to its end, so the
-    /// stream stays in step. §FS-replica.6 item 4 §FS-replica.13 item 3
-    pub fn fill(&mut self, r: &mut impl Read, id: &ObjectId, size: u64) -> Result<Filled, Failed> {
+    /// stream stays in step. In a unit's page, `cuts` names its scope: an
+    /// `abort` of it, or a `next`, may come between two data frames and
+    /// removes the buffer. §FS-replica.6 item 4 §FS-replica.13 item 3
+    /// §FS-replica.4 item 4
+    pub fn fill(
+        &mut self,
+        r: &mut impl Read,
+        (id, size): (&ObjectId, u64),
+        cuts: Option<&ScopeId>,
+    ) -> Result<Filled, Failed> {
         let path = self.dir.join(self.made.to_string());
         self.made += 1;
+        // Made under the work lock, so a cut that holds it finds every buffer.
+        let work = self.progress.work();
         let opened = OpenOptions::new()
             .write(true)
             .create_new(true)
             .custom_flags(libc::O_NOFOLLOW)
             .mode(BUFFER_MODE)
             .open(&path);
+        drop(work);
         let (mut file, mut failed) = match opened {
             Ok(f) => (Some(f), None),
             Err(e) => (None, Some(Error::io("create buffer", e).code)),
@@ -137,6 +163,10 @@ impl Staging {
                 Err(frame::Error::Io(_)) => return Err("io_failed"),
                 Err(_) => return Err("protocol_violation"),
             };
+            if let (Some(scope), Type::Abort | Type::Next) = (cuts, h.kind) {
+                let _ = self.gone(&path);
+                return cut(r, &h, scope);
+            }
             if h.kind != Type::Data || h.len == 0 || h.len > left || h.check(0).is_err() {
                 let _ = self.gone(&path);
                 return Err("protocol_violation");
@@ -191,115 +221,26 @@ impl Staging {
     }
 }
 
+/// What an `abort` or a `next` between two data frames says: an `abort`
+/// must name the unit's scope, and a `next` is empty. §FS-replica.4 item 4
+fn cut(r: &mut impl Read, h: &Header, scope: &ScopeId) -> Result<Filled, Failed> {
+    if h.check(0).is_err() {
+        return Err("protocol_violation");
+    }
+    let Some(v) = payload(r, h)? else {
+        return Ok(Filled::End);
+    };
+    let bad = |_| "protocol_violation";
+    match h.kind {
+        Type::Abort if abort_scope(&v).map_err(bad)? == *scope => Ok(Filled::Aborted),
+        Type::Next => is_empty(&v).map(|_| Filled::Next).map_err(bad),
+        _ => Err("protocol_violation"),
+    }
+}
+
 impl Drop for Staging {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
         self.progress.unstage(&self.dir);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
-    use super::*;
-    use crate::store::objects;
-    use crate::store::testing::TempDir;
-
-    fn data(bytes: &[u8], frames: usize) -> Vec<u8> {
-        let mut out = Vec::new();
-        for c in bytes.chunks(bytes.len().div_ceil(frames).max(1)) {
-            frame::write(&mut out, Type::Data, c).unwrap();
-        }
-        out
-    }
-
-    /// §FS-replica.3 item 3: a fresh, flocked session directory of mode
-    /// 0750 and buffers of mode 0600, whatever the umask, removed with it.
-    #[test]
-    fn a_buffer_is_fresh_hashed_and_private() {
-        let t = TempDir::new("stage");
-        let id = crate::replica::receive_tests::id('a');
-        let progress = Progress::new();
-        let mut s = Staging::open(&t.0, &id, 1, &progress).unwrap();
-        let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o777;
-        assert_eq!(mode(s.dir()), 0o750);
-        assert!(
-            File::open(s.dir()).unwrap().try_lock().is_err(),
-            "its flock is held"
-        );
-        let bytes = vec![7u8; 3 * CHUNK + 5];
-        let oid = objects::hash(&bytes);
-        let input = data(&bytes, 3);
-        let got = s.fill(&mut &input[..], &oid, bytes.len() as u64).unwrap();
-        let Filled::Buffer(p) = got else {
-            panic!("{got:?}")
-        };
-        assert_eq!((fs::read(&p).unwrap(), mode(&p)), (bytes.clone(), 0o600));
-        let other = objects::hash(b"other");
-        let input = data(&bytes, 2);
-        let got = s.fill(&mut &input[..], &other, bytes.len() as u64);
-        assert_eq!(got, Ok(Filled::Refused("object_mismatch")));
-        let cut = &input[..input.len() - 1];
-        assert_eq!(
-            s.fill(&mut &cut[..], &oid, bytes.len() as u64),
-            Ok(Filled::End)
-        );
-        assert_eq!(
-            fs::read_dir(s.dir()).unwrap().count(),
-            1,
-            "only the good buffer"
-        );
-        let dir = s.dir().to_path_buf();
-        drop(s);
-        assert!(!dir.exists());
-    }
-
-    /// §FS-replica.6 item 5: no receive code decodes zstd or reads a held
-    /// object: nothing in `src/replica/` names a decoder or the store's
-    /// object reader. The needles are split so this file does not hold them.
-    #[test]
-    fn no_replica_code_decodes_an_object() {
-        let needles = [
-            concat!("zstd::", "stream::decode"),
-            concat!("zstd::", "decode_all"),
-            concat!("Decoder", "::new"),
-            concat!("objects::", "open"),
-        ];
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/replica");
-        for e in fs::read_dir(&dir).unwrap().flatten() {
-            let text = fs::read_to_string(e.path()).unwrap();
-            for n in needles {
-                assert!(!text.contains(n), "{} names {n}", e.path().display());
-            }
-        }
-    }
-
-    /// §FS-replica.4 item 4: data frames that are empty, overrun the size
-    /// or are of another type are a violation, and no buffer stays.
-    #[test]
-    fn data_frames_must_fill_the_size_exactly() {
-        let t = TempDir::new("stage-frames");
-        let progress = Progress::new();
-        let mut s =
-            Staging::open(&t.0, &crate::replica::receive_tests::id('a'), 1, &progress).unwrap();
-        let oid = objects::hash(b"abc");
-        let mut empty = Vec::new();
-        frame::write(&mut empty, Type::Data, b"").unwrap();
-        let mut gone = Vec::new();
-        frame::write(&mut gone, Type::Gone, b"{}\n").unwrap();
-        for input in [data(b"abcd", 1), empty, gone] {
-            assert_eq!(s.fill(&mut &input[..], &oid, 3), Err("protocol_violation"));
-        }
-        assert_eq!(fs::read_dir(s.dir()).unwrap().count(), 0);
-        fs::set_permissions(s.dir(), fs::Permissions::from_mode(0o500)).unwrap();
-        let input = data(b"abc", 1);
-        if File::create(s.dir().join("probe")).is_err() {
-            assert_eq!(
-                s.fill(&mut &input[..], &oid, 3),
-                Ok(Filled::Refused("io_failed"))
-            );
-        }
-        fs::set_permissions(s.dir(), fs::Permissions::from_mode(0o750)).unwrap();
     }
 }

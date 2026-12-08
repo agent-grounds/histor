@@ -483,7 +483,7 @@ fn publish(
 pub fn admit(
     store: &Store,
     view: &mut SessionView,
-    unit: &Unit,
+    unit: Unit,
     lock_limit: Duration,
 ) -> Result<Appended, Error> {
     let (_lock, ready) = admit::locked(&store.vault, view, unit, lock_limit)?;

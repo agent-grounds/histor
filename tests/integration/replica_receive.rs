@@ -13,8 +13,8 @@ use crate::common::canonical;
 use crate::replica_chain::{enroll, objects, oid, rid, scope, Chain, Objects, LIMITS, POLICY};
 use crate::replica_peer::{frame, offered, read_only, session, Home, REFUSED};
 use crate::replica_wire::{
-    bye, held, isolated, ledger, object_file, receipt, refused, sessions_left, vault, Peer, ABORT,
-    DATA, NEED, OBJECT, RECORD,
+    bye, isolated, ledger, object_file, receipt, refused, sessions_left, unchanged, vault, Peer,
+    ABORT, DATA, NEED, OBJECT, RECORD,
 };
 
 const KINDS: [&str; 4] = ["capture", "declare", "erase-complete", "erase-intent"];
@@ -133,7 +133,7 @@ fn a_refused_scope_does_not_stop_the_next() {
     assert_eq!(receipt(&p.unit(&[&rb], &objects(&[y, POLICY]))).1, rid(&rb));
     p.next();
     bye(p);
-    assert!(!vault(&h, &a).join("HEAD").exists() || held(&vault(&h, &a)).len() == 1);
+    unchanged(&h, &a, &[]);
     assert_eq!(sessions_left(&h), 0);
 }
 
@@ -248,7 +248,7 @@ fn each_record_is_checked_before_any_need() {
         .collect();
     assert_eq!(refusals.len(), 7, "{refusals:?}");
     assert_eq!(refusals[6]["detail"], json!({"policy": other}));
-    assert!(!vault(&h, &a).join("HEAD").exists() || held(&vault(&h, &a)).len() == 1);
+    unchanged(&h, &a, &[]);
 }
 
 /// §FS-replica.4 items 1 and 4: a record naming 10,000 objects has them
@@ -276,9 +276,16 @@ fn ten_thousand_objects_arrive_in_three_pages() {
     assert_eq!(sizes, [4096, 4096, 1809]);
     assert!(pages.iter().all(|pg| pg.windows(2).all(|w| w[0] < w[1])));
     p.send(ABORT, &json!({"scope": a}));
+    // While the session lives the aborted unit's buffers are gone: the
+    // record is asked again from its first page, nothing of it sent yet.
+    p.raw(&frame(RECORD, &r1));
+    let (t, v) = p.recv().unwrap();
+    assert_eq!((t, v["ids"].as_array().unwrap().len()), (NEED, 4096));
+    unchanged(&h, &a, &[]);
+    p.send(ABORT, &json!({"scope": a}));
     p.next();
     bye(p);
-    assert_eq!(held(&vault(&h, &a)).len(), 1, "the genesis alone");
+    unchanged(&h, &a, &[]);
     assert_eq!(sessions_left(&h), 0);
 }
 
@@ -336,10 +343,10 @@ fn an_object_mismatch_leaves_no_trace() {
         (refused(&f), &f.1["detail"]),
         ("object_mismatch", &json!({"object": oid(x)}))
     );
+    unchanged(&h, &a, &[]);
     p.next();
     bye(p);
-    let v = vault(&h, &a);
-    assert_eq!(held(&v).len(), 1, "the genesis alone");
+    unchanged(&h, &a, &[]);
     assert_eq!(sessions_left(&h), 0);
 }
 

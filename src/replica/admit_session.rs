@@ -92,7 +92,7 @@ pub fn scope(
         staging: None,
     };
     let out = match st.repair {
-        true => match open_vault(s, &mut sc.opened) {
+        true => match open_vault(&mut sc.opened) {
             Ok(()) => need::repair(s, &mut sc, r, w)?,
             Err(e) => Some(Out::Refused((e.code, None), None)),
         },
@@ -149,32 +149,30 @@ fn plain(r: &mut impl Read, id: &ScopeId) -> Result<Out, Failed> {
     }
 }
 
-/// Opens the epoch's vault and builds its view at the scope's turn,
-/// creating a new epoch's vault on its first record, its genesis derived
-/// from the pinned id. §FS-replica.1 item 4 §FS-replica.6 items 2 and 7
-pub(super) fn open_vault(s: &Session<'_>, o: &mut Opened) -> Result<(), Error> {
+/// Opens the epoch's vault and builds its view at the scope's turn. While
+/// the vault does not exist, or has no `HEAD`, nothing is made: the view is
+/// the genesis the pinned id derives, and the first unit's commit makes the
+/// vault. §FS-replica.1 item 4 §FS-replica.6 items 2 and 7
+pub(super) fn open_vault(o: &mut Opened) -> Result<(), Error> {
     if o.view.is_some() {
         return Ok(());
     }
-    let _work = s.progress.work();
-    let modes = Modes::REPLICA;
-    if !Vault::exists(&o.root) || chain::head_absent(&Vault::at(&o.root)) {
-        let v = Vault::create_replica(&o.root, modes)?;
-        if chain::head_absent(&v) {
-            chain::genesis(&v, &o.row.id)?;
+    let mut view = match Vault::exists(&o.root) && !chain::head_absent(&Vault::at(&o.root)) {
+        false => SessionView::genesis(o.pins.clone()),
+        true => {
+            let store = Store::open_replica(&o.root, Modes::REPLICA)?;
+            let view = SessionView::build(&store.vault, o.pins.clone())?;
+            o.store = Some(store);
+            view
         }
-    }
-    let store = Store::open_replica(&o.root, modes)?;
-    let mut view = SessionView::build(&store.vault, o.pins.clone())?;
+    };
     view.carried = o.carried.clone();
     view.rejected = o.rejected.clone();
-    (o.store, o.view) = (Some(store), Some(view));
+    o.view = Some(view);
     Ok(())
 }
 
 /// The session's ledger of `entry`'s tree. §FS-replica.7 item 1
 pub fn ledger(entry: &Receiver) -> Ledger {
-    Ledger {
-        tree: entry.tree.clone(),
-    }
+    Ledger::new(&entry.tree, entry.limits.max_object_bytes)
 }

@@ -33,7 +33,13 @@ fn the_bounded_lock_gives_up_with_lock_failed() {
     let before = h.files();
     let unit = h.unit(&[&capture(&h.tip(), b"one", &[])], &[POLICY, b"one"]);
     let start = Instant::now();
-    let err = chain::admit(&h.store, &mut h.view, &unit, Duration::from_millis(200)).unwrap_err();
+    let err = chain::admit(
+        &h.store,
+        &mut h.view,
+        unit.clone(),
+        Duration::from_millis(200),
+    )
+    .unwrap_err();
     assert_eq!(err.code, "lock_failed");
     assert!(start.elapsed() >= Duration::from_millis(200));
     assert_eq!(h.files(), before);
@@ -60,7 +66,7 @@ fn a_local_append_while_admission_waits_is_unaffected() {
         });
         rx.recv().unwrap();
         let start = Instant::now();
-        let refused = chain::admit(store, &mut h.view, &unit, LIMIT);
+        let refused = chain::admit(store, &mut h.view, unit.clone(), LIMIT);
         (local.join().unwrap(), refused, start.elapsed())
     });
     let local = local.unwrap().unwrap();
@@ -162,7 +168,7 @@ fn replica_vaults_have_their_own_paths_and_explicit_modes() {
         buffers: buffers.to_vec(),
         gone: BTreeSet::new(),
     };
-    chain::admit(&store_a, &mut view, &unit, LIMIT).unwrap();
+    chain::admit(&store_a, &mut view, unit.clone(), LIMIT).unwrap();
     let mut todo = vec![store_a.vault.root().to_path_buf()];
     let (mut dirs, mut files) = (0, 0);
     while let Some(dir) = todo.pop() {

@@ -4,6 +4,8 @@
 
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use clap::Subcommand;
 
@@ -73,23 +75,33 @@ fn detail(code: &str) -> &'static str {
     }
 }
 
+/// How long the cut waits for its ledger line and envelope before it
+/// exits. §FS-replica.13 item 1
+const CUT_WAIT: Duration = Duration::from_secs(5);
+
 /// What the watchdog does when it cuts the session: a line of the sessions
-/// ledger, one envelope on stderr, and exit 1, with no further frame.
-/// §FS-replica.13 item 1
+/// ledger, one envelope on stderr, and exit 1, with no further frame. The
+/// two are written by a thread of their own, so a ledger or stderr that
+/// blocks holds the exit at most [`CUT_WAIT`]. §FS-replica.13 item 1
 fn cut(entry: Option<Receiver>) -> impl FnOnce() + Send + 'static {
     move || {
-        let code = "transport_failed";
-        if let Some(entry) = entry {
-            let e = Event::Refused {
-                code: Code::of(code),
-                detail: None,
-                seq: None,
-            };
-            admit_session::ledger(&entry).sessions(&e);
-        }
-        let env = ErrorEnv::new(OP, code, detail(code)).with_exit(1);
-        let bytes = canonical::to_bytes(&env.to_value()).unwrap_or_default();
-        let _ = std::io::stderr().write_all(&bytes);
+        let (done, wait) = mpsc::channel();
+        std::thread::spawn(move || {
+            let code = "transport_failed";
+            if let Some(entry) = entry {
+                let e = Event::Refused {
+                    code: Code::of(code),
+                    detail: None,
+                    seq: None,
+                };
+                admit_session::ledger(&entry).sessions(&e);
+            }
+            let env = ErrorEnv::new(OP, code, detail(code)).with_exit(1);
+            let bytes = canonical::to_bytes(&env.to_value()).unwrap_or_default();
+            let _ = std::io::stderr().write_all(&bytes);
+            let _ = done.send(());
+        });
+        let _ = wait.recv_timeout(CUT_WAIT);
         std::process::exit(1);
     }
 }

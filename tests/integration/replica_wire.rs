@@ -309,6 +309,23 @@ pub fn held(vault: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The buffer files left below `h`'s `incoming`: a cut or refused unit
+/// leaves none, while its session lives too. §FS-replica.14 item 5
+pub fn buffers(h: &Home) -> Vec<PathBuf> {
+    files(&incoming(h))
+}
+
+/// What a refusal of `scope` leaves: its vault's records and objects as
+/// `before`, no vault at all when `before` is empty, its `tmp/` empty, and
+/// no buffer. §FS-replica.14 item 5 §FS-replica.6 item 7
+pub fn unchanged(h: &Home, scope: &str, before: &[PathBuf]) {
+    let v = vault(h, scope);
+    assert_eq!(held(&v), before, "the vault's records and objects");
+    assert_eq!(v.exists(), !before.is_empty(), "a vault only once admitted");
+    assert_eq!(files(&v.join("tmp")), Vec::<PathBuf>::new(), "V/tmp");
+    assert_eq!(buffers(h), Vec::<PathBuf>::new(), "the buffers");
+}
+
 /// An epoch's vault under `h`'s tree.
 pub fn vault(h: &Home, scope: &str) -> PathBuf {
     h.tree.join(format!("{scope}.e1"))

@@ -7,6 +7,7 @@ mod admit_tests;
 pub mod canonical;
 pub mod chain;
 pub mod checked;
+mod closure;
 pub mod erasure;
 pub mod index;
 pub mod kinds;

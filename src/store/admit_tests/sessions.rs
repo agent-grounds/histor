@@ -147,7 +147,7 @@ fn a_tree_is_read_once_a_session() {
     twice.tree = Some(tree_id);
     let unit = h.unit(&[&later, &twice], &[b"later", b"twice"]);
     let mut fresh = SessionView::build(&h.store.vault, pins(scope())).unwrap();
-    let err = chain::admit(&h.store, &mut fresh, &unit, LIMIT).unwrap_err();
+    let err = chain::admit(&h.store, &mut fresh, unit.clone(), LIMIT).unwrap_err();
     assert_eq!(err.code, "object_mismatch");
     assert_eq!(h.admit(&unit).unwrap().record, tip(&twice).0);
 }
