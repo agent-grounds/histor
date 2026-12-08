@@ -6,6 +6,7 @@
 
 use super::output::{Detail, Ended};
 use super::resume::{Cause, Faults};
+use super::scope;
 use super::send::Scope;
 use super::state::StateDir;
 use crate::store::canonical;
@@ -17,9 +18,10 @@ use crate::store::canonical;
 /// several, and `protocol_violation` as its detail for a request; and every
 /// other scope, held only by the organization, ends `refused` with the
 /// organization's code, the last fault's, and a null detail. A fault that
-/// cannot be recorded ends `io_failed` each scope not yet ended other than
-/// by a judgement that sent nothing. §FS-replica.13 item 6
-/// §FS-replica.10 item 6
+/// cannot be recorded ends `io_failed` the scope it was found on, whatever
+/// ended it, its own code stored first, so the run says the fault went
+/// unrecorded, and each other scope not yet ended other than by a
+/// judgement that sent nothing. §FS-replica.13 item 6 §FS-replica.10 item 6
 pub fn stick(
     scopes: &mut [Scope],
     found: &[(usize, Cause)],
@@ -40,17 +42,19 @@ pub fn stick(
         _ => "io_failed",
     };
     for (i, s) in scopes.iter_mut().enumerate() {
-        let held = if ok { s.own() } else { s.refused() };
-        if held {
-            continue;
-        }
         let cause = found.iter().find(|(j, _)| *j == i).map(|(_, c)| *c);
-        s.ended = Some(match cause.filter(|_| ok) {
-            Some(c) => {
+        s.ended = Some(match (ok, cause) {
+            (true, _) if s.own() => continue,
+            (true, Some(c)) => {
                 let detail = (c == Cause::Request).then_some(Detail::ProtocolViolation);
                 Ended::code(c.code(), detail)
             }
-            None => Ended::code(org, None),
+            (false, Some(_)) => {
+                scope::stick(s, dir);
+                Ended::code("io_failed", None)
+            }
+            (false, None) if s.refused() => continue,
+            (_, None) => Ended::code(org, None),
         });
     }
 }

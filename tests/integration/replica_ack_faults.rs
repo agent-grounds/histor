@@ -2,7 +2,8 @@
 //! (§FS-replica.13 item 6, §FS-replica.10 item 6), against a scripted
 //! home: the fault is recorded before any scope's unit, every scope then
 //! ends `refused` with its code but one whose own code is sticky, and a
-//! fault that cannot be recorded ends the scopes `io_failed`.
+//! fault that cannot be recorded ends the scopes `io_failed`, the one it was
+//! found on whatever ended it.
 
 use std::fs;
 
@@ -168,6 +169,58 @@ fn a_fault_that_cannot_be_recorded_ends_the_run_io_failed() {
         "nothing was recorded"
     );
     assert_eq!(o.stored()["rejected"], json!([keyed(&a, "signature")]));
+}
+
+/// §FS-replica.13 item 6: a fault that cannot be recorded ends the scope it
+/// was found on `io_failed` whatever ended it, so the run says the fault
+/// went unrecorded: a forged control on a scope home refused
+/// `epoch_unaccepted`, beside a scope home refused with no fault found on
+/// it, which keeps home's code; and a forged acknowledgement on a scope
+/// whose own code is `replica_home_regressed`, that code stored first.
+#[test]
+fn an_unrecorded_fault_ends_the_scope_it_was_found_on_io_failed() {
+    let (o, s, t, a, t1, forged) = two("unrecorded-on-its-scope");
+    crate::replica_resume::control_verifier(&o);
+    let (exit, _, _) = answer(&o, |id| match id == s {
+        true => state(&s, "noop", head_of(2, &a)),
+        false => state(&t, "noop", head_of(1, &t1)),
+    });
+    assert_eq!(exit, 0, "both receipts are taken up");
+    fs::create_dir_all(o.state.join("faults.json.tmp")).unwrap();
+    let at = head_of(1, &t1);
+    let record = canonical(&json!({
+        "schema": "histor.epoch.v1", "scope": t, "old_epoch": "1", "old_head": at,
+        "receipted": at, "corrected": at, "epoch": "2", "endpoint": "demo-m1.e2",
+        "rejected": [], "carried": [],
+    }));
+    let (exit, results, _) = answer(&o, |id| match id == s {
+        true => refused_state(&s, "home_suspended"),
+        false => {
+            let mut v = refused_state(&t, "epoch_unaccepted");
+            v["epoch"] = json!("2");
+            v["control"] = crate::replica_resume::relay(&record, "histor-ack");
+            v
+        }
+    });
+    assert_eq!(exit, 1);
+    let failed = (json!("failed"), json!("io_failed"), Value::Null);
+    assert_eq!(ended(&results, &t), failed, "not epoch_unaccepted");
+    let home = (json!("refused"), json!("home_suspended"), Value::Null);
+    assert_eq!(ended(&results, &s), home, "no fault was found on it");
+
+    let (exit, results, _) = answer(&o, |id| match id == s {
+        true => relaying(&s, "noop", Value::Null, vec![forged.clone()]),
+        false => state(&t, "noop", head_of(1, &t1)),
+    });
+    assert_eq!(exit, 1);
+    assert_eq!(ended(&results, &s), failed, "not regressed");
+    assert_eq!(ended(&results, &t), failed);
+    let sticky = json!({"code": "replica_home_regressed"});
+    assert_eq!(o.stored()["sticky"], sticky, "its own code stored first");
+    assert!(
+        !o.state.join("faults.json").exists(),
+        "nothing was recorded"
+    );
 }
 
 /// §FS-replica.13 item 6: a scope a fault is found on ends with that
