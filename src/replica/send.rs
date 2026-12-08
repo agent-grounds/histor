@@ -3,8 +3,10 @@
 //! sticky code, judged against home's state frame and sent unit by unit
 //! through the eligible head, each receipt stored before the next unit; then
 //! one result per scope, the codes that stick, the run log and the rotation.
-//! The origin is never written. §FS-replica.9 §FS-replica.5 §FS-replica.4
-//! items 2-4 §FS-replica.13 item 6
+//! The hello echoes the verified acknowledgements, and those a state frame
+//! relays are judged before any unit. The origin is never written.
+//! §FS-replica.9 §FS-replica.5 §FS-replica.4 items 2-4 §FS-replica.13 item 6
+//! §FS-replica.10 item 6
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -24,7 +26,7 @@ pub use super::scope::Scope;
 use super::scope::{self, offered, prepare, stick, Org};
 use super::state::StateDir;
 use super::transport::{Broken, Transport};
-use super::{exchange, repair};
+use super::{ack_verify, exchange, faults, repair};
 use crate::store::canonical;
 
 /// How the protocol travels. §FS-replica.1 item 1
@@ -191,11 +193,13 @@ fn finish(scopes: &mut [Scope], current: Option<usize>, stop: Stop) {
     }
 }
 
-/// The session: the hello, every state frame, a resume the first carries
-/// read while the organization is sticky, each frame judged, then each
-/// offered scope's repair pages and units to its `next`, and `bye`, after
-/// which a late refusal may still be read. §FS-replica.4 items 3-4
-/// §FS-replica.8 item 2 §FS-replica.13 item 6
+/// The session: the hello, echoing the verified acknowledgements, every
+/// state frame, a resume the first carries read while the organization is
+/// sticky, each frame judged, the acknowledgements each relays judged before
+/// any unit, then each offered scope's repair pages and units to its `next`,
+/// and `bye`, after which a late refusal may still be read.
+/// §FS-replica.4 items 3-4 §FS-replica.8 item 2 §FS-replica.13 item 6
+/// §FS-replica.10 item 6
 fn session(
     t: &mut Transport,
     scopes: &mut [Scope],
@@ -207,11 +211,12 @@ fn session(
     let offer: Vec<usize> = (0..scopes.len())
         .filter(|i| scopes[*i].state.is_some())
         .collect();
+    let acked = ack_verify::echo(scopes, &offer);
     let hello = Hello {
         histor: env!("CARGO_PKG_VERSION").to_string(),
         max_record_bytes: config.max_record_bytes,
         scopes: offer.iter().map(|i| offered(&scopes[*i], org)).collect(),
-        acked: Vec::new(),
+        acked: acked.clone(),
     };
     t.send_json(Type::Hello, &hello.to_value())?;
     let mut states = Vec::new();
@@ -231,6 +236,17 @@ fn session(
         *current = Some(i);
         plans.push(judge::judge(&mut scopes[i], st, dir)?);
     }
+    // Every acknowledgement is judged, and a fault recorded, before any unit.
+    // §FS-replica.10 item 6 §FS-replica.13 item 6
+    let faulted: Vec<usize> = offer
+        .iter()
+        .zip(&states)
+        .filter(|(&i, st)| {
+            ack_verify::verify(&mut scopes[i], &st.acks, &acked, &config.ack_verifier, dir)
+        })
+        .map(|(&i, _)| i)
+        .collect();
+    faults::stick(scopes, &faulted, (&config.organization, faults), dir);
     for ((&i, st), plan) in offer.iter().zip(&states).zip(plans) {
         *current = Some(i);
         let s = &mut scopes[i];

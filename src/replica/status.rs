@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use serde_json::{json, Value};
 
 use super::config::{Config, Row};
+use super::erasures::erasures;
 use super::hold::{self, Observation, Observations};
 use super::origin::Origin;
 use super::proto::{parse, Head};
@@ -96,7 +97,7 @@ fn scope(
         "next": next,
         "regression_evidence": head(receipt),
         "sticky": state.sticky,
-        "intents": state.intents,
+        "intents": erasures(state, now),
         "rejected": state.rejected,
         "record_bytes": canonical::decimal(state.record_bytes),
         "max_record_bytes": canonical::decimal(config.max_record_bytes),

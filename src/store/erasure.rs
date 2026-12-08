@@ -1,17 +1,30 @@
 //! Container-aware erasure: the registered closure, the intent that
-//! withholds it at once, the deletion and the completion. §FS-erase
+//! withholds it at once, the deletion and the completion, and an intent's
+//! `targets_digest`. §FS-erase §FS-replica.10 item 3
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::chain::{self, Draft, Plan};
 use super::records::{ErasureHeader, Kind, Record};
 use super::vault::Vault;
 use super::{canonical, fsync_dir, objects, Error, Store};
-use crate::model::ids::{ObjectId, RecordId, WorkId};
+use crate::model::ids::{hex, ObjectId, RecordId, WorkId};
+
+/// An intent's `targets_digest`: `sha256:` and the lowercase hex SHA-256 of
+/// the canonical JSON bytes, trailing LF included, of its sorted
+/// `erasure.targets` array, as the host's checks and signer compute it.
+/// §FS-replica.10 item 3 §FS-canonical-json.1
+pub fn targets_digest(targets: &[ObjectId]) -> String {
+    let mut sorted: Vec<String> = targets.iter().map(ToString::to_string).collect();
+    sorted.sort();
+    let bytes = canonical::to_bytes(&Value::from(sorted)).expect("strings serialize");
+    format!("sha256:{}", hex(&Sha256::digest(&bytes)))
+}
 
 /// What erasing one object reaches: the closure, the records that reference
 /// a closure object (the blast radius) and their works. §FS-erase.4

@@ -2,6 +2,7 @@
 //! home's receiver and the origin's sender. Nothing here writes a
 //! vault's `HEAD`, and only `cli` depends on this module. §AR-replica
 
+mod ack_verify;
 pub mod acks;
 pub mod admit_session;
 mod commit;
@@ -11,7 +12,9 @@ pub mod control;
 mod cut;
 pub mod enroll;
 pub mod epoch;
+mod erasures;
 mod exchange;
+mod faults;
 pub mod frame;
 pub mod guard;
 pub mod hello;
@@ -39,6 +42,8 @@ mod transport;
 mod unit;
 mod verdict;
 
+#[cfg(test)]
+mod ack_verify_tests;
 #[cfg(all(test, feature = "failpoints"))]
 mod admit_tests;
 #[cfg(test)]

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
+use super::ack_verify;
 use super::frame::Type;
 use super::judge::session_refused;
 use super::origin::Fault;
@@ -83,6 +84,7 @@ pub fn units(
             Unit::Committed(head) => {
                 failpoint!("send.after_receipt_read_before_state");
                 let big = sized.records.iter().map(|r| r.len() as u64).max();
+                ack_verify::cover(s, &head);
                 let state = s.state();
                 state.receipt = Some(head);
                 state.record_bytes = state.record_bytes.max(big.unwrap_or(0));

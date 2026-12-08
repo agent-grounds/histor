@@ -6,6 +6,7 @@
 //! own head is a frame outside the protocol. §FS-replica.9 item 5
 //! §FS-replica.4 item 3
 
+use super::ack_verify;
 use super::frame::Type;
 use super::output::{Detail, Ended, Status};
 use super::proto::{parse, Refused};
@@ -108,6 +109,7 @@ pub fn judge(s: &mut Scope, st: &State, dir: &StateDir) -> Result<Plan, Stop> {
         .as_ref()
         .filter(|h| h.seq > receipt.as_ref().map_or(0, |r| r.seq))
     {
+        ack_verify::cover(s, h);
         s.state().receipt = Some(h.clone());
         let state = s.state().clone();
         if dir.store(&s.row.id, &state).is_err() {

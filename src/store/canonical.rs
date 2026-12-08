@@ -255,17 +255,29 @@ mod tests {
         assert_eq!(utc_time(t), "2000-02-29T01:01:01.123456Z");
     }
 
+    /// §FS-canonical-json.4 §FS-replica.9 item 9: a time reads back only in
+    /// the one form written.
     #[test]
     fn a_time_reads_back_only_in_the_form_it_is_written() {
         for t in ["1970-01-01T00:00:00.000000Z", "2000-02-29T01:01:01.123456Z"] {
             assert_eq!(parse_utc(t).map(utc_time).as_deref(), Some(t));
         }
+        for secs in [0, 951_782_400 + 3661, 4_102_444_799, 1_798_761_600] {
+            let t = UNIX_EPOCH + Duration::new(secs, 654_321_000);
+            assert_eq!(parse_utc(&utc_time(t)), Some(t), "{secs}");
+        }
         for bad in [
+            "2000-02-30T00:00:00.000000Z",
             "2001-02-29T00:00:00.000000Z",
+            "2000-13-01T00:00:00.000000Z",
             "2000-01-01T24:00:00.000000Z",
+            "2000-01-01T00:00:00.000000",
             "2000-01-01T00:00:00Z",
             "2000-01-01 00:00:00.000000Z",
             "+000-01-01T00:00:00.000000Z",
+            "+200-01-01T00:00:00.000000Z",
+            "1969-12-31T23:59:59.000000Z",
+            "",
         ] {
             assert_eq!(parse_utc(bad), None, "{bad}");
         }

@@ -38,8 +38,8 @@ pub enum Refusal {
 /// §FS-replica.13 item 6
 pub const STICKY: [&str; 2] = ["origin_rewritten", "replica_home_regressed"];
 
-/// One scope's durable state. The lists are kept as read; this build
-/// writes them empty. §FS-replica.9 item 6
+/// One scope's durable state. The erasure lists are typed when read and
+/// written by `ack_verify`. §FS-replica.9 item 6
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScopeState {
     pub epoch: u64,
@@ -103,13 +103,16 @@ impl ScopeState {
             known.ok_or(super::proto::Malformed("not a sticky code"))
         })
         .ok()?;
+        let lists = [list("intents")?, list("echo")?, list("rejected")?];
+        super::ack_verify::well_formed(&lists).then_some(())?;
+        let [intents, echo, rejected] = lists;
         Some(ScopeState {
             epoch: epoch(&m["epoch"]).ok()?,
             receipt: opt(&m["receipt"], Head::from_value).ok()?,
             sticky,
-            intents: list("intents")?,
-            echo: list("echo")?,
-            rejected: list("rejected")?,
+            intents,
+            echo,
+            rejected,
             record_bytes: decimal(&capacity["record_bytes"]).ok()?,
             policy: opt(&capacity["policy"], object_id).ok()?,
         })

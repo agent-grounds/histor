@@ -33,6 +33,9 @@ pub struct Scope<'c> {
     pub ended: Option<Ended>,
     pub units: u64,
     pub erased_in_flight: u64,
+    /// The acknowledgements its state frame relayed that did not pass.
+    /// §FS-replica.10 item 6
+    pub acks_rejected: u64,
 }
 
 impl Scope<'_> {
@@ -82,7 +85,7 @@ impl Scope<'_> {
             eligible: self.eligible.clone(),
             units: self.units,
             erased_in_flight: self.erased_in_flight,
-            acks_rejected: 0,
+            acks_rejected: self.acks_rejected,
         }
     }
 }
@@ -114,6 +117,7 @@ pub fn prepare<'c>(
         ended: None,
         units: 0,
         erased_in_flight: 0,
+        acks_rejected: 0,
     };
     let Some(state) = &s.state else {
         s.ended = Some(Ended::code("io_failed", None));
