@@ -43,6 +43,31 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked
+      - name: Clippy with failpoints
+        run: cargo clippy --locked --all-targets --features failpoints -- -D warnings
+      - name: Test with failpoints
+        run: cargo test --locked --features failpoints
+
+  # A failpoint never ships (FS-acceptance.7 item 2): the release artifact is
+  # built with no feature and checked for every failpoint marker, and the
+  # check is shown to refuse a build that has them.
+  release-artifact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.91.1
+      - name: Release build
+        run: cargo build --release --locked
+      - name: Check the release artifact
+        run: scripts/check-release-artifact.sh target/release/histor
+      - name: The check refuses a failpoints build
+        run: |
+          cargo build --release --locked --features failpoints --target-dir target/failpoints
+          status=0
+          scripts/check-release-artifact.sh target/failpoints/release/histor || status=$?
+          test "$status" -eq 1
 
   # The phase-1 proof runs only isolated and fails rather than pass without
   # it (FS-acceptance.4). Ubuntu 24.04 restricts unprivileged user namespaces,

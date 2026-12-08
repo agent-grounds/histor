@@ -140,6 +140,7 @@ pub fn genesis(vault: &Vault, scope: &ScopeId) -> Result<RecordId, Error> {
     let record = Record::genesis(scope.clone());
     let (id, bytes) = record.encode();
     publish_file(vault, &records::path(vault, &id), &bytes)?;
+    failpoint!("epoch.after_genesis_record" if vault.modes().is_some());
     publish_file(vault, &vault.head_file(), format!("{id}\n").as_bytes())?;
     index::after_append(vault, None, &id, &record);
     Ok(id)
@@ -392,23 +393,26 @@ where
     let record = build(&txn, draft)?;
     let (id, bytes) = record.encode();
     let built = Encoded { id, bytes, record };
-    Ok(Some(publish(&mut txn, Vec::new(), &[built])?))
+    Ok(Some(publish(&mut txn, Vec::new(), &[built], false)?))
 }
 
 /// The publish both entries share, §FS-append.1's order written once: the
 /// staged objects not yet held, the records in `seq` order, `HEAD` last,
 /// then the derived files. A record that fails takes the call's earlier
-/// ones along.
+/// ones along; `admitting` arms admission's failpoints.
 /// §FS-replica.6 item 6 steps 7-10 §FS-replica.14 item 5
 fn publish(
     txn: &mut Txn<'_>,
     staged: Vec<objects::Staged>,
     unit: &[Encoded],
+    admitting: bool,
 ) -> Result<Appended, Error> {
     let vault = txn.vault;
     for s in staged.into_iter().filter(|s| !objects::held(vault, &s.id)) {
         txn.created.push(objects::place(vault, s)?);
     }
+    failpoint_io!("admit.after_object_publish" if admitting)
+        .map_err(|e| Error::io("publish", e))?;
     for (n, e) in unit.iter().enumerate() {
         if let Err(err) = publish_file(vault, &records::path(vault, &e.id), &e.bytes) {
             unit[..n]
@@ -417,6 +421,7 @@ fn publish(
             return Err(err);
         }
     }
+    failpoint!("admit.after_records_publish" if admitting);
     // The records name their objects now: they stay, even if `HEAD` fails.
     txn.created.clear();
     #[cfg(test)]
@@ -427,11 +432,13 @@ fn publish(
     // Once `HEAD` is renamed the store has changed, even when fsyncing it
     // fails. §FS-append.2 item 4
     let unsynced = replace_file(vault, &vault.head_file(), format!("{last}\n").as_bytes())?;
+    failpoint!("admit.after_head_rename" if admitting);
     let mut old = txn.head.clone();
     for e in unit {
         index::after_append(vault, Some(&old), &e.id, &e.record);
         old = e.id.clone();
     }
+    failpoint!("admit.after_head" if admitting);
     Ok(Appended {
         record: last.clone(),
         new: true,
@@ -457,7 +464,7 @@ pub fn admit(
         erasures: Erasures::default(),
         created: Vec::new(),
     };
-    let done = publish(&mut txn, ready.staged, &ready.records)?;
+    let done = publish(&mut txn, ready.staged, &ready.records, true)?;
     view.extend(&ready.records);
     Ok(done)
 }

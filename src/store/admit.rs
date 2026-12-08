@@ -152,6 +152,7 @@ pub(super) fn locked(
     limit: Duration,
 ) -> Result<(Lock, Ready), Error> {
     let lock = lock::exclusive_bounded(vault, limit)?;
+    failpoint_io!("admit.after_lock").map_err(|e| Error::io("admit", e))?;
     reclaim_staging(vault);
     Ok((lock, prepare(vault, view, unit)?))
 }
@@ -177,6 +178,7 @@ fn prepare(vault: &Vault, view: &mut SessionView, unit: &Unit) -> Result<Ready, 
     cover(vault, &check, unit)?;
     close_trees(vault, &check, unit)?;
     let staged = restage(vault, &unit.buffers, view.pins().max_object_bytes)?;
+    failpoint_io!("admit.after_restage").map_err(|e| Error::io("re-stage", e))?;
     Ok(Ready {
         records: check.records,
         staged,

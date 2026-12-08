@@ -2,6 +2,11 @@
 //! arguments, dispatches the verb and maps its outcome to the exit code.
 //! §AR-cli.1
 
+// First, so its macros reach every module after it. Its callers beyond the
+// store arrive with the replica (§AR-replica.2 item 5).
+#[macro_use]
+#[cfg_attr(not(test), allow(dead_code))]
+mod failpoint;
 mod cli;
 mod git;
 // The model and store APIs also serve the verbs that capture and query

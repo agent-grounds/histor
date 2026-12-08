@@ -80,6 +80,11 @@ impl Vault {
         }
     }
 
+    /// The explicit modes of a replica vault; `None` for a local one.
+    pub fn modes(&self) -> Option<Modes> {
+        self.modes
+    }
+
     /// Creates or truncates a file to write, with the replica's file mode
     /// when set, as `File::create` does otherwise. §FS-replica.3 item 5
     pub fn create_file(&self, path: &Path) -> io::Result<File> {
@@ -191,6 +196,7 @@ impl Vault {
             Err(e) => return Err(Error::io("create replica vault", e)),
         }
         v.lay_out()?;
+        failpoint!("epoch.after_vault_create");
         Ok(Vault::open(root)?.with_modes(modes))
     }
 

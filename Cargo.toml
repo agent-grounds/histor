@@ -16,6 +16,11 @@ sha2 = "0.10"
 toml = "0.8"
 zstd = "0.13"
 
+# Named crash points and injected faults for the replica's isolated proof. A
+# test build only: a check of the release artifact proves it absent.
+[features]
+failpoints = []
+
 [[test]]
 name = "integration"
 path = "tests/integration/main.rs"
