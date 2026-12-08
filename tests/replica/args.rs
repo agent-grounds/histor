@@ -1,0 +1,91 @@
+//! The runner's command line. Every option but `--inside` is passed on to
+//! the inner run unchanged. §FS-acceptance.7 item 6
+
+use std::path::PathBuf;
+
+/// The sections a run may be narrowed to, in the order they run.
+pub const SECTIONS: [&str; 4] = ["tests", "crash", "kills", "bound"];
+
+#[derive(Clone, Debug, Default)]
+pub struct Args {
+    pub manifest: Option<PathBuf>,
+    pub inside: Option<PathBuf>,
+    pub work: Option<PathBuf>,
+    pub report: Option<PathBuf>,
+    pub only: Vec<String>,
+    pub max_record_bytes: Option<u64>,
+    pub max_object_bytes: Option<u64>,
+    pub kills: Option<u64>,
+    pub seed: Option<u64>,
+    pub jobs: Option<usize>,
+}
+
+impl Args {
+    /// Whether the run covers `section`.
+    pub fn runs(&self, section: &str) -> bool {
+        self.only.is_empty() || self.only.iter().any(|o| o == section)
+    }
+
+    /// The options to pass on to the inner run, `--inside` aside.
+    pub fn passed_on(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut put = |k: &str, v: Option<String>| {
+            if let Some(v) = v {
+                out.extend([k.to_string(), v]);
+            }
+        };
+        let show = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
+        put("--manifest", show(&self.manifest));
+        put(
+            "--max-record-bytes",
+            self.max_record_bytes.map(|n| n.to_string()),
+        );
+        put(
+            "--max-object-bytes",
+            self.max_object_bytes.map(|n| n.to_string()),
+        );
+        put("--kills", self.kills.map(|n| n.to_string()));
+        put("--seed", self.seed.map(|n| n.to_string()));
+        put("--jobs", self.jobs.map(|n| n.to_string()));
+        for o in &self.only {
+            out.extend(["--only".to_string(), o.clone()]);
+        }
+        out
+    }
+}
+
+fn number<T: std::str::FromStr>(flag: &str, v: Option<String>) -> Result<T, String> {
+    let v = v.ok_or_else(|| format!("{flag} needs a value"))?;
+    v.parse().map_err(|_| format!("{flag}: {v:?} is no number"))
+}
+
+pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut a = Args::default();
+    let mut it = args;
+    while let Some(x) = it.next() {
+        let path = |v: Option<String>| v.map(PathBuf::from).ok_or(format!("{x} needs a path"));
+        match x.as_str() {
+            "--manifest" => a.manifest = Some(path(it.next())?),
+            "--inside" => a.inside = Some(path(it.next())?),
+            "--work" => a.work = Some(path(it.next())?),
+            "--report" => a.report = Some(path(it.next())?),
+            "--only" => a.only.push(it.next().ok_or("--only needs a section")?),
+            "--max-record-bytes" => a.max_record_bytes = Some(number(&x, it.next())?),
+            "--max-object-bytes" => a.max_object_bytes = Some(number(&x, it.next())?),
+            "--kills" => a.kills = Some(number(&x, it.next())?),
+            "--seed" => a.seed = Some(number(&x, it.next())?),
+            "--jobs" => a.jobs = Some(number(&x, it.next())?),
+            _ => return Err(format!("unknown argument {x:?}")),
+        }
+    }
+    if a.manifest.is_none() {
+        return Err("--manifest fixtures/replica/manifest.json is required".into());
+    }
+    if let Some(o) = a.only.iter().find(|o| !SECTIONS.contains(&o.as_str())) {
+        return Err(format!("no section is named {o:?}: {SECTIONS:?}"));
+    }
+    if a.max_record_bytes == Some(0) || a.max_object_bytes == Some(0) || a.jobs == Some(0) {
+        return Err("a limit and --jobs are at least 1".into());
+    }
+    Ok(a)
+}

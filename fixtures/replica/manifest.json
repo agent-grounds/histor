@@ -1,0 +1,346 @@
+{
+  "schema": "histor.replica.manifest.v1",
+  "bound": {
+    "max_record_bytes": 1048576,
+    "max_object_bytes": 268435456
+  },
+  "kills": {
+    "count": 12,
+    "seed": 20261208
+  },
+  "failpoints": [
+    {
+      "point": "admit.after_head",
+      "proof": "crash"
+    },
+    {
+      "point": "admit.after_head_rename",
+      "proof": "crash"
+    },
+    {
+      "point": "admit.after_lock",
+      "proof": "crash"
+    },
+    {
+      "point": "admit.after_object_publish",
+      "proof": "crash"
+    },
+    {
+      "point": "admit.after_records_publish",
+      "proof": "crash"
+    },
+    {
+      "point": "admit.after_restage",
+      "proof": "crash"
+    },
+    {
+      "point": "epoch.after_genesis_record",
+      "proof": "crash"
+    },
+    {
+      "point": "epoch.after_head_removed",
+      "proof": "crash"
+    },
+    {
+      "point": "epoch.after_vault_create",
+      "proof": "crash"
+    },
+    {
+      "point": "erase_confirm.after_delete_one",
+      "proof": "crash"
+    },
+    {
+      "point": "receive.after_buffer",
+      "proof": "crash"
+    },
+    {
+      "point": "repair.after_replace",
+      "proof": "crash"
+    },
+    {
+      "point": "restore.before_publish",
+      "proof": "replica_epoch_package::a_crash_before_the_rename_publishes_neither_part"
+    },
+    {
+      "point": "send.after_commit_before_receipt_read",
+      "proof": "crash"
+    },
+    {
+      "point": "send.after_receipt_read_before_state",
+      "proof": "crash"
+    },
+    {
+      "point": "send.before_cut",
+      "proof": "crash"
+    },
+    {
+      "point": "send.before_epoch_state",
+      "proof": "replica_epoch_bindings::a_crash_before_the_new_state_keeps_the_old_epoch"
+    },
+    {
+      "point": "send.between_object_and_commit",
+      "proof": "crash"
+    },
+    {
+      "point": "send.mid_state_rename",
+      "proof": "crash"
+    },
+    {
+      "point": "session.before_cleanup",
+      "proof": "crash"
+    }
+  ],
+  "cases": [
+    {
+      "case": "fast-forward, noop, behind, diverged at an equal seq, and diverged by a longer fork",
+      "proof": [
+        "replica_e2e::send_admits_records_then_nothing_then_what_is_new",
+        "replica_receive::a_unit_fast_forwards_a_new_epoch_and_then_is_noop",
+        "replica_verdict::behind_and_diverged_leave_the_tree_unchanged",
+        "replica_judge::a_diverged_behind_or_regressed_home_is_sent_nothing"
+      ]
+    },
+    {
+      "case": "a lost receipt adopted at or below the offer, and home heads on the origin's chain past the offer and past the origin's head, each replica_behind, with no receipt moved and no held object served",
+      "proof": [
+        "replica_offer::a_lost_receipt_is_taken_up_and_a_head_past_the_offer_is_behind",
+        "replica_judge::a_lost_receipt_resumes_with_no_duplicate",
+        "replica_e2e_resume::a_receipt_lost_after_commit_is_taken_up_by_the_next_run"
+      ]
+    },
+    {
+      "case": "a null offer against a home whose epoch vault holds only genesis, answered noop and refused by neither side",
+      "proof": [
+        "replica_judge::send_over_the_real_receive_agrees_a_level_scope"
+      ]
+    },
+    {
+      "case": "a forged object; an oversize record, object and unit, against enrolled limits below the sender's too; an unenrolled scope",
+      "proof": [
+        "replica_receive::an_object_mismatch_leaves_no_trace",
+        "replica_e2e::a_refused_unit_leaves_home_as_it_was",
+        "replica_limits::half_marks_a_record_of_half_the_cap_and_one_byte_over_is_refused",
+        "replica_limits::each_object_is_held_to_its_cap_and_each_unit_to_the_budgets",
+        "replica_open::an_oversized_record_is_refused_on_every_run",
+        "replica_send_limits::home_s_lower_limits_are_checked_before_any_record",
+        "replica_send_limits::an_object_past_a_session_s_small_remainder_is_too_large_for_the_unit",
+        "replica_answers::the_hellos_record_cap_below_the_entrys_is_the_cap",
+        "replica_e2e_wire::several_scopes_in_one_session_one_not_enrolled"
+      ]
+    },
+    {
+      "case": "an unpinned policy, a null-policy capture, a declare with a policy, and a bad erase-complete link",
+      "proof": [
+        "replica_receive::each_record_is_checked_before_any_need",
+        "replica_e2e::a_refused_unit_leaves_home_as_it_was",
+        "replica_e2e::a_witness_verifier_added_to_the_scope_file_is_policy_unpinned"
+      ]
+    },
+    {
+      "case": "gone without an erasure, and gone covered by an extended unit",
+      "proof": [
+        "replica_receive::a_gone_object_needs_an_erasure_of_the_unit",
+        "replica_erase::a_later_record_asks_again_for_an_object_answered_gone",
+        "replica_e2e::send_admits_records_then_nothing_then_what_is_new"
+      ]
+    },
+    {
+      "case": "an unknown kind in one scope's kinds while another scope proceeds, and an unknown kind before any need",
+      "proof": [
+        "replica_verdict::an_unknown_kind_refuses_one_scope_while_a_second_proceeds",
+        "replica_receive::each_record_is_checked_before_any_need"
+      ]
+    },
+    {
+      "case": "a stalled peer, the deadline, a concurrent session and the 60 s lock wait",
+      "proof": [
+        "replica_limits::a_stalled_peer_is_cut",
+        "replica_deadline::a_session_past_its_deadline_is_cut",
+        "replica_cut::a_cut_lets_a_commit_under_way_finish_and_sends_no_receipt",
+        "replica_handshake::sessions::a_second_concurrent_receive_gets_lock_failed_at_once",
+        "replica_e2e_home::a_held_session_lock_and_a_suspension_refuse_and_leave_nothing",
+        "replica_limits::a_held_vault_lock_refuses_the_unit",
+        "replica_timers::a_home_that_never_answers_is_transport_failed_within_the_stall"
+      ]
+    },
+    {
+      "case": "a cross-scope object",
+      "proof": [
+        "replica_receive::a_scope_gets_its_own_copy_of_an_object_another_holds"
+      ]
+    },
+    {
+      "case": "carried cases 1 and 2, a third epoch, the rejected suffix, an unaccepted epoch, a missing or invalid control, and a control whose carried set lacks a suspect-suffix target",
+      "proof": [
+        "replica_epochs::case_one_a_later_epoch_admits_the_corrected_chain_without_x",
+        "replica_epochs::case_two_a_carried_id_is_never_asked_for_in_any_later_epoch",
+        "replica_epochs::home_makes_no_epoch_under_a_control_it_cannot_take",
+        "replica_epochs::another_epoch_is_relayed_the_control_and_a_rejected_record_is_refused",
+        "replica_epoch_home::every_earlier_vault_is_read_not_only_the_last",
+        "replica_epoch_home::a_short_control_is_relayed_to_no_epoch",
+        "replica_verdict::an_epoch_control_that_does_not_verify_is_invalid",
+        "replica_epoch_readers::a_missing_or_invalid_control_fails_verify_and_refuses_reads",
+        "replica_epoch_accept::a_valid_control_clears_the_sticky_code_and_the_next_run_sends_from_genesis"
+      ]
+    },
+    {
+      "case": "repair of a corrupt and of a missing object, in a scope with no new records too, and the refusal of an erased repair",
+      "proof": [
+        "replica_home::listed_objects_are_repaired_and_an_erased_one_is_refused",
+        "replica_e2e_resume::objects_home_lost_or_holds_corrupt_are_sent_again",
+        "replica_repair::a_replacement_that_is_not_the_object_replaces_nothing"
+      ]
+    },
+    {
+      "case": "a repair id a pending erasure past the receipt withholds answered gone, and repair pages offered to a sticky sender and for a scope the sender judged regressed, each answered gone with no object byte",
+      "proof": [
+        "replica_send_repair::an_intent_past_the_receipt_withholds_its_target_from_repair",
+        "replica_send_repair::a_refused_scope_answers_repair_ids_gone",
+        "replica_sticky_repair::an_organization_fault_answers_gone_and_records_a_second_fault",
+        "replica_sticky_repair::a_regressed_scope_keeps_its_code_when_home_asks_for_held_bytes"
+      ]
+    },
+    {
+      "case": "a carried id in a repair page for a scope judged behind or diverged, or held sticky for origin_rewritten, which ends the session and makes the organization sticky, and an id outside the receipted range neither held, erased nor carried, answered gone with no fault",
+      "proof": [
+        "replica_epoch_bindings::a_carried_id_is_never_sized_served_or_repaired",
+        "replica_sticky_repair::a_rewritten_scope_answers_every_repair_id_gone_with_no_fault",
+        "replica_sticky_repair::a_regressed_scope_found_rewritten_says_so_and_makes_no_fault",
+        "replica_send_repair::more_repair_ids_than_a_list_holds_is_a_violation"
+      ]
+    },
+    {
+      "case": "disk_full by EDQUOT",
+      "proof": [
+        "replica_limits::a_full_quota_refuses_the_unit_and_the_next_scope_goes_on",
+        "replica_first::a_refused_first_commit_keeps_what_a_vault_without_head_holds"
+      ]
+    },
+    {
+      "case": "a FIFO and a symlink at a buffer, and a buffer changed before its re-stage",
+      "proof": [
+        "replica_limits::a_buffer_swapped_or_changed_before_its_restage_is_refused",
+        "replica_limits::a_refused_unit_exposes_only_its_own_restaged_objects"
+      ]
+    },
+    {
+      "case": "a refused receive umask, and, in a default build, the refusal of a self-owned enrollment, of a self-owned control file and of allow_same_device = true",
+      "proof": [
+        "replica_handshake::a_umask_masking_group_read_refuses_before_reading_stdin",
+        "replica_receive::a_shared_device_refuses_to_start",
+        "default:tests/integration/replica_handshake.rs::a_missing_or_self_owned_enrollment_is_usage_with_no_frame",
+        "default:src/replica/guard.rs::a_self_owned_file_passes_only_a_failpoints_build_at_0444",
+        "default:src/replica/enroll_tests.rs::only_a_test_build_lifts_the_device_check"
+      ]
+    },
+    {
+      "case": "acknowledgements relayed until echoed, more than 1024 echoed over later hellos, an acknowledgement of a frozen epoch, forged acknowledgements, one that fails only a binding relayed every session until the host removes it and shown in status, and an acknowledgement and a control record whose verifier never ran, neither a fault",
+      "proof": [
+        "replica_relay::an_acknowledgement_is_relayed_verbatim_until_echoed_and_never_after",
+        "replica_ack_bounds::a_hello_echoes_at_most_1024_and_the_rest_wait",
+        "replica_relay_bounds::a_frozen_epochs_acknowledgement_is_relayed_but_never_beside_a_control",
+        "replica_e2e_ack_refusals::a_forged_or_empty_signature_holds_every_unit_until_a_resume_of_its_fault",
+        "replica_e2e_ack_refusals::an_erasure_is_withheld_and_only_a_signed_bound_acknowledgement_counts",
+        "replica_acks::a_bad_signature_is_an_organization_fault_and_an_unrun_verifier_none",
+        "replica_epoch_accept::a_control_whose_verifier_never_runs_is_not_accepted",
+        "replica_e2e_acks::an_erasure_home_confirmed_is_acknowledged_verified_echoed_and_relayed_no_more"
+      ]
+    },
+    {
+      "case": "a resume that clears only an organization fault, and a second fault found while the organization is sticky, recorded and shown in status, which a resume naming the first leaves sticky",
+      "proof": [
+        "replica_resume::only_a_resume_of_this_fault_clears_the_organization",
+        "replica_resume::no_resume_clears_a_scopes_own_code",
+        "replica_faults::a_second_fault_chains_to_the_first_and_only_a_resume_of_the_last_clears"
+      ]
+    },
+    {
+      "case": "erase-confirm run twice, and its refusal of an origin vault",
+      "proof": [
+        "replica_erasure::erase_confirm_deletes_only_the_targets_and_a_rerun_changes_nothing",
+        "replica_erasure::erase_confirm_refuses_an_origin_vault"
+      ]
+    },
+    {
+      "case": "scope ids that share an 8-hex prefix; budgets; ledger bounds, a refused unit's refused line, and the monthly ledger file",
+      "proof": [
+        "replica_verdict::ids_sharing_an_8_hex_prefix_get_distinct_paths",
+        "replica_e2e_home::a_spent_day_budget_waits_for_the_next_day",
+        "replica_session::the_day_budget_counts_the_days_lines_alone",
+        "replica_relay_bounds::an_acked_line_past_its_cap_is_not_written_and_its_acknowledgement_is_relayed",
+        "replica_answers::a_record_that_is_not_the_offers_head_is_refused",
+        "replica_home::a_ledger_past_a_month_boundary_starts_the_next_file"
+      ]
+    },
+    {
+      "case": "a zstd bomb",
+      "proof": [
+        "replica_open::crafted_frames_end_the_scope_before_any_record",
+        "replica_home::a_compressible_object_is_stored_compressed_in_bounded_memory"
+      ]
+    },
+    {
+      "case": "the sender's open of a FIFO, a symlink, a hardlink and a swapped directory",
+      "proof": [
+        "replica_open::a_fifo_a_symlink_and_a_hardlink_are_refused",
+        "replica_open::a_swapped_intermediate_directory_is_read"
+      ]
+    },
+    {
+      "case": "the hold, --hold 0 from a terminal only, observations recorded before a failed transport, the three fork cases, and --offline",
+      "proof": [
+        "replica_hold::a_record_seen_25_hours_ago_is_sent_and_one_seen_23_hours_ago_is_held",
+        "replica_hold::a_zero_hold_from_a_terminal_sends_what_was_just_seen",
+        "replica_hold::a_short_hold_from_a_pipe_is_usage",
+        "replica_hold::a_failed_transport_still_observes_and_a_fork_between_two_is_rewritten",
+        "replica_hold::each_fork_and_a_truncation_is_rewritten_and_sticks",
+        "replica_e2e_hold::records_younger_than_the_hold_wait_and_an_attended_zero_hold_sends_them",
+        "replica_config::offline_stdio_and_a_long_hold_reach_the_hello",
+        "replica_status::status_shows_the_local_state_with_no_transport"
+      ]
+    },
+    {
+      "case": "peer text never surfacing, and protocol skew",
+      "proof": [
+        "replica_handshake::sessions::stderr_after_a_refusal_is_one_envelope_without_peer_bytes",
+        "replica_frames::home_s_refusals_carry_only_codes_home_may_send",
+        "replica_send::an_early_exit_is_transport_failed_and_keeps_the_receipt",
+        "replica_handshake::sessions::protocol_2_is_unsupported_with_no_state_frame"
+      ]
+    },
+    {
+      "case": "every failpoint, and external kills at random points",
+      "proof": [
+        "crash:admit.after_head",
+        "crash:admit.after_head_rename",
+        "crash:admit.after_lock",
+        "crash:admit.after_object_publish",
+        "crash:admit.after_records_publish",
+        "crash:admit.after_restage",
+        "crash:epoch.after_genesis_record",
+        "crash:epoch.after_head_removed",
+        "crash:epoch.after_vault_create",
+        "crash:erase_confirm.after_delete_one",
+        "crash:receive.after_buffer",
+        "crash:repair.after_replace",
+        "crash:session.before_cleanup",
+        "crash:send.after_commit_before_receipt_read",
+        "crash:send.after_receipt_read_before_state",
+        "crash:send.before_cut",
+        "crash:send.between_object_and_commit",
+        "crash:send.mid_state_rename",
+        "kills",
+        "replica_epoch_package::a_crash_before_the_rename_publishes_neither_part",
+        "replica_epoch_bindings::a_crash_before_the_new_state_keeps_the_old_epoch",
+        "replica_hostile::a_sender_killed_at_any_step_resumes_with_no_duplicate",
+        "replica_e2e_resume::a_receive_that_dies_in_a_commit_is_taken_up_by_the_next_run"
+      ]
+    },
+    {
+      "case": "the admission bound measured at limits the test chooses, with wall time and peak memory recorded",
+      "proof": [
+        "bound"
+      ]
+    }
+  ]
+}

@@ -36,3 +36,13 @@ name = "phase1"
 path = "tests/phase1/main.rs"
 harness = false
 test = false
+
+# The replica's isolated proof. It is not part of `cargo test` either: it runs
+# only isolated, as `cargo test --features replica-proof --test replica --
+# --manifest fixtures/replica/manifest.json`.
+[[test]]
+name = "replica"
+path = "tests/replica/main.rs"
+harness = false
+test = false
+required-features = ["replica-proof"]
