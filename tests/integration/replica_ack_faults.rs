@@ -1,0 +1,152 @@
+//! How a forged acknowledgement holds the run that finds it
+//! (§FS-replica.13 item 6, §FS-replica.10 item 6), against a scripted
+//! home: the fault is recorded before any scope's unit, every scope then
+//! ends `refused` with its code but one whose own code is sticky, and a
+//! fault that cannot be recorded ends the scopes `io_failed`.
+
+use std::fs;
+
+use serde_json::{json, Value};
+
+use crate::common::{append, canonical};
+use crate::replica_acks::{ack, captured, digest, intent, read_scope, relayed, relaying, verifier};
+use crate::replica_acks::{keyed, verify_with};
+use crate::replica_sender::*;
+
+/// An origin of two scopes, `work` with an erase-intent and `other` with
+/// one capture, both verified with the synthetic verifier: the origin, the
+/// two scope ids, the intent, `other`'s head and a forged acknowledgement.
+fn two(tag: &str) -> (Origin, String, String, String, String, Value) {
+    let o = Origin::new(tag);
+    let x = captured(&o, b"TOKEN=SYNTHETIC-FAULT-X\n");
+    let a = intent(&o, &[&x]);
+    let other = o.env.init("other");
+    let t1 = append(&other, &[crate::common::WORK_A], Some(b"other's\n"));
+    let (s, t) = (o.scope.clone(), read_scope(&other));
+    o.configure(&[("work", &s, &o.vault), ("other", &t, &other)], "");
+    verify_with(&o, &verifier());
+    let good = canonical(&ack(&s, "1", &a, &digest(&[&x]), "live_removed"));
+    let forged = relayed(&good, "0".repeat(64).as_bytes());
+    (o, s, t, a, t1, forged)
+}
+
+/// Answers each scope of the hello with `frame` of its id, then reads one
+/// `next` per scope and `bye`: no unit frame comes between them.
+fn answer(o: &Origin, frame: impl Fn(&str) -> Value) -> (i32, Vec<Value>) {
+    let mut p = o.stdio(&[]);
+    let hello = p.expect(HELLO);
+    let scopes = hello["scopes"].as_array().unwrap();
+    for offered in scopes {
+        p.send(STATE, &frame(offered["scope"].as_str().unwrap()));
+    }
+    for _ in scopes {
+        p.expect(NEXT);
+    }
+    p.expect(BYE);
+    (p.finish().0, o.logged())
+}
+
+fn ended(results: &[Value], scope: &str) -> (Value, Value, Value) {
+    let r = results.iter().find(|r| r["scope"] == json!(scope)).unwrap();
+    (r["status"].clone(), r["code"].clone(), r["detail"].clone())
+}
+
+fn refused() -> (Value, Value, Value) {
+    (json!("refused"), json!("replica_refused"), Value::Null)
+}
+
+/// The fault is recorded, and the run held, before any scope's unit: a
+/// scope whose verdict is `send` gets `next` with no unit, and its receipt
+/// does not move.
+#[test]
+fn a_forged_acknowledgement_holds_every_unit_of_its_run() {
+    let (o, s, t, a, _, forged) = two("acks-before-units");
+    let (exit, results) = answer(&o, |id| match id == s {
+        true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
+        false => state(&t, "send", Value::Null),
+    });
+    assert_eq!(exit, 1);
+    assert_eq!(ended(&results, &t), refused(), "held by the organization");
+    assert_eq!(ended(&results, &s), refused());
+    let t_state = o.state.join("scopes").join(&t).join("state.json");
+    assert!(!t_state.exists(), "no receipt was stored for it");
+    assert!(o.state.join("faults.json").exists());
+}
+
+/// The scope the fault was found on ends `refused` with the fault's code
+/// whatever its judgement; only a scope whose own code is sticky,
+/// `regressed` here, keeps it, in this run and the runs after it.
+#[test]
+fn a_fault_ends_every_scope_refused_but_one_whose_own_code_sticks() {
+    let (o, s, t, a, t1, forged) = two("acks-own-code");
+    let (exit, _) = answer(&o, |id| match id == s {
+        true => state(&s, "noop", head_of(2, &a)),
+        false => state(&t, "noop", head_of(1, &t1)),
+    });
+    assert_eq!(exit, 0, "both receipts are taken up");
+
+    let (exit, results) = answer(&o, |id| match id == s {
+        true => {
+            let mut v = relaying(&s, "diverged", head_of(2, &a), vec![forged.clone()]);
+            v["fork_seq"] = json!("2");
+            v
+        }
+        false => state(&t, "noop", Value::Null),
+    });
+    assert_eq!(exit, 1);
+    assert_eq!(ended(&results, &s), refused(), "not replica_diverged");
+    let regressed = (
+        json!("regressed"),
+        json!("replica_home_regressed"),
+        Value::Null,
+    );
+    assert_eq!(ended(&results, &t), regressed);
+
+    let (_, results) = answer(&o, |id| match id == s {
+        true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
+        false => refused_state(&t, "home_suspended"),
+    });
+    assert_eq!(ended(&results, &t), regressed, "its own code sticks");
+}
+
+/// A scope home refused ends `refused` with the fault's code, not home's.
+#[test]
+fn a_fault_ends_a_scope_home_refused_with_its_code() {
+    let (o, s, t, a, t1, forged) = two("acks-home-refused");
+    let (exit, _) = answer(&o, |id| match id == s {
+        true => state(&s, "noop", head_of(2, &a)),
+        false => state(&t, "noop", head_of(1, &t1)),
+    });
+    assert_eq!(exit, 0, "both receipts are taken up");
+
+    let (_, results) = answer(&o, |id| match id == s {
+        true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
+        false => refused_state(&t, "home_suspended"),
+    });
+    assert_eq!(ended(&results, &t), refused(), "not home_suspended");
+}
+
+/// A fault the sender cannot record ends `io_failed` every scope the run
+/// has not ended otherwise, and nothing is recorded.
+#[test]
+fn a_fault_that_cannot_be_recorded_ends_the_run_io_failed() {
+    let (o, s, t, a, t1, forged) = two("acks-unrecorded");
+    // A directory where the fault's temporary file goes: no fault is read,
+    // and none can be written.
+    fs::create_dir_all(o.state.join("faults.json.tmp")).unwrap();
+    let (exit, results) = answer(&o, |id| match id == s {
+        true => relaying(&s, "noop", head_of(2, &a), vec![forged.clone()]),
+        false => state(&t, "noop", head_of(1, &t1)),
+    });
+    assert_eq!(exit, 1);
+    let failed = (json!("failed"), json!("io_failed"), Value::Null);
+    assert_eq!(
+        (ended(&results, &s), ended(&results, &t)),
+        (failed.clone(), failed)
+    );
+    assert!(
+        !o.state.join("faults.json").exists(),
+        "nothing was recorded"
+    );
+    assert_eq!(o.stored()["rejected"], json!([keyed(&a, "signature")]));
+}

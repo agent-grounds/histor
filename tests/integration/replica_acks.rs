@@ -20,7 +20,7 @@ pub fn verifier() -> String {
 }
 
 /// Points the configuration's `ack_verifier` at `pin`.
-fn verify_with(o: &Origin, pin: &str) {
+pub fn verify_with(o: &Origin, pin: &str) {
     let text = fs::read_to_string(&o.config).unwrap();
     let lines: Vec<String> = text
         .lines()
@@ -33,13 +33,31 @@ fn verify_with(o: &Origin, pin: &str) {
 }
 
 /// A relayed statement with `sig` as its signature.
-fn relayed(statement: &[u8], sig: &[u8]) -> Value {
+pub fn relayed(statement: &[u8], sig: &[u8]) -> Value {
     json!({"statement": base64(statement), "sig": base64(sig)})
 }
 
 /// A relayed statement the synthetic verifier accepts.
-fn signed(statement: &[u8]) -> Value {
+pub fn signed(statement: &[u8]) -> Value {
     relayed(statement, sha256(statement).as_bytes())
+}
+
+/// A verifier that, like the synthetic one, accepts a statement whose
+/// `.sig` holds its SHA-256, and only in an environment that carries the
+/// owner's variable [`owners`] sets: the sender's verifiers run in the
+/// owner's environment, never home's fixed one. §FS-replica.2 item 4
+fn owner_verifier() -> String {
+    script(
+        "#!/bin/sh\n[ \"$HISTOR_TEST_OWNER\" = yes ] \
+         && [ \"$(sha256sum < \"$1\" | cut -d ' ' -f 1)\" = \"$(cat \"$1.sig\")\" ]\n",
+    )
+}
+
+/// `send --stdio` in an environment that carries the owner's variable.
+fn owners(o: &Origin) -> Peer {
+    let mut cmd = o.command(&["--stdio"]);
+    cmd.env("HISTOR_TEST_OWNER", "yes");
+    Peer::spawn(cmd)
 }
 
 /// An intent's `targets_digest`. §FS-replica.10 item 3
@@ -56,34 +74,34 @@ pub fn ack(scope: &str, epoch: &str, intent: &str, digest: &str, milestone: &str
 }
 
 /// An intent erasing `targets`, its bytes still on disk.
-fn intent(o: &Origin, targets: &[&str]) -> String {
+pub fn intent(o: &Origin, targets: &[&str]) -> String {
     let header = json!({"targets": targets, "reason_code": "owner_request",
                         "authority_ref": null, "intent": null});
     append_record(&o.vault, "erase-intent", &[WORK_A], None, None, &[], header)
 }
 
 /// A captured object's id.
-fn captured(o: &Origin, bytes: &[u8]) -> String {
+pub fn captured(o: &Origin, bytes: &[u8]) -> String {
     append(&o.vault, &[WORK_A], Some(bytes));
     format!("object:{}", sha256(bytes))
 }
 
 /// A state frame relaying `acks`.
-fn relaying(scope: &str, verdict: &str, head: Value, acks: Vec<Value>) -> Value {
+pub fn relaying(scope: &str, verdict: &str, head: Value, acks: Vec<Value>) -> Value {
     let mut v = state(scope, verdict, head);
     v["acks"] = json!(acks);
     v
 }
 
 /// The end of a one-scope session: `next`, `bye`, the exit and the result.
-fn closed(mut p: Peer, o: &Origin, exit: i32) -> Value {
+pub fn closed(mut p: Peer, o: &Origin, exit: i32) -> Value {
     p.expect(NEXT);
     p.expect(BYE);
     assert_eq!(p.finish().0, exit);
     o.logged().remove(0)
 }
 
-fn keyed(intent: &str, why: &str) -> Value {
+pub fn keyed(intent: &str, why: &str) -> Value {
     json!({"epoch": "1", "intent": intent, "why": why})
 }
 
@@ -93,7 +111,7 @@ fn keyed(intent: &str, why: &str) -> Value {
 #[test]
 fn only_an_acknowledgement_bound_to_a_covered_intent_passes() {
     let o = Origin::new("acks-binding");
-    verify_with(&o, &verifier());
+    verify_with(&o, &owner_verifier());
     let x = captured(&o, b"TOKEN=SYNTHETIC-ACK-X\n");
     let y = captured(&o, b"TOKEN=SYNTHETIC-ACK-Y\n");
     let (a, b) = (intent(&o, &[&x]), intent(&o, &[&y]));
@@ -143,7 +161,7 @@ fn only_an_acknowledgement_bound_to_a_covered_intent_passes() {
         signed(&pretty.unwrap()),
         signed(b"not a statement\n"),
     ];
-    let mut p = o.stdio(&[]);
+    let mut p = owners(&o);
     assert_eq!(p.expect(HELLO)["acked"], json!([]));
     p.send(STATE, &relaying(&s, "send", head_of(3, &a), acks));
     p.unit(&o, &[(4, &b)], &mut Default::default());
@@ -178,14 +196,15 @@ fn only_an_acknowledgement_bound_to_a_covered_intent_passes() {
     );
     let verified = intents[0]["ack"]["verified_at"].clone();
 
-    let mut p = o.stdio(&[]);
+    let mut p = owners(&o);
     let acked = p.expect(HELLO)["acked"].clone();
     assert_eq!(acked, json!([{"scope": s, "epoch": "1", "intent": a}]));
     let b_good = canonical(&ack(&s, "1", &b, &digest(&[&y]), "live_removed"));
-    p.send(
-        STATE,
-        &relaying(&s, "noop", head_of(4, &b), vec![signed(&b_good)]),
-    );
+    // A later statement for an intent already acknowledged, of another snapshot.
+    let mut again = ack(&s, "1", &a, &digest(&[&x]), "live_removed");
+    again["snapshot"] = json!("tank/replica@daily-2");
+    let acks = vec![signed(&b_good), signed(&canonical(&again))];
+    p.send(STATE, &relaying(&s, "noop", head_of(4, &b), acks));
     let r = closed(p, &o, 0);
     assert_eq!(
         (&r["status"], &r["acks_rejected"]),
@@ -194,12 +213,16 @@ fn only_an_acknowledgement_bound_to_a_covered_intent_passes() {
     let st = o.stored();
     assert_eq!(
         st["echo"],
-        json!([{"epoch": "1", "intent": b}]),
-        "the echoed one left"
+        json!([{"epoch": "1", "intent": b}, {"epoch": "1", "intent": a}]),
+        "the echoed one left, and one stored before is echoed again"
     );
     assert_eq!(st["rejected"], json!([]));
     assert_eq!(
-        st["intents"][0]["ack"]["verified_at"], verified,
+        (
+            &st["intents"][0]["ack"]["snapshot"],
+            &st["intents"][0]["ack"]["verified_at"]
+        ),
+        (&json!("tank/replica@daily-1"), &verified),
         "the first is kept"
     );
     assert!(
@@ -207,9 +230,10 @@ fn only_an_acknowledgement_bound_to_a_covered_intent_passes() {
         "passes once a receipt covers it"
     );
 
-    let mut p = o.stdio(&[]);
+    let mut p = owners(&o);
     let acked = p.expect(HELLO)["acked"].clone();
-    assert_eq!(acked, json!([{"scope": s, "epoch": "1", "intent": b}]));
+    let echoed = |i: &str| json!({"scope": s, "epoch": "1", "intent": i});
+    assert_eq!(acked, json!([echoed(&b), echoed(&a)]));
     p.send(STATE, &relaying(&s, "noop", head_of(4, &b), vec![]));
     closed(p, &o, 0);
     assert_eq!(o.stored()["echo"], json!([]));
@@ -318,7 +342,7 @@ fn a_bad_signature_is_an_organization_fault_and_an_unrun_verifier_none() {
 }
 
 /// The scope id of the vault at `vault`.
-fn read_scope(vault: &std::path::Path) -> String {
+pub fn read_scope(vault: &std::path::Path) -> String {
     let genesis = crate::common::read_record(vault, &crate::common::head(vault));
     genesis["scope"].as_str().unwrap().to_string()
 }

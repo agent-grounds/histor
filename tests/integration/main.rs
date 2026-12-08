@@ -11,6 +11,7 @@ mod init;
 mod launch;
 mod query;
 mod read;
+mod replica_ack_faults;
 mod replica_acks;
 mod replica_answers;
 mod replica_chain;

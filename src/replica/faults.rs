@@ -11,10 +11,14 @@ use super::state::StateDir;
 use crate::store::canonical;
 
 /// Records an `ack` fault for each scope of `found`, by index, before any
-/// scope's unit, then holds the run: each scope not yet ended other than
-/// by a judgement that sent nothing ends `refused` with the fault's code and
-/// a null detail, or `io_failed` when a fault cannot be recorded. A scope
-/// with a code of its own keeps it. §FS-replica.13 item 6 §FS-replica.10 item 6
+/// scope's unit, then holds the run. Once recorded, the organization is
+/// sticky: a scope that ended with its own sticky code keeps it, and every
+/// other scope, the ones the faults were found on and any that ended
+/// otherwise among them, ends `refused` with the fault's code, which for an
+/// `ack` fault is the organization's too, and a null detail. A fault that
+/// cannot be recorded ends `io_failed` each scope not yet ended other than
+/// by a judgement that sent nothing. §FS-replica.13 item 6
+/// §FS-replica.10 item 6
 pub fn stick(
     scopes: &mut [Scope],
     found: &[usize],
@@ -29,12 +33,12 @@ pub fn stick(
         let s = &scopes[i];
         faults.add(dir, organization, (Cause::Ack, &s.row.id, s.epoch()), &at)
     });
-    let ended = match recorded {
-        Ok(()) => Ended::code(Cause::Ack.code(), None),
-        Err(_) => Ended::code("io_failed", None),
-    };
+    let ok = recorded.is_ok();
+    let code = if ok { Cause::Ack.code() } else { "io_failed" };
+    let ended = Ended::code(code, None);
     for s in scopes.iter_mut() {
-        if s.ended.as_ref().is_none_or(|e| e.status.ok()) {
+        let held = if ok { s.own() } else { s.refused() };
+        if !held {
             s.ended = Some(ended.clone());
         }
     }
