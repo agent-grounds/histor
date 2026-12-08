@@ -170,6 +170,13 @@ pub fn more_than_1024_acknowledgements_in_a_session_break_the_protocol() {
     assert!(!count.exists(), "no verifier ran");
 }
 
+/// The scale of the budget tests' timers: the 60 s budget to 6 s, the 120 s
+/// stall to 12 s. The stall clock runs while the sender verifies and stores
+/// what it judged, so the 6 s between them is a margin a loaded machine's
+/// scheduling and fsyncs do not spend (#62); 40, which left 1.5 s, did.
+#[cfg(feature = "failpoints")]
+const BUDGET_SCALE: &str = "timers=10";
+
 /// A session verifies its acknowledgements within its budget, scaled here:
 /// the verifier still running when it is spent is stopped, and it and every
 /// one after it never ran, none a fault.
@@ -180,7 +187,7 @@ pub fn a_session_verifies_its_acknowledgements_within_its_budget() {
     verify_with(&o, &counting("exec sleep 30"));
     let count = o.env.dir.join("count");
     let started = std::time::Instant::now();
-    let mut p = counted(&o, &count, &[("HISTOR_FAILPOINT", "timers=40")]);
+    let mut p = counted(&o, &count, &[("HISTOR_FAILPOINT", BUDGET_SCALE)]);
     p.expect(HELLO);
     let acks = vec![good.clone(), good.clone(), good.clone(), good];
     p.send(STATE, &relaying(&s, "noop", head_of(2, &a), acks));
@@ -214,7 +221,7 @@ pub fn a_session_shares_its_budget_among_its_scopes() {
     let theirs = signed(&canonical(&statement));
     let count = o.env.dir.join("count");
     let started = std::time::Instant::now();
-    let mut p = counted(&o, &count, &[("HISTOR_FAILPOINT", "timers=40")]);
+    let mut p = counted(&o, &count, &[("HISTOR_FAILPOINT", BUDGET_SCALE)]);
     let hello = p.expect(HELLO);
     assert_eq!(
         hello["scopes"][0]["scope"],
