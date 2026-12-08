@@ -1,12 +1,13 @@
 # DF-replica-epochs: recovery opens a new epoch, and erasures carry forward
 
-**Decision (agora histor-server, V-A19, V-D05, V-D09).** Recovery from a bad
-home history never rewinds a vault. The owner signs an epoch control record
-that the protected sender verifies and accepts; the old epoch's vault and
-witness are frozen, the new epoch is a new vault with a new witness endpoint,
-and a cumulative carried set of erased targets passes through every later
-epoch, restore and handoff. A record naming a carried target is admitted
-without its bytes. [§FS-replica.11](../../../requirements.md#11-recovery-epochs-and-control-records) [§FS-model.1](../../../requirements.md#1-four-ideas) [§FS-restore.6](../../../requirements.md#6-scope-images)
+**Decision (agora histor-server, V-A19, V-C11, V-C12, V-C13, V-C18, V-D05,
+V-D09).** Recovery from a bad home history never rewinds a vault. The owner
+signs an epoch control record that the protected sender verifies and accepts;
+the old epoch's vault and witness are frozen, the new epoch is a new vault with
+a new witness endpoint, and a cumulative carried set of erased targets passes
+through every later epoch, restore and handoff. A record naming a carried target
+is admitted without its bytes.
+[§FS-replica.11](../../../requirements.md#11-recovery-epochs-and-control-records) [§FS-model.1](../../../requirements.md#1-four-ideas) [§FS-restore.6](../../../requirements.md#6-scope-images)
 
 **Why not set the bad suffix aside.** The first design let the owner move a bad
 tail of home records aside and move `HEAD` back. It fails three ways:

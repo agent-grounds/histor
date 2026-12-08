@@ -1,11 +1,12 @@
 # DF-replica-policy-kinds: each record kind carries a policy exactly where histor's writer puts one
 
-**Decision (agora histor-server, V-A13).** A `bind`, `capture` or `loss` needs
-an allowed, pinned, non-null policy; a genesis, `declare`, `erase-intent` or
-`erase-complete` needs a null policy and passes its own structural checks,
-among them the link from each `erase-complete` to its intent and targets.
-Home enforces this at admission against the policies the owner pinned, and
-local verify enforces the part that needs no pin. [§FS-replica.6](../../../requirements.md#6-admission)
+**Decision (agora histor-server, V-A13, V-C14, V-C05).** A `bind`, `capture` or
+`loss` needs an allowed, pinned, non-null policy; a genesis, `declare`,
+`erase-intent` or `erase-complete` needs a null policy and passes its own
+structural checks, among them the link from each `erase-complete` to its intent
+and targets. Home enforces this at admission against the policies the owner
+pinned, and local verify enforces the part that needs no pin.
+[§FS-replica.6](../../../requirements.md#6-admission)
 
 **Why.** Today's verify accepts a capture with a null policy, and a capture
 whose pinned policy names one tree while its payload names another: it checks
