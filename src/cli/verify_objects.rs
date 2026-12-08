@@ -84,9 +84,10 @@ pub fn check_objects(
 /// Bundle prerequisites, and commits held at zero distance, whose own oid is
 /// the prerequisite of their repository as restore reads it: a tip of another
 /// retained bundle, or a commit in a supplied `--code-base`; without one they
-/// are unchecked, and so are those of a bundle whose header does not read
-/// within its bound. A bundle's header is read without its pack.
-/// §FS-verify.2 item 3 §FS-verify.3 §FS-restore.5 §FS-revisions.5
+/// are unchecked. A bundle's header is read without its pack, and a bundle
+/// entry with none within the bound restore reads one by is invalid, since
+/// restore could not place it. §FS-verify.2 item 3 §FS-verify.3
+/// §FS-restore.5 §FS-revisions.5
 pub fn check_bundles(
     vault: &Vault,
     cut: &[(RecordId, Record)],
@@ -112,11 +113,11 @@ pub fn check_bundles(
             match header(vault, o)? {
                 Some(h) => bundles.push((id.clone(), o.clone(), h)),
                 None => findings.push(Finding::new(
-                    "external_dependency_unchecked",
+                    "record_invalid",
                     Some(id),
                     Some(o),
                     format!(
-                        "no git bundle header within {} bytes: prerequisites unchecked",
+                        "a bundle entry with no git bundle header within {} bytes",
                         bundle_header::MAX_HEADER
                     ),
                 )),

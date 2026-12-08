@@ -160,24 +160,28 @@ fn objects_larger_than_verifys_memory_verify() {
 /// §FS-verify.2 item 3 §FS-append.1 step 4: an object that opens like a
 /// bundle but never ends its header, in one line or in lines that never
 /// stop, is read only up to the header's bound, so verify finishes within
-/// its memory and reports the bundle's prerequisites unchecked.
+/// its memory; such a bundle entry, like one whose bytes are no bundle at
+/// all, is `record_invalid` and fails verify, since restore refuses it.
 #[test]
-fn a_bundle_header_that_never_ends_is_unchecked_in_bounded_memory() {
+fn a_bundle_header_that_never_ends_is_invalid_in_bounded_memory() {
     let env = Env::new("endless");
     let vault = env.init("demo");
     let sig = b"# v2 git bundle\n";
     let line = put_streamed(&vault, sig, BIG, &[b'x'; 4096]);
     let lines = put_streamed(&vault, sig, BIG, &pattern());
+    let plain = put_object(&vault, b"no bundle at all\n\nPACK");
     let n = sig.len() + BIG;
     let entries = [
         (line.as_str(), "bundle", "line.bundle", n),
         (lines.as_str(), "bundle", "lines.bundle", n),
+        (plain.as_str(), "bundle", "plain.bundle", 22),
     ];
     let rec = capture_of(&vault, &entries, "c");
     assert_eq!(env.histor(&["reindex"]).code, 0);
     let out = verify_limited(&env, "/usr/bin:/bin");
     let doc = report(&out);
-    assert_eq!(out.status.code(), Some(0), "{doc}");
+    assert_eq!(out.status.code(), Some(1), "{doc}");
+    assert_eq!(doc["status"], "failed", "{doc}");
     let mut got: Vec<(String, String)> = doc["findings"]
         .as_array()
         .unwrap()
@@ -195,12 +199,21 @@ fn a_bundle_header_that_never_ends_is_unchecked_in_bounded_memory() {
         })
         .collect();
     got.sort();
-    let mut want = vec![
-        ("external_dependency_unchecked".to_string(), line),
-        ("external_dependency_unchecked".to_string(), lines),
-    ];
+    let mut want: Vec<(String, String)> = [line, lines, plain]
+        .into_iter()
+        .map(|o| ("record_invalid".to_string(), o))
+        .collect();
     want.sort();
     assert_eq!(got, want, "{doc}");
+    let to = env.dir.join("restored");
+    let args = ["--offline", "restore", "--scope", "demo", &rec, "--to"];
+    let r = env.histor(&[&args[..], &[to.to_str().unwrap()]].concat());
+    let err = r.error();
+    assert_eq!((r.code, &err["code"]), (1, &json!("io_failed")), "{err}");
+    assert!(err["detail"]
+        .as_str()
+        .unwrap()
+        .ends_with("is not a git bundle"));
 }
 
 /// §FS-verify.2 item 3 §FS-verify.4: a tree or a body, which verify holds
