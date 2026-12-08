@@ -248,10 +248,10 @@ fn unit(
             }
             for id in &need.ids {
                 if served.contains(id) || !asked.insert(id.clone()) {
-                    return Err(Stop::Violation);
+                    return Err(Stop::Forbidden);
                 }
                 match judge_need(s, &named, last, id) {
-                    Answer::Fault => return Err(Stop::Violation),
+                    Answer::Fault => return Err(Stop::Forbidden),
                     Answer::Gone => t.send_json(Type::Gone, &json!({"id": id.to_string()}))?,
                     Answer::Serve => {
                         if !fresh(t, s, &named)? {

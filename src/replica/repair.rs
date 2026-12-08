@@ -77,10 +77,10 @@ pub fn pages(
         }
         for id in &need.ids {
             if !asked.insert(id.clone()) || asked.len() > MAX_IDS {
-                return Err(Stop::Violation);
+                return Err(Stop::Forbidden);
             }
             match judge(s, id) {
-                Answer::Fault => return Err(Stop::Violation),
+                Answer::Fault => return Err(Stop::Forbidden),
                 Answer::Gone => gone(t, id)?,
                 Answer::Serve => serve(t, s, id, max_object)?,
             }

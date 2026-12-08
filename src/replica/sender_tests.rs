@@ -233,7 +233,8 @@ fn the_state_directory_refuses_what_is_not_its_own_and_sets_its_modes() {
     let dir = StateDir::open(&root, &p).unwrap();
     let id = ScopeId::from_hex(&"c".repeat(32)).unwrap();
     dir.store(&id, &ScopeState::default()).unwrap();
-    dir.log("2026-01-01T00:00:00Z", &[json!({})]).unwrap();
+    dir.log("2026-01-01T00:00:00Z", "24h", &[json!({})])
+        .unwrap();
     dir.set_rotation(&id).unwrap();
     let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     let scope = root.join("scopes").join(id.hex());

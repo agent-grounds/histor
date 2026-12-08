@@ -12,7 +12,7 @@ use clap::Subcommand;
 
 use super::{emit, Cli, ErrorEnv, Global, Outcome};
 use crate::replica::admit_session;
-use crate::replica::config::{self, MIN_HOLD_HOURS};
+use crate::replica::config::{self, Config, Row, MIN_HOLD_HOURS};
 use crate::replica::enroll::{self, Receiver, DEFAULT_PATH};
 use crate::replica::guard::Process;
 use crate::replica::ledger::Event;
@@ -74,7 +74,7 @@ pub fn refuse_globals(a: &Args, g: &Cli) -> Option<ErrorEnv> {
             refuse("replica receive takes no --scope, --store, --format or --json")
         }
         Form::Send { .. } if g.store.is_some() => {
-            refuse("replica send reads its vaults from its configuration, never --store")
+            refuse("replica send reads its vaults from the configuration, never --store")
         }
         _ => None,
     }
@@ -137,25 +137,21 @@ fn send_on(
         Ok(f) => f,
         Err(d) => return usage(d),
     };
-    if let Some(h) = hold {
-        match config::duration(h, true) {
-            None => return usage("--hold takes a DURATION such as 24h or 48h, or 0"),
-            Some(n) if n < MIN_HOLD_HOURS && !std::io::stdin().is_terminal() => {
-                return usage("--hold below 24h needs a terminal on stdin");
-            }
-            Some(_) => {}
+    let hold = match hold.map(|h| config::duration(h, true)) {
+        None => None,
+        Some(None) => return usage("--hold takes a DURATION such as 24h or 48h, or 0"),
+        Some(Some(n)) if n < MIN_HOLD_HOURS && !std::io::stdin().is_terminal() => {
+            return usage("--hold below 24h needs a terminal on stdin");
         }
-    }
-    let c = match config::load(path) {
-        Ok(c) => c,
-        Err(why) => {
-            let d = format!("the configuration {} is refused: {}", path.display(), why.0);
-            return usage(d);
-        }
+        Some(n) => n,
     };
-    let Some(rows) = c.select(g.scope.as_deref()) else {
-        let d = "--scope names no row of the configuration";
-        return Outcome::refuse(ErrorEnv::new(OP, "scope_unknown", d).with_exit(2));
+    let c = match configured(path) {
+        Ok(c) => c,
+        Err(e) => return Outcome::refuse(e),
+    };
+    let rows = match rows(g, &c) {
+        Ok(r) => r,
+        Err(e) => return Outcome::refuse(e),
     };
     let dir = match StateDir::open(&c.state, &Process::current()) {
         Ok(d) => d,
@@ -165,7 +161,7 @@ fn send_on(
             return Outcome::refuse(ErrorEnv::new(OP, "lock_failed", d));
         }
     };
-    let reports = send::run(&c, &rows, &form, &dir);
+    let reports = send::run(&c, &rows, &form, &dir, hold.unwrap_or(c.hold_hours));
     let exit = output::exit(&reports);
     if form == Over::Stdio {
         return match reports.iter().find(|r| !r.ended.status.ok()) {
@@ -181,6 +177,24 @@ fn send_on(
         exit,
         ..Outcome::answer(stdout)
     }
+}
+
+/// The configuration at `path`, or the `usage` refusing it.
+/// §FS-replica.9 item 1
+fn configured(path: &Path) -> Result<Config, ErrorEnv> {
+    config::load(path).map_err(|why| {
+        let d = format!("the configuration {} is refused: {}", path.display(), why.0);
+        ErrorEnv::new(OP, "usage", d)
+    })
+}
+
+/// The rows `--scope` selects; one that names no row is `scope_unknown`,
+/// exit 2. §FS-cli.3 item 5
+fn rows<'c>(g: &Global, c: &'c Config) -> Result<Vec<&'c Row>, ErrorEnv> {
+    c.select(g.scope.as_deref()).ok_or_else(|| {
+        let d = "--scope names no row of the configuration";
+        ErrorEnv::new(OP, "scope_unknown", d).with_exit(2)
+    })
 }
 
 /// The one error a forced command leaves: the first failing scope's code,

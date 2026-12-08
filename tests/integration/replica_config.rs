@@ -111,21 +111,23 @@ fn level(mut p: Peer) -> Vec<String> {
 }
 
 /// Under a umask of 077, every directory the sender makes is still 0755
-/// and every file it writes 0644, so the owner can read its state.
+/// and every file it writes 0644, so the owner can read its state. The
+/// first run, whose record has not passed the hold, makes the directories
+/// and the observations; the second, aged, stores a receipt.
 #[test]
 fn the_state_modes_hold_whatever_the_umask() {
     let o = Origin::new("config-umask");
     let r1 = append(&o.vault, &[WORK_A], Some(b"umask\n"));
     let id2 = two_scopes(&o);
-    let mut p = Peer::spawn(under_umask(&o.command(&["--stdio"])));
+    let mut p = Peer::spawn(under_umask(&o.unaged(&["--stdio"])));
     p.expect(HELLO);
-    p.send(STATE, &state(&o.scope, "send", Value::Null));
+    p.send(STATE, &state(&o.scope, "noop", Value::Null));
     p.send(STATE, &state(&id2, "noop", Value::Null));
-    p.unit(&o, &[(1, &r1)], &mut Default::default());
     p.expect(NEXT);
     p.expect(NEXT);
     p.expect(BYE);
     assert_eq!(p.finish().0, 0);
+    assert_eq!(o.logged()[0]["status"], "held");
     let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     let scope = o.state.join("scopes").join(&o.scope);
     for d in [o.state.clone(), o.state.join("scopes"), scope.clone()] {
@@ -134,6 +136,25 @@ fn the_state_modes_hold_whatever_the_umask() {
     for f in ["log.jsonl", "rotation", "lock"].map(|n| o.state.join(n)) {
         assert_eq!(mode(&f), 0o644, "{f:?}");
     }
+    assert_eq!(mode(&scope.join("observations.json")), 0o644);
+
+    let mut p = Peer::spawn(under_umask(&o.command(&["--stdio"])));
+    let hello = p.expect(HELLO);
+    let ids: Vec<String> = (hello["scopes"].as_array().unwrap().iter())
+        .map(|s| s["scope"].as_str().unwrap().to_string())
+        .collect();
+    for id in &ids {
+        let verdict = if *id == o.scope { "send" } else { "noop" };
+        p.send(STATE, &state(id, verdict, Value::Null));
+    }
+    for id in &ids {
+        if *id == o.scope {
+            p.unit(&o, &[(1, &r1)], &mut Default::default());
+        }
+        p.expect(NEXT);
+    }
+    p.expect(BYE);
+    assert_eq!(p.finish().0, 0);
     assert_eq!(mode(&scope.join("state.json")), 0o644);
 }
 

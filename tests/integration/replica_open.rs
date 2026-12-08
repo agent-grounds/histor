@@ -167,7 +167,11 @@ fn an_object_rewritten_mid_read_is_object_mismatch() {
     assert_eq!(p.finish().0, 1);
     refused(&o.logged()[0], "object_mismatch", Value::Null);
     assert!(
-        o.state.join("scopes").read_dir().is_err(),
+        !o.state
+            .join("scopes")
+            .join(&o.scope)
+            .join("state.json")
+            .exists(),
         "no receipt was stored"
     );
 }

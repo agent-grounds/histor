@@ -28,7 +28,9 @@ fn ended(r: &Value) -> (&Value, &Value) {
 
 /// A home whose head is another record at a `seq` the origin has is
 /// diverged; one past the offer is behind; one below the stored receipt,
-/// or none at all, has regressed. Each is decided before anything is sent.
+/// or none at all, has regressed. Each is decided before anything is sent,
+/// and a regression sticks: a home that answers at the receipt again is
+/// still `regressed` (§FS-replica.13 item 6).
 #[test]
 fn a_diverged_behind_or_regressed_home_is_sent_nothing() {
     let o = Origin::new("judge-homes");
@@ -66,7 +68,7 @@ fn a_diverged_behind_or_regressed_home_is_sent_nothing() {
         );
     }
     let (code, r) = judged(&o, "noop", head_of(2, &r2));
-    assert_eq!((code, ended(&r)), (0, (&json!("noop"), &Value::Null)));
+    assert_eq!((code, ended(&r)), (1, regressed));
 }
 
 /// A verdict that does not fit home's own head is outside the protocol:
@@ -108,7 +110,11 @@ fn a_lost_receipt_resumes_with_no_duplicate() {
     assert_eq!(code, 1);
     assert_eq!(o.logged()[0]["code"], "transport_failed");
     assert!(
-        o.state.join("scopes").read_dir().is_err(),
+        !o.state
+            .join("scopes")
+            .join(&o.scope)
+            .join("state.json")
+            .exists(),
         "no receipt arrived"
     );
 

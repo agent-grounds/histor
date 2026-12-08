@@ -125,6 +125,42 @@ pub fn utc_time(t: SystemTime) -> String {
     )
 }
 
+/// Reads back a time [`utc_time`] wrote: `None` for anything it would not
+/// write itself, an impossible date included. §FS-canonical-json.4
+pub fn parse_utc(s: &str) -> Option<SystemTime> {
+    let b = s.as_bytes();
+    let form = b.len() == 27
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b'T',
+            13 | 16 => *c == b':',
+            19 => *c == b'.',
+            26 => *c == b'Z',
+            _ => c.is_ascii_digit(),
+        });
+    if !form {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| s[r].parse::<u64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let days = days_from_civil(y as i64, m as i64, d as i64);
+    let secs = days * 86_400 + (n(11..13)? * 3600 + n(14..16)? * 60 + n(17..19)?) as i64;
+    let micros = u64::try_from(secs).ok()? * 1_000_000 + n(20..26)?;
+    let t = UNIX_EPOCH.checked_add(std::time::Duration::from_micros(micros))?;
+    (utc_time(t) == s).then_some(t)
+}
+
+/// Howard Hinnant's civil-to-days conversion, the inverse of the one below.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// Howard Hinnant's days-to-civil conversion.
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
@@ -217,5 +253,21 @@ mod tests {
         assert_eq!(utc_time(UNIX_EPOCH), "1970-01-01T00:00:00.000000Z");
         let t = UNIX_EPOCH + Duration::new(951_782_400 + 3661, 123_456_789);
         assert_eq!(utc_time(t), "2000-02-29T01:01:01.123456Z");
+    }
+
+    #[test]
+    fn a_time_reads_back_only_in_the_form_it_is_written() {
+        for t in ["1970-01-01T00:00:00.000000Z", "2000-02-29T01:01:01.123456Z"] {
+            assert_eq!(parse_utc(t).map(utc_time).as_deref(), Some(t));
+        }
+        for bad in [
+            "2001-02-29T00:00:00.000000Z",
+            "2000-01-01T24:00:00.000000Z",
+            "2000-01-01T00:00:00Z",
+            "2000-01-01 00:00:00.000000Z",
+            "+000-01-01T00:00:00.000000Z",
+        ] {
+            assert_eq!(parse_utc(bad), None, "{bad}");
+        }
     }
 }

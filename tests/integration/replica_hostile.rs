@@ -55,7 +55,10 @@ fn started(o: &Origin) -> Peer {
 }
 
 /// A need for an object the unit does not name, an oversized frame and a
-/// state frame with a `message` field each end the session.
+/// state frame with a `message` field each end the session. The need is a
+/// request the sender forbids, so it also makes the organization sticky
+/// (§FS-replica.13 item 6); the other two are frames outside the protocol
+/// and make it nothing.
 #[test]
 fn a_misbehaving_home_ends_the_session_with_nothing_sent() {
     let o = Origin::new("hostile-need");
@@ -67,7 +70,10 @@ fn a_misbehaving_home_ends_the_session_with_nothing_sent() {
     let outside = format!("object:{}", sha256(marker.as_bytes()));
     p.send(NEED, &json!({ "ids": [outside] }));
     violated(&o, p, marker);
+    assert!(o.state.join("faults.json").exists(), "a fault");
 
+    let o = Origin::new("hostile-frames");
+    append(&o.vault, &[WORK_A], Some(b"in the unit\n"));
     let mut p = started(&o);
     p.send(STATE, &state(&o.scope, "send", Value::Null));
     p.record();
@@ -82,6 +88,7 @@ fn a_misbehaving_home_ends_the_session_with_nothing_sent() {
     v["message"] = json!(marker);
     p.send(STATE, &v);
     violated(&o, p, marker);
+    assert!(!o.state.join("faults.json").exists(), "no fault");
 }
 
 /// An erasure between an object and `commit` aborts the unit: no receipt,
@@ -118,7 +125,11 @@ fn an_erasure_in_flight_aborts_the_unit_and_the_next_carries_it() {
     );
     assert_eq!((&r["receipt"], &r["units"]), (&Value::Null, &json!(0)));
     assert!(
-        o.state.join("scopes").read_dir().is_err(),
+        !o.state
+            .join("scopes")
+            .join(&o.scope)
+            .join("state.json")
+            .exists(),
         "no receipt was stored"
     );
 

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::guard::Process;
+use super::hold::Observations;
 use super::proto::{decimal, epoch, fields, object_id, opt, parse, Head};
 use crate::model::ids::{ObjectId, ScopeId};
 use crate::store::canonical;
@@ -33,13 +34,18 @@ pub enum Refusal {
     Locked,
 }
 
-/// One scope's durable state. The lists and the sticky code are kept as
-/// read; this build writes them empty. §FS-replica.9 item 6
+/// The codes that stick to a scope until an accepted epoch.
+/// §FS-replica.13 item 6
+pub const STICKY: [&str; 2] = ["origin_rewritten", "replica_home_regressed"];
+
+/// One scope's durable state. The lists are kept as read; this build
+/// writes them empty. §FS-replica.9 item 6
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScopeState {
     pub epoch: u64,
     pub receipt: Option<Head>,
-    pub sticky: Value,
+    /// The scope's own sticky code, one of [`STICKY`]. §FS-replica.13 item 6
+    pub sticky: Option<&'static str>,
     pub intents: Vec<Value>,
     pub echo: Vec<Value>,
     pub rejected: Vec<Value>,
@@ -54,7 +60,7 @@ impl Default for ScopeState {
         ScopeState {
             epoch: 1,
             receipt: None,
-            sticky: Value::Null,
+            sticky: None,
             intents: Vec::new(),
             echo: Vec::new(),
             rejected: Vec::new(),
@@ -70,7 +76,7 @@ impl ScopeState {
             "schema": SCHEMA,
             "epoch": canonical::decimal(self.epoch),
             "receipt": self.receipt.as_ref().map(Head::to_value),
-            "sticky": self.sticky,
+            "sticky": self.sticky.map(|c| json!({"code": c})),
             "intents": self.intents,
             "echo": self.echo,
             "rejected": self.rejected,
@@ -90,12 +96,17 @@ impl ScopeState {
         let m = fields(&v, &keys).ok()?;
         let list = |k: &str| m[k].as_array().cloned();
         let capacity = fields(&m["capacity"], &["record_bytes", "policy"]).ok()?;
-        let sticky = &m["sticky"];
-        (m["schema"] == SCHEMA && (sticky.is_null() || sticky.is_object())).then_some(())?;
+        (m["schema"] == SCHEMA).then_some(())?;
+        let sticky = opt(&m["sticky"], |v| {
+            let c = fields(v, &["code"])?["code"].as_str();
+            let known = STICKY.into_iter().find(|k| Some(*k) == c);
+            known.ok_or(super::proto::Malformed("not a sticky code"))
+        })
+        .ok()?;
         Some(ScopeState {
             epoch: epoch(&m["epoch"]).ok()?,
             receipt: opt(&m["receipt"], Head::from_value).ok()?,
-            sticky: sticky.clone(),
+            sticky,
             intents: list("intents")?,
             echo: list("echo")?,
             rejected: list("rejected")?,
@@ -109,7 +120,8 @@ impl ScopeState {
 pub struct StateDir {
     root: PathBuf,
     uid: u32,
-    _lock: File,
+    /// The run's lock; status reads without one.
+    _lock: Option<File>,
 }
 
 impl StateDir {
@@ -166,7 +178,7 @@ impl StateDir {
         Ok(StateDir {
             root: root.to_path_buf(),
             uid,
-            _lock: lock,
+            _lock: Some(lock),
         })
     }
 
@@ -174,19 +186,25 @@ impl StateDir {
         self.root.join("scopes").join(id.hex())
     }
 
-    /// Reads a file of the directory, one this uid owns with one link; `None`
+    /// Opens a file of the directory, one its uid owns with one link; `None`
     /// when it is absent.
-    fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+    fn open_file(&self, path: &Path) -> io::Result<Option<File>> {
         let rule = Rule {
             owner: Some(self.uid),
             one_link: true,
         };
         match safe::open(path, rule) {
-            Ok((f, _)) => safe::read_capped(f, CAP).map(Some),
+            Ok((f, _)) => Ok(Some(f)),
             Err(safe::Refusal::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(safe::Refusal::Io(e)) => Err(e),
             Err(safe::Refusal::Case(c)) => Err(io::Error::other(c.as_str())),
         }
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        (self.open_file(path)?)
+            .map(|f| safe::read_capped(f, CAP))
+            .transpose()
     }
 
     /// A scope's state: the stored one, or a fresh one at epoch 1. A state
@@ -201,25 +219,69 @@ impl StateDir {
 
     /// Stores a scope's state durably. §FS-replica.9 item 6
     pub fn store(&self, id: &ScopeId, s: &ScopeState) -> io::Result<()> {
-        let scopes = self.root.join("scopes");
-        let dir = self.scope_dir(id);
-        for d in [&scopes, &dir] {
-            match mkdir(d) {
+        let bytes = canonical::to_bytes(&s.to_value()).map_err(io::Error::other)?;
+        durable(&self.made(&["scopes", id.hex()])?, "state.json", &bytes)
+    }
+
+    /// A scope's observations; none when the file is absent. One that
+    /// cannot be read or decoded is `io_failed`. §FS-replica.9 item 6
+    pub fn observations(&self, id: &ScopeId) -> Result<Observations, ()> {
+        match self.read(&self.scope_dir(id).join("observations.json")) {
+            Ok(None) => Ok(Observations::default()),
+            Ok(Some(bytes)) => Observations::from_bytes(&bytes).ok_or(()),
+            Err(_) => Err(()),
+        }
+    }
+
+    /// Stores a scope's observations durably. §FS-replica.9 items 3 and 6
+    pub fn store_observations(&self, id: &ScopeId, o: &Observations) -> io::Result<()> {
+        let dir = self.made(&["scopes", id.hex()])?;
+        durable(&dir, "observations.json", &o.to_bytes())
+    }
+
+    /// The directory `parts` names under the root, each level made when
+    /// absent and its parent synced.
+    fn made(&self, parts: &[&str]) -> io::Result<PathBuf> {
+        let mut d = self.root.clone();
+        for p in parts {
+            d.push(p);
+            match mkdir(&d) {
                 Ok(()) => File::open(d.parent().expect("under the root"))?.sync_all()?,
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e),
             }
         }
-        let bytes = canonical::to_bytes(&s.to_value()).map_err(io::Error::other)?;
-        durable(&dir, "state.json", &bytes)
+        Ok(d)
     }
 
-    /// Appends one canonical line `{at, result}` per scope to `log.jsonl`.
-    /// §FS-replica.9 item 6
-    pub fn log(&self, at: &str, results: &[Value]) -> io::Result<()> {
+    /// A file directly under the root, read capped; `None` when absent.
+    pub fn read_root(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        self.read(&self.root.join(name))
+    }
+
+    /// Writes a file directly under the root, or under its subdirectory
+    /// `sub`, durably; its path.
+    pub fn write_root(&self, sub: Option<&str>, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+        let dir = self.made(sub.as_slice())?;
+        durable(&dir, name, bytes)?;
+        Ok(dir.join(name))
+    }
+
+    /// Removes a file directly under the root in one durable step.
+    pub fn remove_root(&self, name: &str) -> io::Result<()> {
+        match fs::remove_file(self.root.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        File::open(&self.root)?.sync_all()
+    }
+
+    /// Appends one canonical line `{at, hold, result}` per scope to
+    /// `log.jsonl`. §FS-replica.9 item 6
+    pub fn log(&self, at: &str, hold: &str, results: &[Value]) -> io::Result<()> {
         let mut lines = Vec::new();
         for r in results {
-            let line = canonical::to_bytes(&json!({"at": at, "result": r}));
+            let line = canonical::to_bytes(&json!({"at": at, "hold": hold, "result": r}));
             lines.extend(line.map_err(io::Error::other)?);
         }
         let mut f = OpenOptions::new()

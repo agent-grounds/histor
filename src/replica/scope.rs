@@ -1,0 +1,178 @@
+//! One scope as a send carries it: read before the transport starts, its
+//! cut observed and checked against what was observed before, offered in
+//! the hello with its sticky code, and reported at the end; and the codes
+//! that stick to it. §FS-replica.9 items 3-4 §FS-replica.4 item 2
+//! §FS-replica.13 item 6
+
+use std::time::{Duration, SystemTime};
+
+use super::config::{Config, Row};
+use super::cut::Chain;
+use super::hello::{FaultId, KindName, Offered, Sticky};
+use super::hold::{self, Seen};
+use super::origin::{Fault, Origin};
+use super::output::{Ended, Report};
+use super::proto::{Code, Head};
+use super::state::{ScopeState, StateDir, STICKY};
+
+/// One scope as the run carries it.
+pub struct Scope<'c> {
+    pub row: &'c Row,
+    pub origin: Origin,
+    /// Its durable state; `None` when it cannot be read, and the scope is
+    /// then not offered.
+    pub state: Option<ScopeState>,
+    /// The chain at the cut, when the vault could be read and its genesis
+    /// is the configured id.
+    pub chain: Option<Chain>,
+    pub eligible: Option<Head>,
+    pub offer: Option<Head>,
+    pub ended: Option<Ended>,
+    pub units: u64,
+    pub erased_in_flight: u64,
+}
+
+impl Scope<'_> {
+    /// Whether the scope ended other than `sent`, `noop` or `held`: it then
+    /// serves no repair id. §FS-replica.8 item 2
+    pub fn refused(&self) -> bool {
+        self.ended.as_ref().is_some_and(|e| !e.status.ok())
+    }
+
+    /// The receipt's `seq`: the receipted range is the records at or below it.
+    pub fn receipted(&self) -> Option<u64> {
+        self.state.as_ref()?.receipt.as_ref().map(|h| h.seq)
+    }
+
+    pub fn state(&mut self) -> &mut ScopeState {
+        self.state.as_mut().expect("an offered scope has its state")
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.state.as_ref().map_or(1, |s| s.epoch)
+    }
+
+    pub fn report(&self) -> Report {
+        let failed = Ended::code("transport_failed", None);
+        Report {
+            scope: self.row.id.clone(),
+            epoch: self.epoch(),
+            ended: self.ended.clone().unwrap_or(failed),
+            receipt: self.state.as_ref().and_then(|s| s.receipt.clone()),
+            eligible: self.eligible.clone(),
+            units: self.units,
+            erased_in_flight: self.erased_in_flight,
+            acks_rejected: 0,
+        }
+    }
+}
+
+/// The organization's sticky code and fault id, if it is sticky.
+pub type Org = Option<(&'static str, FaultId)>;
+
+/// Reads one scope before the transport starts: its state, then the cut,
+/// observed and checked against every retained observation and the
+/// receipt. A sticky code ends the scope: its own, then the organization's.
+/// The offer is the later of the eligible head and the receipt.
+/// §FS-replica.4 item 2 §FS-replica.5 item 2 §FS-replica.9 items 3-4
+/// §FS-replica.13 item 6
+pub fn prepare<'c>(
+    row: &'c Row,
+    config: &Config,
+    dir: &StateDir,
+    clock: (Duration, SystemTime),
+    org: &Org,
+) -> Scope<'c> {
+    let mut s = Scope {
+        row,
+        origin: Origin::new(&row.vault, config.origin_uid, config.max_record_bytes),
+        state: dir.scope(&row.id).ok(),
+        chain: None,
+        eligible: None,
+        offer: None,
+        ended: None,
+        units: 0,
+        erased_in_flight: 0,
+    };
+    let Some(state) = &s.state else {
+        s.ended = Some(Ended::code("io_failed", None));
+        return s;
+    };
+    let (receipt, own) = (state.receipt.clone(), state.sticky);
+    match Chain::read(&s.origin, &row.id) {
+        Err(f) => s.ended = Some(f.ended()),
+        Ok(chain) => {
+            match hold::observe(dir, &row.id, &chain, receipt.as_ref(), clock) {
+                Err(()) => s.ended = Some(Ended::code("io_failed", None)),
+                Ok(Seen {
+                    rewritten,
+                    eligible,
+                }) => {
+                    s.eligible = eligible;
+                    if let Some(truncated) = rewritten {
+                        s.ended = Some(Fault::Rewritten { truncated }.ended());
+                        stick(&mut s, dir);
+                    }
+                }
+            }
+            s.chain = Some(chain);
+        }
+    }
+    match (own, org) {
+        (Some(code), _) if s.ended.as_ref().and_then(|e| e.code) != Some(code) => {
+            s.ended = Some(Ended::code(code, None));
+        }
+        (None, Some((code, _))) if s.ended.is_none() => s.ended = Some(Ended::code(code, None)),
+        _ => {}
+    }
+    s.offer = match (s.eligible.clone(), receipt) {
+        (Some(e), Some(r)) if r.seq > e.seq => Some(r),
+        (e, r) => e.or(r),
+    };
+    s
+}
+
+/// Stores the code that ended `s` as its own sticky code, when it is one
+/// that sticks and the scope has none yet. §FS-replica.13 item 6
+pub fn stick(s: &mut Scope, dir: &StateDir) {
+    let code = s.ended.as_ref().and_then(|e| e.code);
+    let code = code.filter(|c| STICKY.contains(c));
+    if let (Some(state), Some(c)) = (s.state.as_mut(), code) {
+        if state.sticky.is_none() {
+            state.sticky = Some(c);
+            if dir.store(&s.row.id, state).is_err() {
+                s.ended = Some(Ended::code("io_failed", None));
+            }
+        }
+    }
+}
+
+/// The hello entry of a scope whose state was read: its own sticky code or
+/// the organization's, with the organization's fault id.
+/// §FS-replica.4 item 2 §FS-replica.13 item 6
+pub fn offered(s: &Scope, org: &Org) -> Offered {
+    let state = s.state.as_ref().expect("an offered scope has its state");
+    let past = s.receipted().map_or(1, |r| r + 1);
+    let kinds = match (&s.chain, &s.offer, &s.ended) {
+        (Some(c), Some(o), None) if o.seq >= past => c.kinds(past, o.seq),
+        _ => Vec::new(),
+    };
+    Offered {
+        scope: s.row.id.clone(),
+        epoch: state.epoch,
+        origin: s.chain.as_ref().map(Chain::head),
+        offer: s.offer.clone(),
+        sticky: match (state.sticky, org) {
+            (Some(c), _) => Some(Sticky {
+                code: Code::of(c),
+                fault: org.as_ref().map(|(_, f)| f.clone()),
+            }),
+            (None, Some((c, f))) => Some(Sticky {
+                code: Code::of(c),
+                fault: Some(f.clone()),
+            }),
+            (None, None) => None,
+        },
+        kinds: kinds.into_iter().map(KindName::of).collect(),
+    }
+}

@@ -168,8 +168,10 @@ impl Pair {
     }
 
     /// `histor --json replica send --config <this> --via <histor> replica
-    /// receive --enrollment <home's>`, with `env` set, not yet run.
+    /// receive --enrollment <home's>`, with `env` set, not yet run; the
+    /// origin's observations aged first, so its records have passed the hold.
     pub fn command(&self, env: &[(&str, &str)]) -> std::process::Command {
+        self.o.age();
         let mut cmd = self
             .o
             .env

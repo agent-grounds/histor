@@ -1,6 +1,7 @@
 //! The sender's judgement of home's state frames, against its own chain at
 //! the cut and its stored receipt, in a fixed order: regressed, diverged,
-//! behind, then a lost receipt taken up, then what to send. Home's word never
+//! behind, then a lost receipt taken up, then what to send, or `held` when
+//! home holds the offer and records past it wait. Home's word never
 //! moves the receipt past the offer, and a verdict that does not fit home's
 //! own head is a frame outside the protocol. §FS-replica.9 item 5
 //! §FS-replica.4 item 3
@@ -78,6 +79,8 @@ pub fn judge(s: &mut Scope, st: &State, dir: &StateDir) -> Result<Plan, Stop> {
     }
     let chain = s.chain.as_ref().expect("an unrefused scope has its chain");
     let cut = chain.head();
+    // Records past the offer wait on the hold or a unit's end. §FS-replica.9 item 7
+    let waits = cut.seq > s.offer.as_ref().map_or(0, |o| o.seq);
     let receipt = s.state.as_ref().and_then(|x| x.receipt.clone());
     let home = st.head.clone();
     if let Some(r) = &receipt {
@@ -116,7 +119,7 @@ pub fn judge(s: &mut Scope, st: &State, dir: &StateDir) -> Result<Plan, Stop> {
     match (send, st.verdict) {
         (true, Verdict::Send) => Ok(Plan::Send { from }),
         (false, Verdict::Noop) => {
-            s.ended = Some(Ended::ok(Status::Noop));
+            s.ended = Some(Ended::ok(if waits { Status::Held } else { Status::Noop }));
             Ok(Plan::Skip)
         }
         _ => Err(Stop::Violation),

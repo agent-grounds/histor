@@ -44,6 +44,7 @@ fn a_receipt_lost_after_commit_is_taken_up_by_the_next_run() {
     // The receive runs under a shell that marks when it has exited, so the
     // next run does not meet its session lock.
     let done = p.o.env.dir.join("received");
+    p.o.age();
     let mut cmd = p.o.env.command(&["--json", "replica", "send", "--config"]);
     cmd.arg(&p.o.config)
         .args([

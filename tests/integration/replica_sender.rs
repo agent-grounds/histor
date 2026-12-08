@@ -89,8 +89,16 @@ impl Origin {
         fs::write(&self.config, t).unwrap();
     }
 
-    /// `histor replica send --config <this>`, then `args`.
+    /// `histor replica send --config <this>`, then `args`, its observations
+    /// aged first, so every record already written has passed the hold.
     pub fn command(&self, args: &[&str]) -> Command {
+        self.age();
+        self.unaged(args)
+    }
+
+    /// `histor replica send --config <this>`, then `args`, with the
+    /// observations left as the sender wrote them.
+    pub fn unaged(&self, args: &[&str]) -> Command {
         let mut cmd = self.env.command(&["replica", "send", "--config"]);
         cmd.arg(&self.config).args(args);
         cmd

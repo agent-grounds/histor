@@ -13,6 +13,7 @@ mod exchange;
 pub mod frame;
 pub mod guard;
 pub mod hello;
+mod hold;
 mod judge;
 mod late;
 pub mod layout;
@@ -24,6 +25,8 @@ pub mod output;
 pub mod proto;
 pub mod receive;
 mod repair;
+pub mod resume;
+mod scope;
 pub mod send;
 mod serve;
 pub mod stage;
@@ -39,6 +42,8 @@ mod admit_tests;
 mod enroll_tests;
 #[cfg(test)]
 mod frame_tests;
+#[cfg(test)]
+mod hold_tests;
 #[cfg(test)]
 mod ledger_tests;
 #[cfg(test)]
