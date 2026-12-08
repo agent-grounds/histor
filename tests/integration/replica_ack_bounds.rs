@@ -1,0 +1,191 @@
+//! What bounds the sender's handling of acknowledgements
+//! (§FS-replica.10 item 6), against a scripted home: a statement it cannot
+//! write privately and a state it cannot store, the hello's 1024 echoes, a
+//! session's 1024 relayed statements and the time a session verifies for.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+use serde_json::{json, Value};
+
+use crate::common::canonical;
+use crate::replica_acks::{ack, captured, closed, digest, intent, keyed, read_scope, relayed};
+use crate::replica_acks::{relaying, signed, verifier, verify_with};
+use crate::replica_peer::script;
+use crate::replica_sender::*;
+
+/// An origin whose scope has an erase-intent, verified with the synthetic
+/// verifier: the origin, its scope id, the intent and a well-signed
+/// acknowledgement of it.
+fn origin(tag: &str) -> (Origin, String, String, Value) {
+    let o = Origin::new(tag);
+    verify_with(&o, &verifier());
+    let x = captured(&o, b"TOKEN=SYNTHETIC-BOUNDS\n");
+    let a = intent(&o, &[&x]);
+    let good = canonical(&ack(&o.scope, "1", &a, &digest(&[&x]), "live_removed"));
+    let s = o.scope.clone();
+    (o, s, a, signed(&good))
+}
+
+/// A verifier that appends a line to the file `HISTOR_TEST_COUNT` names
+/// each time it runs, then runs `then`.
+fn counting(then: &str) -> String {
+    script(&format!(
+        "#!/bin/sh\necho ran >> \"$HISTOR_TEST_COUNT\"\n{then}\n"
+    ))
+}
+
+/// `send --stdio` whose verifier counts its runs in `count`, with `env`.
+fn counted(o: &Origin, count: &std::path::Path, env: &[(&str, &str)]) -> Peer {
+    let mut cmd = o.command(&["--stdio"]);
+    cmd.env("HISTOR_TEST_COUNT", count)
+        .envs(env.iter().copied());
+    Peer::spawn(cmd)
+}
+
+/// A statement the sender cannot write in its state directory is one whose
+/// verifier never ran: `not_run`, and no fault.
+#[test]
+fn a_statement_it_cannot_write_privately_never_ran() {
+    let (o, s, a, good) = origin("acks-private");
+    fs::create_dir_all(&o.state).unwrap();
+    fs::write(o.state.join("verify"), b"not a directory\n").unwrap();
+    let mut p = o.stdio(&[]);
+    p.expect(HELLO);
+    p.send(STATE, &relaying(&s, "noop", head_of(2, &a), vec![good]));
+    let r = closed(p, &o, 0);
+    assert_eq!(r["acks_rejected"], json!(1));
+    assert_eq!(o.stored()["rejected"], json!([keyed(&a, "not_run")]));
+    assert!(!o.state.join("faults.json").exists());
+}
+
+/// A verified acknowledgement whose state cannot be stored ends the scope
+/// `io_failed`, and since it was never stored, no hello echoes it.
+#[test]
+fn an_acknowledgement_it_cannot_store_ends_io_failed_and_is_never_echoed() {
+    let (o, s, a, good) = origin("acks-unstored");
+    let mut p = o.stdio(&[]);
+    p.expect(HELLO);
+    p.send(STATE, &relaying(&s, "noop", head_of(2, &a), vec![]));
+    closed(p, &o, 0);
+    let dir = o.state.join("scopes").join(&s);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let mut p = o.stdio(&[]);
+    p.expect(HELLO);
+    p.send(STATE, &relaying(&s, "noop", head_of(2, &a), vec![good]));
+    p.expect(NEXT);
+    p.expect(BYE);
+    let exit = p.finish().0;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(exit, 1);
+    let r = o.logged().remove(0);
+    assert_eq!(
+        (&r["status"], &r["code"]),
+        (&json!("failed"), &json!("io_failed"))
+    );
+    let mut p = o.stdio(&[]);
+    assert_eq!(
+        p.expect(HELLO)["acked"],
+        json!([]),
+        "nothing stored to echo"
+    );
+    p.send(STATE, &relaying(&s, "noop", head_of(2, &a), vec![]));
+    closed(p, &o, 0);
+    assert_eq!(o.stored()["intents"][0]["ack"], Value::Null);
+}
+
+/// A hello echoes at most 1024 entries; only those it carried leave `echo`,
+/// and the rest wait for a later hello.
+#[test]
+fn a_hello_echoes_at_most_1024_and_the_rest_wait() {
+    let o = Origin::new("acks-echo-cap");
+    let entry = |i: usize| json!({"epoch": "1", "intent": format!("record:{i:064x}")});
+    let state = json!({
+        "schema": "histor.sender-state.v1", "epoch": "1", "receipt": null, "sticky": null,
+        "intents": [], "echo": (0..1025).map(entry).collect::<Vec<_>>(), "rejected": [],
+        "capacity": {"record_bytes": "0", "policy": null},
+    });
+    let dir = o.state.join("scopes").join(&o.scope);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("state.json"), canonical(&state)).unwrap();
+    let mut p = o.stdio(&[]);
+    let acked = p.expect(HELLO)["acked"].as_array().unwrap().clone();
+    assert_eq!(acked.len(), 1024);
+    assert_eq!(acked[1023]["intent"], entry(1023)["intent"]);
+    p.send(
+        STATE,
+        &crate::replica_sender::state(&o.scope, "noop", Value::Null),
+    );
+    closed(p, &o, 0);
+    assert_eq!(o.stored()["echo"], json!([entry(1024)]));
+}
+
+/// State frames that relay more than 1024 acknowledgements in one session
+/// break the protocol, found before any is verified: the frame that passes
+/// the count ends its scope `protocol_violation`, and the rest `refused`.
+#[test]
+fn more_than_1024_acknowledgements_in_a_session_break_the_protocol() {
+    let o = Origin::new("acks-session-cap");
+    let mut rows = vec![("work".to_string(), o.scope.clone(), o.vault.clone())];
+    for i in 2..=5 {
+        let v = o.env.init(&format!("s{i}"));
+        rows.push((format!("s{i}"), read_scope(&v), v));
+    }
+    let refs: Vec<(&str, &str, &std::path::Path)> = rows
+        .iter()
+        .map(|(n, s, v)| (n.as_str(), s.as_str(), v.as_path()))
+        .collect();
+    o.configure(&refs, "");
+    verify_with(&o, &counting("exit 0"));
+    let count = o.env.dir.join("count");
+    let mut p = counted(&o, &count, &[]);
+    let hello = p.expect(HELLO);
+    let offered: Vec<String> = hello["scopes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["scope"].as_str().unwrap().to_string())
+        .collect();
+    let junk: Vec<Value> = (0..256).map(|_| relayed(b"x", b"y")).collect();
+    for s in &offered {
+        p.send(STATE, &relaying(s, "noop", Value::Null, junk.clone()));
+    }
+    assert_eq!(p.finish().0, 1);
+    let results = o.logged();
+    let of = |s: &str| {
+        results
+            .iter()
+            .find(|r| r["scope"] == json!(s))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(of(&offered[4])["detail"], json!("protocol_violation"));
+    assert_eq!(of(&offered[0])["code"], json!("replica_refused"));
+    assert!(!count.exists(), "no verifier ran");
+}
+
+/// A session verifies its acknowledgements within its budget, scaled here:
+/// the verifier still running when it is spent is stopped, and it and every
+/// one after it never ran, none a fault.
+#[cfg(feature = "failpoints")]
+#[test]
+fn a_session_verifies_its_acknowledgements_within_its_budget() {
+    let (o, s, a, good) = origin("acks-budget");
+    verify_with(&o, &counting("exec sleep 30"));
+    let count = o.env.dir.join("count");
+    let started = std::time::Instant::now();
+    let mut p = counted(&o, &count, &[("HISTOR_FAILPOINT", "timers=40")]);
+    p.expect(HELLO);
+    let acks = vec![good.clone(), good.clone(), good.clone(), good];
+    p.send(STATE, &relaying(&s, "noop", head_of(2, &a), acks));
+    let r = closed(p, &o, 0);
+    assert!(started.elapsed().as_secs() < 20, "stopped at the budget");
+    assert_eq!(r["acks_rejected"], json!(4));
+    assert_eq!(o.stored()["rejected"], json!(vec![keyed(&a, "not_run"); 4]));
+    assert_eq!(
+        fs::read_to_string(&count).unwrap(),
+        "ran\n",
+        "the first alone ran"
+    );
+    assert!(!o.state.join("faults.json").exists());
+}

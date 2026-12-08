@@ -26,7 +26,7 @@ pub use super::scope::Scope;
 use super::scope::{self, offered, prepare, stick, Org};
 use super::state::StateDir;
 use super::transport::{Broken, Transport};
-use super::{ack_verify, exchange, faults, repair};
+use super::{ack_verify, acks, exchange, faults, repair};
 use crate::store::canonical;
 
 /// How the protocol travels. §FS-replica.1 item 1
@@ -219,11 +219,16 @@ fn session(
         acked: acked.clone(),
     };
     t.send_json(Type::Hello, &hello.to_value())?;
-    let mut states = Vec::new();
+    let (mut states, mut relayed) = (Vec::new(), 0);
     for (n, &i) in offer.iter().enumerate() {
         *current = Some(i);
         let st = judge::recv_state(t, &scopes[i].row.id)?;
         if n > 0 && st.resume.is_some() {
+            return Err(Stop::Violation);
+        }
+        // No more acknowledgements in a session than home reads. §FS-replica.10 item 6
+        relayed += st.acks.len();
+        if relayed > acks::MAX_ACKS {
             return Err(Stop::Violation);
         }
         states.push(st);
@@ -236,14 +241,13 @@ fn session(
         *current = Some(i);
         plans.push(judge::judge(&mut scopes[i], st, dir)?);
     }
-    // Every acknowledgement is judged, and a fault recorded, before any unit.
-    // §FS-replica.10 item 6 §FS-replica.13 item 6
+    // Every acknowledgement is judged, within the session's budget, and a
+    // fault recorded, before any unit. §FS-replica.10 item 6 §FS-replica.13 item 6
+    let v = ack_verify::Verifying::start(&config.ack_verifier);
     let faulted: Vec<usize> = offer
         .iter()
         .zip(&states)
-        .filter(|(&i, st)| {
-            ack_verify::verify(&mut scopes[i], &st.acks, &acked, &config.ack_verifier, dir)
-        })
+        .filter(|(&i, st)| ack_verify::verify(&mut scopes[i], &st.acks, &acked, &v, dir))
         .map(|(&i, _)| i)
         .collect();
     faults::stick(scopes, &faulted, (&config.organization, faults), dir);

@@ -267,6 +267,10 @@ fn a_bad_signature_is_an_organization_fault_and_an_unrun_verifier_none() {
         !o.state.join("faults.json").exists(),
         "a verifier never run is no fault"
     );
+    assert!(
+        !o.state.join("verify").exists(),
+        "its pin is checked before any statement is written"
+    );
 
     let other = o.env.init("other");
     let t = read_scope(&other);

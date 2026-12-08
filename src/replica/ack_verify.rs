@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -28,6 +29,32 @@ pub const LIVE_REMOVED: &str = "live_removed";
 
 /// The most entries of a scope's `rejected`. §FS-replica.9 item 6
 pub const MAX_REJECTED: usize = 256;
+
+/// How long a session's acknowledgements are verified, together: half the
+/// 120 s home waits for progress. §FS-replica.10 item 6 §FS-replica.13 item 1
+pub const BUDGET: Duration = Duration::from_secs(60);
+
+/// A session's verification: the pinned `ack_verifier`, whether its bytes
+/// were its pin when the session began verifying, and when its
+/// [`BUDGET`], scaled in a `failpoints` build, is spent.
+/// §FS-replica.10 item 6
+pub struct Verifying<'a> {
+    pin: &'a str,
+    pinned: bool,
+    until: Instant,
+}
+
+impl<'a> Verifying<'a> {
+    /// Starts verifying a session's acknowledgements with `pin`, checked
+    /// once, before any statement is written.
+    pub fn start(pin: &'a str) -> Verifying<'a> {
+        Verifying {
+            pin,
+            pinned: verifier::pinned(pin),
+            until: Instant::now() + crate::failpoint::scaled(BUDGET),
+        }
+    }
+}
 
 /// An acknowledgement's key: its epoch and intent.
 type Key = (u64, RecordId);
@@ -206,17 +233,21 @@ fn private(a: &Relayed, dir: &StateDir) -> io::Result<PathBuf> {
 }
 
 /// One acknowledgement checked in order: written privately, its verifier
-/// run, then its shape and its bindings to `scope`'s `intents`.
-/// §FS-replica.10 item 6 §FS-replica.2 item 4
+/// run, then its shape and its bindings to `scope`'s `intents`. A verifier
+/// whose bytes were not its pin, or a session whose budget is spent before
+/// or while it runs, never ran. §FS-replica.10 item 6 §FS-replica.2 item 4
 fn check(
     a: &Relayed,
     scope: &ScopeId,
     state: &ScopeState,
-    verifier: &str,
+    v: &Verifying,
     dir: &StateDir,
 ) -> Result<Ack, Why> {
+    if !v.pinned || Instant::now() >= v.until {
+        return Err(Why::NotRun);
+    }
     let path = private(a, dir).map_err(|_| Why::NotRun)?;
-    match verifier::run(verifier, &path, Env::Inherited) {
+    match verifier::run_until(v.pin, &path, Env::Inherited, v.until) {
         Auth::NotRun => return Err(Why::NotRun),
         Auth::Rejected => return Err(Why::Signature),
         Auth::Accepted => {}
@@ -257,7 +288,7 @@ pub fn verify(
     s: &mut Scope,
     acks: &[Relayed],
     sent: &[Acked],
-    verifier: &str,
+    v: &Verifying,
     dir: &StateDir,
 ) -> bool {
     let id = s.row.id.clone();
@@ -273,7 +304,7 @@ pub fn verify(
         .retain(|e| key(e).is_none_or(|k| !gone.contains(&k)));
     let (mut rejected, mut count, mut fault) = (Vec::new(), 0, false);
     for a in acks {
-        match check(a, &id, state, verifier, dir) {
+        match check(a, &id, state, v, dir) {
             Ok(ack) => passed(state, ack),
             Err(why) => {
                 count += 1;
