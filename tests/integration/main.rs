@@ -41,6 +41,7 @@ mod replica_send_limits;
 mod replica_send_repair;
 mod replica_sender;
 mod replica_session;
+mod replica_status;
 #[cfg(feature = "failpoints")]
 mod replica_timers;
 mod replica_verdict;

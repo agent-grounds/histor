@@ -32,6 +32,7 @@ mod serve;
 pub mod stage;
 pub mod state;
 pub mod state_frame;
+pub mod status;
 mod transport;
 mod unit;
 mod verdict;

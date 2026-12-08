@@ -1,6 +1,6 @@
 //! The organization's faults and `histor.resume.v1` (§FS-replica.13 item 6,
 //! §FS-replica.9 item 6): a request home may not make records a fault the
-//! hello carries; only a resume signed under
+//! hello carries and status shows; only a resume signed under
 //! `histor-control` that names this organization and that fault, relayed
 //! in the first state frame, clears it, for the runs after; and no resume
 //! clears a scope's own `origin_rewritten` or `replica_home_regressed`.
@@ -15,6 +15,7 @@ use crate::replica_hold::{failed_run, quiet};
 use crate::replica_observe::ago;
 use crate::replica_peer::script;
 use crate::replica_sender::*;
+use crate::replica_status::status;
 
 /// A synthetic `control_verifier`: it accepts a statement whose `.sig`
 /// holds `histor-control:` and its SHA-256, the namespace a pinned program
@@ -87,7 +88,7 @@ fn planted(o: &Origin) -> String {
 }
 
 /// A forbidden need makes the organization sticky: the hello carries the
-/// fault id and no unit is offered. A resume
+/// fault id, status shows the entry, and no unit is offered. A resume
 /// naming another fault, another organization, or signed under another
 /// namespace changes nothing; the right one clears the fault for the next
 /// run, which sends.
@@ -113,6 +114,11 @@ fn only_a_resume_of_this_fault_clears_the_organization() {
         (1, &json!("request"))
     );
     let fault = sha256(&canonical(&entries[0]));
+    let s = status(&o);
+    assert_eq!(
+        (&s["fault"], &s["faults"][0]["id"]),
+        (&json!(fault), &json!(fault))
+    );
 
     let sticky = json!({"code": "replica_refused", "fault": fault});
     for (org, f, ns) in [
@@ -135,6 +141,7 @@ fn only_a_resume_of_this_fault_clears_the_organization() {
     );
     assert_eq!(o.logged()[0]["code"], "replica_refused");
     assert!(!o.state.join("faults.json").exists(), "cleared");
+    assert_eq!(status(&o)["fault"], Value::Null);
 
     let mut p = o.stdio(&[]);
     let hello = p.expect(HELLO);
@@ -180,5 +187,6 @@ fn no_resume_clears_a_scopes_own_code() {
             assert_eq!(hello["sticky"], json!({"code": code, "fault": null}));
             assert_eq!(o.logged()[0]["code"], code);
         }
+        assert_eq!(status(&o)["sticky"], code);
     }
 }

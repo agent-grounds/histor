@@ -1,12 +1,12 @@
 //! `histor replica receive [--enrollment FILE]`, the home's forced command,
-//! and `send`, the origin's; `status` and `erase-confirm` follow with their
-//! slices. §FS-replica.1 §AR-replica
+//! `send`, the origin's, and `status`, its local state; `erase-confirm`
+//! follows with its slice. §FS-replica.1 §AR-replica
 
 use std::ffi::OsString;
 use std::io::{BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use clap::Subcommand;
 
@@ -21,7 +21,7 @@ use crate::replica::output::{self, Report};
 use crate::replica::proto::Code;
 use crate::replica::send::{self, Form as Over};
 use crate::replica::state::{Refusal, StateDir};
-use crate::replica::{receive, stage};
+use crate::replica::{receive, stage, status};
 use crate::store::canonical;
 
 const OP: &str = "replica";
@@ -59,6 +59,13 @@ pub enum Form {
         #[arg(long, value_name = "DURATION")]
         hold: Option<String>,
     },
+    /// Print each configured scope's local sender state: heads, hold, receipt, faults.
+    Status {
+        /// The sender's configuration, a root-installed histor.sender.v1 file.
+        // §FS-replica.9 item 9
+        #[arg(long, value_name = "FILE")]
+        config: PathBuf,
+    },
 }
 
 /// `receive` takes none of the global options but `--offline`, since it
@@ -73,9 +80,9 @@ pub fn refuse_globals(a: &Args, g: &Cli) -> Option<ErrorEnv> {
         {
             refuse("replica receive takes no --scope, --store, --format or --json")
         }
-        Form::Send { .. } if g.store.is_some() => {
-            refuse("replica send reads its vaults from the configuration, never --store")
-        }
+        Form::Send { .. } | Form::Status { .. } if g.store.is_some() => refuse(
+            "replica send and status read their vaults from the configuration, never --store",
+        ),
         _ => None,
     }
 }
@@ -92,6 +99,7 @@ pub fn run(g: &Global, a: Args) -> Outcome {
             stdio,
             hold,
         } => send_on(g, &config, via, stdio, hold.as_deref()),
+        Form::Status { config } => status_on(g, &config),
     }
 }
 
@@ -195,6 +203,32 @@ fn rows<'c>(g: &Global, c: &'c Config) -> Result<Vec<&'c Row>, ErrorEnv> {
         let d = "--scope names no row of the configuration";
         ErrorEnv::new(OP, "scope_unknown", d).with_exit(2)
     })
+}
+
+/// Runs `status`: the configuration and the scope as send reads them,
+/// then the state directory read without its lock, and one status per
+/// scope; a state file that cannot be read is `io_failed`.
+/// §FS-replica.9 item 9
+fn status_on(g: &Global, path: &Path) -> Outcome {
+    let c = match configured(path) {
+        Ok(c) => c,
+        Err(e) => return Outcome::refuse(e),
+    };
+    let rows = match rows(g, &c) {
+        Ok(r) => r,
+        Err(e) => return Outcome::refuse(e),
+    };
+    let dir = match StateDir::peek(&c.state) {
+        Ok(d) => d,
+        Err(d) => return usage(d),
+    };
+    match status::report(&c, &rows, dir.as_ref(), SystemTime::now()) {
+        Ok(values) => Outcome::answer(values.iter().flat_map(|v| emit(g, v)).collect()),
+        Err(()) => {
+            let d = "a file of the state directory cannot be read";
+            Outcome::refuse(ErrorEnv::new(OP, "io_failed", d).with_exit(1))
+        }
+    }
 }
 
 /// The one error a forced command leaves: the first failing scope's code,

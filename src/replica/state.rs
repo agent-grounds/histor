@@ -182,6 +182,26 @@ impl StateDir {
         })
     }
 
+    /// Opens `root` to read it, as `status` does: no lock taken and nothing
+    /// created, its files read as its owner's. `None` when it does not
+    /// exist; one that is not a directory, or that is group- or
+    /// world-writable, is `usage`. §FS-replica.9 item 9
+    pub fn peek(root: &Path) -> Result<Option<StateDir>, &'static str> {
+        let meta = match fs::symlink_metadata(root) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("the state directory cannot be read"),
+            Ok(m) => m,
+        };
+        if !meta.is_dir() || meta.mode() & 0o022 != 0 {
+            return Err("the state directory is not a directory, or is group- or world-writable");
+        }
+        Ok(Some(StateDir {
+            root: root.to_path_buf(),
+            uid: meta.uid(),
+            _lock: None,
+        }))
+    }
+
     fn scope_dir(&self, id: &ScopeId) -> PathBuf {
         self.root.join("scopes").join(id.hex())
     }
@@ -205,6 +225,11 @@ impl StateDir {
         (self.open_file(path)?)
             .map(|f| safe::read_capped(f, CAP))
             .transpose()
+    }
+
+    /// Opens a file directly under the root as the others are read.
+    pub fn open_root(&self, name: &str) -> io::Result<Option<File>> {
+        self.open_file(&self.root.join(name))
     }
 
     /// A scope's state: the stored one, or a fresh one at epoch 1. A state

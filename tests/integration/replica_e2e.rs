@@ -168,6 +168,8 @@ fn a_refused_unit_leaves_home_as_it_was() {
     assert_eq!(r["detail"], json!({ "policy": unpinned }));
     assert_eq!(r["receipt"], second);
     assert_eq!(p.o.stored()["capacity"]["policy"], unpinned);
+    let shown = crate::replica_status::status(&p.o);
+    assert_eq!(shown["policy"], unpinned, "status shows the refused policy");
     assert_eq!(tree_hash(&p.epoch()), before, "home is left as it was");
     let lines = [
         event("offered", "send"),
