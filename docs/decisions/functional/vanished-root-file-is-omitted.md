@@ -8,9 +8,10 @@ it refuses nothing, needs no `--allow-loss`, and adds no `loss` gap. A file
 that exists but cannot be read is still lost, and a disposal, the roots it
 holds included, a session's tree and an archive stay strict. So does a file
 the record's rows are read from, when it is gone at staging: a plan at the
-root's top, an invocation record, and a start record, an evidence object or
-a spawn record, the root's own or under `.panta/`. It refuses with
-`inventory_changed`, as before.
+root's top, an invocation record, and a start record an invocation record
+of the walk names, an evidence object named by its hash or a spawn record,
+the root's own or under `.panta/`. It refuses with `inventory_changed`, as
+before.
 [§FS-workspace.3](../../../requirements.md#3-loss) [§FS-append.1](../../../requirements.md#1-order) step 4
 
 **Why.** A root is kept while its run is live: by the run's own keeps and by
@@ -35,10 +36,19 @@ walk found, before the lock. A file that vanishes later leaves those rows
 behind: omitting an evidence object at staging would leave `rhei-prompts`
 `present` for bytes held nowhere, and a root removed with `rm -rf` while the
 keep waited answered `held` and traced `complete` with nothing of it in the
-vault. Those files are written once by rhei and never renamed away while it
+vault. rhei never renames those files away or deletes them while it
 runs, so refusing on them costs a running plan nothing, while a temporary
 file, a rotated log or a dashboard, from which no row is read, still only
-leaves the record. Reading the rows again under the lock was rejected: it
+leaves the record. Two files rhei does move are therefore not among them.
+rhei stores every prompt and config under a temporary name in the object
+directory, `.<hash>.<uuid>.tmp`, and renames it to its hash: every agent
+start writes one, so the directory's prefix alone would refuse the
+commonest write of a live run, and only a name of 64 lowercase hex digits
+is an object. And rhei deletes the start record of a spawn that never
+started, as one interrupted before it or whose launcher could not be
+executed: no invocation record names it and the objects it names stay,
+so no row is stated from bytes the record lacks, and only a start record an
+invocation record of the walk names refuses. Reading the rows again under the lock was rejected: it
 would read every record twice for a race this narrow, and the call that
 refuses is retried by the next sync. A disposal's roots are part of what it
 is about to delete, so they are held as strictly as its boundary: the

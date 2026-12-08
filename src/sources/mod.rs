@@ -5,6 +5,7 @@ pub mod capture;
 pub mod forge;
 pub mod native;
 pub mod panta;
+pub mod pinned;
 pub mod revisions;
 pub mod rhei;
 pub mod scope;

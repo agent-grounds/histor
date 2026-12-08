@@ -309,6 +309,7 @@ fn root_part(root: &Root, naming: &Naming) -> Result<(Part, Vec<Failure>), Error
     // A live root's file gone by the time it is staged is omitted.
     // §DF-vanished-root-file-is-omitted
     p.live = true;
+    p.pinned = inv.pinned;
     p.files = inv.files;
     p.omitted = inv.omitted;
     p.coverage = inv.coverage;

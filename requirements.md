@@ -2699,12 +2699,16 @@ live run's renamed or removed temporary file is, is no loss and refuses
 nothing: it is held nowhere, named in `omitted` with reason `vanished`, and
 the call holds the rest. A file the record's rows are read from is the
 exception to that: a `*.rhei.md` plan at the root's top, an invocation
-record, and a start record, an evidence object or a spawn record, the
+record, and a start record an invocation record of the walk names, an
+evidence object named by its 64 lowercase hex digits or a spawn record, the
 root's own or a Panta member's under `.panta/`, that is gone when it is
 staged refuses with `inventory_changed`, so a record never states a row
 from bytes it does not hold and a root removed under the keep is never a
 receipt; one gone at the walk is simply not read, and the rows are read
-from what the walk found. A file of the root that is there but cannot be read
+from what the walk found. An object's temporary name, which rhei renames to
+the hash once it is written, and the start record of a spawn that never
+started, which rhei deletes and no invocation record names, are no such
+file. A file of the root that is there but cannot be read
 is still lost, and a disposal, its roots included, a session and an
 archive stay strict: what vanishes from them refuses as above.
 [§DF-vanished-root-file-is-omitted](docs/decisions/functional/vanished-root-file-is-omitted.md#df-vanished-root-file-is-omitted-a-rhei-roots-file-gone-before-it-is-read-is-omitted-not-lost)

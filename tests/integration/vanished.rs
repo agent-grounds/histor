@@ -175,6 +175,71 @@ fn a_file_the_rows_are_read_from_refuses_when_it_vanishes() {
     assert_eq!(head(&vault), before);
 }
 
+/// §FS-workspace.3 §FS-append.1 step 4 §DF-vanished-root-file-is-omitted:
+/// what a running rhei moves away under a keep is no file the rows are read
+/// from. An evidence object's temporary, renamed to its hash, and the start
+/// record of a spawn that never started, which rhei deletes and no
+/// invocation record names, are omitted as `vanished`; a start record an
+/// invocation record names still refuses.
+#[test]
+fn what_rhei_moves_away_under_a_keep_is_omitted() {
+    if !Path::new("/proc/locks").is_file() {
+        return;
+    }
+    let env = Env::new("vanished-rhei");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(
+        &plans.join("p1"),
+        "s-1",
+        &env.dir.join("sessions/s-1.jsonl"),
+    );
+    env.scope("demo", &[&plans], &[], &[]);
+    let vault = env.vault("demo");
+    let dir = root.to_str().unwrap();
+    let bytes = b"the next prompt\n";
+    let h = crate::common::sha256(bytes);
+    let objects = root.join("runtime/evidence/objects/sha256");
+    let tmp = objects.join(format!(".{h}.0f8c2b1e-9d3a-4c5e-8f7b-1a2b3c4d5e6f.tmp"));
+    fs::write(&tmp, bytes).unwrap();
+    let args = ["--json", "keep", "--scope", "demo", dir];
+    let r = around(&env, &vault, &args, || {
+        fs::rename(&tmp, objects.join(&h)).unwrap()
+    });
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held", "{v}");
+    let top = v["items"][0]["target"].as_str().unwrap();
+    let top = top.replace('%', "%25").replace('/', "%2F");
+    let name = tmp.file_name().unwrap().to_str().unwrap();
+    let gone = format!("{top}/runtime/evidence/objects/sha256/{name}");
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    assert!(omitted(&b).contains(&(gone, "vanished".into())), "{b}");
+
+    let runs = root.join("runtime/evidence/runs/r2");
+    fs::create_dir_all(&runs).unwrap();
+    let start = |id: &str| format!(r#"{{"kind":"agent","invocation_id":"{id}"}}"#);
+    let abandoned = runs.join("a.start.json");
+    fs::write(&abandoned, start("t::s::move-1::attempt-1")).unwrap();
+    let args = ["--json", "keep", "--scope", "demo", "--all"];
+    let r = around(&env, &vault, &args, || fs::remove_file(&abandoned).unwrap());
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    let gone = format!("{top}/runtime/evidence/runs/r2/a.start.json");
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    assert!(omitted(&b).contains(&(gone, "vanished".into())), "{b}");
+
+    let named = runs.join("n.start.json");
+    fs::write(&named, start("t::s::move-2::attempt-1")).unwrap();
+    let rec = r#"{"agent":"claude-code","invocation_id":"t::s::move-2::attempt-1"}"#;
+    fs::write(root.join("runtime/accounting/invocations/i2.json"), rec).unwrap();
+    let before = head(&vault);
+    let args = ["--json", "keep", "--scope", "demo", dir];
+    let r = around(&env, &vault, &args, || fs::remove_file(&named).unwrap());
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(code(&r), "inventory_changed", "{}", r.out());
+    assert_eq!(head(&vault), before);
+}
+
 /// §FS-workspace.3 §FS-workspace.2 item 2 §DF-vanished-root-file-is-omitted:
 /// a disposal holds its roots as strictly as its boundary. A root committed
 /// in the worktree is held by its root part alone, and a file of it gone

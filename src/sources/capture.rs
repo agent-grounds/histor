@@ -15,7 +15,7 @@ use std::time::SystemTime;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::rhei::{rows_read_from, VANISHED};
+use super::rhei::VANISHED;
 use crate::git;
 use crate::model::ids::{hex, ObjectId, RecordId, WorkId};
 use crate::model::trees::{check_omissions, omission, path_field, Entry, Mode, Tree};
@@ -133,7 +133,9 @@ fn stage_part(txn: &Txn<'_>, p: &mut Part) -> Result<Vec<Option<Staged>>, Error>
         let s = match &f.body {
             Body::Path(path) if p.live => match open(path) {
                 Ok(file) => Some(txn.stage(file)?),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !rows_read_from(&f.path) => {
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::NotFound && !p.pinned.contains(&f.path) =>
+                {
                     p.omitted.push((f.path, VANISHED.into()));
                     continue;
                 }
@@ -216,9 +218,11 @@ pub struct Part {
     /// §FS-trace.5 §DF-role-is-not-a-verdict
     pub reviews: Vec<Value>,
     /// A live rhei root's: a file gone when it is staged is omitted as
-    /// `vanished` rather than refusing. §FS-workspace.3
-    /// §DF-vanished-root-file-is-omitted
+    /// `vanished` rather than refusing, unless it is `pinned`.
+    /// §FS-workspace.3 §DF-vanished-root-file-is-omitted
     pub live: bool,
+    /// The files a live root's rows are read from. §DF-vanished-root-file-is-omitted
+    pub pinned: BTreeSet<Vec<u8>>,
 }
 
 impl Part {
@@ -240,6 +244,7 @@ impl Part {
             findings: Vec::new(),
             reviews: Vec::new(),
             live: false,
+            pinned: BTreeSet::new(),
         }
     }
 }
