@@ -35,6 +35,13 @@ fn two_units_are_sent_and_each_receipt_is_stored() {
     p.send(STATE, &state(&o.scope, "send", Value::Null));
     for (seq, id) in [(1, &r1), (2, &r2)] {
         assert_eq!(p.record(), o.record_bytes(id));
+        if seq == 2 {
+            assert_eq!(
+                o.stored()["receipt"],
+                head_of(1, &r1),
+                "stored before unit 2"
+            );
+        }
         let rec = read_record(&o.vault, id);
         let objects: Vec<Value> = rec["objects"].as_array().unwrap().clone();
         let need: Vec<&Value> = match seq {

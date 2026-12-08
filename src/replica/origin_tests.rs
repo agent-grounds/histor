@@ -151,3 +151,25 @@ fn a_chain_rewritten_under_the_cut_is_origin_rewritten() {
     let got = c2.reread(&o);
     assert_eq!(got, Err(Fault::Rewritten { truncated: false }));
 }
+
+/// §FS-replica.5 item 2: a record past the cut whose `seq` skips ahead of
+/// its parent's is refused when `HEAD` is read again, and nothing of it is
+/// indexed, so no unit reaches past the chain.
+#[test]
+fn a_record_past_the_cut_that_skips_a_seq_is_refused() {
+    let f = Fixture::new("origin-skip");
+    let o = f.origin(f.uid);
+    let r1 = f.capture(b"one");
+    let mut c = Chain::read(&o, &f.scope).unwrap();
+    let (mut r, _) = records::read(&f.store.vault, &r1).unwrap();
+    r.seq += 40;
+    r.parent = Some(r1.clone());
+    let (id, bytes) = r.encode();
+    let path = records::path(&f.store.vault, &id);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, bytes).unwrap();
+    fs::write(chain::head_path(&f.store.vault), format!("{id}\n")).unwrap();
+    assert_eq!(c.reread(&o), Err(Fault::Unreadable));
+    assert_eq!(c.head().seq, 1, "nothing was indexed");
+    assert_eq!(c.unit(1, 1), Some((1, 1)));
+}

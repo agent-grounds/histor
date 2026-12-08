@@ -17,7 +17,7 @@ use crate::replica_sender::*;
 /// Ends a session home broke: the sender sends nothing more and exits 1
 /// with `replica_refused`, the scope's result names the violation, and
 /// `marker` appears in nothing the sender wrote.
-fn violated(o: &Origin, mut p: Peer, marker: &str) {
+pub fn violated(o: &Origin, mut p: Peer, marker: &str) {
     assert!(p.next().is_none(), "nothing is sent after a violation");
     let (code, err) = p.finish();
     assert_eq!(code, 1);
@@ -187,6 +187,65 @@ fn a_sender_killed_at_any_step_resumes_with_no_duplicate() {
             p.unit(&o, &[(1, &r1)], &mut have);
         }
         p.unit(&o, &[(2, &r2)], &mut have);
+        p.expect(NEXT);
+        p.expect(BYE);
+        assert_eq!(p.finish().0, 0, "{point}");
+        assert_eq!(o.stored()["receipt"], head_of(2, &r2), "{point}");
+    }
+}
+
+/// §FS-replica.5 item 6 §FS-replica.14 item 5: with unit 1's receipt
+/// stored, a sender killed at any step of unit 2 leaves that receipt
+/// decodable, and the next run resumes from it, or from home's head when
+/// home committed unit 2, with no record sent twice.
+#[cfg(feature = "failpoints")]
+#[test]
+fn a_crash_in_the_second_unit_keeps_the_first_receipt() {
+    for point in [
+        "send.between_object_and_commit",
+        "send.after_commit_before_receipt_read",
+        "send.after_receipt_read_before_state",
+        "send.mid_state_rename",
+    ] {
+        let o = Origin::new("hostile-crash-two");
+        let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
+        let mut have = BTreeSet::new();
+        let mut p = started(&o);
+        p.send(STATE, &state(&o.scope, "send", Value::Null));
+        p.unit(&o, &[(1, &r1)], &mut have);
+        p.expect(NEXT);
+        p.expect(BYE);
+        assert_eq!(p.finish().0, 0);
+        let r2 = append(&o.vault, &[WORK_A], Some(b"two\n"));
+        let mut cmd = o.command(&["--stdio"]);
+        cmd.env("HISTOR_FAILPOINT", point);
+        let mut p = Peer::spawn(cmd);
+        p.expect(HELLO);
+        p.send(STATE, &state(&o.scope, "send", head_of(1, &r1)));
+        let committed = point != "send.between_object_and_commit";
+        match committed {
+            true => drop(p.unit(&o, &[(2, &r2)], &mut have.clone())),
+            false => {
+                assert_eq!(p.record(), o.record_bytes(&r2));
+                p.send(NEED, &json!({"ids": []}));
+            }
+        }
+        p.aborted();
+        assert_eq!(o.stored()["receipt"], head_of(1, &r1), "{point}");
+
+        let mut p = started(&o);
+        let home = if committed {
+            head_of(2, &r2)
+        } else {
+            head_of(1, &r1)
+        };
+        p.send(
+            STATE,
+            &state(&o.scope, if committed { "noop" } else { "send" }, home),
+        );
+        if !committed {
+            p.unit(&o, &[(2, &r2)], &mut have);
+        }
         p.expect(NEXT);
         p.expect(BYE);
         assert_eq!(p.finish().0, 0, "{point}");

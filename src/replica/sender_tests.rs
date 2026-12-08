@@ -186,3 +186,92 @@ fn a_result_is_typed_and_the_exit_follows_the_worst_scope() {
         1
     );
 }
+
+/// §FS-replica.9 item 1: a missing key and a 257th row are `usage`.
+#[test]
+fn a_missing_key_or_a_257th_row_is_refused() {
+    let no_state = text("", &[("w", 'a')]).replace("state = \"/var/lib/histor-sender\"\n", "");
+    assert_eq!(
+        parse(&no_state),
+        Err(Invalid("a key is missing or unknown"))
+    );
+    let mut many = text("", &[]);
+    for i in 0..257 {
+        many.push_str(&format!(
+            "[[scope]]\nname = \"s{i}\"\nid = \"{i:032x}\"\nvault = \"/v/{i}\"\n"
+        ));
+    }
+    assert_eq!(
+        parse(&many),
+        Err(Invalid("it names no scope, or more than 256"))
+    );
+}
+
+/// §FS-replica.9 item 6: a state path that is a file or a symlink to a
+/// directory, or a `lock` that is no regular file, is `usage`; each
+/// directory the sender makes is 0755 and each file it writes 0644.
+#[test]
+fn the_state_directory_refuses_what_is_not_its_own_and_sets_its_modes() {
+    let t = TempDir::new("sender-state-refusals");
+    let p = Process::current();
+    let file = t.0.join("file");
+    fs::write(&file, b"").unwrap();
+    let real = t.0.join("real");
+    fs::create_dir(&real).unwrap();
+    let link = t.0.join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    for path in [&file, &link] {
+        let not_dir = Refusal::Usage("the state directory is not a directory");
+        assert_eq!(StateDir::open(path, &p).err(), Some(not_dir), "{path:?}");
+    }
+    fs::create_dir(real.join("lock")).unwrap();
+    assert!(matches!(
+        StateDir::open(&real, &p).err(),
+        Some(Refusal::Usage(_))
+    ));
+    let root = t.0.join("state");
+    let dir = StateDir::open(&root, &p).unwrap();
+    let id = ScopeId::from_hex(&"c".repeat(32)).unwrap();
+    dir.store(&id, &ScopeState::default()).unwrap();
+    dir.log("2026-01-01T00:00:00Z", &[json!({})]).unwrap();
+    dir.set_rotation(&id).unwrap();
+    let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let scope = root.join("scopes").join(id.hex());
+    for d in [root.clone(), root.join("scopes"), scope.clone()] {
+        assert_eq!(mode(&d), 0o755, "{d:?}");
+    }
+    for f in [
+        scope.join("state.json"),
+        root.join("log.jsonl"),
+        root.join("rotation"),
+        root.join("lock"),
+    ] {
+        assert_eq!(mode(&f), 0o644, "{f:?}");
+    }
+}
+
+/// §FS-replica.9 item 5: a code only the sender judges, coming from home,
+/// is `replica_refused`, so home never makes a scope rewritten or
+/// regressed; home's own transient failures stay `failed`.
+#[test]
+fn home_cannot_name_a_code_only_the_sender_judges() {
+    for code in [
+        "origin_rewritten",
+        "replica_home_regressed",
+        "transport_failed",
+        "origin_file_refused",
+    ] {
+        let e = Ended::home(code, Some(Detail::Limit(Limit::Unit)));
+        assert_eq!(
+            (e.status, e.code, e.detail),
+            (Status::Refused, Some("replica_refused"), None)
+        );
+    }
+    let e = Ended::home("lock_failed", None);
+    assert_eq!((e.status, e.code), (Status::Failed, Some("lock_failed")));
+    let e = Ended::home("unit_too_large", Some(Detail::Limit(Limit::Object)));
+    assert_eq!(
+        e,
+        Ended::code("unit_too_large", Some(Detail::Limit(Limit::Object)))
+    );
+}

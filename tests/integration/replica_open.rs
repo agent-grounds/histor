@@ -5,13 +5,16 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::symlink;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
-use crate::common::{append, head, object_path, record_path, sha256, WORK_A};
+use crate::common::{append, append_record, head, object_path, record_path, sha256, WORK_A};
 use crate::replica_sender::*;
 
 /// One session in which home asks for everything: the scope must end
@@ -175,8 +178,17 @@ fn an_object_rewritten_mid_read_is_object_mismatch() {
 /// each before any record frame, and again on the next run.
 #[test]
 fn crafted_frames_end_the_scope_before_any_record() {
-    let big = vec![0u8; (1 << 20) + 1];
-    let (o, _) = with_body("open-big", &big);
+    let o = Origin::new("open-big");
+    let big = pattern_object(&o.vault, (1 << 20) + 1, 0, None);
+    append_record(
+        &o.vault,
+        "capture",
+        &[WORK_A],
+        None,
+        Some(&big),
+        &[],
+        Value::Null,
+    );
     for _ in 0..2 {
         let r = ends_before_a_record(&o);
         refused(&r, "unit_too_large", json!({"limit": "object"}));
@@ -219,4 +231,84 @@ fn an_oversized_record_is_refused_on_every_run() {
             json!({"limit": "record"}),
         );
     }
+}
+
+/// §FS-replica.5 item 2: a needed object deleted with no erasure is
+/// `bytes_missing`, before any record frame.
+#[test]
+fn a_missing_object_no_erasure_withholds_is_bytes_missing() {
+    let (o, file) = with_body("open-missing", b"missing body\n");
+    fs::remove_file(&file).unwrap();
+    refused(&ends_before_a_record(&o), "bytes_missing", Value::Null);
+}
+
+/// `len` bytes of a fixed pattern, each XOR-ed with `xor`, read in pieces,
+/// so a large object costs the test process no buffer of its size: the
+/// bounded-memory tests read their own RSS through their child's.
+pub struct Pattern {
+    at: usize,
+    len: usize,
+    xor: u8,
+}
+
+impl Read for Pattern {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = buf.len().min(self.len - self.at);
+        for (i, b) in buf[..n].iter_mut().enumerate() {
+            *b = ((self.at + i) % 251) as u8 ^ self.xor;
+        }
+        self.at += n;
+        Ok(n)
+    }
+}
+
+/// Writes the pattern's object to `vault`, one zstd frame, or over `file`
+/// when given; its id.
+pub fn pattern_object(vault: &Path, len: usize, xor: u8, file: Option<&Path>) -> String {
+    let (mut h, mut r, mut buf) = (Sha256::new(), Pattern { at: 0, len, xor }, [0u8; 8192]);
+    loop {
+        match r.read(&mut buf).unwrap() {
+            0 => break,
+            n => h.update(&buf[..n]),
+        }
+    }
+    let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let id = format!("object:{hex}");
+    let path = file.map_or_else(|| object_path(vault, &id), Path::to_path_buf);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let out = fs::File::create(&path).unwrap();
+    zstd::stream::copy_encode(Pattern { at: 0, len, xor }, out, 1).unwrap();
+    id
+}
+
+/// §FS-replica.5 item 4: an object of exactly 1 MiB rewritten with other
+/// bytes of its length after the pre-pass fills one data frame; that frame
+/// is held back until its end is checked, so the unit is aborted with no
+/// data frame sent, before home holds `size` bytes.
+#[test]
+fn a_last_data_frame_waits_for_the_check_of_the_end() {
+    let o = Origin::new("open-last-frame");
+    let id = pattern_object(&o.vault, 1 << 20, 0, None);
+    append_record(
+        &o.vault,
+        "capture",
+        &[WORK_A],
+        None,
+        Some(&id),
+        &[],
+        Value::Null,
+    );
+    let mut p = o.stdio(&[]);
+    p.expect(HELLO);
+    p.send(STATE, &state(&o.scope, "send", Value::Null));
+    p.record();
+    let file = object_path(&o.vault, &id);
+    pattern_object(&o.vault, 1 << 20, 1, Some(&file));
+    p.send(NEED, &json!({ "ids": [id] }));
+    assert_eq!(p.expect(OBJECT)["size"], json!("1048576"));
+    p.expect(ABORT);
+    p.expect(NEXT);
+    p.expect(BYE);
+    assert_eq!(p.finish().0, 1);
+    refused(&o.logged()[0], "object_mismatch", Value::Null);
 }

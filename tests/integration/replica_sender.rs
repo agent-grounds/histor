@@ -258,7 +258,10 @@ impl Peer {
     /// Plays home for one unit, `records` its `(seq, id)` in order: each
     /// record frame must be the origin's bytes, and home needs, in one page,
     /// every object it names that `have` lacks; then `commit` and the
-    /// receipt of the last record. The answers, in order.
+    /// receipt of the last record. `have` is what home never asks for: what
+    /// it was sent, and the targets of each intent it has read. A `gone`
+    /// stages nothing, so a later record that names the id asks again, as
+    /// home does (§FS-replica.6 item 3). The answers, in order.
     pub fn unit(
         &mut self,
         o: &Origin,
@@ -268,19 +271,32 @@ impl Peer {
         let mut answers = Vec::new();
         for (_, id) in records {
             assert_eq!(self.record(), o.record_bytes(id));
-            let named = read_record(&o.vault, id)["objects"].clone();
-            let need: Vec<String> = named
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|x| x.as_str().unwrap().to_string())
-                .filter(|x| have.insert(x.clone()))
+            let rec = read_record(&o.vault, id);
+            let strings = |v: &Value| -> Vec<String> {
+                v.as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|x| x.as_str().unwrap().to_string())
+                    .collect()
+            };
+            let need: Vec<String> = strings(&rec["objects"])
+                .into_iter()
+                .filter(|x| !have.contains(x))
                 .collect();
             if !need.is_empty() {
                 self.send(NEED, &json!({ "ids": need }));
-                answers.extend(need.iter().map(|_| self.answer()));
+                for _ in &need {
+                    let a = self.answer();
+                    if let Sent::Object(got, _) = &a {
+                        have.insert(got.clone());
+                    }
+                    answers.push(a);
+                }
             }
             self.send(NEED, &json!({"ids": []}));
+            if rec["kind"] == "erase-intent" {
+                have.extend(strings(&rec["erasure"]["targets"]));
+            }
         }
         self.expect(COMMIT);
         let (seq, last) = records.last().unwrap();
