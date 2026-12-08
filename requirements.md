@@ -676,10 +676,13 @@ back.
 4. Exit 0, or 1 when MSGFILE cannot be read. A bound commit, `HISTOR_WORK`
    well formed and `HISTOR_WORKTREE` its top-level, that gets no trailer
    while a scope it consults, the one `--scope` names or an authorized one,
-   cannot be loaded, as a scope file that is not valid TOML, is still not
+   cannot be loaded, as a scope file that is not valid TOML, or is a replica
+   epoch whose control fails, the scope that enrolls the top-level or one
+   whose vault it reads for the work ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 5), is still not
    blocked: it prints the message unchanged and exits 0, and stderr carries
    one `histor.error.v1` envelope with `exit_code` 0, the refusal the first
-   such scope would get from any verb, naming its scope file and the error.
+   such scope would get from any verb: one naming its scope file and the
+   error, or `epoch_control_invalid`.
    [§DF-hook-unreadable-scope](docs/decisions/functional/hook-unreadable-scope.md#df-hook-unreadable-scope-a-binding-lost-to-an-unreadable-scope-is-reported-not-silent)
 5. commit-msg runs only where git runs it: for `git commit`, `--amend`
    included, for the merge commit `git merge` or `git pull` writes, unless
@@ -4041,12 +4044,15 @@ forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/function
    chain through the receipt, the targets of the erase-intents of the
    receipted range ([§FS-replica.9](requirements.md#9-the-sender) item 5). Its chain is the one at the cut,
    and a null `corrected` is on none. A chain that no longer holds the
-   receipt, the origin rewritten under it, is read only through the lower
-   `seq` of the receipt and `corrected`: its records past that are not ones
-   home received, and the erasures home did receive past it are in home's
-   frozen vault, which home holds the carried set to (item 2). It then
-   accepts in band, with no
-   command, in one durable transition: the new epoch, a cleared receipt,
+   receipt, the origin rewritten under it, does not say by `seq` which of
+   its records home received, wherever `corrected` lies: there the targets
+   `carried` must hold are those of each erase-intent of the chain that a
+   receipt of the accepted epoch covered, an entry of `intents`
+   ([§FS-replica.9](requirements.md#9-the-sender) item 6), wherever it sits. Another erase-intent of the
+   chain may never have reached home, and an erasure home received that the
+   chain no longer holds is in home's frozen vault, which home holds the
+   carried set to (item 2). It then accepts in band, with no command, in
+   one durable transition: the new epoch, a cleared receipt,
    off-chain observations moved to evidence, sticky codes cleared, the
    carried set adopted, `intents` kept with their epochs, and the record
    kept. The new state file is that transition's commit point: the evidence,
