@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::rhei::{sorted_dir, take, Inventory};
+use super::rhei::{omit_reason, sorted_dir, take, Inventory};
 
 /// The tree prefix a member's project records are held under.
 pub const PREFIX: &[u8] = b".panta/";
@@ -81,11 +81,30 @@ fn stored(v: &Value) -> impl Iterator<Item = String> + '_ {
     })
 }
 
-/// Holds one project file at `.panta/<rel>` as a root's own is taken: one
-/// gone since it was listed is omitted as `vanished`, one whose bytes cannot
-/// be read is lost alone. §FS-workspace.3 §DF-vanished-root-file-is-omitted
+/// The directory `rel` under `base` when it and each directory on the way
+/// to it is a real one, never a symbolic link. §FS-workspace.1
+fn real_dir(base: &Path, rel: &str) -> Option<PathBuf> {
+    let mut p = base.to_path_buf();
+    for c in rel.split('/') {
+        p.push(c);
+        if !fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
+            return None;
+        }
+    }
+    Some(p)
+}
+
+/// Holds one project file at `.panta/<rel>` as a root's own is taken: one a
+/// root would omit at that path, a secrets file among them, is omitted with
+/// that reason, one gone since it was listed is omitted as `vanished`, one
+/// whose bytes cannot be read is lost alone. §FS-workspace.1 §FS-privacy.3
+/// §FS-workspace.3 §DF-vanished-root-file-is-omitted
 fn hold(inv: &mut Inventory, path: &Path, rel: &str) {
     let r = [PREFIX, rel.as_bytes()].concat();
+    if let Some(reason) = omit_reason(rel.as_bytes(), false) {
+        inv.omitted.push((r, reason.into()));
+        return;
+    }
     if let Ok(m) = fs::metadata(path).and_then(|m| m.modified()) {
         inv.latest = inv.latest.max(Some(m));
     }
@@ -95,21 +114,27 @@ fn hold(inv: &mut Inventory, path: &Path, rel: &str) {
 }
 
 /// Adds a member's own project records to its inventory: the start records
-/// of its tasks, the objects they name and the spawn records of its tasks;
-/// its own top-level `.panta` is omitted as `reserved`. A root that is no
-/// member is left as it is. §FS-workspace.1 §DF-member-evidence-from-the-project
+/// of its tasks, the objects they name and the spawn records of its tasks,
+/// through no symbolic link; its own top-level `.panta`, when its walk listed
+/// one, is omitted as `reserved`. A root that is no member is left as it is.
+/// §FS-workspace.1 §DF-member-evidence-from-the-project
 pub fn add(root: &Path, inv: &mut Inventory) {
     let Some((project, id)) = member(root) else {
         return;
     };
     let own = |p: &[u8]| p == b".panta" || p.starts_with(PREFIX);
+    let listed = inv.files.iter().any(|f| own(&f.path))
+        || inv.omitted.iter().any(|(p, _)| own(p))
+        || inv.lost.iter().any(|(p, _)| own(p));
     inv.files.retain(|f| !own(&f.path));
     inv.omitted.retain(|(p, _)| !own(p));
     inv.lost.retain(|(p, _)| !own(p));
-    inv.omitted.push((b".panta".to_vec(), "reserved".into()));
-    let runtime = project.join("runtime");
+    if listed {
+        inv.omitted.push((b".panta".to_vec(), "reserved".into()));
+    }
     let mut objects = BTreeSet::new();
-    for run in sorted_dir(&runtime.join("evidence/runs")) {
+    let runs = real_dir(&project, "runtime/evidence/runs");
+    for run in runs.as_deref().map(sorted_dir).unwrap_or_default() {
         if !run.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
@@ -127,18 +152,19 @@ pub fn add(root: &Path, inv: &mut Inventory) {
             );
         }
     }
-    let store = runtime.join("evidence/objects/sha256");
-    for h in objects {
-        // One no file holds stays missing: `rhei-prompts` counts it. §FS-sources.5 item 3
-        if fs::symlink_metadata(store.join(&h)).is_ok_and(|m| m.is_file()) {
-            hold(
-                inv,
-                &store.join(&h),
-                &format!("runtime/evidence/objects/sha256/{h}"),
-            );
+    // One no file holds stays missing: `rhei-prompts` counts it. §FS-sources.5 item 3
+    let store = real_dir(&project, "runtime/evidence/objects/sha256");
+    for (store, h) in store
+        .iter()
+        .flat_map(|d| objects.iter().map(move |h| (d, h)))
+    {
+        if fs::symlink_metadata(store.join(h)).is_ok_and(|m| m.is_file()) {
+            let rel = format!("runtime/evidence/objects/sha256/{h}");
+            hold(inv, &store.join(h), &rel);
         }
     }
-    for e in files(&runtime.join("spawns"), b".json") {
+    let spawns = real_dir(&project, "runtime/spawns");
+    for e in spawns.map(|d| files(&d, b".json")).unwrap_or_default() {
         if object(&e.path()).is_some_and(|v| owns(&id, &v["task"])) {
             let name = String::from_utf8_lossy(e.file_name().as_bytes()).into_owned();
             hold(inv, &e.path(), &format!("runtime/spawns/{name}"));

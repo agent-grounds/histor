@@ -2513,9 +2513,16 @@ root's tasks. A task is the root's when its id up to its first `.` is the
 root directory's name, the id rhei gives a directory member and prefixes
 each of its tasks with. A record that is not a JSON object naming such a
 task is not the root's, and nothing else of the project is held, so another
-member's records never enter the capture. The root's id and selector do not
-change. Its own top-level `.panta`, should it have one, is omitted with
-reason `reserved`.
+member's records never enter the capture. The project's records are reached
+as the walk reaches a root's, through no symbolic link: a link at
+`runtime`, `runtime/evidence`, `runtime/evidence/runs`,
+`runtime/evidence/objects`, `runtime/evidence/objects/sha256`,
+`runtime/spawns` or a run directory is not followed, and nothing beneath it
+is held. A record is left out for the reason a root's own file at that path
+would be, a secrets file's name among them ([§FS-privacy.3](requirements.md#3-what-histor-never-takes)), and named in
+`omitted` at its `.panta/` path. The root's id and selector do not change.
+Its own top-level `.panta`, when its walk lists one, is omitted with reason
+`reserved`; a root with none names no such omission.
 [§DF-member-evidence-from-the-project](docs/decisions/functional/member-evidence-from-the-project.md#df-member-evidence-from-the-project-a-panta-member-holds-its-own-records-from-its-projects-runtime)
 
 ### 2. Disposal

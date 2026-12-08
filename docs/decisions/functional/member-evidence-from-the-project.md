@@ -11,7 +11,11 @@ record's `task`) is a task of the root: its id up to the first `.` is the
 root directory's name. `rhei-prompts` grades the start records at either
 place, and the uncovered-agent-task check reads spawn records at either
 place. The root's id, its selector and its own files are unchanged; its own
-top-level `.panta`, should it have one, is omitted with reason `reserved`.
+top-level `.panta`, when its walk lists one, is omitted with reason
+`reserved`. The project's records are taken as the root's own files are:
+through no symbolic link, and a record whose path a root would omit, a
+secrets file's name among them, is omitted at its `.panta/` path with that
+reason.
 [§FS-workspace.1](../../../requirements.md#1-what-a-rhei-root-keeps)
 [§FS-sources.5](../../../requirements.md#5-prompts) item 3
 [§FS-sources.1](../../../requirements.md#1-what-each-source-can-establish)
@@ -39,6 +43,10 @@ prefix names exactly one member. The prefix keeps the project's paths apart
 from the root's own: rhei's discovery skips dot names, so no member is called
 `.panta`, and a root that holds such an entry anyway loses it to a named
 omission rather than to a duplicate tree path that would refuse the call.
+The project is not the root, so nothing guards it but these rules: a link
+at `runtime` written by anything that can write the checkout would otherwise
+bring another project's or another scope's prompts into this scope's vault
+and read them as this member's evidence.
 
 **Alternatives.** Treating the project directory as the root was rejected: a
 project holds many unrelated members, and they would merge into one work.

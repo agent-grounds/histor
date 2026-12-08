@@ -166,6 +166,9 @@ fn a_member_holds_its_own_records_from_its_project() {
     spawn(&project, "m-1.ticket.implement", "agent");
     spawn(&project, "m-1.ticket", "program");
     spawn(&project, "m-2.ticket", "agent");
+    let secret = "task-m-1.ticket-rotate-credentials.json";
+    let v = json!({"task": "m-1.ticket", "state": "rotate-credentials", "kind": "program"});
+    fs::write(project.join("runtime/spawns").join(secret), v.to_string()).unwrap();
     fs::create_dir_all(project.join("runtime/logs")).unwrap();
     fs::write(project.join("runtime/logs/task.log"), "log\n").unwrap();
     fs::write(
@@ -215,12 +218,51 @@ fn a_member_holds_its_own_records_from_its_project() {
     let b = body(&env, "demo", rec);
     assert_eq!(row(&b, "rhei-prompts", &target)["state"], "present", "{b}");
     assert_eq!(row(&b, "accounting", &target)["state"], "present", "{b}");
-    let reserved = b["omitted"]
+    // A root with no `.panta` of its own names none; a secrets file's name
+    // is omitted as the root's own would be. §FS-privacy.3
+    let omitted: Vec<(&str, &str)> = b["omitted"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|o| o["reason"] == "reserved");
-    assert!(reserved, "{b}");
+        .map(|o| (o["path"].as_str().unwrap(), o["reason"].as_str().unwrap()))
+        .collect();
+    assert!(!omitted.iter().any(|o| o.1 == "reserved"), "{omitted:?}");
+    let at = format!("{top}.panta/runtime/spawns/{secret}");
+    assert!(omitted.contains(&(at.as_str(), "secret")), "{omitted:?}");
+}
+
+/// §FS-workspace.1 §DF-member-evidence-from-the-project: the project's
+/// records are reached through no symbolic link, so a `runtime` that links
+/// elsewhere brings nothing of what it points at into the member's capture,
+/// whose `rhei-prompts` stays a gap.
+#[test]
+fn a_member_follows_no_link_into_its_project() {
+    let env = Env::new("member-link");
+    let project = env.dir.join("plans/panta");
+    let (root, ids) = member(
+        &project,
+        "m-1",
+        &[("ticket.implement", "implement", Some("s-1"))],
+    );
+    env.scope("demo", &[&env.dir.join("plans")], &[], &[]);
+    let elsewhere = env.dir.join("elsewhere");
+    let p = retain(
+        &elsewhere,
+        b"a prompt from elsewhere
+",
+    );
+    agent_start(&elsewhere, &ids[0], p, Value::Null);
+    spawn(&elsewhere, "m-1.ticket.implement", "agent");
+    std::os::unix::fs::symlink(elsewhere.join("runtime"), project.join("runtime")).unwrap();
+
+    let v = keep_root(&env, &root);
+    let target = v["items"][0]["target"].as_str().unwrap().to_string();
+    let rec = v["record"].as_str().unwrap();
+    let paths: Vec<String> = tree(&env, "demo", rec).into_iter().map(|e| e.0).collect();
+    assert!(!paths.iter().any(|p| p.contains("/.panta/")), "{paths:?}");
+    let b = body(&env, "demo", rec);
+    let prompts = row(&b, "rhei-prompts", &target);
+    assert_eq!(prompts["reason"], "missing_evidence", "{b}");
 }
 
 /// §FS-workspace.1 §FS-sources.5 item 3 §DF-uncovered-agent-task-is-a-gap
