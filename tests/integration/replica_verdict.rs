@@ -4,10 +4,11 @@
 #![cfg(feature = "failpoints")]
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::common::{append, head, WORK_A};
+use crate::common::{append, head, sha256, WORK_A};
 use crate::replica_peer::{
     epoch_control, offered, read_only, script, session, tree_hash, verifier, Home, Received,
 };
@@ -129,27 +130,60 @@ fn an_epoch_control_that_does_not_verify_is_invalid() {
     assert_eq!(codes(&r), vec![invalid; 5]);
 }
 
-/// §FS-replica.11 item 2: a control that changes while its verifier runs
-/// is invalid and relayed to no one, whichever epoch the hello offers: home
-/// judges only bytes it read the same before and after the verifier.
+/// §FS-replica.11 item 2: a control whose record, signature or both change
+/// while its verifier runs is invalid and relayed to no one, whichever
+/// epoch the hello offers: home judges only bytes it read the same before
+/// and after the verifier. What is moved in is itself a valid control, so a
+/// home that read it once, after the verifier, would take it: `noop` on
+/// epoch 1, and on epoch 2 `epoch_unaccepted` relaying it.
 #[test]
 fn a_control_that_changes_while_it_is_verified_is_invalid() {
     let h = Home::new("rx-swap");
-    let swap = script("#!/bin/sh\nrm -f \"$1\" && printf swapped > \"$1\" && chmod 0444 \"$1\"\n");
-    read_only(&h.enrollment, h.enrollment_text(&[A], &swap).as_bytes());
-    let path = h.control.join(format!("epochs/{A}.e1.json"));
-    for epoch in ["1", "2"] {
-        h.control(A, &epoch_control(A, 1));
-        let mut o = offered(A, None, &[]);
-        o["epoch"] = json!(epoch);
-        let r = h.receive(&mut h.command(&[]), session(vec![o]));
-        assert_eq!(fs::read(&path).unwrap(), b"swapped", "the verifier ran");
-        let s = r.states()[0].clone();
-        assert_eq!(
-            (s["verdict"].as_str(), s["code"].as_str(), &s["control"]),
-            (Some("refused"), Some("epoch_control_invalid"), &Value::Null),
-            "epoch {epoch}"
-        );
+    let record = h.control.join(format!("epochs/{A}.e1.json"));
+    let sig = record.with_extension("json.sig");
+    let staged = |p: &Path| PathBuf::from(format!("{}.next", p.display()));
+    let swapped = String::from_utf8(epoch_control(A, 1))
+        .unwrap()
+        .replace("demo-m1", "demo-m2");
+    let swapped_sig = sha256(swapped.as_bytes());
+    let to_record = "mv -f \"$1.next\" \"$1\"";
+    let to_sig = "mv -f \"$1.sig.next\" \"$1.sig\"";
+    for (moves, changed) in [
+        (to_record.to_string(), (true, false)),
+        (to_sig.to_string(), (false, true)),
+        (format!("{to_record} && {to_sig}"), (true, true)),
+    ] {
+        let swap = script(&format!("#!/bin/sh\n{moves}\n"));
+        read_only(&h.enrollment, h.enrollment_text(&[A], &swap).as_bytes());
+        for epoch in ["1", "2"] {
+            h.control(A, &epoch_control(A, 1));
+            let before = (fs::read(&record).unwrap(), fs::read(&sig).unwrap());
+            read_only(&staged(&record), swapped.as_bytes());
+            read_only(&staged(&sig), swapped_sig.as_bytes());
+            let mut o = offered(A, None, &[]);
+            o["epoch"] = json!(epoch);
+            let r = h.receive(&mut h.command(&[]), session(vec![o]));
+            let after = (
+                match changed.0 {
+                    true => swapped.clone().into_bytes(),
+                    false => before.0,
+                },
+                match changed.1 {
+                    true => swapped_sig.clone().into_bytes(),
+                    false => before.1,
+                },
+            );
+            let now = (fs::read(&record).unwrap(), fs::read(&sig).unwrap());
+            assert_eq!(now, after, "the verifier ran: {moves}");
+            let s = r.states()[0].clone();
+            assert_eq!(
+                (s["verdict"].as_str(), s["code"].as_str(), &s["control"]),
+                (Some("refused"), Some("epoch_control_invalid"), &Value::Null),
+                "epoch {epoch}: {moves}"
+            );
+            let _ = fs::remove_file(staged(&record));
+            let _ = fs::remove_file(staged(&sig));
+        }
     }
 }
 
