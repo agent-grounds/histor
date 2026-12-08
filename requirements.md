@@ -4678,8 +4678,11 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
    in it, so it writes nothing outside it; it opens no socket and enters no
    namespace. Before it makes anything it refuses, exit 1 with a message, to
    run as root or with any effective capability, under a umask the receive
-   refuses ([§FS-replica.1](requirements.md#1-roles-and-forms) item 2), with no `git`, or with a `--histor` that
-   carries no `admit.after_head` failpoint, where its pause waits. It prints
+   refuses ([§FS-replica.1](requirements.md#1-roles-and-forms) item 2), with no `git`, without any of `/bin/sh`,
+   `/bin/cat`, `/usr/bin/sha256sum` and `/usr/bin/cut`, which its verifier
+   scripts run by those paths, or with a histor, the one built beside it or
+   the one `--histor` names, that it cannot read or that carries no
+   `admit.after_head` failpoint, where its pause waits. It prints
    one `histor.replica.report.v1` document on stdout, the report the
    isolated run writes, with `isolated` false: `passed`, `failed`, and
    `bound`, which holds `max_record_bytes`, `max_object_bytes`,
