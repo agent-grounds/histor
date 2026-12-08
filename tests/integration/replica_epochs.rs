@@ -19,25 +19,25 @@ use crate::replica_epoch_readers::reader_verifier;
 use crate::replica_peer::{base64, offered, read_only, tree_hash, Home};
 use crate::replica_wire::{bye, receipt, refused, Peer};
 
-const KINDS: [&str; 2] = ["capture", "erase-intent"];
-const X: &[u8] = b"x: named at 5, erased by the suspect intent at 11\n";
-const Y: &[u8] = b"y: named and erased only in the suspect 10-11\n";
-const Z: &[u8] = b"z: named by the corrected 10\n";
+pub const KINDS: [&str; 2] = ["capture", "erase-intent"];
+pub const X: &[u8] = b"x: named at 5, erased by the suspect intent at 11\n";
+pub const Y: &[u8] = b"y: named and erased only in the suspect 10-11\n";
+pub const Z: &[u8] = b"z: named by the corrected 10\n";
 
 /// Scope `a` at `h` with epoch 1 holding 1-11: X named at 5, Y named at
 /// 10 and an intent at 11 erasing both, the suspect suffix 10-11; and the
 /// corrected origin, which keeps 1-9 and goes on with its own 10 and 11.
-struct Suspect {
-    h: Home,
-    a: String,
-    records: Vec<Vec<u8>>,
-    old: (u64, String),
-    corrected: Chain,
-    tail: Vec<Vec<u8>>,
+pub struct Suspect {
+    pub h: Home,
+    pub a: String,
+    pub records: Vec<Vec<u8>>,
+    pub old: (u64, String),
+    pub corrected: Chain,
+    pub tail: Vec<Vec<u8>>,
 }
 
 /// Ends a session after its one scope.
-fn close(mut p: Peer) {
+pub fn close(mut p: Peer) {
     p.next();
     bye(p);
 }
@@ -49,7 +49,7 @@ fn sorted(ids: &[&[u8]]) -> Vec<String> {
 }
 
 impl Suspect {
-    fn new(tag: &str) -> Suspect {
+    pub fn new(tag: &str) -> Suspect {
         let h = Home::new(tag);
         let a = scope('a');
         enroll(&h, &[&a], LIMITS);
@@ -94,7 +94,7 @@ impl Suspect {
 
     /// Epoch `n`'s control, from the old head through the corrected one,
     /// rejecting the suspect 10 and 11 and carrying `carried`.
-    fn control(&self, n: u64, carried: &[&[u8]]) -> Vec<u8> {
+    pub fn control(&self, n: u64, carried: &[&[u8]]) -> Vec<u8> {
         let at = |(s, h): &(u64, String)| json!({"seq": s.to_string(), "head": h});
         let mut rejected = vec![rid(&self.records[9]), rid(&self.records[10])];
         rejected.sort();
@@ -107,7 +107,7 @@ impl Suspect {
     }
 
     /// Places `statement` as epoch `n`'s control, signed.
-    fn place(&self, n: u64, statement: &[u8]) {
+    pub fn place(&self, n: u64, statement: &[u8]) {
         let path = self.h.control.join(format!("epochs/{}.e{n}.json", self.a));
         read_only(&path, statement);
         read_only(
@@ -117,7 +117,7 @@ impl Suspect {
     }
 
     /// Makes epoch `n` the live one, every earlier one frozen.
-    fn live(&self, n: u64) {
+    pub fn live(&self, n: u64) {
         let text = fs::read_to_string(&self.h.enrollment).unwrap();
         let frozen: Vec<String> = (1..n).map(|k| k.to_string()).collect();
         let at = text.find("epoch = ").unwrap();
@@ -129,13 +129,13 @@ impl Suspect {
         );
     }
 
-    fn vault(&self, n: u64) -> PathBuf {
+    pub fn vault(&self, n: u64) -> PathBuf {
         self.h.tree.join(format!("{}.e{n}", self.a))
     }
 
     /// A digest of everything of epoch 1 in the tree: its vault, ledger and
     /// `.acked`.
-    fn frozen(&self) -> Vec<(String, String)> {
+    pub fn frozen(&self) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = fs::read_dir(&self.h.tree)
             .unwrap()
             .map(|e| e.unwrap().path())
@@ -157,7 +157,7 @@ impl Suspect {
 
     /// A session offering epoch `n` through `offer`: the peer and the
     /// state frame.
-    fn open(&self, n: u64, offer: Option<(u64, &str)>) -> (Peer, Value) {
+    pub fn open(&self, n: u64, offer: Option<(u64, &str)>) -> (Peer, Value) {
         let mut p = Peer::start(&mut self.h.command(&[]));
         let mut o = offered(&self.a, offer, &KINDS);
         o["epoch"] = json!(n.to_string());
@@ -167,7 +167,7 @@ impl Suspect {
 
     /// Sends `records` as one unit of epoch `n`, answering from `have`:
     /// every id home asked for, and the receipt's head.
-    fn unit(
+    pub fn unit(
         &self,
         p: &mut Peer,
         records: &[&[u8]],
@@ -246,6 +246,7 @@ fn case_one_a_later_epoch_admits_the_corrected_chain_without_x() {
 #[test]
 fn case_two_a_carried_id_is_never_asked_for_in_any_later_epoch() {
     let s = Suspect::new("epoch-case-two");
+    let before = s.frozen();
     s.place(2, &s.control(2, &[X, Y]));
     s.live(2);
     let first: Vec<&[u8]> = s.records[..9].iter().map(Vec::as_slice).collect();
@@ -276,6 +277,7 @@ fn case_two_a_carried_id_is_never_asked_for_in_any_later_epoch() {
     assert_eq!(asked, vec![oid(POLICY), oid(Z)], "never X or Y");
     assert_eq!(head.0, 10);
     close(p);
+    assert_eq!(s.frozen(), before, "epoch 1 is never written");
 }
 
 /// §FS-replica.11 item 2: no epoch 2 is made under a control whose carried
@@ -286,6 +288,7 @@ fn case_two_a_carried_id_is_never_asked_for_in_any_later_epoch() {
 #[test]
 fn home_makes_no_epoch_under_a_control_it_cannot_take() {
     let s = Suspect::new("epoch-refuse");
+    let before = s.frozen();
     s.live(2);
     let e1 = s.h.control.join(format!("epochs/{}.e1.json", s.a));
     let e1_bytes = fs::read(&e1).unwrap();
@@ -327,6 +330,7 @@ fn home_makes_no_epoch_under_a_control_it_cannot_take() {
     let (p, st) = s.open(2, Some((1, &rid(&s.records[0]))));
     assert_eq!(st["verdict"], "noop", "past genesis the carried set stands");
     close(p);
+    assert_eq!(s.frozen(), before, "epoch 1 is never written");
 }
 
 /// §FS-replica.11 item 2 §FS-replica.6 item 1: a hello on epoch 1 while

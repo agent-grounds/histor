@@ -20,6 +20,7 @@ use super::proto::{
 };
 use super::state_frame::{Relayed, SIG_CAP, STATEMENT_CAP};
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
+use crate::store::records::{self, Record};
 use crate::store::vault::Vault;
 use crate::store::withheld::Withheld;
 use crate::store::{canonical, chain, Store};
@@ -168,13 +169,34 @@ fn check_at(
     Ok((c, before))
 }
 
+/// Whether a vault with no `HEAD` holds no record but its genesis, what a
+/// first commit that crashed or was refused leaves; `None` when its records
+/// cannot be listed. §FS-replica.11 item 2 §FS-replica.6 item 7
+fn at_most_genesis(v: &Vault, scope: &ScopeId) -> Option<bool> {
+    let (genesis, _) = Record::genesis(scope.clone()).encode();
+    let genesis = records::path(v, &genesis);
+    let shards = match std::fs::read_dir(v.records()) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(true),
+        r => r.ok()?,
+    };
+    for shard in shards {
+        for f in std::fs::read_dir(shard.ok()?.path()).ok()? {
+            if f.ok()?.path() != genesis {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
 /// Holds the live control `c` of `row`'s epoch N to its carried set, while
 /// the epoch's vault holds no record past genesis: it must hold the carried
 /// set of epoch N-1's control, checked as the live one is, and every
 /// erase-intent target of every epoch vault of the scope in the tree below
 /// N, the suspect home-only suffix included, each read without its lock.
 /// A previous control home cannot check, or an earlier chain it cannot
-/// read, fails closed. §FS-replica.11 item 2
+/// read, fails closed: a vault with no `HEAD` is empty only while it holds
+/// at most its genesis. §FS-replica.11 item 2
 pub fn covers(entry: &Receiver, row: &Row, c: &Control, p: &Process) -> Result<(), Invalid> {
     let live = layout::vault(&entry.tree, &row.id, row.epoch);
     let past_genesis = || -> Option<bool> {
@@ -197,8 +219,11 @@ pub fn covers(entry: &Receiver, row: &Row, c: &Control, p: &Process) -> Result<(
             continue;
         };
         let vault = layout::vault(&entry.tree, &row.id, k);
-        if !vault.join("HEAD").exists() {
-            continue;
+        if chain::head_absent(&Vault::at(&vault)) {
+            match at_most_genesis(&Vault::at(&vault), &row.id) {
+                Some(true) => continue,
+                _ => return Err(unreadable()),
+            }
         }
         let store = Store::open(&vault).map_err(|_| unreadable())?;
         let head = store.head().map_err(|_| unreadable())?;
