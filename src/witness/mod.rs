@@ -2,3 +2,4 @@
 
 pub mod checkpoint;
 pub mod publish;
+pub mod verifier;

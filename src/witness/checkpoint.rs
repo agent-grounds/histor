@@ -9,6 +9,7 @@ use crate::model::ids::{RecordId, ScopeId};
 use crate::model::trees::parse_decimal;
 use crate::store::records::Record;
 use crate::store::{canonical, Finding};
+use crate::witness::verifier::{self, Auth};
 
 pub const WITNESS_SCHEMA: &str = "histor.witness.v1";
 
@@ -155,7 +156,7 @@ pub fn compare(
         Some((id, _)) if *id == head => state("behind"),
         _ => state("conflict"),
     };
-    match verifier.map(|v| authenticate(v, file)) {
+    match verifier.map(|v| verifier::run(v, file)) {
         None => {}
         // A verifier that never ran costs only authentication: a conflict
         // still fails, and only a verdict it could vouch for becomes no
@@ -166,51 +167,4 @@ pub fn compare(
         Some(Auth::Accepted) => out.authenticated = true,
     }
     out
-}
-
-enum Auth {
-    /// Not pinned, or could not be started: the verifier never ran.
-    NotRun,
-    Rejected,
-    Accepted,
-}
-
-/// Runs the pinned verifier `<program>@sha256:<64hex>` with the checkpoint
-/// file as its one argument, no shell and no input. On a pin mismatch, or a
-/// program that cannot be started, it never ran, which leaves an `equal` or
-/// `behind` state unavailable and a `conflict` as it is; exit 0
-/// authenticates, and any other end of a program that ran rejects.
-/// `<program>` must be an absolute path, so the file hashed is the file run:
-/// a bare name is never searched in `PATH`. §FS-witness.4 §DF-verifier-path
-/// §DF-verifier-not-run
-fn authenticate(verifier: &str, file: &Path) -> Auth {
-    use sha2::{Digest, Sha256};
-    let Some((program, pin)) = verifier.rsplit_once("@sha256:") else {
-        return Auth::NotRun;
-    };
-    let program = Path::new(program);
-    if !program.is_absolute() {
-        return Auth::NotRun;
-    }
-    let Ok(bytes) = std::fs::read(program) else {
-        return Auth::NotRun;
-    };
-    let digest: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if digest != pin {
-        return Auth::NotRun;
-    }
-    let status = std::process::Command::new(program)
-        .arg(file)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    match status {
-        Ok(s) if s.success() => Auth::Accepted,
-        Ok(_) => Auth::Rejected,
-        Err(_) => Auth::NotRun,
-    }
 }
