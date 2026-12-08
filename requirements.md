@@ -1237,11 +1237,17 @@ Histor-Work: histor:v1:<32hex>
    predecessor never covers it ([§FS-revisions.1](requirements.md#1-roles) item 2).
    [§DF-heads-need-review](docs/decisions/functional/heads-need-review.md#df-heads-need-review-every-produced-head-is-graded-on-its-own-review)
    A pull request's `head_oid`, its newest observation's, is a head too, of
-   every work the pull request is `part-of`, unless a `superseded-code` row
-   names it, whether or not any capture holds it as produced: a head the
-   forge reports that no keep bound to the work, as one an unhooked commit or
-   the forge's "Update branch" made, is `review_absent` until its review is
-   recorded, never left out of a `complete` answer.
+   every work the pull request is `part-of`, whether or not any capture holds
+   it as produced: a head the forge reports that no keep bound to the work,
+   as one an unhooked commit or the forge's "Update branch" made, is
+   `review_absent` until its review is recorded, never left out of a
+   `complete` answer. Only a supersession recorded after every observation
+   that names it as its pull request's head leaves it out: a
+   `superseded-code` row for it in a record later in chain order than the
+   newest of those observations. One recorded before, or by the same
+   record, does not, so a head the forge still reports after a keep declared
+   it rewritten, as when the push of its successor never landed, is graded,
+   and so is one a later `produced` keep names again.
    [§DF-pr-head-is-a-head](docs/decisions/functional/pr-head-is-a-head.md#df-pr-head-is-a-head-a-pull-requests-head-is-a-head-of-every-work-it-is-part-of)
    A revision that `lands` a pull request
    is also covered by a `reviewed-code` row for that pull request's

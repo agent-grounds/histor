@@ -198,3 +198,64 @@ fn the_newest_unsuperseded_pull_request_head_is_graded() {
     assert_eq!(t["status"], "partial", "{t}");
     assert_eq!(absent(&t), [gd], "{t}");
 }
+
+/// §FS-trace.9 item 6 §DF-pr-head-is-a-head: a supersession only retires a
+/// pull request head the forge named before it. A keep declares B
+/// superseded by a reviewed C, as a caller does before it force-pushes, but
+/// the push never lands and the forge squash-merges at B: its newer
+/// observation names B, so B is graded and `review_absent`, as it is after
+/// B is kept as produced again, rather than a false `complete`.
+#[test]
+fn a_head_the_forge_names_after_its_supersession_is_graded() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hd-sup");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let w = setup(&env, &app);
+    let dir = app.to_str().unwrap();
+    let base = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["checkout", "-q", "-b", "f"]);
+    let a = commit(&app, "f.txt", "f\n", &format!("A\n\nHistor-Work: {w}"));
+    let ga = format!("git:{a}");
+    keep(
+        &env,
+        &["--repo", dir, &ga, "--as", "produced", "--work", &w],
+    );
+    let review = ["--as", "reviewed", "--review", "o/r/t/1", "--work", &w];
+    keep(&env, &[&["--repo", dir, &ga][..], &review].concat());
+    let b = commit(&app, "g.txt", "g\n", "B, with no trailer");
+    git(&app, &["branch", "shipped"]);
+    observe(&env, &w, "OPEN", &base, &b, None);
+    let gb = format!("git:sha1:{b}");
+    let msg = format!("C\n\nHistor-Work: {w}");
+    git(&app, &["commit", "-q", "--amend", "-m", &msg]);
+    let gc = format!("git:sha1:{}", git(&app, &["rev-parse", "HEAD"]));
+    let sup = ["--as", "produced", "--supersedes", &gb, "--work", &w];
+    keep(&env, &[&["--repo", dir, &gc][..], &sup].concat());
+    let review = ["--as", "reviewed", "--review", "o/r/t/2", "--work", &w];
+    keep(&env, &[&["--repo", dir, &gc][..], &review].concat());
+    assert_eq!(trace(&env, &w)["status"], "complete");
+
+    git(&app, &["checkout", "-q", "main"]);
+    git(&app, &["merge", "-q", "--squash", "shipped"]);
+    git(&app, &["commit", "-qm", "squash"]);
+    let sq = git(&app, &["rev-parse", "HEAD"]);
+    observe(&env, &w, "MERGED", &base, &b, Some(&sq));
+    let t = trace(&env, &w);
+    assert_eq!(t["status"], "partial", "{t}");
+    assert_eq!(absent(&t), std::slice::from_ref(&gb), "{t}");
+
+    keep(
+        &env,
+        &["--repo", dir, &gb, "--as", "produced", "--work", &w],
+    );
+    keep(&env, &["--all"]);
+    for q in [w.as_str(), PR] {
+        let t = trace(&env, q);
+        assert_eq!(t["status"], "partial", "{q}: {t}");
+        assert_eq!(absent(&t), std::slice::from_ref(&gb), "{q}: {t}");
+    }
+    let r = env.histor(&["trace", "--scope", "demo", PR, "--require-complete"]);
+    assert_eq!(r.code, 3, "{}", r.out());
+}
