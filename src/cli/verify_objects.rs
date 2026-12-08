@@ -261,14 +261,11 @@ pub fn check_erasures(erasures: &Erasures, findings: &mut Vec<Finding>) {
             ));
         }
     }
+    let intents: BTreeMap<&RecordId, &Vec<ObjectId>> =
+        erasures.intents.iter().map(|(i, t)| (i, t)).collect();
     for (complete, intent) in &erasures.completions {
-        let targets = erasures
-            .intents
-            .iter()
-            .find(|(i, _)| i == intent)
-            .map(|(_, t)| t.clone());
-        for t in targets.unwrap_or_default() {
-            findings.push(Finding::new("erased", Some(complete), Some(&t), "erased"));
+        for t in intents.get(intent).into_iter().copied().flatten() {
+            findings.push(Finding::new("erased", Some(complete), Some(t), "erased"));
         }
     }
 }

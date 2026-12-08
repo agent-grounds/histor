@@ -110,11 +110,11 @@ impl Erasures {
         e
     }
 
-    /// The intents no `erase-complete` names: pending erasures.
+    /// The intents no `erase-complete` names: pending erasures. One set of
+    /// the completed intents, so a chain of many pairs costs linear time.
     pub fn pending(&self) -> impl Iterator<Item = &(RecordId, Vec<ObjectId>)> {
-        self.intents
-            .iter()
-            .filter(|(i, _)| !self.completions.iter().any(|(_, c)| c == i))
+        let done: HashSet<&RecordId> = self.completions.iter().map(|(_, i)| i).collect();
+        self.intents.iter().filter(move |(i, _)| !done.contains(i))
     }
 }
 

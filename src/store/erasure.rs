@@ -212,9 +212,64 @@ fn complete(store: &Store, intent: &RecordId, c: &Closure) -> Result<chain::Appe
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::time::{Duration, Instant};
 
     fn oid(c: char) -> ObjectId {
         ObjectId::from_hex(&c.to_string().repeat(64)).unwrap()
+    }
+
+    fn rid(n: u64) -> RecordId {
+        RecordId::from_hex(&format!("{n:064x}")).unwrap()
+    }
+
+    /// xorshift64: random pairs with no crate.
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    /// `pending` answers what the nested scan it replaced answered, on random
+    /// intents and completions, strays among them, and in linear time, so a
+    /// forged chain of many pairs no longer stalls every reader.
+    /// §FS-erase.3 item 1 §FS-verify.2 item 4
+    #[test]
+    fn pending_matches_the_nested_scan_and_is_linear() {
+        let scan = |e: &chain::Erasures| -> Vec<RecordId> {
+            e.intents
+                .iter()
+                .filter(|(i, _)| !e.completions.iter().any(|(_, c)| c == i))
+                .map(|(i, _)| i.clone())
+                .collect()
+        };
+        let mut state = 0x9e37_79b9_7f4a_7c15;
+        for _ in 0..500 {
+            let mut e = chain::Erasures::default();
+            for i in 0..next(&mut state) % 40 {
+                e.intents.push((rid(i), vec![oid('a')]));
+            }
+            for k in 0..next(&mut state) % 50 {
+                let intent = rid(next(&mut state) % 60);
+                e.completions.push((rid(1000 + k), intent));
+            }
+            let got: Vec<RecordId> = e.pending().map(|(i, _)| i.clone()).collect();
+            assert_eq!(got, scan(&e));
+        }
+
+        let n = 100_000;
+        let mut e = chain::Erasures::default();
+        for i in 0..n {
+            e.intents.push((rid(i), Vec::new()));
+            e.completions.push((rid(2 * n + i), rid(n - 1 - i)));
+        }
+        e.intents.push((rid(n), Vec::new()));
+        let start = Instant::now();
+        let left: Vec<&RecordId> = e.pending().map(|(i, _)| i).collect();
+        let took = start.elapsed();
+        assert_eq!(left, vec![&rid(n)]);
+        // The scan took 10^10 comparisons here; the set takes 2 * 10^5.
+        assert!(took < Duration::from_secs(5), "{took:?}");
     }
 
     #[test]
