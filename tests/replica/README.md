@@ -117,7 +117,10 @@ fails the run before anything runs.
 - `kills`: a send of several units, the sender, its receive or both killed
   after a delay drawn from the seed, within an unkilled send's time. A draw
   whose kill finds nothing alive to stop is drawn again, below the time that
-  send took. Beside the draws, the one kill a draw meets only in a window of
+  send took. A receive is stopped with SIGSTOP and killed only once `/proc`
+  shows it stopped, so one that ends on its own as the signal comes counts
+  as nothing found alive; the section first proves that on a child that has
+  ended and one that has not. Beside the draws, the one kill a draw meets only in a window of
   milliseconds, the receive's inside the derived files of the last unit
   after its `HEAD`, is made directly: `index/head` withdrawn and its line
   left staged in the vault's `tmp/`.

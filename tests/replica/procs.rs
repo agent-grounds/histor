@@ -32,11 +32,57 @@ pub fn alive(pid: u32) -> bool {
     stat(pid).is_some_and(|(s, _)| s != 'Z')
 }
 
+/// Sends `signal` to `pid`.
+fn signal(pid: u32, signal: &str) {
+    let _ = Command::new("kill")
+        .args([&format!("-{signal}"), &pid.to_string()])
+        .status();
+}
+
 /// Sends SIGKILL to `pid`.
 pub fn kill(pid: u32) {
-    let _ = Command::new("kill")
-        .args(["-KILL", &pid.to_string()])
-        .status();
+    signal(pid, "KILL");
+}
+
+/// Stops `pid` with SIGSTOP and, once `/proc` shows it stopped, kills it
+/// with SIGKILL: whether that kill stopped a live process. A process that
+/// ends, or is already ending, before it stops never stops, so it is not
+/// counted, however its exit was timed against the signal; one that does
+/// not stop within 5 s, held in the kernel, is killed and counted while it
+/// is alive. §FS-acceptance.7 item 6
+pub fn stop_and_kill(pid: u32) -> bool {
+    signal(pid, "STOP");
+    let start = Instant::now();
+    loop {
+        match stat(pid) {
+            Some(('T', _)) => break,
+            Some(('Z', _)) | None => return false,
+            _ if start.elapsed() > Duration::from_secs(5) => break,
+            _ => sleep(Duration::from_millis(1)),
+        }
+    }
+    let live = alive(pid);
+    kill(pid);
+    live
+}
+
+/// The proof of [`stop_and_kill`] itself: a child that has exited, not yet
+/// reaped, is not counted, and a live one is, and dies of SIGKILL.
+pub fn stop_and_kill_counts_only_a_live_process() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut done = Command::new("true").spawn().unwrap();
+    while stat(done.id()).is_some_and(|(s, _)| s != 'Z') {
+        sleep(Duration::from_millis(1));
+    }
+    assert!(!stop_and_kill(done.id()), "a process that has ended");
+    assert_eq!(done.wait().unwrap().code(), Some(0), "it ended on its own");
+    let mut live = Command::new("sleep").arg("60").spawn().unwrap();
+    assert!(stop_and_kill(live.id()), "a live process");
+    assert_eq!(
+        live.wait().unwrap().signal(),
+        Some(9),
+        "it died of the kill"
+    );
 }
 
 /// Waits at most `limit` for `pid` to end.

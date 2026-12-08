@@ -3,7 +3,8 @@
 //! drawn from a seeded generator, then the checks a crash owes and the
 //! retry. A draw whose kill finds nothing alive to stop, a send already
 //! over or a receive not yet started, is drawn again below the time that
-//! send took. The seed and the count come from the manifest, or `--seed`
+//! send took; a receive is stopped with SIGSTOP before its SIGKILL, so one
+//! that ends on its own as the signal comes is never counted. The seed and the count come from the manifest, or `--seed`
 //! and `--kills`, and the span the delays are drawn within from the
 //! calibrating send, or `--span`, so a kill's first draw can be run again.
 //! Beside the draws, the one kill a draw meets only in a window of
@@ -19,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use crate::after::{after_crash, home_head, kept, relocked, retried};
 use crate::pool::Job;
-use crate::procs::{children, exit_within, gone_within, kill};
+use crate::procs::{children, exit_within, gone_within, kill, stop_and_kill};
 use crate::replica_pair::Pair;
 
 /// How many draws a kill has to stop something alive.
@@ -94,13 +95,19 @@ pub fn calibrate(seed: u64) -> Duration {
     span
 }
 
-/// The kill inside the derived files, then `count` kills drawn from
-/// `seed`, each within `span` of its send's start.
+/// The kill inside the derived files, the proof that a kill counts only a
+/// live process, then `count` kills drawn from `seed`, each within `span`
+/// of its send's start.
 pub fn jobs(count: u64, seed: u64, span: Duration) -> Vec<Job> {
     let mut rng = Rng::new(seed);
     let span_ms = (span.as_millis() as u64).max(1) * 6 / 5;
     let name = "the receive killed inside the last unit's derived files".to_string();
     let first: Job = (name, Box::new(move || derived(seed)));
+    let name = "a kill counts only a live process it stopped".to_string();
+    let counts: Job = (
+        name,
+        Box::new(crate::procs::stop_and_kill_counts_only_a_live_process),
+    );
     let drawn = (0..count).map(|i| {
         let delay = Duration::from_millis(rng.below(span_ms));
         let target = [Target::Sender, Target::Receiver, Target::Both][rng.below(3) as usize];
@@ -109,7 +116,7 @@ pub fn jobs(count: u64, seed: u64, span: Duration) -> Vec<Job> {
         let job: Box<dyn FnOnce() + Send> = Box::new(move || killed(i, delay, target, &mut own));
         (name, job)
     });
-    std::iter::once(first).chain(drawn).collect()
+    [first, counts].into_iter().chain(drawn).collect()
 }
 
 /// The receive killed inside `index::after_append` of the last unit, after
@@ -198,8 +205,12 @@ fn stopped(p: &Pair, delay: Duration, target: Target, what: &str) -> Result<(), 
         Target::Both => (true, true),
     };
     let receivers = children(run.id());
+    // A receive counts only when the kill stopped it alive. §FS-acceptance.7 item 6
+    let mut stopped = false;
     if receiver {
-        receivers.iter().for_each(|r| kill(*r));
+        for r in &receivers {
+            stopped |= stop_and_kill(*r);
+        }
     }
     if sender && run.try_wait().is_ok_and(|s| s.is_none()) {
         kill(run.id());
@@ -214,7 +225,7 @@ fn stopped(p: &Pair, delay: Duration, target: Target, what: &str) -> Result<(), 
         );
     }
     let killed = status.and_then(|s| s.signal()) == Some(9);
-    match (sender && killed) || (receiver && !receivers.is_empty()) {
+    match (sender && killed) || stopped {
         true => Ok(()),
         false => Err(took.unwrap_or_else(|| start.elapsed())),
     }
