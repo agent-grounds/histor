@@ -484,7 +484,8 @@ is [§FS-witness.3](requirements.md#3-publishing).
 
 The replica's: `histor.replica.v1`, the wire, is [§FS-replica.4](requirements.md#4-protocol);
 `histor.replica.result.v1`, the sender's result, `histor.sender.v1`, its
-configuration, and `histor.sender-state.v1`, its state, are [§FS-replica.9](requirements.md#9-the-sender);
+configuration, `histor.sender-state.v1`, its state, and
+`histor.replica.status.v1`, its status, are [§FS-replica.9](requirements.md#9-the-sender);
 `histor.home.v1`, the enrollment, is [§FS-replica.2](requirements.md#2-enrollment);
 `histor.replica.ledger.v1`, a ledger line, is [§FS-replica.7](requirements.md#7-ledger);
 `histor.replica.repair.v1`, the repair list, is [§FS-replica.8](requirements.md#8-repair);
@@ -3599,18 +3600,31 @@ nothing in an origin vault. Every example here is synthetic.
    checked ([§DA-replica-transport](docs/decisions/architectural/replica-transport.md#da-replica-transport-an-ssh-forced-command-per-connection-plaintext-objects-and-checks-outside-the-guest)).
 3. **Observations and the hold.** Each run first records, durably and before
    the transport starts, an observation `(seq, head, first_seen)` of each
-   configured scope. The eligible head is the newest observation older than
-   the hold; record times are never read, and a `first_seen` in the future has
-   not elapsed. `--hold` below 24 h, 0 included, is accepted only when stdin
-   is a terminal, and the run logs it; otherwise it is `usage`.
+   configured scope whose chain it can read: the cut's head and the time the
+   sender first saw it, a head already observed keeping its `first_seen`. A
+   run whose transport then fails to start, or fails early, has still started
+   the clock and checked ancestry (item 4). The eligible head is the newest
+   observation past genesis older than the hold; record times are never read,
+   and a `first_seen` in the future has not elapsed. A unit is eligible only
+   when every record in it has passed the hold, an erasure's extension
+   included ([§FS-replica.5](requirements.md#5-commit-units) item 1): a unit that would pass the offer waits.
+   `--hold` replaces the configuration's `hold` for the run; below 24 h, 0
+   included, it is accepted only when stdin is a terminal, and the run logs
+   the hold it applied (item 6); otherwise it is `usage`.
    [§DF-replica-hold](docs/decisions/functional/replica-hold.md#df-replica-hold-new-records-wait-a-day-from-the-senders-first-sight-of-them)
 4. **Rewritten history.** The sender walks from the new `HEAD` down to its
    lowest retained observation. Every retained observation and the receipt
    must still be on the chain; otherwise the scope refuses with
-   `origin_rewritten`, whose detail is `truncated` for a shorter chain. It
-   prunes observations at or below the receipt and, past 4096, merges the
-   oldest adjacent pair, keeping the later head and the later `first_seen`.
-   A fork made and undone between two runs is not seen, and neither is a
+   `origin_rewritten`, before the transport starts, and the code sticks to
+   the scope ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6). Its detail is `truncated` when every
+   head the chain lost lies past the cut's `seq`, so the chain was only cut
+   short, and null when one lies at or below it: a fork, of equal length or
+   longer. A `HEAD` read again during the session that left the cut's chain
+   ([§FS-replica.5](requirements.md#5-commit-units) item 2) is `origin_rewritten` too, and sticks the same
+   way. The cut is observed even then, and nothing is pruned. Otherwise the
+   sender prunes observations at or below the receipt and, past 4096, merges
+   the oldest adjacent pair, keeping the later head and the later
+   `first_seen`. A fork made and undone between two runs is not seen, and neither is a
    history substituted before the sender's first observation of a scope: an
    origin already rewritten then shows a consistent chain, and the first
    observation trusts it.
@@ -3673,7 +3687,8 @@ nothing in an origin vault. Every example here is synthetic.
    group- or world-writable; no key is ever in it. It holds:
    - `scopes/<id>/state.json`, `histor.sender-state.v1`: `epoch`, the
      accepted epoch; `receipt`, a head or null; `sticky`, null or the
-     scope's own sticky `{code}`; `intents`, each erase-intent a receipt
+     scope's own sticky `{code}`, `origin_rewritten` or
+     `replica_home_regressed`; `intents`, each erase-intent a receipt
      covered, as `{epoch, intent, targets_digest, sent_at, ack}`, with `ack`
      null until a verified acknowledgement and then `{snapshot, verified_at}`;
      `echo`, the `{epoch, intent}` of each verified acknowledgement the next
@@ -3683,8 +3698,9 @@ nothing in an origin vault. Every example here is synthetic.
      ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6); and `capacity`,
      `{record_bytes, policy}`, the largest record sent, `"0"` before any, and
      the policy id home last refused as unpinned, or null;
-   - `scopes/<id>/observations.json`, the observations of item 3, and
-     `scopes/<id>/evidence/`, the observations and records an accepted epoch
+   - `scopes/<id>/observations.json`, the observations of item 3: a
+     canonical JSON array of `{seq, head, first_seen}`, in the order first
+     seen, at most 4096; and `scopes/<id>/evidence/`, the observations and records an accepted epoch
      moved aside ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 3);
    - `scopes/<id>/epoch.json` and its `.sig`, the accepted epoch's control
      record, whose `carried` is the scope's carried set;
@@ -3697,8 +3713,9 @@ nothing in an origin vault. Every example here is synthetic.
      is the fault id of the entry before it, null for the first; an entry's
      SHA-256 is its fault id, and the last entry's is the organization's
      `fault` ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
-   - `log.jsonl`, one canonical line per scope per run, `{at, result}`, the
-     run's start and the `histor.replica.result.v1` it reached;
+   - `log.jsonl`, one canonical line per scope per run, `{at, hold, result}`:
+     the run's start, the hold it applied as a DURATION, `0` included, and
+     the `histor.replica.result.v1` it reached;
    - `rotation`, the 32-hex id of the scope the next run offers first, so a
      scope that fills a session does not starve those after it;
    - `verify/statement.json` and `verify/statement.json.sig`, the private
@@ -3717,9 +3734,10 @@ nothing in an origin vault. Every example here is synthetic.
 7. **Output.** Send prints one `histor.replica.result.v1` per scope,
    `{schema, scope, epoch, status, code, detail, receipt, eligible, units, erased_in_flight, acks_rejected}`:
    - `status` is `sent` (a unit was committed and its receipt stored), `noop`
-     (home holds the eligible head), `held` (new records exist and none has
-     passed the hold, or the one unit left waits on an erasure past the
-     offer, [§FS-replica.5](requirements.md#5-commit-units) item 2), `rewritten`, `regressed`, `refused` (any other
+     (home holds the offer and the origin has no record past it), `held` (no
+     unit was committed and the origin has records past what home holds that
+     wait: none has passed the hold, or the one unit left passes the offer or
+     waits on an erasure past it, [§FS-replica.5](requirements.md#5-commit-units) item 2), `rewritten`, `regressed`, `refused` (any other
      refusal, an unreadable vault included) or `failed` (`transport_failed`,
      `lock_failed` or `io_failed`, retried next run);
    - `code` is null for `sent`, `noop` and `held`, the error code otherwise;
@@ -3745,17 +3763,40 @@ nothing in an origin vault. Every example here is synthetic.
    limits, and a scope-less `refused` frame among it ends the session with
    home's code, never `transport_failed`, however the two processes were
    scheduled.
-9. **Status.** `replica status` is local, and allowed under `--offline`. Per
-   scope it shows the origin's head, the newest observation, the eligible
-   head and when the next becomes eligible, the receipt as regression
-   evidence, the last session, sticky codes, the organization's fault
-   entries with their fault ids, pending and acknowledged erasures
-   ([§FS-replica.10](requirements.md#10-erasure-at-home)), the acknowledgements the last session rejected, by
-   epoch, intent and why, the largest record against
-   `max_record_bytes`, flagged at half or more, the custody gap (the count of
-   records the origin holds past the receipt, and the `first_seen` of the
-   oldest observation past it), and a refused unpinned policy id, in ids,
-   times, counts and codes only.
+9. **Status.** `replica status` is local, and allowed under `--offline`. It
+   reads the configuration as send does (item 1), then the state directory
+   without its lock, creating and writing nothing, and each scope's origin
+   `HEAD` and head record through the opener of item 2; it starts no
+   transport. A state directory that does not exist shows every scope as a
+   sender that never ran; one that is not a directory, or that is group- or
+   world-writable, is `usage`, and a state file that cannot be read or
+   decoded is `io_failed`, exit 1. Per scope it prints one
+   `histor.replica.status.v1`,
+   `{schema, scope, epoch, origin, observed, eligible, next, regression_evidence, last, sticky, fault, faults, intents, rejected, record_bytes, max_record_bytes, capacity_flagged, gap, policy}`:
+   - `origin`, the origin's head `{seq, head}`, null when it cannot be read;
+   - `observed`, the newest observation `{seq, head, first_seen}`;
+     `eligible`, the eligible head under the configuration's hold now; and
+     `next`, the oldest observation that has not passed it, `{seq, head, at}`
+     with `at` the time it does; each null when there is none;
+   - `regression_evidence`, the stored receipt `{seq, head}`: evidence
+     against a home that answers below it, never evidence of what home
+     holds;
+   - `last`, the last run's `{at, status, code}` for the scope, from
+     `log.jsonl`;
+   - `sticky`, the scope's own code; `fault`, the organization's fault id;
+     and `faults`, the organization's fault entries, each with its `id`;
+   - `intents` and `rejected`, the pending and acknowledged erasures
+     ([§FS-replica.10](requirements.md#10-erasure-at-home)) and the acknowledgements the last session rejected,
+     by epoch, intent and why, as stored;
+   - `record_bytes`, the largest record sent, against `max_record_bytes`,
+     with `capacity_flagged` true at half or more;
+   - `gap`, the custody gap `{records, since}`: the count of records the
+     origin holds past the receipt, null when its head cannot be read, and
+     the `first_seen` of the oldest observation past the receipt;
+   - `policy`, the policy id home last refused as unpinned.
+
+   It shows ids, times, counts and codes only, never a byte of a record or
+   of what home sent, and exits 0.
 10. **The origin's own custody.** `keep`, `hook` and a disposal never read the
     sender's state: the local receipt is enough for disposal
     ([§FS-workspace](requirements.md#fs-workspace-a-workspace-is-deleted-only-after-its-custody)), and an origin vault is the same with or without a sender.
@@ -3987,6 +4028,7 @@ remains off.
    as its `prior`, and the last entry's id is the organization's `fault`. A
    fault whose `cause`, `scope` and `epoch` equal an entry's already there
    adds none, so a statement relayed again in every session adds no entry.
+   The run that finds a fault appends its entry before it ends.
    Only a `histor.resume.v1` record, `{schema, organization, fault}`, signed
    under `histor-control`, relayed by home from
    `<control>/resume/<organization>.json`, `<organization>` being the
@@ -3994,8 +4036,16 @@ remains off.
    item 4), clears the organization, and only when it names this
    organization and its last fault id. Since each entry names the one before
    it, the owner's signature then covers every fault recorded, and a resume
-   that names an earlier one changes nothing. The sender removes
-   `faults.json` in one durable transition, and the resume never clears a
+   that names an earlier one changes nothing. The sender reads a resume only
+   while the organization is sticky and only from the session's first state
+   frame, where one in a later frame is outside the protocol; it writes the
+   record and its signature as `verify/statement.json` and its `.sig`
+   ([§FS-replica.9](requirements.md#9-the-sender) item 6), runs the verifier on them, and then requires the
+   exact shape, canonical JSON, this organization and the last fault id. A
+   resume that fails any of these, its signature included, changes nothing
+   and is no fault. One that passes removes `faults.json` in one durable
+   transition, for the runs after it: the session it arrives in stays as its
+   hello declared. The resume never clears a
    scope's code. It removes nothing that made a fault: the owner has the host
    remove or replace the statement that failed before signing the resume
    ([§FS-replica.12](requirements.md#12-outside-evidence) item 1), or the next session faults again.
