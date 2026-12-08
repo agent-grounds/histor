@@ -135,7 +135,9 @@ fails the run before anything runs.
   which a scripted peer sends because histor's sender sends minimal units:
   home holds a unit's records in memory until its commit. Each is paused at
   its `HEAD`. The report, `isolated` true, records the wall time to there
-  and the peak resident memory of both sides, the scripted peer's null.
+  and the peak resident memory of both sides, the scripted peer's null; a
+  histor's peak it cannot read, `/proc` closed or the receive not the
+  send's child, fails the bound.
 
 After every crash and kill [§FS-acceptance.7](../../requirements.md#7-the-replicas-proof) item 3: `verify`, run as an audit
 runs it with the scope's `[replica]` table and its control, has only

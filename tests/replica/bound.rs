@@ -7,7 +7,9 @@
 //! which a scripted peer sends, since histor's sender sends minimal units.
 //! Each unit is sent on its own, and the receive is paused once its unit's
 //! `HEAD` is written: the wall time from the send's start to there, and the
-//! peak resident memory of both sides there, are what the run reports.
+//! peak resident memory of both sides there, are what the run reports. A
+//! histor's peak it cannot read fails the bound, which would otherwise
+//! report a null the owner enrolls from.
 //! Histor holds no site datum; the site runs this again inside the home's
 //! own limits to fix the bound it enrolls. §FS-acceptance.7 items 4, 6 and
 //! 7 §FS-replica.2 item 6
@@ -161,11 +163,11 @@ fn held(r: u64, o: u64, s: u64) -> Value {
     assert_eq!(receipt(&answer).0, c.tip.0, "the whole unit is admitted");
     p.next();
     bye(p);
+    let receive = read("the session unit's receive", receive);
     eprintln!(
-        "bound unit: {} records of {record_bytes} bytes, wall {} ms, receive peak {} KiB",
+        "bound unit: {} records of {record_bytes} bytes, wall {} ms, receive peak {receive} KiB",
         records.len(),
         wall.as_millis(),
-        receive.map_or("?".into(), |k| k.to_string()),
     );
     let measured = json!({"wall_ms": wall.as_millis() as u64, "receive_peak_kib": receive,
                           "send_peak_kib": null});
@@ -205,13 +207,24 @@ fn unit(p: &Pair, what: &str) -> Value {
         (Some(0), &json!("sent"), &json!(1)),
         "one unit: {result}"
     );
+    let receive = read(&format!("the {what} unit's receive"), receive);
+    let send = read(&format!("the {what} unit's send"), send);
     eprintln!(
-        "bound {what}: wall {} ms, receive peak {} KiB, send peak {} KiB",
+        "bound {what}: wall {} ms, receive peak {receive} KiB, send peak {send} KiB",
         wall.as_millis(),
-        receive.map_or("?".into(), |k| k.to_string()),
-        send.map_or("?".into(), |k| k.to_string()),
     );
     json!({"wall_ms": wall.as_millis() as u64, "receive_peak_kib": receive, "send_peak_kib": send})
+}
+
+/// The peak of `side`, read while a histor was paused at its unit's
+/// `HEAD`: one that could not be read, `/proc` closed or the receive not
+/// the send's child, fails the bound, once the unit has ended, rather than
+/// report a null. §FS-acceptance.7 item 6
+fn read(side: &str, kib: Option<u64>) -> u64 {
+    match kib {
+        Some(k) if k > 0 => k,
+        _ => panic!("the peak memory of {side} cannot be read: {kib:?}"),
+    }
 }
 
 /// The plaintext length of an object file, decoded a piece at a time.
