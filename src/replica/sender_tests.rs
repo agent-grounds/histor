@@ -261,6 +261,31 @@ fn the_state_directory_refuses_what_is_not_its_own_and_sets_its_modes() {
     }
 }
 
+/// §FS-replica.9 item 6: a line a full device cut short never joins the
+/// next run's: that run's lines start after a LF, each a canonical line.
+#[test]
+fn a_log_line_cut_short_never_joins_the_next_runs() {
+    let t = TempDir::new("sender-log-torn");
+    let root = t.0.join("state");
+    let dir = StateDir::open(&root, &Process::current()).unwrap();
+    let log = root.join("log.jsonl");
+    fs::write(&log, b"{\"at\":\"2026-01-01T00:00:00").unwrap();
+    for run in ["2026-01-02T00:00:00Z", "2026-01-03T00:00:00Z"] {
+        dir.log(run, "24h", &[json!({"n": 1}), json!({"n": 2})])
+            .unwrap();
+    }
+    let text = fs::read_to_string(&log).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!((lines.len(), text.ends_with('\n')), (5, true), "{text}");
+    for l in &lines[1..] {
+        let v: serde_json::Value = serde_json::from_str(l).unwrap();
+        assert_eq!(
+            canonical::to_bytes(&v).unwrap(),
+            format!("{l}\n").as_bytes()
+        );
+    }
+}
+
 /// §FS-replica.9 item 5: a code only the sender judges, coming from home,
 /// is `replica_refused`, so home never makes a scope rewritten or
 /// regressed; home's own transient failures stay `failed`.

@@ -157,19 +157,27 @@ pub(super) fn append(path: &Path, line: &[u8], cap: u64) -> io::Result<bool> {
     if !m.is_file() {
         return Err(io::Error::other("a ledger is a regular file"));
     }
-    let mut last = *b"\n";
-    if m.len() > 0 {
-        f.read_exact_at(&mut last, m.len() - 1)?;
-    }
-    let mut out = Vec::with_capacity(line.len() + 1);
-    if last[0] != b'\n' {
-        out.push(b'\n');
-    }
-    out.extend_from_slice(line);
+    let out = after_lf(&f, m.len(), line)?;
     if m.len().saturating_add(out.len() as u64) > cap {
         return Ok(false);
     }
     (&f).write_all(&out).map(|()| true)
+}
+
+/// `lines` as they go on the end of `f`, `len` bytes long: after a LF when
+/// a line a full device or a kill cut short left the file without one, so
+/// it never joins the first of them. §FS-replica.7 item 1 §FS-replica.9 item 6
+pub(super) fn after_lf(f: &fs::File, len: u64, lines: &[u8]) -> io::Result<Vec<u8>> {
+    let mut last = *b"\n";
+    if len > 0 {
+        f.read_exact_at(&mut last, len - 1)?;
+    }
+    let mut out = Vec::with_capacity(lines.len() + 1);
+    if last[0] != b'\n' {
+        out.push(b'\n');
+    }
+    out.extend_from_slice(lines);
+    Ok(out)
 }
 
 /// The `k`-th file, from 1, of the month's ledger file `path`: the first is

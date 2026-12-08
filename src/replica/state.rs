@@ -313,7 +313,7 @@ impl StateDir {
     }
 
     /// Appends one canonical line `{at, hold, result}` per scope to
-    /// `log.jsonl`. §FS-replica.9 item 6
+    /// `log.jsonl`, after a LF when it does not end in one. §FS-replica.9 item 6
     pub fn log(&self, at: &str, hold: &str, results: &[Value]) -> io::Result<()> {
         let mut lines = Vec::new();
         for r in results {
@@ -321,13 +321,15 @@ impl StateDir {
             lines.extend(line.map_err(io::Error::other)?);
         }
         let mut f = OpenOptions::new()
+            .read(true)
             .append(true)
             .create(true)
             .mode(FILE_MODE)
             .custom_flags(libc::O_NOFOLLOW)
             .open(self.root.join("log.jsonl"))?;
         f.set_permissions(fs::Permissions::from_mode(FILE_MODE))?;
-        f.write_all(&lines)?;
+        let len = f.metadata()?.len();
+        f.write_all(&super::ledger::after_lf(&f, len, &lines)?)?;
         f.sync_data()
     }
 

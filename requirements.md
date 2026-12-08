@@ -3799,7 +3799,10 @@ nothing in an origin vault. Every example here is synthetic.
    check. Every directory it creates is set to mode 0755 and every file it
    writes to 0644, whatever the umask. Every write is a temporary file,
    fsync, rename and directory fsync, and
-   `log.jsonl` is appended with `O_APPEND`. A `state.json` is read back
+   `log.jsonl` is appended with `O_APPEND`, after a LF when the file does
+   not end in one, as a ledger is ([§FS-replica.7](requirements.md#7-ledger) item 1), so a line a full
+   device or a kill cut short never joins the next run's first line and
+   hides that scope's `last` run (item 9). A `state.json` is read back
    capped at 16 MiB, and one that would pass the cap is not written: that
    store fails as a failed write does, so the sender never stores a state
    it cannot read. A flock on `<state>/lock` makes a
