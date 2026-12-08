@@ -1,5 +1,6 @@
-//! Named failpoints between the steps of an admission, a send and an
-//! erasure, compiled only into a test build with the `failpoints` feature.
+//! Named failpoints between the steps of an admission, a send, an erasure
+//! and a restore's publication, compiled only into a test build with the
+//! `failpoints` feature.
 //! Without it `failpoint!` and `failpoint_io!` compile to nothing, no marker
 //! and no variable name is left in the binary, and a check of the release
 //! artifact proves it (`scripts/check-release-artifact.sh`).
@@ -20,8 +21,8 @@
 //!
 //! Each point compiles the marker `histor-failpoint:NAME`, which the release
 //! check looks for. Points are named `admit.*`, `epoch.*`, `erase_confirm.*`,
-//! `receive.*`, `repair.*`, `send.*` and `session.*` after the sequence they
-//! stop.
+//! `receive.*`, `repair.*`, `restore.*`, `send.*` and `session.*` after the
+//! sequence they stop.
 
 use std::time::{Duration, SystemTime};
 
@@ -133,7 +134,7 @@ mod armed {
     }
 
     /// Every point the code declares: a directive naming another panics.
-    pub(super) const POINTS: [&str; 18] = [
+    pub(super) const POINTS: [&str; 19] = [
         "admit.after_lock",
         "admit.after_restage",
         "admit.after_object_publish",
@@ -146,6 +147,7 @@ mod armed {
         "erase_confirm.after_delete_one",
         "receive.after_buffer",
         "repair.after_replace",
+        "restore.before_publish",
         "session.before_cleanup",
         "send.before_cut",
         "send.between_object_and_commit",

@@ -294,3 +294,20 @@ pub fn check_erasures(vault: &Vault, erasures: &Erasures, findings: &mut Vec<Fin
         }
     }
 }
+
+/// The epoch's carried targets: each that a record of the chain names is
+/// informational `erased`, with the newest record naming it, per the
+/// epoch's control record; one the chain's own intent erases is reported
+/// with that erasure. §FS-verify.2 item 5 §FS-replica.11 item 5
+pub fn check_carried(
+    full: &[(RecordId, Record)],
+    erasures: &Erasures,
+    findings: &mut Vec<Finding>,
+) {
+    for t in erasures.withheld.iter().filter(|t| !erasures.own(t)) {
+        if let Some((id, _)) = full.iter().find(|(_, r)| r.objects.contains(t)) {
+            let detail = "erased, per the epoch's control record";
+            findings.push(Finding::new("erased", Some(id), Some(t), detail));
+        }
+    }
+}

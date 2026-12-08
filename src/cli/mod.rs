@@ -13,6 +13,7 @@ pub mod link;
 pub mod log;
 pub mod reindex;
 pub mod replica;
+mod replica_epoch;
 mod replica_receive;
 pub mod restore;
 pub mod show;
@@ -708,8 +709,13 @@ pub struct Target {
 }
 
 impl Target {
+    /// Opens the vault withholding the carried set of the epoch control
+    /// the scope file's `[replica]` names, verified before any read.
+    /// §FS-replica.11 items 5-6
     pub fn open(&self, op: &str) -> Result<Store, ErrorEnv> {
-        Store::open(&self.root).map_err(|e| ErrorEnv::from_store(op, e))
+        let withheld = replica_epoch::withheld(op, self.file.as_ref())?;
+        let store = Store::open(&self.root).map_err(|e| ErrorEnv::from_store(op, e))?;
+        Ok(store.with_withheld(withheld))
     }
 
     /// Opens the vault a write appends to: one whose `HEAD` carries the scope

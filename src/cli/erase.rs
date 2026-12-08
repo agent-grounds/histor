@@ -92,14 +92,16 @@ fn erase(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     let reach = erasure::closure(&chain, read, &target);
     let erasures = store.erasures().map_err(|e| ErrorEnv::from_store(OP, e))?;
     let leftover = objects::path(&store.vault, &target).is_file();
-    if reach.radius.is_empty() && !leftover && !erasures.targets.contains(&target) {
+    // Only the chain's own intents erase: a carried target the chain
+    // references stays natively erasable. §FS-replica.11 item 5
+    if reach.radius.is_empty() && !leftover && !erasures.own(&target) {
         return Err(ErrorEnv::new(
             OP,
             "selector_invalid",
             format!("this scope neither holds, references nor registers {target}"),
         ));
     }
-    if erasures.targets.contains(&target) {
+    if erasures.own(&target) {
         // Already erased: the completion is the matched record. A pending
         // intent falls through and is resumed. §FS-erase.3 item 2
         let done = erasures

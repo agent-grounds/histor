@@ -1,0 +1,191 @@
+//! The scope image of a replica epoch is an epoch package (§FS-restore.6):
+//! the v1 vault and `epoch/` beside it, staged together and published by
+//! one no-replace rename, or refused as unauthorized before anything is
+//! staged. A restored origin names `epoch/` in its `[replica] control`, so
+//! the owner erases the carried targets its chain references, `keep` and
+//! `reindex` never bring back the rest, and a home re-enrolled from it
+//! carries its carried set forward (§FS-replica.11 items 1 and 5). No
+//! `store`, `sources` or `restore` file knows the replica (§AR-crate.3).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::common::{head, object_path, Env, Run};
+use crate::replica_epoch_readers::{oid, reader_verifier, Epoch, X, Y};
+
+/// `restore --scope-image` of `e` into `to`.
+fn image(e: &Epoch, to: &Path, env: &[(&str, &str)]) -> Run {
+    let to = to.to_str().unwrap();
+    let args = [
+        "--json",
+        "restore",
+        "--scope",
+        "demo",
+        "--scope-image",
+        "--to",
+        to,
+    ];
+    e.env.histor_with(&args, env)
+}
+
+/// The sorted names under `dir`.
+fn names(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    out.sort();
+    out
+}
+
+/// Every record file under a vault, by relative path.
+fn records(vault: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for shard in fs::read_dir(vault.join("records/sha256")).unwrap() {
+        for f in fs::read_dir(shard.unwrap().path()).unwrap() {
+            out.push(f.unwrap().path().strip_prefix(vault).unwrap().to_path_buf());
+        }
+    }
+    out.sort();
+    out
+}
+
+/// §FS-restore.6: the image of an epoch is `<scope_id>.e2/`, its chain and
+/// head the vault's, and `epoch/` holding the four files byte for byte;
+/// X's bytes are in neither. Without any one of the four, or with a control
+/// that does not verify, restore refuses `epoch_control_invalid` and
+/// publishes nothing.
+#[test]
+fn the_image_of_an_epoch_is_a_package_beside_its_unchanged_vault() {
+    let e = Epoch::new("epoch-package");
+    let to = e.env.dir.join("package");
+    let r = image(&e, &to, &[]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let vault = to.join(format!("{}.e2", e.scope));
+    let mut want = vec![format!("{}.e2", e.scope), "epoch".into()];
+    want.sort();
+    assert_eq!(names(&to), want);
+    assert_eq!(head(&vault), head(&e.vault));
+    assert_eq!(records(&vault), records(&e.vault));
+    assert!(!object_path(&vault, &oid(X)).exists());
+    let files = [
+        "epoch.json",
+        "epoch.json.sig",
+        "manifest.json",
+        "witness.jsonl",
+    ];
+    assert_eq!(names(&to.join("epoch")), files.map(String::from).to_vec());
+    for f in files {
+        let (got, want) = (fs::read(to.join("epoch").join(f)), fs::read(e.dir.join(f)));
+        assert_eq!(got.unwrap(), want.unwrap(), "{f}");
+    }
+    for f in files {
+        let held = fs::read(e.dir.join(f)).unwrap();
+        fs::remove_file(e.dir.join(f)).unwrap();
+        let to = e.env.dir.join(format!("without-{f}"));
+        let r = image(&e, &to, &[]);
+        assert_eq!(r.code, 1, "{f}: {}", r.out());
+        assert_eq!(r.error()["code"], "epoch_control_invalid", "{f}");
+        assert!(!to.exists(), "{f}: nothing is published");
+        fs::write(e.dir.join(f), held).unwrap();
+    }
+    assert!(names(&e.env.dir)
+        .iter()
+        .all(|n| !n.contains("histor-staging")));
+}
+
+/// §FS-restore.6 §FS-restore.3: a restore stopped between staging both
+/// parts and the rename publishes neither.
+#[cfg(feature = "failpoints")]
+#[test]
+fn a_crash_before_the_rename_publishes_neither_part() {
+    let e = Epoch::new("epoch-package-crash");
+    let to = e.env.dir.join("package");
+    let r = image(&e, &to, &[("HISTOR_FAILPOINT", "restore.before_publish")]);
+    assert_eq!(
+        r.code,
+        -1,
+        "it aborted: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    assert!(!to.exists());
+    let r = image(&e, &to, &[]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+}
+
+/// A restored origin of `e`'s package: its own home whose scope file `demo`
+/// is `e`'s, naming the package's `epoch/`; and the package's vault.
+fn restored(e: &Epoch, tag: &str) -> (Env, PathBuf) {
+    let to = e.env.dir.join("package");
+    assert_eq!(image(e, &to, &[]).code, 0);
+    let env = Env::new(tag);
+    let file = env.scope_file("demo");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = fs::read_to_string(e.env.scope_file("demo")).unwrap();
+    let ours = format!("control = \"{}\"", to.join("epoch").display());
+    let theirs = format!("control = \"{}\"", e.dir.display());
+    fs::write(&file, text.replace(&theirs, &ours)).unwrap();
+    assert!(fs::read_to_string(&file)
+        .unwrap()
+        .contains(&reader_verifier()));
+    (env, to.join(format!("{}.e2", e.scope)))
+}
+
+/// §FS-replica.11 item 5 §FS-restore.6 §FS-erase.1 item 1: after a restore
+/// the owner erases X, which its chain references, natively; Y, carried
+/// and referenced by nothing, is refused `erased` by `keep`, and `reindex`
+/// does not bring it back.
+#[test]
+fn after_a_restore_the_owner_erases_what_the_chain_references() {
+    let e = Epoch::new("epoch-restored");
+    let (env, vault) = restored(&e, "epoch-restored-origin");
+    let store = vault.to_str().unwrap();
+    let g = ["--json", "--scope", "demo", "--store", store];
+    let run = |args: &[&str]| env.histor(&[&g[..], args].concat());
+    let erase = run(&["erase", &oid(X), "--reason", "carried"]);
+    assert_eq!(erase.code, 0, "{}", String::from_utf8_lossy(&erase.stderr));
+    let again = run(&["erase", &oid(Y), "--reason", "carried"]);
+    assert_eq!(
+        again.code,
+        2,
+        "Y is neither held nor named: {}",
+        again.out()
+    );
+    let root = e.env.dir.join("plans/p1");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("p.rhei.md"), "# Plan\n").unwrap();
+    fs::write(root.join("y.txt"), Y).unwrap();
+    for _ in 0..2 {
+        let keep = run(&["--offline", "keep", root.to_str().unwrap()]);
+        assert_eq!(keep.code, 1, "{}", keep.out());
+        assert_eq!(keep.error()["code"], "erased");
+        assert_eq!(run(&["reindex"]).code, 0);
+        assert!(!object_path(&vault, &oid(Y)).exists());
+    }
+    let verify = run(&["verify"]);
+    assert_eq!(verify.code, 0, "{}", verify.out());
+}
+
+/// §AR-crate.3: `store`, `sources` and `restore` never depend on `replica`;
+/// the carried set reaches them as a value.
+#[test]
+fn no_store_sources_or_restore_file_imports_the_replica() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut todo: Vec<PathBuf> = ["store", "sources", "restore"]
+        .iter()
+        .map(|d| src.join(d))
+        .collect();
+    while let Some(dir) = todo.pop() {
+        for f in fs::read_dir(&dir).unwrap() {
+            let p = f.unwrap().path();
+            if p.is_dir() {
+                todo.push(p);
+                continue;
+            }
+            let text = fs::read_to_string(&p).unwrap();
+            for needle in ["crate::replica", "super::replica", "super::super::replica"] {
+                assert!(!text.contains(needle), "{} names {needle}", p.display());
+            }
+        }
+    }
+}

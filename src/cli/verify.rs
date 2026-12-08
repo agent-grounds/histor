@@ -9,8 +9,11 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use super::log::{mentions, resolve};
+use super::replica_epoch;
 use super::trace::{prepare, resolve as resolve_walk};
-use super::verify_objects::{check_archives, check_bundles, check_erasures, check_objects};
+use super::verify_objects::{
+    check_archives, check_bundles, check_carried, check_erasures, check_objects,
+};
 use super::{
     at_record, code_bases, emit, parse_selector, resolve_read, resolve_record, ErrorEnv, Global,
     Outcome,
@@ -19,6 +22,7 @@ use crate::model::ids::{ObjectId, RecordId, ScopeId};
 use crate::store::chain::{self, Erasures};
 use crate::store::records::{self, Record};
 use crate::store::vault::{Vault, VAULT_FORMAT};
+use crate::store::withheld::Withheld;
 use crate::store::{index, kinds, objects, sort_findings, Finding, Store};
 use crate::trace::Walk;
 use crate::witness::checkpoint;
@@ -183,6 +187,15 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         finish(g, findings, scope, head, witness, a.require_witness)
     };
 
+    // §FS-verify.2 item 5: a replica epoch's control before anything else.
+    let withheld = match target.file.as_ref().map(replica_epoch::check).transpose() {
+        Ok(e) => Withheld::verified(e.flatten().map(|e| e.control.carried).unwrap_or_default()),
+        Err(why) => {
+            let why = format!("the epoch's control is not valid: {why}");
+            findings.push(Finding::new("epoch_control_invalid", None, None, why));
+            return Ok(report(findings, expected.as_ref(), None, &[]));
+        }
+    };
     // §FS-verify.2 item 2: the format first; another version is not read on.
     if fs::read(vault.format_file()).ok().as_deref() != Some(VAULT_FORMAT.as_bytes()) {
         findings.push(Finding::new(
@@ -230,8 +243,9 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     // The kind rules that need no pin. §FS-verify.2 item 1
     findings.extend(kinds::check(&cut));
 
-    let store = target.open(OP)?;
-    let erasures = Erasures::of(&full);
+    let store = Store::open(&target.root).map_err(|e| ErrorEnv::from_store(OP, e))?;
+    let store = store.with_withheld(withheld.clone());
+    let erasures = Erasures::of(&full, &withheld);
     // §FS-verify.2 item 3: with a selector, only that entity's closure.
     let wanted = match &sel {
         Some(s) => Some(resolve(OP, &store, s, &cut)?.ok_or_else(|| {
@@ -255,6 +269,7 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
     check_bundles(&vault, &cut, &sound, &a.code_base, &mut findings).map_err(refuse)?;
     check_archives(&vault, &cut, &sound, &erasures, &mut findings).map_err(refuse)?;
     check_erasures(&vault, &erasures, &mut findings);
+    check_carried(&full, &erasures, &mut findings);
     if a.at.is_none() && sel.is_none() {
         check_leftovers(&vault, &full, &erasures, &mut findings);
     }

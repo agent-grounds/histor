@@ -12,6 +12,7 @@ use super::admit::{self, Encoded, Unit};
 use super::records::{self, ErasureHeader, Kind, Record};
 use super::vault::Vault;
 use super::view::SessionView;
+use super::withheld::Withheld;
 use super::{
     canonical, fsync_dir, index, lock, objects, publish_file, reclaim_staging, replace_file, Error,
     Finding, Store,
@@ -115,11 +116,14 @@ pub struct Erasures {
     pub intents: Vec<(RecordId, Vec<ObjectId>)>,
     /// Each `erase-complete` and the intent it completes.
     pub completions: Vec<(RecordId, RecordId)>,
+    /// The epoch's carried set, also in `targets`. §FS-replica.11 item 5
+    pub withheld: BTreeSet<ObjectId>,
 }
 
 impl Erasures {
-    /// Collects the erasures of a chain given newest first.
-    pub fn of(chain: &[(RecordId, Record)]) -> Erasures {
+    /// Collects the erasures of a chain given newest first, and the epoch's
+    /// carried set `w`. §FS-replica.11 item 5
+    pub fn of(chain: &[(RecordId, Record)], w: &Withheld) -> Erasures {
         let mut e = Erasures::default();
         for (id, r) in chain {
             match (r.kind, &r.erasure) {
@@ -138,7 +142,7 @@ impl Erasures {
                 _ => {}
             }
         }
-        e
+        e.with(w)
     }
 
     /// The intents no `erase-complete` names: pending erasures. One set of
@@ -149,10 +153,10 @@ impl Erasures {
     }
 }
 
-/// The erasures of the chain ending at `head`.
-pub fn erasures(vault: &Vault, head: &RecordId) -> Result<Erasures, Error> {
+/// The erasures of the chain ending at `head`, with the carried set `w`.
+pub fn erasures(vault: &Vault, head: &RecordId, w: &Withheld) -> Result<Erasures, Error> {
     let chain: Vec<_> = walk(vault, head).collect::<Result<_, _>>()?;
-    Ok(Erasures::of(&chain))
+    Ok(Erasures::of(&chain, w))
 }
 
 /// Writes a fresh vault's genesis record and `HEAD`; a replica epoch's
@@ -405,7 +409,7 @@ where
     reclaim_staging(vault);
     let head = read_head(vault)?;
     let (head_record, _) = records::read(vault, &head).map_err(|(c, d)| Error::new(c, d))?;
-    let erasures = erasures(vault, &head)?;
+    let erasures = erasures(vault, &head, &store.withheld)?;
     let mut txn = Txn {
         vault,
         head,

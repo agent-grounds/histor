@@ -53,6 +53,9 @@ pub struct ScopeFile {
     pub witness_mode: String,
     /// `[witness] verifier`, `<program>@sha256:<64hex>`. §FS-witness.4
     pub witness_verifier: Option<String>,
+    /// `[replica] control` and `control_verifier`: the epoch directory and
+    /// its pinned verifier. §FS-scope-file.3 item 6
+    pub replica: Option<(String, String)>,
 }
 
 /// `S` is lowercase ASCII letters, digits and `-`, starting with a letter.
@@ -158,6 +161,13 @@ const TOP: &[(&str, Ty)] = &[
             ("mode", Ty::Str(&["off", "append-only", "git-backup"])),
             ("path", Ty::Str(ANY)),
             ("verifier", Ty::Str(ANY)),
+        ]),
+    ),
+    (
+        "replica",
+        Ty::Table(&[
+            ("control", Ty::Str(ANY)),
+            ("control_verifier", Ty::Str(ANY)),
         ]),
     ),
 ];
@@ -280,6 +290,13 @@ pub fn parse(text: &str) -> Result<ScopeFile, String> {
         .and_then(|w| w.get("verifier"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    // §FS-scope-file.3 item 6: both keys or neither.
+    let key = |k: &str| table.get("replica")?.get(k)?.as_str().map(str::to_string);
+    let replica = match (key("control"), key("control_verifier")) {
+        (Some(c), Some(v)) => Some((c, v)),
+        (None, None) if !table.contains_key("replica") => None,
+        _ => return Err("[replica] needs both control and control_verifier".into()),
+    };
     Ok(ScopeFile {
         scope_id,
         name,
@@ -288,6 +305,7 @@ pub fn parse(text: &str) -> Result<ScopeFile, String> {
         repositories,
         witness_mode,
         witness_verifier,
+        replica,
     })
 }
 

@@ -19,6 +19,7 @@ pub mod repair;
 pub mod safe;
 pub mod vault;
 pub mod view;
+pub mod withheld;
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -32,6 +33,7 @@ use serde_json::{json, Value};
 use crate::model::ids::{hex, ObjectId, RecordId, ScopeId};
 use records::Record;
 use vault::{Modes, Vault};
+use withheld::Withheld;
 
 /// A store failure: an error code of §FS-cli.6, or a verify finding code
 /// of §FS-verify.3 when a finding caused it, and a detail.
@@ -61,7 +63,7 @@ impl Error {
 }
 
 /// Verify findings that always fail. §FS-verify.3
-pub const FAILING: [&str; 18] = [
+pub const FAILING: [&str; 19] = [
     "head_missing",
     "record_hash_mismatch",
     "record_noncanonical",
@@ -80,6 +82,7 @@ pub const FAILING: [&str; 18] = [
     "witness_conflict",
     "witness_foreign",
     "witness_invalid_signature",
+    "epoch_control_invalid",
 ];
 
 /// Informational verify findings. §FS-verify.3
@@ -261,6 +264,7 @@ fn replace_from(
 pub struct Store {
     pub vault: Vault,
     erasures: OnceLock<chain::Erasures>,
+    withheld: Withheld, // the verified carried set, §FS-replica.11 item 5
 }
 
 impl Store {
@@ -269,6 +273,7 @@ impl Store {
         Ok(Store {
             vault: Vault::open(root)?,
             erasures: OnceLock::new(),
+            withheld: Withheld::default(),
         })
     }
 
@@ -278,6 +283,7 @@ impl Store {
         Ok(Store {
             vault: Vault::open(root)?.with_modes(modes),
             erasures: OnceLock::new(),
+            withheld: Withheld::default(),
         })
     }
 
@@ -307,16 +313,14 @@ impl Store {
         if let Some(e) = self.erasures.get() {
             return Ok(e);
         }
-        let e = chain::erasures(&self.vault, &self.head()?)?;
+        let e = chain::erasures(&self.vault, &self.head()?, &self.withheld)?;
         Ok(self.erasures.get_or_init(|| e))
     }
 
     /// The bytes of an object, refused when erased, missing or corrupt.
     /// §FS-show item 5 §FS-erase.3
     pub fn object(&self, id: &ObjectId) -> Result<Vec<u8>, Error> {
-        if self.erasures()?.targets.contains(id) {
-            return Err(Error::new("erased", format!("{id} is erased")));
-        }
+        self.erasures()?.refuse(id)?;
         objects::read(&self.vault, id).map_err(|(code, detail)| Error::new(code, detail))
     }
 
@@ -324,9 +328,7 @@ impl Store {
     /// fixed buffer, then its bytes are decoded as the caller copies them.
     /// §FS-append.1 step 4 §FS-show item 5 §FS-erase.3
     pub fn open_object(&self, id: &ObjectId) -> Result<objects::Reader, Error> {
-        if self.erasures()?.targets.contains(id) {
-            return Err(Error::new("erased", format!("{id} is erased")));
-        }
+        self.erasures()?.refuse(id)?;
         objects::open(&self.vault, id).map_err(|(code, detail)| Error::new(code, detail))
     }
 

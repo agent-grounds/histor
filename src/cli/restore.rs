@@ -5,13 +5,16 @@
 
 use std::path::PathBuf;
 
+use super::replica_epoch;
 use super::trace::{prepare, resolve};
 use super::{
     ambiguous_in, at_record, code_bases, cut, resolve_read, ErrorEnv, Global, Item, Outcome,
     ResultEnv, Status, Target,
 };
 use crate::model::ids::{ObjectId, RecordId};
+use crate::replica::layout;
 use crate::restore::{self, image, publish, Options};
+use crate::store::withheld::Withheld;
 use crate::store::{Error, Finding, Store};
 use crate::trace::{self, Walk};
 
@@ -172,10 +175,28 @@ fn restore(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
 fn scope_image(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     let target = resolve_read(g, OP, None, None)?
         .ok_or_else(|| ErrorEnv::new(OP, "scope_unknown", "no scope"))?;
-    let store = target.open(OP)?;
+    // §FS-restore.6: an enrolled replica epoch's image is an epoch package,
+    // its control and evidence checked before anything is staged.
+    let epoch = target.file.as_ref().map(replica_epoch::check).transpose();
+    let epoch = epoch
+        .map_err(|why| replica_epoch::invalid(OP, why))?
+        .flatten();
+    let evidence = epoch.as_ref().map(|e| e.evidence(OP)).transpose()?;
+    let carried = epoch.as_ref().map(|e| e.control.carried.clone());
+    let store = Store::open(&target.root).map_err(err)?;
+    let store = store.with_withheld(Withheld::verified(carried.unwrap_or_default()));
     let (start, _) = cut(OP, &store, a.at.as_deref())?;
-    let (head, _) = staged(&a.to, |stage| image::write(&store, &start, stage))?;
     let scope = store.scope_id().map_err(err)?;
+    let (head, _) = staged(&a.to, |stage| {
+        let Some((e, evidence)) = epoch.as_ref().zip(evidence.as_ref()) else {
+            return image::write(&store, &start, stage);
+        };
+        let vault = stage.join(layout::epoch_name(&scope, e.control.epoch));
+        let out = image::write(&store, &start, &vault)?;
+        e.stage(stage, evidence)?;
+        failpoint!("restore.before_publish");
+        Ok(out)
+    })?;
     let r = ResultEnv::noop(
         OP,
         Some(head),

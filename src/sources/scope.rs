@@ -234,6 +234,17 @@ commit_trailer = false
             .is_some());
     }
 
+    /// §FS-scope-file.3 item 6: `[replica]` enters the policy object of the
+    /// scope file that carries it, so a restored origin's re-enrollment pins
+    /// the policy that names its epoch directory.
+    #[test]
+    fn the_replica_table_enters_the_policy() {
+        let text = format!("{FILE}\n[replica]\ncontrol = \"/e\"\ncontrol_verifier = \"/v\"\n");
+        let d = parse(&text).unwrap();
+        assert_eq!(d.policy["scope"]["replica"]["control"], "/e");
+        assert_ne!(d.policy, parse(FILE).unwrap().policy);
+    }
+
     #[test]
     fn an_undeclared_custodian_refuses() {
         let text = FILE.replace("[custodians.app-main]", "[custodians.other]");
