@@ -3790,8 +3790,10 @@ nothing in an origin vault. Every example here is synthetic.
    - `origin`, the origin's head `{seq, head}`, null when it cannot be read;
    - `observed`, the newest observation `{seq, head, first_seen}`;
      `eligible`, the eligible head under the configuration's hold now; and
-     `next`, the oldest observation that has not passed it, `{seq, head, at}`
-     with `at` the time it does; each null when there is none;
+     `next`, the oldest observation past both the eligible head and the
+     stored receipt that has not passed it, `{seq, head, at}` with `at` the
+     time it does, so a record an attended run sent under a shorter hold
+     (item 3) is never shown waiting; each null when there is none;
    - `regression_evidence`, the stored receipt `{seq, head}`: evidence
      against a home that answers below it, never evidence of what home
      holds;
@@ -3934,10 +3936,13 @@ nothing in an origin vault. Every example here is synthetic.
    until the owner has the host remove it (item 4). Each acknowledgement that
    passes, one it stored before included, joins the scope's `echo` list
    ([§FS-replica.9](requirements.md#9-the-sender) item 6). The next hello echoes the lists' entries, at most
-   1024, and an entry leaves its list once a hello that carries it is sent,
-   so the rest wait for a later hello and one home relays again is echoed
-   again. An acknowledgement of a frozen epoch binds to that epoch's entry,
-   since accepting a new epoch keeps `intents`. An intent whose targets are
+   1024, and an entry leaves its list once the sender has read and judged
+   every state frame answering a hello that carries it, frames home sends
+   only after it has appended the entry (item 5). So the rest wait for a
+   later hello, one a session carried that home refused, or that broke
+   before then, is echoed again, and so is one home relays again. An
+   acknowledgement of a frozen epoch binds to that epoch's entry, since
+   accepting a new epoch keeps `intents`. An intent whose targets are
    all carried into a new epoch is not held by it, and status shows the old
    epoch's acknowledgement. [§DF-replica-signed-ack](docs/decisions/functional/replica-signed-ack.md#df-replica-signed-ack-an-erasure-reaches-home-only-by-a-signed-acknowledgement-the-sender-verifies)
 
@@ -4127,7 +4132,9 @@ remains off.
    hello declared. The resume never clears a
    scope's code. It removes nothing that made a fault: the owner has the host
    remove or replace the statement that failed before signing the resume
-   ([§FS-replica.12](requirements.md#12-outside-evidence) item 1), or the next session faults again.
+   ([§FS-replica.12](requirements.md#12-outside-evidence) item 1), or the session the resume arrives in faults
+   again as it judges that statement after the resume: a new first entry,
+   its `prior` null, whose id the resume does not name.
 
    A sticky scope is one with its own code, or any scope while the
    organization is sticky. The sender still sends its hello, whose entry for
