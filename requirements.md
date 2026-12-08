@@ -3652,8 +3652,9 @@ nothing in an origin vault. Every example here is synthetic.
    held bytes, objects that only records
    past the offer name, for a target of an erasure in the receipted range, or
    for a carried id. Any other request, or a frame outside the protocol, is
-   `replica_refused` with detail `protocol_violation`, and the session ends,
-   though home's refusal of a scope the sender left before home's empty page,
+   `replica_refused` with detail `protocol_violation`, unless the scope has
+   its own sticky code, which it keeps ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), and the
+   session ends, though home's refusal of a scope the sender left before home's empty page,
    read late, is no such frame ([§FS-replica.4](requirements.md#4-protocol) item 4);
    a code the sender does not know, or one only the sender judges
    (`replica_behind`, `replica_diverged`, `replica_home_regressed`,
@@ -3680,8 +3681,11 @@ nothing in an origin vault. Every example here is synthetic.
    exception: an id outside the receipted range that is neither held, nor
    the target of an erasure in that range, nor carried is answered `gone` and
    is no fault, since home's own chain may name it. A scope whose chain at
-   the cut the sender cannot read, or whose genesis is not its configured id,
-   is judged by its carried set alone.
+   the cut the sender cannot read, whose genesis is not its configured id,
+   or whose origin it holds `origin_rewritten` (item 4), is judged by its
+   carried set alone: a rewritten chain says nothing of what home holds, and
+   whoever rewrote it could otherwise make home's honest request look
+   forbidden.
 6. **State.** The state directory lies outside any home directory, is owned
    by the sender's uid with mode 0755 and files 0644, and is refused when
    group- or world-writable; no key is ever in it. It holds:
@@ -3762,7 +3766,10 @@ nothing in an origin vault. Every example here is synthetic.
    fails, the sender reads what home sent until its end, within the same
    limits, and a scope-less `refused` frame among it ends the session with
    home's code, never `transport_failed`, however the two processes were
-   scheduled.
+   scheduled. A verifier the sender runs within a session, a resume's
+   included, that has not exited when the session's stall or deadline comes
+   is killed and counts as one that never ran ([§FS-replica.2](requirements.md#2-enrollment) item 4), so it
+   holds neither the session nor the state directory's lock past them.
 9. **Status.** `replica status` is local, and allowed under `--offline`. It
    reads the configuration as send does (item 1), then the state directory
    without its lock, creating and writing nothing, and each scope's origin
@@ -4028,7 +4035,9 @@ remains off.
    as its `prior`, and the last entry's id is the organization's `fault`. A
    fault whose `cause`, `scope` and `epoch` equal an entry's already there
    adds none, so a statement relayed again in every session adds no entry.
-   The run that finds a fault appends its entry before it ends.
+   The run that finds a fault appends its entry before it ends; one it
+   cannot append ends the scope it was found on `io_failed`, that scope's
+   own code stored first, so the run says the fault went unrecorded.
    Only a `histor.resume.v1` record, `{schema, organization, fault}`, signed
    under `histor-control`, relayed by home from
    `<control>/resume/<organization>.json`, `<organization>` being the
@@ -4058,8 +4067,8 @@ remains off.
    `epoch_control_invalid` for cause `control` and `replica_refused` for
    `request` or `ack`, and the organization's code is its last fault's. A
    scope's own code goes in `code` even while the organization is sticky,
-   with the organization's `fault` beside it, and the scope ends `rewritten`
-   or `regressed` with it. Any other scope on which the run found a fault
+   and when the run finds a fault on that scope, with the organization's
+   `fault` beside it, and the scope ends `rewritten` or `regressed` with it. Any other scope on which the run found a fault
    ends `refused` with that fault's code, and `protocol_violation` as its
    `detail` for a request; a scope held only by the organization ends
    `refused` with the organization's code and a null `detail`
