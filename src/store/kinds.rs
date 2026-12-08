@@ -3,11 +3,11 @@
 //! enforces them as `record_invalid`; a home's admission adds the pin.
 //! §FS-verify.2 item 1 §FS-replica.6 §DF-replica-policy-kinds
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::records::{ErasureHeader, Kind, Record};
-use super::Finding;
-use crate::model::ids::RecordId;
+use super::{Error, Finding};
+use crate::model::ids::{ObjectId, RecordId};
 
 /// Whether a record's policy follows its kind: a `bind`, `capture` or `loss`
 /// names one, a genesis, `declare`, `erase-intent` or `erase-complete` none.
@@ -24,47 +24,80 @@ pub fn policy_rule(r: &Record) -> Result<(), &'static str> {
     }
 }
 
-/// The kind rules over a chain given newest first: each record's policy
-/// rule, and each `erase-complete` naming an earlier `erase-intent` that no
-/// earlier `erase-complete` names, with identical `targets`, `reason_code`
-/// and `authority_ref`. A chain that does not reach its genesis cannot show
-/// an intent absent, so only a present one is judged there.
-/// §FS-verify.2 item 1
-pub fn check(chain: &[(RecordId, Record)]) -> Vec<Finding> {
-    let whole = chain.last().is_some_and(|(_, r)| r.kind == Kind::Genesis);
-    let mut intents: HashMap<&RecordId, (&ErasureHeader, bool)> = HashMap::new();
-    let mut out = Vec::new();
-    let mut invalid = |id: &RecordId, detail: &str| {
-        out.push(Finding::new("record_invalid", Some(id), None, detail));
-    };
-    for (id, r) in chain.iter().rev() {
-        if let Err(d) = policy_rule(r) {
-            invalid(id, d);
-        }
+/// A home's kind rule at admission, D-8's: [`policy_rule`], and a `bind`,
+/// `capture` or `loss` policy among the scope's pinned `policies`, else
+/// `policy_unpinned` naming it. A null policy where one is needed, or one
+/// where none is, is `record_invalid`; a genesis never arrives, since home
+/// derives each epoch's from the pinned id; an `observe` has no writer, so
+/// it is `protocol_unsupported`. The pin is a tripwire for the owner's own
+/// edits, not provenance. §FS-replica.6 item 2 §DF-replica-policy-kinds
+pub fn admission_rule(r: &Record, policies: &BTreeSet<ObjectId>) -> Result<(), Error> {
+    match r.kind {
+        Kind::Genesis => return Err(Error::new("record_invalid", "a genesis never arrives")),
+        Kind::Observe => return Err(Error::new("protocol_unsupported", "observe has no writer")),
+        _ => {}
+    }
+    policy_rule(r).map_err(|d| Error::new("record_invalid", d))?;
+    match &r.policy {
+        Some(p) if !policies.contains(p) => Err(Error::new("policy_unpinned", p.to_string())),
+        _ => Ok(()),
+    }
+}
+
+const CHANGED: &str = "its targets, reason_code or authority_ref differ from its intent's";
+
+/// The `erase-intent`s of a chain read oldest first, each with whether an
+/// `erase-complete` has completed it: what each complete's link is judged
+/// against, by verify over a chain and by admission record by record.
+/// §FS-verify.2 item 1 §FS-replica.6 item 2
+#[derive(Clone, Debug, Default)]
+pub struct Intents(HashMap<RecordId, (ErasureHeader, bool)>);
+
+impl Intents {
+    /// Takes the next record, oldest first. An `erase-intent` is kept; an
+    /// `erase-complete` must name a kept intent that no earlier complete
+    /// names, with identical `targets`, `reason_code` and `authority_ref`,
+    /// and completes it. `whole` says the chain reaches its genesis: only
+    /// then is an intent it lacks absent.
+    pub fn link(&mut self, id: &RecordId, r: &Record, whole: bool) -> Result<(), &'static str> {
         let Some(h) = &r.erasure else {
-            continue;
+            return Ok(());
         };
         match (r.kind, &h.intent) {
             (Kind::EraseIntent, _) => {
-                intents.insert(id, (h, false));
+                self.0.insert(id.clone(), (h.clone(), false));
+                Ok(())
             }
-            (Kind::EraseComplete, Some(i)) => match intents.get_mut(i) {
-                None if whole => invalid(id, "its intent is no earlier erase-intent of the chain"),
-                None => {}
-                Some((_, true)) => invalid(id, "an earlier erase-complete completes its intent"),
+            (Kind::EraseComplete, Some(i)) => match self.0.get_mut(i) {
+                None if whole => Err("its intent is no earlier erase-intent of the chain"),
+                None => Ok(()),
+                Some((_, true)) => Err("an earlier erase-complete completes its intent"),
                 Some((intent, done)) => {
                     *done = true;
                     let same = (&intent.targets, &intent.reason_code, &intent.authority_ref)
                         == (&h.targets, &h.reason_code, &h.authority_ref);
-                    if !same {
-                        invalid(
-                            id,
-                            "its targets, reason_code or authority_ref differ from its intent's",
-                        );
-                    }
+                    same.then_some(()).ok_or(CHANGED)
                 }
             },
-            _ => {}
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The kind rules over a chain given newest first: each record's policy
+/// rule, and each `erase-complete`'s link ([`Intents::link`]). A chain that
+/// does not reach its genesis cannot show an intent absent, so only a
+/// present one is judged there. §FS-verify.2 item 1
+pub fn check(chain: &[(RecordId, Record)]) -> Vec<Finding> {
+    let whole = chain.last().is_some_and(|(_, r)| r.kind == Kind::Genesis);
+    let mut intents = Intents::default();
+    let mut out = Vec::new();
+    for (id, r) in chain.iter().rev() {
+        for d in [policy_rule(r), intents.link(id, r, whole)]
+            .into_iter()
+            .filter_map(Result::err)
+        {
+            out.push(Finding::new("record_invalid", Some(id), None, d));
         }
     }
     out
@@ -183,5 +216,32 @@ mod tests {
         // Without its genesis the chain cannot show an intent absent.
         stray.pop();
         assert!(invalid(&stray).is_empty());
+    }
+
+    /// D-8 at admission: the policy rule, then the pin; a genesis and an
+    /// `observe` never arrive.
+    #[test]
+    fn admission_adds_the_pin_to_the_policy_rule() {
+        let pinned: BTreeSet<ObjectId> = [oid('c')].into();
+        let code = |kinds: &[(Kind, Option<char>)]| {
+            let c = chain(kinds);
+            admission_rule(&c[0].1, &pinned).map_err(|e| (e.code, e.detail))
+        };
+        for k in [Kind::Bind, Kind::Capture, Kind::Loss] {
+            assert_eq!(code(&[(k, Some('c'))]), Ok(()));
+            assert_eq!(code(&[(k, None)]).unwrap_err().0, "record_invalid");
+            let other = ("policy_unpinned", oid('d').to_string());
+            assert_eq!(code(&[(k, Some('d'))]), Err(other));
+        }
+        assert_eq!(code(&[(Kind::Declare, None)]), Ok(()));
+        assert_eq!(
+            code(&[(Kind::Declare, Some('c'))]).unwrap_err().0,
+            "record_invalid"
+        );
+        assert_eq!(
+            code(&[(Kind::Observe, None)]).unwrap_err().0,
+            "protocol_unsupported"
+        );
+        assert_eq!(code(&[]).unwrap_err().0, "record_invalid", "a genesis");
     }
 }
