@@ -189,3 +189,57 @@ fn a_session_verifies_its_acknowledgements_within_its_budget() {
     );
     assert!(!o.state.join("faults.json").exists());
 }
+
+/// The budget is the session's, not each scope's: once the verifier of
+/// the first scope offered has spent it, the acknowledgement of the next
+/// runs none, though it is well signed and bound to its scope's intent.
+#[cfg(feature = "failpoints")]
+#[test]
+fn a_session_shares_its_budget_among_its_scopes() {
+    use crate::replica_acks::{captured_in, intent_in};
+    let (o, s, a, good) = origin("acks-budget-shared");
+    let other = o.env.init("other");
+    let y = captured_in(&other, b"TOKEN=SYNTHETIC-BOUNDS-OTHER\n");
+    let b = intent_in(&other, &[&y]);
+    let t = read_scope(&other);
+    o.configure(&[("work", &s, &o.vault), ("other", &t, &other)], "");
+    verify_with(&o, &counting("exec sleep 30"));
+    let statement = ack(&t, "1", &b, &digest(&[&y]), "live_removed");
+    let theirs = signed(&canonical(&statement));
+    let count = o.env.dir.join("count");
+    let started = std::time::Instant::now();
+    let mut p = counted(&o, &count, &[("HISTOR_FAILPOINT", "timers=40")]);
+    let hello = p.expect(HELLO);
+    assert_eq!(
+        hello["scopes"][0]["scope"],
+        json!(s),
+        "work is offered first"
+    );
+    for scope in [&s, &t] {
+        let (head, acked) = match scope == &s {
+            true => (head_of(2, &a), good.clone()),
+            false => (head_of(2, &b), theirs.clone()),
+        };
+        p.send(STATE, &relaying(scope, "noop", head, vec![acked]));
+    }
+    p.expect(NEXT);
+    p.expect(NEXT);
+    p.expect(BYE);
+    assert_eq!(p.finish().0, 0);
+    assert!(started.elapsed().as_secs() < 20, "stopped at the budget");
+    let rejected: Vec<Value> = o
+        .logged()
+        .iter()
+        .map(|r| r["acks_rejected"].clone())
+        .collect();
+    assert_eq!(rejected, [json!(1), json!(1)]);
+    assert_eq!(o.stored()["rejected"], json!([keyed(&a, "not_run")]));
+    let path = o.state.join("scopes").join(&t).join("state.json");
+    let theirs_stored: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(theirs_stored["rejected"], json!([keyed(&b, "not_run")]));
+    assert_eq!(
+        fs::read_to_string(&count).unwrap(),
+        "ran\n",
+        "one verifier ran in the session's budget"
+    );
+}

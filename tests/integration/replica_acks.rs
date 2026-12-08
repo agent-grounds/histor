@@ -75,14 +75,24 @@ pub fn ack(scope: &str, epoch: &str, intent: &str, digest: &str, milestone: &str
 
 /// An intent erasing `targets`, its bytes still on disk.
 pub fn intent(o: &Origin, targets: &[&str]) -> String {
+    intent_in(&o.vault, targets)
+}
+
+/// [`intent`] in the vault at `vault`.
+pub fn intent_in(vault: &std::path::Path, targets: &[&str]) -> String {
     let header = json!({"targets": targets, "reason_code": "owner_request",
                         "authority_ref": null, "intent": null});
-    append_record(&o.vault, "erase-intent", &[WORK_A], None, None, &[], header)
+    append_record(vault, "erase-intent", &[WORK_A], None, None, &[], header)
 }
 
 /// A captured object's id.
 pub fn captured(o: &Origin, bytes: &[u8]) -> String {
-    append(&o.vault, &[WORK_A], Some(bytes));
+    captured_in(&o.vault, bytes)
+}
+
+/// [`captured`] in the vault at `vault`.
+pub fn captured_in(vault: &std::path::Path, bytes: &[u8]) -> String {
+    append(vault, &[WORK_A], Some(bytes));
     format!("object:{}", sha256(bytes))
 }
 
