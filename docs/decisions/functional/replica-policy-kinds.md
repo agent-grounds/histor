@@ -5,8 +5,8 @@
 `erase-intent` or `erase-complete` needs a null policy and passes its own
 structural checks, among them the link from each `erase-complete` to its intent
 and targets. Home enforces this at admission against the policies the owner
-pinned, and local verify enforces the part that needs no pin.
-[§FS-replica.6](../../../requirements.md#6-admission)
+pinned, and local verify enforces the part that needs no pin as
+`record_invalid`. [§FS-replica.6](../../../requirements.md#6-admission) [§FS-verify.2](../../../requirements.md#2-what-it-checks)
 
 **Why.** Today's verify accepts a capture with a null policy, and a capture
 whose pinned policy names one tree while its payload names another: it checks

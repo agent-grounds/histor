@@ -3,7 +3,9 @@
 **Decision (agora histor-server, V-A08).** Histor gains one verb, `replica`,
 whose subcommands are the home's and the origin's sides of the custody copy.
 It is a recorded exception to [§DF-small-surface](small-surface.md#df-small-surface-the-smallest-option-set-plus-one): the twelve phase-1 verbs keep
-their contracts, and nothing else is added to them. Records from another
+their contracts, and gain only what a replica epoch and its erasures need, as
+`verify`, `keep`, `reindex`, `restore --scope-image` and the scope file's
+`[replica]` table state them. Records from another
 machine enter a vault through the store's one append path, never beside it.
 [§FS-cli.1](../../../requirements.md#1-the-verbs) [§FS-replica](../../../requirements.md#fs-replica-custody-copies-at-an-enrolled-home)
 

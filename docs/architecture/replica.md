@@ -34,9 +34,12 @@ runner every signature check shares ([§AR-witness](witness.md#ar-witness-checkp
 ## 2. Rules
 
 1. Plaintext objects are never decompressed on receive: no file under
-   `src/replica/` calls a zstd decoder, and the receiver reads no object back
-   through the store. Only the sender decodes, through the store's bounded
-   decoder.
+   `src/replica/` calls a zstd decoder, and no receive path decodes bytes from
+   the wire, a buffer or the control directory. The one object the receiver
+   reads back is a tree an earlier unit left held, which tree closure needs
+   ([§FS-replica.6](../../requirements.md#6-admission) item 6): it goes through the store's bounded reader,
+   from bytes home itself compressed. The sender decodes origin objects
+   through the store's bounded decoder.
 2. The receiver's uid comes from the `Uid:` line of `/proc/self/status`, and
    its umask from the `Umask:` line; histor calls no `libc` function for
    either.

@@ -9,8 +9,8 @@ path that does not exist. `unsupported_version` stays for a vault whose
 [§FS-vault.1](../../../requirements.md#1-layout)
 [§FS-cli.3](../../../requirements.md#3-which-scopes-a-call-may-see)
 
-**Why.** `--store` on an empty directory, such as a replica not yet copied,
-was reported as `unsupported_version`, which sends the caller looking for a
+**Why.** `--store` on an empty directory, such as a copy not yet made, was
+reported as `unsupported_version`, which sends the caller looking for a
 format migration that does not exist, and `verify` and `log` worded it
 differently. The caller's question is "where is the vault", the one a
 missing path already answers. This follows git, which says "not a git

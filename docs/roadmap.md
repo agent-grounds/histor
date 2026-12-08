@@ -47,7 +47,8 @@ home, received per connection by `histor replica receive` under the five
 conditions of [§FS-privacy.3](../requirements.md#3-what-histor-never-takes). The gate of [§GRUND-histor.4](grund.md#4-experimental), that phase 1's
 record has been useful to a person at least once, is not shown met. RM-home
 proceeds as a custody exception on the owner's rulings 47 and 48, recorded in
-the hardware repository, because a session's transcript vanishes after 30
+the hardware repository, the owner's private record of the home's hardware
+and its deployment, because a session's transcript vanishes after 30
 days: on 2026-12-07, 1,068 of 1,541 sessions' transcripts were already gone,
 by the owner's deployment record of that day. [§DF-home-copy](decisions/functional/home-copy.md#df-home-copy-one-checked-custody-copy-at-home-before-confinement)
 
@@ -105,8 +106,10 @@ independent custody and audit evidence and resolved differences. Depends on 6.
 
 ## 8. Worker pull
 
-Home pulling a worker's vault, as its own slice after the first machine's
-migration. Until it lands, a worker's vault is its only copy. Depends on 7.
+Home pulling the vault of a worker, a machine apart from the owner's own that
+runs agents for the owner and keeps its own origin vault, as its own slice
+after the first machine's migration. Until it lands, a worker's vault is its
+only copy. Depends on 7.
 
 ## 9. Capture, backfill and record-growth fixes
 

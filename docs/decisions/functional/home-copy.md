@@ -7,7 +7,9 @@ conditions of [§FS-privacy.3](../../../requirements.md#3-what-histor-never-take
 ([§FS-privacy.1](../../../requirements.md#1-no-daemon-before-confinement)). [§FS-privacy.5](../../../requirements.md#5-not-confinement) says what the copy adds and what it costs, and
 [§RM-home](../../roadmap.md#rm-home-one-checked-custody-copy-at-home-before-phase-2) is the milestone that builds it.
 
-**Basis.** The owner's rulings 47 and 48, recorded in the hardware repository:
+**Basis.** The owner's rulings 47 and 48, recorded in the hardware repository,
+the owner's private repository that records the home's hardware and its
+deployment:
 histor's record is stored back at home, and every project the owner runs
 through ephor is recorded, the employer's excepted. A session transcript
 vanishes from its harness's store after 30 days, so a record kept only on the
@@ -42,7 +44,10 @@ sits at home.
 3. **Evidence outside the guest.** A compromised receiver can rewrite its tree
    and report anything. Only a check made outside it, on a snapshot it cannot
    reach, and signed by a key that no agent, sending or receiving identity, or
-   guest can read, use or alter, says what home holds. A receiver receipt
+   guest can read, use or alter, and whose retained state none of them can
+   alter, says what home holds. The retained state is the signer's last signed
+   head per epoch: whoever can reset it can have a rewound or forked head
+   signed with the genuine key. A receiver receipt
    certifies none of this.
 4. **The owner's acts stay the owner's.** Enrollment, retirement, deletion and
    the selection of a recovery epoch can destroy or redirect custody. If the
@@ -93,8 +98,8 @@ item 1 and [§DF-staging-reclaimed](staging-reclaimed.md#df-staging-reclaimed-th
 excepts; [§FS-erase.3](../../../requirements.md#3-rules) item 2, so nothing resurrects an erased hash; [§FS-witness.2](../../../requirements.md#2-modes-and-independence)
 item 3, so no endpoint rewinds; and the owner's rulings 46, 47 and 48.
 
-**What still waits.** The home copy is plaintext under the pool's disk
-encryption: root on its host, and the unlocked pool, read every organization's
+**What still waits.** The home copy is plaintext under the disk encryption of
+the pool, the home host's storage pool that holds it: root on its host, and the unlocked pool, read every organization's
 copy. Sealing per organization waits for confinement and its own design, and so
 do agent and worker home reads and cross-scope agent queries ([§RM-phase-2.4](../../roadmap.md#4-after-confinement)).
 

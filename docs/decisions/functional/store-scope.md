@@ -9,7 +9,7 @@ each foreign record as a `scope_mismatch` finding.
 [§FS-cli.2](../../../requirements.md#2-global-options)
 [§FS-verify.2](../../../requirements.md#2-what-it-checks)
 
-**Why.** `--store` names a vault directly, so a mistyped replica path can
+**Why.** `--store` names a vault directly, so a mistyped vault path can
 point a scope at another scope's vault. Every append copies the scope id from
 the chain it extends, so without the check the record is well formed, the
 chain verifies, and one scope's bytes sit in the other's vault for good. That

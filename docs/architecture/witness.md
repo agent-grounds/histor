@@ -8,9 +8,10 @@
 2. `publish.rs` publishes under `append-only` and `git-backup` and records
    `witness/last-published.json`; a failure is reported after custody, never
    instead of it. [§FS-witness.3](../../requirements.md#3-publishing)
-3. `verifier.rs` runs a pinned verifier program on one file, the runner that
+3. `verifier.rs` runs a pinned verifier program on one file, with a signed
+   statement's signature beside it at that path plus `.sig`, the runner that
    the witness, the epoch control and the replica's acknowledgements share.
-   [§FS-witness.4](../../requirements.md#4-verifying) [§FS-replica.10](../../requirements.md#10-erasure-at-home)
+   [§FS-witness.4](../../requirements.md#4-verifying) [§FS-replica.2](../../requirements.md#2-enrollment) [§FS-replica.10](../../requirements.md#10-erasure-at-home)
 4. A replica's checkpoints are published by the site's signer, an external,
    authenticated publisher outside histor: `publish.rs` never publishes for
    a replica, and verify reads the signer's witness file like any other.

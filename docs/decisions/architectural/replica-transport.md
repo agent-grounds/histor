@@ -19,7 +19,11 @@ an agent chose but never decompresses a bitstream an agent built, which is
 where decoder bugs bite. Two parsers at home still see agent-chosen input with
 no exploit in front of them, and both are residuals, quoted in section 7: the
 encoder that writes the vault (row 16) and the host watch's JSON parse
-(row 15). Strict bounds apply to every size, count and time.
+(row 15). The sender is not spared either: as the protected identity, it
+decodes, through its bounded decoder, each object an agent could have written
+in the origin vault, before the hash check, so a decoder bug there is row 11's
+exploited sender ([§FS-replica.9](../../../requirements.md#9-the-sender) item 2). Strict bounds apply to every size, count and
+time.
 
 ## 3. Identities
 
@@ -51,16 +55,18 @@ Not a residual. The sender's open race is a defect that blocks cutover until the
 outside the vault's, never snapshotted, under its own quota and mounted
 separately. Admission re-stages each buffer through the one append path into
 the vault's own `tmp/` under the lock, because a rename between mounts fails.
-That re-stage is the one window row 13 names: a snapshot taken while a unit's
-bytes sit in `V/tmp/` keeps them after the unit is refused.
+Row 13 names the window this leaves: a snapshot taken during admission, of
+the staging `V/tmp/` of the vault V or of objects published for a unit whose
+`HEAD` has not moved, can keep that unit's bytes after the unit is refused.
 
 ## 7. The residuals that bear on histor's code
 
 The site's deployment record keeps the complete list: 22 rows, 11 mechanisms
 the first design credited with more than they do, and 4 hazards it did not
 name. That record is in a private repository histor's readers cannot open, so
-the rows that bear on histor's own code are quoted here in full, with the
-edits both participants sign marked.
+the rows and the omission that bear on histor's own code are quoted here in
+full, with the edits both participants sign marked. CT, in row 16, is the
+container that is the home's guest, where the receiver runs.
 
 | # | Capability or hazard, status and control | Concrete example |
 |---|---|---|
@@ -68,6 +74,7 @@ edits both participants sign marked.
 | 3 | **Direct residual, hidden by set-aside:** a forged intent permanently withholds its targets from ordinary histor reads. Review prevents recognized destructive authorization; decline does not undo withholding. Owner forensic export stays separate. | A forged intent for X blocks normal X reads after decline. |
 | 4 | **Direct custody-loss residual, missing:** it forks or deletes origin history before sending. Observed-head ancestry checks catch observed forks, including equal-seq and longer forks, but not unseen between-poll states. A 24-hour hold is not a maximum loss interval; offline time can extend it. | A appears and disappears between hourly polls; no protected observer saw A. |
 | 5 | **Direct residual, partly named:** it stops capture or sends by replacing owner capture code/units, removing ACLs, changing scope lists, forcing an unpinned policy, dropping the tunnel, withholding sources or forging plausible keep/noop status. Independently enrolled per-scope alarms detect some stalls, never completeness. **[edit]** Changing an opened regular file's content can cause hash refusal and remains direct denial of service. The protected-file disclosure/FIFO defect is a gate to close before cutover by implementing `O_NOFOLLOW\|O_NONBLOCK`, checking the opened descriptor for regular type and the configured vault-owner uid before reading, and passing synthetic FIFO, symlink, hardlink and intermediate-directory-swap acceptance checks. This establishes neither path containment nor provenance. | Hourly noops continue while one session is never captured. **[edit]** Alternatively, an agent changes an object mid-read and the receiver refuses its hash. |
+| 11 | **One additional compromise, named:** an exploited sender gets its organization's key, ACL reads and protected receipt/observation/ack state, and bypasses its hold. Per-organization users contain that one compromise; a present cross-organization agent can still attempt to exploit every sender separately. Already sent plaintext cannot be recalled. | Org-a's sender exploit clears org-a's observation, not personal's. |
 | 13 | **Receiver compromise, partly named:** its uid rewrites/deletes its live tree, invents ledger/need/repair/unsigned-ack reports and encodes data into replies, ids or timing. Signed completion verification rejects invented acks. No protected custody is promised before a checked snapshot; changes between observations may be lost or missed. **[edit]** A snapshot taken during a session can retain that session's refused bytes if its buffers are snapshotted. Unsnapshotted `.incoming` closes that transport-buffer gap; a snapshot of `V/tmp/` or uncommitted publications during admission can still retain later-refused bytes. Live cleanup does not delete snapshots. | The receiver deletes X before the next snapshot; yesterday's protected checkpoint survives, today's X may not. **[edit]** A snapshot taken while X is in `V/tmp/` retains it after the unit is refused. |
 | 15 | **Host-reader compromise, partly named:** a watch can obtain false future attestations within its signing authority; an audit can report false green. Origin-chosen JSON reaches the watch without a preceding receiver exploit. Pure-Python scanning, bounds and separate authority reduce exposure, not the possibility of compromise. | A malicious canonical record reaches the independent watch parser directly. |
 | 16 | **Direct parser exposure, missing:** the home's C zstd encoder receives agent-influenced plaintext without an earlier receiver exploit. This is a potential memory-corruption/logic surface as well as a resource surface. Honest-encoder output is not proven incapable of triggering a later decoder bug. | A chosen plaintext exercises an encoder edge case before any CT compromise. |
@@ -75,6 +82,11 @@ edits both participants sign marked.
 | 21 | **Evidence limitation, missing:** a signature authenticates the checker's statement, not true origin history, authorship or complete capture. Sender receipts add regression evidence, not proof against a home that lies about retaining bytes. | A host signed H yesterday and deletes X today while continuing to report H. |
 
 Row 18 also carries the other participant's sentence, which the verdict keeps beside the edit above: If `.incoming` shares a snapshotted dataset, a snapshot taken mid-session keeps a refused session's plaintext for the retention horizon. `.incoming` on its own unsnapshotted dataset closes this.
+
+The first of the four omissions bears on the sender's observations ([§FS-replica.9](../../../requirements.md#9-the-sender)
+item 4): the first-observation fork **[edit]**: an already substituted origin
+can present internally consistent history before a protected observer sees any
+head.
 
 ## 8. The proof
 

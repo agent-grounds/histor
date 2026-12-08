@@ -2,8 +2,10 @@
 
 **Decision.** Once `begin` has launched its command, stdout belongs to the
 child: begin writes nothing to it, before or after the child exits, although
-it appended a `bind` record and, with `--keep-on-exit`, a capture. That is the
-one exception to a changed store always reporting on stdout. The report
+it appended a `bind` record and, with `--keep-on-exit`, a capture. That is one
+of two exceptions to a changed store always reporting on stdout; the other is
+the replica's protocol channel, `replica receive` and `replica send --stdio`
+([§FS-replica.4](../../../requirements.md#4-protocol)). The report
 written to `--report` carries what begin appended instead: the bind `record`,
 and beside `capture_status` the capture's `capture_record` and `receipt`,
 each exactly as keep's `histor.result.v1` gives them, or `null` when no

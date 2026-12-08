@@ -1,7 +1,7 @@
 # histor
 
-> **Experimental.** Nothing here is stable and nothing is released; a pinned
-> build runs on the owner's machines. [§GRUND-histor.4](docs/grund.md#4-experimental)
+> **Experimental.** Nothing here is stable and nothing is published for others;
+> a pinned build runs on the owner's machines. [§GRUND-histor.4](docs/grund.md#4-experimental)
 
 The witness of how each change was made. For any pull request, histor answers
 with the agent sessions that wrote it, the [Rhei](https://github.com/agent-grounds/rhei)
@@ -27,8 +27,9 @@ behind the behavior in [`docs/decisions/functional`](docs/decisions/functional),
 and the order of the work in [`docs/roadmap.md`](docs/roadmap.md):
 [§RM-phase-1](docs/roadmap.md#rm-phase-1-the-smallest-record-that-answers-how-a-pull-request-was-made), then [§RM-phase-2](docs/roadmap.md#rm-phase-2-after-phase-1-in-this-order), which waits until phase 1's record has
 been useful to a person. [§RM-home](docs/roadmap.md#rm-home-one-checked-custody-copy-at-home-before-phase-2) adds the `replica` verb before phase 2, as
-a custody exception rather than earned scope. Nothing is released, though one
-untagged build, pinned by digest, runs on the owner's machines: `cargo build`
+a custody exception rather than earned scope. Nothing is published for
+others, though one untagged build, pinned by digest, runs on the owner's
+machines: `cargo build`
 builds the one binary from source, and `histor --help` lists what each verb
 does.
 
