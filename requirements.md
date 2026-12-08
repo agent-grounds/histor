@@ -4576,3 +4576,19 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
 5. "Proved offline" covers protocol and storage only. The host's containment,
    its forced command, accounts, mounts, limits, watch and signer, is proved
    by the deployment's reach test, outside this repository.
+6. `tests/replica` runs, isolated, as `cargo test --features replica-proof
+   --test replica -- --manifest fixtures/replica/manifest.json`; the
+   `replica-proof` feature sets `failpoints` and compiles each replica
+   integration test as a plain function the runner calls. Its manifest
+   names each case of item 4 with the tests that prove it, every failpoint
+   with the crash that reaches it, the count and seed of the random kills,
+   and the limits the bound is measured at unless `--max-record-bytes` and
+   `--max-object-bytes` choose others. Inside the isolation it runs the
+   replica's integration tests, a crash at every failpoint and the random
+   kills, each crash followed by item 3's checks, and the measured bound,
+   whose wall time and peak resident memory it reports. A failpoint the
+   build declares that the manifest does not name, a case with no proof, a
+   proof the runner does not hold, or a replica integration test it does not
+   run fails the run before anything runs. The runner is a `failpoints`
+   build, so the refusals item 4 names for a default build are proved by that
+   build's own tests, which the manifest names.

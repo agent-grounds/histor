@@ -40,7 +40,9 @@ src/restore/             recovery trees and scope images
 src/witness/             checkpoints: compare, publish and the pinned verifier
 src/replica/             the replica's receiver and sender
 src/failpoint.rs         named crash points, in test builds only
-tests/                   integration tests; tests/phase1 is the acceptance runner
+tests/                   integration tests; tests/phase1 is phase 1's acceptance runner
+tests/replica/           the replica's isolated proof, which runs the replica's
+                         integration tests inside its isolation
 ```
 
 Each directory's contract is its own point: [§AR-cli](cli.md#ar-cli-mainrs-dispatches-each-verb-is-one-file), [§AR-store](store.md#ar-store-the-vault-its-chain-and-its-one-byte-form), [§AR-model](model.md#ar-model-identifiers-selectors-trees-and-policy-without-io),
