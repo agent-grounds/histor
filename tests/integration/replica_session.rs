@@ -129,15 +129,18 @@ pub fn a_tree_or_incoming_receive_cannot_list_refuses_to_start() {
 /// §FS-replica.13 item 1: a byte from the peer is progress: an object sent
 /// one byte a data frame, each well within the stall the scaled timers set
 /// but all together past it, is admitted, and the session ends at `bye`.
+/// The stall, scaled to 3 s, leaves each 400 ms gap a margin of 2.6 s that
+/// a loaded machine's scheduling and fsyncs do not spend (#63); scaled to
+/// 1.2 s, it left 0.8 s, which they did.
 #[cfg_attr(not(feature = "replica-proof"), test)]
 pub fn a_peer_whose_bytes_keep_coming_is_never_cut() {
     let h = Home::new("rx-alive");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);
-    let x: &[u8] = b"slow bytes";
+    let x: &[u8] = b"slow bytes keep";
     let mut c = Chain::new(&a);
     let r1 = c.capture(&[&oid(x)]);
-    let (mut cmd, _) = armed(&h, "timers=100");
+    let (mut cmd, _) = armed(&h, "timers=40");
     let mut p = Peer::start(&mut cmd);
     p.hello(vec![offered(&a, c.offer(), &KINDS)]);
     p.raw(&frame(RECORD, &r1));
@@ -149,7 +152,7 @@ pub fn a_peer_whose_bytes_keep_coming_is_never_cut() {
             continue;
         }
         p.send(OBJECT, &json!({"id": oid(x), "size": x.len().to_string()}));
-        // The stall is 1.2 s; the object takes 4 s.
+        // The stall is 3 s; the object takes 6 s.
         for b in x {
             sleep(Duration::from_millis(400));
             p.raw(&frame(DATA, &[*b]));
