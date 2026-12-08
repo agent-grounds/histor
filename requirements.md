@@ -3063,12 +3063,16 @@ nothing in an origin vault. Every example here is synthetic.
    from the `Uid:` line of `/proc/self/status`, whose real and effective uids
    must be equal. A uid no entry names, or a `retired` one, is a session
    `refused{scope_forbidden}`, exit 1, sent before any frame is read; so is
-   a process whose real and effective uids differ.
+   a process whose real and effective uids differ. A retired entry's refusal
+   is written to the sessions ledger of the tree it names ([§FS-replica.7](requirements.md#7-ledger)
+   item 2), so the owner sees a retired sender that still connects.
 6. The owner enrolls limits only at or below an admission bound measured by
    the replica's proof in the home's own resource limits. A scope does not
    cross its admitted bound: a record past `max_record_bytes` is refused, and
    the origin keeps custody, until the owner enrolls a new measured bound or
-   capture changes and is tested.
+   capture changes and is tested. A unit's records are held in memory until
+   its commit, once each, while its objects stream to disk, so the measured
+   bound covers a unit whose records reach `session_bytes`.
 7. A synthetic enrollment of one machine's organization `demo`:
 
    ```toml
@@ -3111,7 +3115,8 @@ nothing in an origin vault. Every example here is synthetic.
    the session holds an exclusive `flock` for its life. Each buffer is created `O_CREAT|O_EXCL|O_NOFOLLOW`
    with mode 0600 and filled through one fixed buffer, hashed as it is
    written. Receive refuses to start when its entry's `incoming` and `tree`
-   are on one device (`st_dev`), or either cannot be read, as it refuses an
+   are on one device (`st_dev`), or either is not a directory it can list
+   and search, as it refuses an
    invalid enrollment: `usage`, exit 2, and no frame ([§FS-replica.2](requirements.md#2-enrollment) item 1).
    Only a `failpoints` test build accepts
    `allow_same_device = true`, which lifts that check for the isolated proof
@@ -3272,9 +3277,10 @@ nothing in an origin vault. Every example here is synthetic.
    record or `commit`, which home answers with a receipt or a refusal. Home
    thus asks for an object before it has seen a later record of the unit
    that erases it, which the sender answers `gone` ([§FS-replica.5](requirements.md#5-commit-units) item 1). An
-   object's data frames are never empty and end at its `size`. `abort`
-   discards the current unit, at any frame boundary of it, and `next` cuts
-   it short. A `refused` frame that names a scope ends that scope: home reads
+   object's data frames are never empty and never pass its `size`. `abort`
+   discards the current unit at any frame boundary of it, between two data
+   frames of one object too, and `next` cuts it short there as well. A
+   repair page is no unit: neither frame may come before its empty page. A `refused` frame that names a scope ends that scope: home reads
    and discards the object, `gone`, data and `abort` frames the sender had
    already sent, and the sender's next frame after them is its `next`.
 5. An unknown frame type, a frame out of sequence or a length over its cap
@@ -3397,8 +3403,11 @@ nothing in an origin vault. Every example here is synthetic.
       the unit or by the epoch's carried set, else `bytes_missing`;
    5. check tree closure: each tree entry is in its record's `objects`
       ([§FS-records.4](requirements.md#4-arrays)), reading the tree from its buffer or, when the vault
-      already holds it, from the vault through the store's bounded reader;
-      home parses no body;
+      already holds it, from the vault through the store's bounded reader,
+      one entry at a time, each entry at most 64 KiB, and refusing the first
+      entry outside the record's `objects` (`record_invalid`), so what
+      closure holds is bounded by the record and not by the tree; home
+      parses no body;
    6. re-stage each buffer and compare its id;
    7. publish the objects;
    8. publish the records in `seq` order;
@@ -3409,7 +3418,11 @@ nothing in an origin vault. Every example here is synthetic.
    re-stage.
 7. The session's view of a scope, the record at each `seq`, the effective
    erasures and the head, is built once from `HEAD`, extended by each
-   committed unit, and rechecked under the lock.
+   committed unit, and rechecked under the lock. While the epoch's vault
+   does not exist the view is its genesis alone, derived from the pinned id
+   ([§FS-records.3](requirements.md#3-genesis-and-links)): the first unit's commit creates the vault and its
+   genesis, and removes them again when that commit is refused, so a
+   refused or cut unit never leaves a vault behind ([§FS-replica.1](requirements.md#1-roles-and-forms) item 4).
 
 ### 7. Ledger
 
@@ -3417,9 +3430,15 @@ nothing in an origin vault. Every example here is synthetic.
    4 KiB each, appended with `O_APPEND`: one file per epoch vault per UTC
    month, `<tree>/<scope_id>.e<N>.ledger.<YYYY-MM>.jsonl`, and per tree
    `sessions.ledger.<YYYY-MM>.jsonl` for session refusals and the count of
-   unenrolled scopes offered. A monthly file stays far below any file-size
-   limit the site sets. Each file and line is created and written with the
-   modes of [§FS-replica.3](requirements.md#3-layout-and-staging) item 5.
+   unenrolled scopes offered. Each file and line is created and written with
+   the modes of [§FS-replica.3](requirements.md#3-layout-and-staging) item 5. A file is opened
+   `O_NOFOLLOW|O_NONBLOCK` and written only when `fstat` shows a regular
+   file; a line that would take it past its cap, the larger of 1 MiB and
+   `max_object_bytes` but at most 64 MiB, is not written, so a file stays
+   below the file-size limit of `max_object_bytes` plus 1 MiB the site sets,
+   however many sessions a peer opens. A line is appended after a LF when
+   the file does not end in one, so a line a full device cut short never
+   joins the next.
 2. Each line is `{schema, at, event, ...}`, with `at` its UTC time and
    `event` one of:
    - `offered`, one per offered enrolled scope per session, with the state
@@ -3448,9 +3467,11 @@ nothing in an origin vault. Every example here is synthetic.
    end, so `HEAD` never depends on it. Day budgets come from the current UTC
    day's lines: the `bytes` and `records` of the `unit` lines in every epoch
    file of the tree for the current month whose `at` falls on that day, read
-   once as the session starts, at most 4 KiB a line. Ledger bytes do not
-   count against `day_bytes`, and a line that cannot be written leaves the
-   unit or the session as it was.
+   once as the session starts, at most 4 KiB a line. While an epoch file of
+   the month is within 4 KiB of its cap, a `unit` line may have gone
+   unwritten, so the day's budgets read as spent. Ledger bytes do not count
+   against `day_bytes`, and a line that cannot be written leaves the unit or
+   the session as it was.
 4. The ledger is an untrusted report of sessions: the receiving uid can write
    anything in it. It is never evidence of custody or of complete capture,
    and it is shown apart from the last captured head, the last independently
@@ -3488,7 +3509,12 @@ nothing in an origin vault. Every example here is synthetic.
    repair entry, as soon as its data is complete. It appends no record and
    waits for no unit's commit, so it stays when a later unit of the session
    is cut. A scope's repair pages in one session are its batch, and a batch
-   that replaced an object writes one `repaired` ledger line.
+   that replaced an object writes one `repaired` ledger line, a batch the
+   session's limits cut included. A replacement is held to
+   `max_object_bytes` alone and counts against neither the session's nor
+   the day's budgets: it replaces an object a record at or below home's head
+   already names, so it adds no held bytes, and the host's list, not the
+   peer, bounds how many are asked for.
 
 ### 9. The sender
 
@@ -3856,10 +3882,12 @@ remains off.
    accepts a file of mode 0444 that the running uid owns, for the isolated
    proof. A missing file, or one it refuses, is `lock_failed` too, and
    receive never creates it. Progress is a byte read from or written to the
-   peer. At either limit home lets a commit or repair already under way
-   finish, then removes the unit's buffers, writes a `refused` line with
-   `transport_failed` to the sessions ledger, and exits 1 with that code,
-   sending no further frame. A release build has no clock override: only a
+   peer. At either limit home reads and writes no further byte of the peer,
+   lets a commit or repair already under way finish with its ledger line and
+   creates no buffer after it, then removes the session's buffers, writes a
+   `refused` line with `transport_failed` to the sessions ledger, and exits
+   1 with that code, sending no further frame; neither that line nor the
+   error output holds the exit for more than 5 s. A release build has no clock override: only a
    `failpoints` test build scales these timers or seeds the ledger's clock.
 2. Every size is checked before it is written, so no file-size limit trips: a
    record, object or unit over its limit is `unit_too_large`, a session or
