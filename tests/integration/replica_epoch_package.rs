@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use crate::common::{head, object_path, Env, Run};
 use crate::replica_epoch_readers::{oid, reader_verifier, Epoch, X, Y};
+#[cfg(feature = "failpoints")]
+use crate::replica_peer::Home;
 
 /// `restore --scope-image` of `e` into `to`.
 fn image(e: &Epoch, to: &Path, env: &[(&str, &str)]) -> Run {
@@ -190,25 +192,15 @@ fn no_store_sources_or_restore_file_imports_the_replica() {
     }
 }
 
-/// §FS-replica.11 item 1 §FS-restore.6: a home re-enrolled from the
-/// package carries its carried set forward in its first epoch's control:
-/// a sender offering the restored chain, whose first record names X, is
-/// never asked for X.
+/// A fresh home that enrolls `e`'s scope, pinning its records' policy, with
+/// an epoch 1 control carrying `carried`: the home and the policy's bytes.
 #[cfg(feature = "failpoints")]
-#[test]
-fn a_home_re_enrolled_from_a_package_keeps_its_carried_set() {
-    use crate::common::{canonical, read_record, record_path, sha256};
-    use crate::replica_chain::objects;
-    use crate::replica_peer::{offered, read_only, verifier, Home};
-    use crate::replica_wire::{bye, receipt, Peer};
-    use serde_json::{json, Value};
+fn re_enrolled(e: &Epoch, tag: &str, carried: &serde_json::Value) -> (Home, Vec<u8>) {
+    use crate::common::{canonical, sha256};
+    use crate::replica_peer::{read_only, verifier};
+    use serde_json::json;
 
-    let e = Epoch::new("epoch-re-enrolled");
-    let (_, vault) = restored(&e, "epoch-re-enrolled-origin");
-    let package: Value =
-        serde_json::from_slice(&fs::read(vault.with_file_name("epoch/epoch.json")).unwrap())
-            .unwrap();
-    let h = Home::new("epoch-re-enrolled-home");
+    let h = Home::new(tag);
     let policy = canonical(&json!({"schema": "histor.policy.v1",
                                    "scope": {"name": "synthetic", "sources": {"rhei": true}}}));
     let pinned = format!("policies = [\"{}\"]", sha256(&policy));
@@ -221,9 +213,34 @@ fn a_home_re_enrolled_from_a_package_keeps_its_carried_set() {
         &canonical(&json!({
             "schema": "histor.epoch.v1", "scope": e.scope, "old_epoch": null,
             "old_head": null, "receipted": null, "corrected": null, "epoch": "1",
-            "endpoint": "demo-m2.e1", "rejected": [], "carried": package["carried"],
+            "endpoint": "demo-m2.e1", "rejected": [], "carried": carried,
         })),
     );
+    (h, policy)
+}
+
+/// The carried set of the package beside `vault`.
+#[cfg(feature = "failpoints")]
+fn carried(vault: &Path) -> serde_json::Value {
+    let bytes = fs::read(vault.with_file_name("epoch/epoch.json")).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["carried"].clone()
+}
+
+/// §FS-replica.11 item 1 §FS-restore.6: a home re-enrolled from the
+/// package carries its carried set forward in its first epoch's control:
+/// a sender offering the restored chain, whose first record names X, is
+/// never asked for X.
+#[cfg(feature = "failpoints")]
+#[test]
+fn a_home_re_enrolled_from_a_package_keeps_its_carried_set() {
+    use crate::common::{read_record, record_path};
+    use crate::replica_chain::objects;
+    use crate::replica_peer::offered;
+    use crate::replica_wire::{bye, receipt, Peer};
+
+    let e = Epoch::new("epoch-re-enrolled");
+    let (_, vault) = restored(&e, "epoch-re-enrolled-origin");
+    let (h, policy) = re_enrolled(&e, "epoch-re-enrolled-home", &carried(&vault));
     let tip = head(&vault);
     let first = read_record(&vault, &tip)["parent"]
         .as_str()
@@ -242,4 +259,56 @@ fn a_home_re_enrolled_from_a_package_keeps_its_carried_set() {
     assert_eq!(receipt(&p.commit()).0, 2);
     p.next();
     bye(p);
+}
+
+/// §FS-restore.6 §FS-replica.5 item 2: the restored origin's own sender,
+/// which learns no carried set at a re-enrolled home's first epoch, meets
+/// X's missing bytes, `bytes_missing`, and sends nothing until the owner
+/// erases X; then the restored chain goes to the home, which never holds X.
+#[cfg(feature = "failpoints")]
+#[test]
+fn a_restored_origin_sends_once_its_owner_erases_the_carried_targets() {
+    use crate::replica_sender::Origin;
+    use crate::replica_wire::object_file;
+
+    let e = Epoch::new("epoch-restored-send");
+    let (env, vault) = restored(&e, "epoch-restored-send-origin");
+    let (h, _) = re_enrolled(&e, "epoch-restored-send-home", &carried(&vault));
+    let store = vault.to_str().unwrap().to_string();
+    let o = Origin::with(env, vault.clone());
+    let enrollment = h.enrollment.to_str().unwrap();
+    let via = [
+        "--via",
+        env!("CARGO_BIN_EXE_histor"),
+        "replica",
+        "receive",
+        "--enrollment",
+    ];
+    let send = || {
+        let out = o
+            .command(&[&via[..], &[enrollment]].concat())
+            .output()
+            .unwrap();
+        (out.status.code(), o.logged().remove(0))
+    };
+    let (code, result) = send();
+    assert_eq!(
+        (code, &result["code"]),
+        (Some(1), &serde_json::json!("bytes_missing"))
+    );
+    let e1 = h.tree.join(format!("{}.e1", e.scope));
+    assert!(!e1.join("HEAD").exists(), "nothing was sent");
+    let g = ["--json", "--scope", "demo", "--store", &store];
+    let erase = o
+        .env
+        .histor(&[&g[..], &["erase", &oid(X), "--reason", "carried"]].concat());
+    assert_eq!(erase.code, 0, "{}", erase.out());
+    let (code, result) = send();
+    assert_eq!(
+        (code, &result["status"]),
+        (Some(0), &serde_json::json!("sent")),
+        "{result}"
+    );
+    assert_eq!(head(&e1), head(&vault));
+    assert!(!object_file(&e1, &oid(X)).exists());
 }

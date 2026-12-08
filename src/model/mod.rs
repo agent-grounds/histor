@@ -3,5 +3,6 @@
 
 pub mod ids;
 pub mod policy;
+pub mod replica_table;
 pub mod selectors;
 pub mod trees;

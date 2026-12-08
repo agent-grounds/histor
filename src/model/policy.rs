@@ -6,6 +6,8 @@
 
 use toml::{Table, Value};
 
+pub use super::replica_table::Replica;
+
 pub const SCOPE_SCHEMA: &str = "histor.scope.v1";
 
 /// The harnesses histor's session adapter knows. §FS-scope-file.2
@@ -53,9 +55,9 @@ pub struct ScopeFile {
     pub witness_mode: String,
     /// `[witness] verifier`, `<program>@sha256:<64hex>`. §FS-witness.4
     pub witness_verifier: Option<String>,
-    /// `[replica] control` and `control_verifier`: the epoch directory and
-    /// its pinned verifier. §FS-scope-file.3 item 6
-    pub replica: Option<(String, String)>,
+    /// `[replica]`: the epoch directory, its pinned verifier and the
+    /// epoch. §FS-scope-file.3 item 6
+    pub replica: Option<Replica>,
 }
 
 /// `S` is lowercase ASCII letters, digits and `-`, starting with a letter.
@@ -70,6 +72,7 @@ pub fn valid_scope_name(s: &str) -> bool {
 enum Ty {
     Str(&'static [&'static str]),
     Bool,
+    Int,
     Strings(&'static [&'static str]),
     Table(&'static [(&'static str, Ty)]),
     /// A table of named tables, each with the given keys; the names are
@@ -168,6 +171,7 @@ const TOP: &[(&str, Ty)] = &[
         Ty::Table(&[
             ("control", Ty::Str(ANY)),
             ("control_verifier", Ty::Str(ANY)),
+            ("epoch", Ty::Int),
         ]),
     ),
 ];
@@ -187,6 +191,7 @@ fn check(table: &Table, keys: &[(&str, Ty)], at: &str) -> Result<(), String> {
         match (*ty, value) {
             (Ty::Str(set), Value::String(s)) if allowed(s, set) => {}
             (Ty::Bool, Value::Boolean(_)) => {}
+            (Ty::Int, Value::Integer(_)) => {}
             (Ty::Strings(set), Value::Array(a))
                 if a.iter()
                     .all(|v| v.as_str().is_some_and(|s| allowed(s, set))) => {}
@@ -290,13 +295,7 @@ pub fn parse(text: &str) -> Result<ScopeFile, String> {
         .and_then(|w| w.get("verifier"))
         .and_then(Value::as_str)
         .map(str::to_string);
-    // §FS-scope-file.3 item 6: both keys or neither.
-    let key = |k: &str| table.get("replica")?.get(k)?.as_str().map(str::to_string);
-    let replica = match (key("control"), key("control_verifier")) {
-        (Some(c), Some(v)) => Some((c, v)),
-        (None, None) if !table.contains_key("replica") => None,
-        _ => return Err("[replica] needs both control and control_verifier".into()),
-    };
+    let replica = super::replica_table::read(&table)?;
     Ok(ScopeFile {
         scope_id,
         name,

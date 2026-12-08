@@ -187,13 +187,16 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         finish(g, findings, scope, head, witness, a.require_witness)
     };
 
-    // §FS-verify.2 item 5: a replica epoch's control before anything else.
+    // §FS-verify.2 item 5: a replica epoch's control before anything else,
+    // and a failing one verify's only finding: no witness is compared.
     let withheld = match target.file.as_ref().map(replica_epoch::check).transpose() {
         Ok(e) => Withheld::verified(e.flatten().map(|e| e.control.carried).unwrap_or_default()),
         Err(why) => {
             let why = format!("the epoch's control is not valid: {why}");
             findings.push(Finding::new("epoch_control_invalid", None, None, why));
-            return Ok(report(findings, expected.as_ref(), None, &[]));
+            let witness = checkpoint::compare(None, verifier, &mode, None, &[]);
+            let scope = expected.as_ref();
+            return Ok(finish(g, findings, scope, None, witness, a.require_witness));
         }
     };
     // §FS-verify.2 item 2: the format first; another version is not read on.

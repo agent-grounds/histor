@@ -90,7 +90,7 @@ impl Epoch {
         let text = fs::read_to_string(&file).unwrap();
         let text = text.split("\n[replica]\n").next().unwrap().to_string();
         let table = format!(
-            "\n[replica]\ncontrol = \"{}\"\ncontrol_verifier = \"{}\"\n",
+            "\n[replica]\ncontrol = \"{}\"\ncontrol_verifier = \"{}\"\nepoch = 2\n",
             dir.display(),
             reader_verifier()
         );

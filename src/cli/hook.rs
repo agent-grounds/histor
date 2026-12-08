@@ -82,7 +82,7 @@ fn trailer(g: &Global) -> Result<Option<(PathBuf, WorkId)>, ErrorEnv> {
     };
     let decl = match resolve(g, OP, Some(&enrolled(&top))) {
         Ok(Some(w)) => Some(w.decl),
-        Ok(None) => recording(g, OP, &wk),
+        Ok(None) => recording(g, OP, &wk)?,
         Err(_) => None,
     };
     if decl.is_some_and(|d| d.commit_trailer) {

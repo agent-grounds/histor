@@ -29,6 +29,7 @@ mod replica_e2e_wire;
 mod replica_epoch_accept;
 mod replica_epoch_package;
 mod replica_epoch_readers;
+mod replica_epoch_refusals;
 mod replica_epochs;
 mod replica_erase;
 mod replica_erasure;

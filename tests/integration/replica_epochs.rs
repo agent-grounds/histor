@@ -220,7 +220,7 @@ fn case_one_a_later_epoch_admits_the_corrected_chain_without_x() {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let text = format!(
         "schema = \"histor.scope.v1\"\nscope_id = \"{}\"\nname = \"demo\"\n\n[replica]\n\
-         control = \"{}\"\ncontrol_verifier = \"{}\"\n",
+         control = \"{}\"\ncontrol_verifier = \"{}\"\nepoch = 2\n",
         s.a,
         dir.display(),
         reader_verifier()

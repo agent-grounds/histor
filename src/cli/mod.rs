@@ -835,7 +835,10 @@ pub fn resolve_read(
                     Err(e) if e.code == "scope_unknown" => continue,
                     t => t?,
                 };
-                let Ok(s) = t.open(op) else { continue };
+                // A failing epoch control refuses, never passed over. §FS-replica.11 item 5
+                let Some(s) = replica_epoch::probed(t.open(op))? else {
+                    continue;
+                };
                 // Only a chain that holds the cut is probed. §FS-identifiers.7 item 3
                 if at.is_some() && cut(op, &s, at).is_err_and(|e| e.code == "selector_invalid") {
                     continue;

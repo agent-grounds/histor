@@ -188,7 +188,7 @@ fn scope_image(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     let (start, _) = cut(OP, &store, a.at.as_deref())?;
     let scope = store.scope_id().map_err(err)?;
     let (head, _) = staged(&a.to, |stage| {
-        let Some((e, evidence)) = epoch.as_ref().zip(evidence.as_ref()) else {
+        let Some((e, evidence)) = epoch.as_ref().zip(evidence) else {
             return image::write(&store, &start, stage);
         };
         let vault = stage.join(layout::epoch_name(&scope, e.control.epoch));

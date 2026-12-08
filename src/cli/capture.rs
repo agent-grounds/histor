@@ -159,20 +159,22 @@ pub fn recorded(op: &str, store: &Store, wk: &WorkId) -> Result<bool, ErrorEnv> 
 
 /// The scope that recorded `wk`, for a worktree no authorized scope enrolls:
 /// the one `--scope` names, or else the one authorized scope, whose vault
-/// records the work. None or several is `None`. §FS-hook.1 item 1
-/// §DF-unenrolled-trailer
-pub fn recording(g: &Global, op: &str, wk: &WorkId) -> Option<Declarations> {
+/// records the work. None or several is `None`; a replica epoch whose
+/// control fails refuses. §FS-hook.1 item 1 §DF-unenrolled-trailer
+/// §FS-replica.11 item 5
+pub fn recording(g: &Global, op: &str, wk: &WorkId) -> Result<Option<Declarations>, ErrorEnv> {
     let names = match &g.scope {
         Some(n) => vec![n.clone()],
         None => authorized_scopes(),
     };
-    let mut found = names
-        .iter()
-        .filter_map(|n| load(g, op, n).ok())
-        .filter(|(t, _)| t.open(op).is_ok_and(|s| recorded(op, &s, wk) == Ok(true)))
-        .map(|(_, d)| d);
-    let one = found.next()?;
-    found.next().is_none().then_some(one)
+    let mut found = Vec::new();
+    for (t, d) in names.iter().filter_map(|n| load(g, op, n).ok()) {
+        let opened = super::replica_epoch::probed(t.open(op))?;
+        if opened.is_some_and(|s| recorded(op, &s, wk) == Ok(true)) {
+            found.push(d);
+        }
+    }
+    Ok(found.pop().filter(|_| found.is_empty()))
 }
 
 /// The refusal for the first scope, the one `--scope` names and then each
