@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use super::config::{Config, Row};
 use super::cut::Chain;
-use super::hello::{FaultId, KindName, Offered, Sticky};
+use super::hello::{ControlDigest, FaultId, KindName, Offered, Sticky};
 use super::hold::{self, Seen};
 use super::origin::{Fault, Origin};
 use super::output::{Ended, Report};
@@ -41,6 +41,9 @@ pub struct Scope<'c> {
     /// The accepted epoch's carried set, which home never asks for.
     /// §FS-replica.9 item 5
     pub carried: BTreeSet<ObjectId>,
+    /// The record the accepted epoch was accepted with, which the hello
+    /// names; none on epoch 1. §FS-replica.4 item 2
+    pub control: Option<ControlDigest>,
 }
 
 impl Scope<'_> {
@@ -124,13 +127,16 @@ pub fn prepare<'c>(
         erased_in_flight: 0,
         acks_rejected: 0,
         carried: BTreeSet::new(),
+        control: None,
     };
-    let carried = (s.state.as_ref()).map(|st| super::accept::carried(dir, &row.id, st.epoch));
-    let (Some(state), Some(Ok(carried))) = (&s.state, carried) else {
+    let kept = (s.state.as_ref()).map(|st| super::accept::kept(dir, &row.id, st.epoch));
+    let (Some(state), Some(Ok(kept))) = (&s.state, kept) else {
         s.ended = Some(Ended::code("io_failed", None));
         return s;
     };
-    s.carried = carried;
+    if let Some((c, bytes)) = kept {
+        (s.carried, s.control) = (c.carried, Some(ControlDigest::of(&bytes)));
+    }
     let (receipt, own) = (state.receipt.clone(), state.sticky);
     failpoint!("send.before_cut");
     match Chain::read(&s.origin, &row.id) {
@@ -232,6 +238,7 @@ pub fn offered(s: &Scope, org: &Org) -> Offered {
     Offered {
         scope: s.row.id.clone(),
         epoch: state.epoch,
+        control: s.control.clone(),
         origin: s.chain.as_ref().map(Chain::head),
         offer: s.offer.clone(),
         sticky: match (state.sticky, org) {

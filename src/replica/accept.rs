@@ -14,6 +14,7 @@ use super::ack_verify;
 use super::config::Config;
 use super::cut::Chain;
 use super::epoch::Control;
+use super::hello::ControlDigest;
 use super::hold::Observations;
 use super::output::Ended;
 use super::resume::Cause;
@@ -163,28 +164,36 @@ fn transition(
     s.state = Some(next);
     s.forked = false;
     s.carried = c.carried.clone();
+    s.control = Some(ControlDigest::of(&r.statement));
     s.ended = Some(Ended::code("epoch_unaccepted", None));
     Ok(())
 }
 
-/// The carried set of the scope's accepted epoch `epoch`: that of the
-/// record `scopes/<id>/epoch.json` keeps, or, after a crash that stored the
-/// next epoch's record before its state, of the record `epoch` was accepted
-/// with, kept as evidence; empty while there is none. One that cannot be
-/// read or decoded is an error. §FS-replica.9 item 6
+/// The carried set of the scope's accepted epoch `epoch`, empty while it
+/// was accepted with no record. §FS-replica.9 item 6
 pub fn carried(dir: &StateDir, id: &ScopeId, epoch: u64) -> Result<BTreeSet<ObjectId>, ()> {
-    let read = |name: String| -> Result<Option<Control>, ()> {
+    Ok(kept(dir, id, epoch)?
+        .map(|(c, _)| c.carried)
+        .unwrap_or_default())
+}
+
+/// The record the scope's accepted epoch `epoch` was accepted with, and its
+/// bytes: the one `scopes/<id>/epoch.json` keeps, or, after a crash that
+/// stored the next epoch's record before its state, the one kept as
+/// evidence; none on epoch 1. One that cannot be read or decoded is an
+/// error. §FS-replica.9 item 6 §FS-replica.4 item 2
+pub fn kept(dir: &StateDir, id: &ScopeId, epoch: u64) -> Result<Option<(Control, Vec<u8>)>, ()> {
+    let read = |name: String| -> Result<Option<(Control, Vec<u8>)>, ()> {
         match dir.read_root(&name).map_err(drop)? {
             None => Ok(None),
-            Some(bytes) => Control::from_bytes(&bytes).map(Some).map_err(drop),
+            Some(b) => Control::from_bytes(&b).map(|c| Some((c, b))).map_err(drop),
         }
     };
     let scope = format!("scopes/{}", id.hex());
-    let record = match read(format!("{scope}/epoch.json"))? {
-        Some(c) if c.epoch == epoch => Some(c),
-        _ => read(format!("{scope}/evidence/e{epoch}.epoch.json"))?,
-    };
-    Ok(record.map(|c| c.carried).unwrap_or_default())
+    match read(format!("{scope}/epoch.json"))? {
+        Some((c, b)) if c.epoch == epoch => Ok(Some((c, b))),
+        _ => read(format!("{scope}/evidence/e{epoch}.epoch.json")),
+    }
 }
 
 /// Keeps epoch N's evidence, each file written once: its state, its

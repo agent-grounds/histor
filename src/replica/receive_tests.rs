@@ -77,6 +77,7 @@ pub(super) fn offered(scope: ScopeId, offer: Option<Head>, kinds: &[Kind]) -> Of
     Offered {
         scope,
         epoch: 1,
+        control: None,
         origin: offer.clone(),
         offer,
         sticky: None,

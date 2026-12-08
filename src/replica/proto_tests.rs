@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-use super::hello::{Hello, KindName, Refusal};
+use super::hello::{ControlDigest, Hello, KindName, Refusal};
 use super::proto::{
     is_empty, Code, Detail, Head, Limit, Malformed, Need, Object, Refused, MAX_IDS,
 };
@@ -17,8 +17,9 @@ fn hello_value() -> Value {
     json!({
         "schema": "histor.replica.v1", "protocol": 1, "histor": "0.1.0",
         "record_schema": "histor.record.v1", "max_record_bytes": "1048576",
-        "scopes": [{"scope": "0123456789abcdef0123456789abcdef", "epoch": "1", "origin": null,
-                    "offer": null, "sticky": null, "kinds": ["capture", "zz-new"]}],
+        "scopes": [{"scope": "0123456789abcdef0123456789abcdef", "epoch": "1", "control": null,
+                    "origin": null, "offer": null, "sticky": null,
+                    "kinds": ["capture", "zz-new"]}],
         "acked": [],
     })
 }
@@ -40,6 +41,15 @@ fn a_hello_is_version_one_and_strict() {
             .map(KindName::kind)
             .collect::<Vec<_>>(),
         vec![Some(Kind::Capture), None]
+    );
+    let mut named = hello_value();
+    named["scopes"][0]["control"] = json!("c".repeat(64));
+    assert_eq!(
+        (
+            h.scopes[0].control.clone(),
+            hello(&named).unwrap().scopes[0].control.clone()
+        ),
+        (None, ControlDigest::from_hex(&"c".repeat(64)))
     );
     let unsupported = |k: &str, x: Value| {
         let mut v = hello_value();
@@ -65,6 +75,8 @@ fn a_hello_is_version_one_and_strict() {
     malformed(&|v| v["histor"] = json!("Version 1"));
     malformed(&|v| v["max_record_bytes"] = json!("01"));
     malformed(&|v| v["scopes"][0]["epoch"] = json!("0"));
+    malformed(&|v| v["scopes"][0]["control"] = json!("A".repeat(64)));
+    malformed(&|v| v["scopes"][0]["control"] = json!("a".repeat(63)));
     malformed(&|v| v["scopes"][0]["kinds"] = json!(["zz", "capture"]));
     malformed(&|v| v["scopes"][0]["kinds"] = json!(["Capture"]));
     malformed(&|v| v["scopes"][0]["offer"] = json!({"seq": "1", "head": "a".repeat(64)}));

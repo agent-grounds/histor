@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use serde_json::Value;
 
 use super::frame::{self, Header, Type, CAP};
-use super::hello::{Acked, FaultId, Hello, KindName, Offered, Sticky};
+use super::hello::{Acked, ControlDigest, FaultId, Hello, KindName, Offered, Sticky};
 use super::proto::{
     abort, abort_scope, empty, is_empty, parse, Code, Detail, Head, Limit, Need, Object, Receipt,
     Refused, REPLICA_CODES,
@@ -102,6 +102,7 @@ fn random_hello(rng: &mut Rng) -> Hello {
             Offered {
                 scope: rng.scope(),
                 epoch: 1 + rng.below(9),
+                control: rng.maybe(|r| ControlDigest::from_hex(&r.hex(64)).unwrap()),
                 origin: rng.maybe(Rng::head),
                 offer: rng.maybe(Rng::head),
                 sticky: rng.maybe(|r| Sticky {

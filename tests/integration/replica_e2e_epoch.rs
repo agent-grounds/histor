@@ -5,7 +5,8 @@
 //! its fault, and once the owner's resume is read it judges the corrected
 //! one afresh and accepts it, so the next run sends the new epoch from
 //! genesis. Past that window, a record of the epoch the sender accepted and
-//! sent into is never taken in place of the one it kept. Only a
+//! sent into is never taken in place of the one it kept, and one the host
+//! puts in its place refuses the live epoch until it is back. Only a
 //! `failpoints` build reads the self-owned enrollment and control files a
 //! test can write.
 #![cfg(feature = "failpoints")]
@@ -42,6 +43,13 @@ fn two(p: &Pair) -> PathBuf {
     p.home.tree.join(format!("{}.e2", p.o.scope))
 }
 
+/// Makes epoch 2 the live one at home, epoch 1 frozen.
+fn live_two(p: &Pair) {
+    let text = fs::read_to_string(&p.home.enrollment).unwrap();
+    let text = text.replace("epoch = 1\nfrozen = []", "epoch = 2\nfrozen = [1]");
+    read_only(&p.home.enrollment, text.as_bytes());
+}
+
 /// The host opens epoch 2, epoch 1 frozen, under `record`; the refused
 /// record it sets aside under `withdrawn/`, where home never reads it, and
 /// places `corrected` for the same epoch; then it signs a resume of the
@@ -63,9 +71,7 @@ pub fn a_refused_live_record_set_aside_for_a_corrected_one_is_judged_afresh() {
     let elsewhere = head_of(1, &format!("record:{}", "e".repeat(64)));
     let refused = control(&p.o, 2, elsewhere, corrected.clone(), &[]);
     signed(&record_at(&p), &refused);
-    let text = fs::read_to_string(&p.home.enrollment).unwrap();
-    let text = text.replace("epoch = 1\nfrozen = []", "epoch = 2\nfrozen = [1]");
-    read_only(&p.home.enrollment, text.as_bytes());
+    live_two(&p);
     let invalid = ("refused", &json!("epoch_control_invalid"));
     let (code, r) = p.send();
     assert_eq!((code, ended(&r)), (1, invalid), "{r}");
@@ -111,4 +117,49 @@ pub fn a_refused_live_record_set_aside_for_a_corrected_one_is_judged_afresh() {
     assert_eq!(kept(&p.o, "state.json"), before, "nothing changes");
     assert_eq!(kept(&p.o, "epoch.json"), Some(good));
     assert_eq!(causes(&p.o), vec![json!("control")]);
+}
+
+/// The host replaces epoch 2's record after the sender accepted its own,
+/// as a tool acting on a status read before that run would: the next run
+/// offers epoch 2 naming the record it kept, and home refuses it
+/// `epoch_control_invalid`, no fault and no vault made, until the record
+/// is back; once epoch 2 holds records, a replacement is refused so again
+/// and home's head stays. §FS-replica.11 items 2-3 §FS-replica.12 item 1
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_record_replaced_after_the_sender_accepted_its_own_is_refused() {
+    if !has_git() {
+        return;
+    }
+    let p = Pair::new("e2e-epoch-swapped");
+    pinned(&p.o, &reader_verifier());
+    assert_eq!(p.send().0, 0);
+    let (receipt, corrected) = (p.o.stored()["receipt"].clone(), p.origin_head());
+    let good = control(&p.o, 2, receipt.clone(), corrected.clone(), &[]);
+    signed(&record_at(&p), &good);
+    live_two(&p);
+    let (code, r) = p.send();
+    assert_eq!(
+        (code, ended(&r)),
+        (1, ("refused", &json!("epoch_unaccepted")))
+    );
+    assert_eq!(kept(&p.o, "epoch.json"), Some(good.clone()));
+    let other = control(&p.o, 2, receipt, corrected, &[X]);
+    let invalid = ("refused", &json!("epoch_control_invalid"));
+    signed(&record_at(&p), &other);
+    let state = kept(&p.o, "state.json");
+    let (code, r) = p.send();
+    assert_eq!((code, ended(&r)), (1, invalid), "{r}");
+    assert!(!two(&p).exists(), "nothing admitted under another record");
+    assert_eq!(kept(&p.o, "state.json"), state);
+    assert!(causes(&p.o).is_empty(), "home's refusal is no fault");
+
+    signed(&record_at(&p), &good);
+    let (code, r) = p.send();
+    assert_eq!((code, ended(&r)), (0, ("sent", &Value::Null)), "{r}");
+    let head = fs::read(two(&p).join("HEAD")).unwrap();
+    signed(&record_at(&p), &other);
+    let (code, r) = p.send();
+    assert_eq!((code, ended(&r)), (1, invalid), "{r}");
+    assert_eq!(fs::read(two(&p).join("HEAD")).unwrap(), head);
+    assert_eq!(kept(&p.o, "epoch.json"), Some(good));
 }

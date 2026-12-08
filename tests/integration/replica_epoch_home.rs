@@ -3,7 +3,8 @@
 //! falls short is relayed to a hello on no epoch, an earlier vault home
 //! cannot read makes no epoch, one with no `HEAD` and nothing but its
 //! genesis is empty, and every earlier vault is read, not only the one
-//! before the live epoch. Only a `failpoints` build reads the self-owned
+//! before the live epoch; and a live epoch takes no record but the one the
+//! hello names. Only a `failpoints` build reads the self-owned
 //! enrollment and control files a test can write.
 #![cfg(feature = "failpoints")]
 
@@ -11,9 +12,11 @@ use std::fs;
 
 use serde_json::{json, Value};
 
+use crate::common::sha256;
 use crate::replica_chain::{objects, rid, POLICY};
-use crate::replica_epochs::{close, Suspect, X, Y, Z};
-use crate::replica_peer::read_only;
+use crate::replica_epochs::{close, Suspect, KINDS, X, Y, Z};
+use crate::replica_peer::{offered, read_only};
+use crate::replica_wire::Peer;
 
 /// The `(verdict, code, control)` of a state frame.
 fn answered(st: &Value) -> (Value, Value, Value) {
@@ -128,4 +131,53 @@ pub fn every_earlier_vault_is_read_not_only_the_last() {
     assert_eq!(st["verdict"], "send");
     close(p);
     assert_eq!(s.frozen(), before, "epoch 1 is never written");
+}
+
+/// A session offering epoch 2 through `offer` at 9, its hello naming
+/// `control`.
+fn naming(s: &Suspect, offer: &str, control: Value) -> (Peer, Value) {
+    let mut p = Peer::start(&mut s.h.command(&[]));
+    let mut o = offered(&s.a, Some((9, offer)), &KINDS);
+    (o["epoch"], o["control"]) = (json!("2"), control);
+    let st = p.hello(vec![o]).remove(0);
+    (p, st)
+}
+
+/// §FS-replica.11 items 2-3 §FS-replica.4 item 2: home admits into the live
+/// epoch under no record but the one the hello names, the one the sender
+/// accepted: a hello naming another valid record of epoch 2, or none, is
+/// `epoch_control_invalid` with nothing relayed, before epoch 2's vault is
+/// made and after it holds records, and the vault stays as it was until the
+/// record the sender accepted is back in place.
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_live_epoch_takes_no_record_but_the_one_the_hello_names() {
+    let s = Suspect::new("epoch-named");
+    let (kept, other) = (s.control(2, &[X, Y]), s.control(2, &[X, Y, Z]));
+    s.place(2, &kept);
+    s.live(2);
+    let offer = rid(&s.records[8]);
+    for named in [json!(sha256(&other)), Value::Null] {
+        let (p, st) = naming(&s, &offer, named);
+        assert_eq!(answered(&st), invalid());
+        close(p);
+    }
+    assert!(
+        !s.vault(2).exists(),
+        "nothing admitted under another record"
+    );
+    let first: Vec<&[u8]> = s.records[..9].iter().map(Vec::as_slice).collect();
+    let (mut p, st) = naming(&s, &offer, json!(sha256(&kept)));
+    assert_eq!(st["verdict"], "send");
+    s.unit(&mut p, &first, &objects(&[X, Y, Z, POLICY]));
+    close(p);
+    let head = fs::read(s.vault(2).join("HEAD")).unwrap();
+    s.place(2, &other);
+    let (p, st) = naming(&s, &offer, json!(sha256(&kept)));
+    assert_eq!(answered(&st), invalid(), "replaced after admission");
+    close(p);
+    assert_eq!(fs::read(s.vault(2).join("HEAD")).unwrap(), head);
+    s.place(2, &kept);
+    let (p, st) = naming(&s, &offer, json!(sha256(&kept)));
+    assert_eq!(st["verdict"], "noop");
+    close(p);
 }

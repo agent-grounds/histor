@@ -14,7 +14,7 @@ use super::control::{self, Suspension};
 use super::enroll::{Receiver, Row};
 use super::epoch;
 use super::guard::Process;
-use super::hello::{KindName, Offered};
+use super::hello::{ControlDigest, KindName, Offered};
 use super::layout;
 use super::proto::{Code, Head};
 use super::state_frame::{State, Verdict};
@@ -102,6 +102,12 @@ pub fn state(
             ..refuse(s, "epoch_unaccepted")
         };
         return (s, None);
+    }
+    // Home admits under no record but the one the sender accepted, which
+    // its hello names past epoch 1. §FS-replica.11 items 2-3
+    let named = (row.epoch > 1).then(|| ControlDigest::of(&relayed.statement));
+    if o.control != named {
+        return (refuse(s, "epoch_control_invalid"), None);
     }
     let pins = Pins {
         scope: row.id.clone(),

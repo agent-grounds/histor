@@ -64,7 +64,19 @@ pub fn hello(scopes: Vec<Value>) -> Value {
 /// One offered scope of epoch 1, offering through `offer`.
 pub fn offered(scope: &str, offer: Option<(u64, &str)>, kinds: &[&str]) -> Value {
     let head = offer.map(|(seq, h)| json!({"seq": seq.to_string(), "head": h}));
-    json!({"scope": scope, "epoch": "1", "origin": head, "offer": head, "sticky": null, "kinds": kinds})
+    json!({"scope": scope, "epoch": "1", "control": null, "origin": head, "offer": head,
+           "sticky": null, "kinds": kinds})
+}
+
+/// The hello's `control` of a sender that accepted the record `h` holds
+/// now for `scope`'s epoch `n`: its SHA-256, null on epoch 1 or when there
+/// is none. §FS-replica.4 item 2
+pub fn accepted(h: &Home, scope: &str, n: &str) -> Value {
+    let path = h.control.join("epochs").join(format!("{scope}.e{n}.json"));
+    match (n, fs::read(path)) {
+        ("1", _) | (_, Err(_)) => Value::Null,
+        (_, Ok(bytes)) => json!(sha256(&bytes)),
+    }
 }
 
 /// A whole session: the hello, a `next` per scope, then `bye`.

@@ -5,12 +5,13 @@
 use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use super::proto::{
     decimal, epoch, fields, list, opt, parse, record_id, scope_id, Code, Decoded, Head, Malformed,
     PROTOCOL, SCHEMA,
 };
-use crate::model::ids::{is_lower_hex, RecordId, ScopeId};
+use crate::model::ids::{hex, is_lower_hex, RecordId, ScopeId};
 use crate::store::canonical;
 use crate::store::records::{Kind, RECORD_SCHEMA};
 
@@ -59,6 +60,22 @@ impl FaultId {
     }
 }
 
+/// The SHA-256 of a control record's bytes, 64 lowercase hex: in a hello,
+/// the record the sender accepted its epoch with. §FS-replica.4 item 2
+/// §FS-replica.11 item 2
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlDigest(String);
+
+impl ControlDigest {
+    pub fn of(bytes: &[u8]) -> ControlDigest {
+        ControlDigest(hex(&Sha256::digest(bytes)))
+    }
+
+    pub fn from_hex(h: &str) -> Option<ControlDigest> {
+        (h.len() == 64 && is_lower_hex(h)).then(|| ControlDigest(h.to_string()))
+    }
+}
+
 /// `sticky`, `{code, fault}`: the scope's own sticky code or the
 /// organization's, and the organization's fault id. §FS-replica.4 item 2
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +89,8 @@ pub struct Sticky {
 pub struct Offered {
     pub scope: ScopeId,
     pub epoch: u64,
+    /// The record the sender accepted `epoch` with; none on epoch 1.
+    pub control: Option<ControlDigest>,
     /// The origin's last captured head, untrusted.
     pub origin: Option<Head>,
     /// The head through which the sender offers records.
@@ -118,6 +137,7 @@ impl Hello {
                 json!({
                     "scope": o.scope.hex(),
                     "epoch": canonical::decimal(o.epoch),
+                    "control": o.control.as_ref().map(|c| c.0.clone()),
                     "origin": head(&o.origin),
                     "offer": head(&o.offer),
                     "sticky": o.sticky.as_ref().map(|s| json!({
@@ -200,7 +220,10 @@ impl Hello {
 }
 
 fn offered(v: &Value) -> Decoded<Offered> {
-    let m = fields(v, &["scope", "epoch", "origin", "offer", "sticky", "kinds"])?;
+    let keys = [
+        "scope", "epoch", "control", "origin", "offer", "sticky", "kinds",
+    ];
+    let m = fields(v, &keys)?;
     // No count of its own: the hello's 1 MiB cap bounds it, and a kind home
     // does not know refuses only its scope. §FS-replica.4 items 2 and 6
     let kinds = list(&m["kinds"], usize::MAX, KindName::from_value)?;
@@ -210,6 +233,11 @@ fn offered(v: &Value) -> Decoded<Offered> {
     Ok(Offered {
         scope: scope_id(&m["scope"])?,
         epoch: epoch(&m["epoch"])?,
+        control: opt(&m["control"], |v| {
+            v.as_str()
+                .and_then(ControlDigest::from_hex)
+                .ok_or(Malformed("not a control digest"))
+        })?,
         origin: opt(&m["origin"], Head::from_value)?,
         offer: opt(&m["offer"], Head::from_value)?,
         sticky: opt(&m["sticky"], sticky)?,

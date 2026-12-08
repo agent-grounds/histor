@@ -10,7 +10,8 @@ use std::fs;
 use serde_json::{json, Value};
 
 use crate::common::sha256;
-use crate::replica_peer::{epoch_control, hello, json as frame, offered, read_only, verifier};
+use crate::replica_peer::verifier;
+use crate::replica_peer::{accepted, epoch_control, hello, json as frame, offered, read_only};
 use crate::replica_peer::{Home, Received, BYE, HELLO, NEXT};
 use crate::replica_relay::{acked, id, place, relayed, session, A};
 
@@ -19,7 +20,7 @@ use crate::replica_relay::{acked, id, place, relayed, session, A};
 fn session_at(h: &Home, scopes: &[(&str, &str)], acked: Value) -> Received {
     let entries = scopes.iter().map(|(s, n)| {
         let mut o = offered(s, None, &[]);
-        o["epoch"] = json!(n);
+        (o["epoch"], o["control"]) = (json!(n), accepted(h, s, n));
         o
     });
     let mut hello = hello(entries.collect());

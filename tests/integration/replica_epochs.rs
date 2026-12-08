@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use crate::common::{canonical, sha256};
 use crate::replica_chain::{enroll, objects, oid, rid, scope, Chain, Objects, LIMITS, POLICY};
 use crate::replica_epoch_readers::reader_verifier;
-use crate::replica_peer::{base64, offered, read_only, tree_hash, Home};
+use crate::replica_peer::{accepted, base64, offered, read_only, tree_hash, Home};
 use crate::replica_wire::{bye, receipt, refused, Peer};
 
 pub const KINDS: [&str; 2] = ["capture", "erase-intent"];
@@ -160,7 +160,10 @@ impl Suspect {
     pub fn open(&self, n: u64, offer: Option<(u64, &str)>) -> (Peer, Value) {
         let mut p = Peer::start(&mut self.h.command(&[]));
         let mut o = offered(&self.a, offer, &KINDS);
-        o["epoch"] = json!(n.to_string());
+        (o["epoch"], o["control"]) = (
+            json!(n.to_string()),
+            accepted(&self.h, &self.a, &n.to_string()),
+        );
         let st = p.hello(vec![o]).remove(0);
         (p, st)
     }
