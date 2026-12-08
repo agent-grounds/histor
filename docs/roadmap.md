@@ -2,7 +2,8 @@
 
 Milestones are declared here as `# RM-slug: …`. Scope is earned
 ([§GRUND-histor.4](grund.md#4-experimental)): phase 2 waits until phase 1's record has been useful to a
-person.
+person. [§RM-home](roadmap.md#rm-home-one-checked-custody-copy-at-home-before-phase-2) is not earned scope but a custody exception the owner ruled,
+recorded in [§GRUND-histor.4](grund.md#4-experimental).
 
 # RM-phase-1: the smallest record that answers how a pull request was made
 
@@ -39,6 +40,78 @@ and `cargo test`. Depends on 2 and 3. [§FS-acceptance](../requirements.md#fs-ac
 The opt-in calls from a fleet's scripts, and moving that fleet to a rhei that
 records fixed prompts, happen in the fleet's own repository once 2 has landed.
 
+# RM-home: one checked custody copy at home, before phase 2
+
+RM-home is custody of what phase 1 keeps: a copy of each enrolled scope at
+home, received per connection by `histor replica receive` under the five
+conditions of [§FS-privacy.3](../requirements.md#3-what-histor-never-takes). The gate of [§GRUND-histor.4](grund.md#4-experimental), that phase 1's
+record has been useful to a person at least once, is not shown met. RM-home
+proceeds as a custody exception on the owner's rulings 47 and 48, recorded in
+the hardware repository, because a session's transcript vanishes after 30
+days: on 2026-12-07, 1,068 of 1,541 sessions' transcripts were already gone,
+by the owner's deployment record of that day. [§DF-home-copy](decisions/functional/home-copy.md#df-home-copy-one-checked-custody-copy-at-home-before-confinement)
+
+`replica` is the thirteenth verb, while [§RM-phase-1.1](roadmap.md#1-core) and [§FS-acceptance.1](../requirements.md#1-phase-1-delivers)
+keep twelve as the record of what phase 1 delivered. RM-home reorders nothing
+in items 1 to 3 of [§RM-phase-2](roadmap.md#rm-phase-2-after-phase-1-in-this-order), and it recovers nothing that expired before
+capture: home keeps only what an origin vault already holds. Its items run in
+this order.
+
+## 1. Spec
+
+Every histor text change, and its grounding, before any replica code: the
+privacy rule and its decision, this milestone, and the replica's contract.
+[§FS-privacy.3](../requirements.md#3-what-histor-never-takes)
+
+## 2. Verify fixes
+
+Verify's own costs and gaps, which the host's daily audit depends on and the
+replica does not: streaming reads, the native verifier looked up before any
+copy is staged, erased bytes still present, the kind rules a record's policy
+must follow, and a full quota read as `disk_full`. Depends on 1.
+[§FS-verify](../requirements.md#fs-verify-check-a-vault-locally)
+
+## 3. Codec and admission
+
+The store's entry for foreign admission beside the one durable append, the
+`replica` verb, its frame codec, enrollment, and the receiver's admission of
+bounded units. Depends on 1. [§FS-append.1](../requirements.md#1-order)
+
+## 4. Sender and receiver with safe access
+
+The sender engine, its hold and its observations, and the receiver's limits.
+The discipline by which the sender opens origin files is a gate before
+cutover, not a residual. Depends on 3.
+
+## 5. Authenticated erasure and epoch recovery
+
+Host-signed acknowledgements of live removal, the owner's confirmed deletion
+at home, and recovery epochs with their carried set through verify, restore
+and handoff. Depends on 3 and 4.
+
+## 6. Isolated synthetic proof
+
+The replica's own offline proof, between two histor processes over a pipe
+pair inside the acceptance isolation. Depends on 3 to 5.
+
+## 7. Deployment, outside this repository
+
+Deployed disabled, then a canary; then an independent checkpoint, audit,
+recovery and reach canary; then an attended migration with a comparison
+against the rsync archive. The archive is retired last, only after
+independent custody and audit evidence and resolved differences. Depends on 6.
+
+## 8. Worker pull
+
+Home pulling a worker's vault, as its own slice after the first machine's
+migration. Until it lands, a worker's vault is its only copy. Depends on 7.
+
+## 9. Capture, backfill and record-growth fixes
+
+In parallel with every item above, under per-scope capacity gates: the
+replica is not gated on them, and a scope does not cross its admitted bounds
+until the bound or capture changes and is tested.
+
 # RM-phase-2: after phase 1, in this order
 
 ## 1. Broader integration and enrolled backfill
@@ -62,7 +135,11 @@ Interactive sessions decoded through `praktor events`, under enrollment.
 ## 4. After confinement
 
 Only after confinement: the scoped socket service, real mail through akoe,
-and encrypted per-scope replication. [§FS-privacy.1](../requirements.md#1-no-daemon-before-confinement)
+and encrypted per-scope replication. Sealing per organization, agent and
+worker home reads, and cross-scope agent queries wait with them. Confinement
+enables nothing by itself: closing agent-grounds/agent-grounds#14 starts none
+of them, and each still needs its own approved design and checks.
+[§FS-privacy.1](../requirements.md#1-no-daemon-before-confinement) [§FS-privacy.3](../requirements.md#3-what-histor-never-takes)
 
 A later rhei renderer that consumes a retained pre-spawn envelope would make
 level-2 rerendering possible ([§FS-restore.4](../requirements.md#4-three-levels)); histor would keep that envelope,

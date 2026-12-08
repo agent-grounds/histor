@@ -155,5 +155,6 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-any-checkout](any-checkout.md#df-any-checkout-a-line-query-blames-in-any-readable-checkout) | E2E r2: a line query blames in any readable checkout |
 | [§DF-shallow-code-base](shallow-code-base.md#df-shallow-code-base-a-shallow-code-base-supplies-the-bases-it-holds) | E2E r3: a shallow code base supplies the bases it holds |
 | [§DF-terminal-signals](terminal-signals.md#df-terminal-signals-begin-does-not-forward-what-the-terminal-already-sent-the-child) | E2E r3: begin does not forward a signal the terminal already sent the child |
+| [§DF-home-copy](home-copy.md#df-home-copy-one-checked-custody-copy-at-home-before-confinement) | Decision (agora histor-server, V-A01, V-A02, V-A04): one checked custody copy at home, before confinement |
 
 This index is navigational — citations should target the decision ID directly, never this file.

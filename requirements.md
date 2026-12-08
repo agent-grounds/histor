@@ -2795,9 +2795,21 @@ when the verifier accepted the checkpoint, so an `equal` without it shows why
 
 ### 1. No daemon before confinement
 
-Until confinement, the "server" is the `histor` CLI, one vault per scope under
-`~/.local/share/histor/<scope>/` outside every checkout, and a timer. The CLI
-contract stays the same at every later stage.
+Until confinement, the origin "server" is the `histor` CLI, one vault per
+scope under `~/.local/share/histor/<scope>/` outside every checkout, and a
+timer. Subject to [§FS-privacy.3](requirements.md#3-what-histor-never-takes), an enrolled home may additionally run
+`histor replica receive` as a bounded CLI invocation started by sshd for one
+authenticated connection and ended with it. No histor process listens on a
+socket or remains after the connection or bounded timer invocation that
+started it. That bounded lifetime is not what makes the copy safe; the
+conditions of [§FS-privacy.3](requirements.md#3-what-histor-never-takes) are. This permits custody reception, not a
+general remote read service. The host watch and signer that [§FS-privacy.3](requirements.md#3-what-histor-never-takes)
+requires are site programs, not histor's, and the daily audit runs histor's
+own `verify` on the host; the signer's key and retained monotonic state are
+protected from the watch and the audit. Each runs to completion when systemd
+starts it, and none listens on a socket or stays resident. The twelve
+existing verbs keep their contracts; `replica` is the thirteenth ([§FS-cli.1](requirements.md#1-the-verbs)),
+and its protocol is specified in its own section.
 
 ### 2. Ownership and isolation
 
@@ -2807,6 +2819,8 @@ contract stays the same at every later stage.
    directory never assigns an owner.
 2. Each scope is its own vault, with no cross-scope deduplication, lookup or
    hardlinks.
+   A home's frozen recovery epochs of one scope are that scope's own vaults
+   ([§FS-model.1](requirements.md#1-four-ideas) item 1); they join no other scope and add no reader.
 3. Sessions outside enrolled scopes are never copied, not even into a
    quarantine; they are reported only as counts per configured locator.
 
@@ -2820,8 +2834,72 @@ in `credentials` or `credentials.json`; a source file such as
 a session transcript whose name, as named or as its symlinks resolve, is a
 secrets file is not taken either ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)). Permitted originals are kept unredacted. A
 redacted view is a labeled derived object that never claims the original's
-hash. Real mail, cross-scope agent queries and off-machine copies wait for
-confinement.
+hash.
+
+Before confinement, one enrolled home custody location per scope is permitted
+only while all five conditions below hold. Frozen recovery epochs and
+protected snapshots are retained evidence at that location, subject to the
+replica-epoch rules, and confer no additional reader authority.
+
+1. **Protected sending authority.** One sender user per organization holds its
+   sending keys, executable, configuration, timer and state outside agents'
+   authority. Agents cannot read or use its keys through files, reachable agent
+   sockets, executable substitution or configuration substitution. All
+   predecessor sending keys are revoked.
+2. **Checked admission.** Each enrolled machine and organization has its own
+   receiving identity and tree. The receiver's specified and tested admission
+   path accepts only bounded, hash-checked fast-forward extensions of the
+   pinned full scope id, with canonical records, kind-specific policy rules,
+   complete required object dependencies except bytes withheld by effective
+   chain erasures or authenticated cumulative epoch-carried erasures.
+   Append-only describes this admission path; it does not make the receiving
+   uid unable to rewrite its files.
+3. **Evidence outside the guest.** Before reporting independently verified
+   home custody, a checker outside the guest validates the admitted state on an
+   identified snapshot and obtains an authenticated checkpoint from a signer
+   whose key no agent, sending or receiving identity, or guest can read, use or
+   alter, and whose retained state none of them can alter. Recovery snapshots
+   are inaccessible to the guest. The default retention is 48 hours of hourly
+   points and at least 30 days of daily points, with the actual retention class
+   recorded, subject to explicit owner erasure decisions. At least the last
+   independently verified recovery point remains until a verified successor or
+   an explicit owner decision supersedes it. Checks run at least hourly, report
+   unauthorized changes they observe, and raise a stale-check alarm within two
+   hours of the last successful check. Loss before the first protected
+   checkpoint and changes undone between observations remain residual risks;
+   not every transient or hourly state is retained for 30 days. A receiver
+   receipt alone certifies none of this outside protection.
+4. **The owner's acts stay the owner's.** Enrollment, retirement, deletion and
+   recovery-epoch selection require authenticated host control records outside
+   the guest, with authenticated execution evidence for completed destructive
+   acts. Sending and receiving authority cannot authorize them. The person acts
+   from a console or client no agent controls.
+5. **No agent read or administrative route.** Nothing available on an
+   agent-controlled machine returns home-copy bytes or grants home
+   administration. The reach test covers keys and other credentials, reachable
+   agent sockets, management interfaces, inherited or cached elevation and
+   authenticated-session reuse, as well as the receiving command. Owner reads
+   use a console or client no agent controls. Touch or PIN on an
+   agent-controlled client does not satisfy this condition.
+
+Each condition has a recorded synthetic acceptance check before cutover and an
+effective deployment reach check where required. A discovered failure or an
+overdue required check suspends affected new sends and admission and alerts the
+owner; it destroys no retained copy. The sender enforces the failures it can
+observe, the home enforces its findings and stale-check state, and the owner
+records and suspends a failure discovered by the owner's reach check. An
+unobserved failure cannot automatically stop a sender; that detection limit is
+recorded rather than treated as permission.
+
+A deployment record names unmet conditions and their closures. The present
+rsync archive is non-conforming. It may be preserved and hardened, but this
+exception does not authorize new rsync sends. Continued interim sending
+requires an explicit, dated owner variance naming the unmet conditions,
+residual exposures and an expiry or cutover end condition. Recording a failure
+does not waive it. Agent and worker home reads, cross-scope agent queries,
+encrypted per-scope replication, sealing, real mail and the general scoped
+service still wait for confinement and their own approved designs.
+[§DF-home-copy](docs/decisions/functional/home-copy.md#df-home-copy-one-checked-custody-copy-at-home-before-confinement)
 
 ### 4. Public output
 
@@ -2832,7 +2910,18 @@ confinement.
 ### 5. Not confinement
 
 Same-user routing is not confinement. Until confinement, agents share the
-owner's uid; histor adds persistence, not access.
+owner's uid and can read and forge accessible origin history. A conforming home
+copy ([§FS-privacy.3](requirements.md#3-what-histor-never-takes)) adds independently retained custody and grants agents no
+home read authority; it authenticates neither authorship nor the
+organizational provenance of the content. It preserves what the origin
+supplied, including forgeries and foreign or employer content carried in
+enrolled originals. Erased bytes are withheld from ordinary histor reads and
+may remain physically retained pending owner review, snapshot expiry and the
+observed expiry of any enrolled backup copies. The owner, the home's checks and
+administrators can read mounted plaintext. The home adds a second plaintext
+site, parsers and retention exposure. Owner reads or acts from an
+agent-controlled client expose their contents or authority to that agent and
+do not satisfy the pre-confinement home conditions. [§DF-home-copy](docs/decisions/functional/home-copy.md#df-home-copy-one-checked-custody-copy-at-home-before-confinement)
 
 ### 6. Erasure and witness
 

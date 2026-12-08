@@ -65,13 +65,19 @@ never the record.
 ## 4. Experimental
 
 Histor has no stable interface, storage format or protocol, and a record kept
-by one revision may have to be imported again by the next. Nothing is released
-and there is nothing to install.
+by one revision may have to be imported again by the next. One untagged build
+is installed, pinned by digest, on the owner's machines; nothing is published
+for others.
 
 Scope is earned. The first thing worth building is the smallest record that
 answers "how was this pull request made" for the agent-grounds repositories
 themselves. Anything further — live capture, search across changes, comparing
 prompt versions by outcome — waits until that record has been useful to a
 person at least once.
+
+Keeping the record off the machine it was captured on is not earned scope, and
+the usefulness gate is not shown met. [§RM-home](roadmap.md#rm-home-one-checked-custody-copy-at-home-before-phase-2) proceeds as a custody exception
+on the owner's rulings 47 and 48 ([§DF-home-copy](decisions/functional/home-copy.md#df-home-copy-one-checked-custody-copy-at-home-before-confinement)): it adds custody, not
+answers.
 
 The label comes off by a recorded decision, not by the code growing.
