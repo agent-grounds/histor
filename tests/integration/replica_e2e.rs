@@ -16,7 +16,7 @@ use crate::common::{object_path, read_record};
 use crate::fixture::has_git;
 use crate::replica_pair::{accounted, ended, event, level, Pair};
 use crate::replica_peer::tree_hash;
-use crate::replica_wire::{buffers, ledger};
+use crate::replica_wire::{buffers, isolated, ledger};
 
 /// §FS-replica.9 items 5-7 §FS-replica.7 item 2 §FS-replica.5 items 1 and 6:
 /// a first send makes the epoch's vault and admits each record as its own
@@ -30,6 +30,9 @@ use crate::replica_wire::{buffers, ledger};
 /// record the sender stores are home's.
 #[test]
 fn send_admits_records_then_nothing_then_what_is_new() {
+    if !isolated("replica_e2e::send_admits_records_then_nothing_then_what_is_new") {
+        return;
+    }
     if !has_git() {
         return;
     }
@@ -123,6 +126,9 @@ fn send_admits_records_then_nothing_then_what_is_new() {
 /// is again left as it was. The receipt never moves past home's head.
 #[test]
 fn a_refused_unit_leaves_home_as_it_was() {
+    if !isolated("replica_e2e::a_refused_unit_leaves_home_as_it_was") {
+        return;
+    }
     if !has_git() {
         return;
     }

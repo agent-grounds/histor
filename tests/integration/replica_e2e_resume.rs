@@ -16,7 +16,7 @@ use crate::fixture::has_git;
 use crate::replica_pair::{ended, event, level, Pair};
 use crate::replica_peer::tree_hash;
 use crate::replica_repair::{corrupt, repair_list};
-use crate::replica_wire::{ledger, paused, resume};
+use crate::replica_wire::{isolated, ledger, paused, resume};
 
 /// Waits at most 30 s for `path` to exist.
 fn appears(path: &std::path::Path) {
@@ -37,6 +37,9 @@ fn appears(path: &std::path::Path) {
 /// anything else and sends the one unit left: no record is sent twice.
 #[test]
 fn a_receipt_lost_after_commit_is_taken_up_by_the_next_run() {
+    if !isolated("replica_e2e_resume::a_receipt_lost_after_commit_is_taken_up_by_the_next_run") {
+        return;
+    }
     if !has_git() {
         return;
     }
@@ -83,6 +86,9 @@ fn a_receipt_lost_after_commit_is_taken_up_by_the_next_run() {
 /// the erasure, its target `gone`.
 #[test]
 fn an_erasure_that_reaches_a_unit_under_way_aborts_it() {
+    if !isolated("replica_e2e_resume::an_erasure_that_reaches_a_unit_under_way_aborts_it") {
+        return;
+    }
     if !has_git() {
         return;
     }
@@ -134,6 +140,9 @@ fn an_erasure_that_reaches_a_unit_under_way_aborts_it() {
 /// is asked for by presence in that record's unit and sent with it.
 #[test]
 fn objects_home_lost_or_holds_corrupt_are_sent_again() {
+    if !isolated("replica_e2e_resume::objects_home_lost_or_holds_corrupt_are_sent_again") {
+        return;
+    }
     if !has_git() {
         return;
     }
@@ -171,6 +180,10 @@ fn objects_home_lost_or_holds_corrupt_are_sent_again() {
 /// lost receipt, and home's copy is whole.
 #[test]
 fn a_receive_that_dies_in_a_commit_is_taken_up_by_the_next_run() {
+    if !isolated("replica_e2e_resume::a_receive_that_dies_in_a_commit_is_taken_up_by_the_next_run")
+    {
+        return;
+    }
     if !has_git() {
         return;
     }
