@@ -73,8 +73,9 @@ fn enrolled(top: &Path) -> impl Fn(&Declarations) -> bool + '_ {
 /// The trailer to add, if every condition of §FS-hook.1 item 1 holds. The
 /// bound scope is the one that enrolls the top-level or, when none does, the
 /// one whose vault records the work. §DF-unenrolled-trailer A bound commit
-/// left without one while a scope it consults cannot be loaded gets that
-/// scope's refusal instead. §FS-hook.1 item 4 §DF-hook-unreadable-scope
+/// left without one while a scope it consults cannot be loaded, or is a
+/// replica epoch whose control fails, gets that scope's refusal instead.
+/// §FS-hook.1 item 4 §DF-hook-unreadable-scope §FS-replica.11 item 5
 fn trailer(g: &Global) -> Result<Option<(PathBuf, WorkId)>, ErrorEnv> {
     let Some(top) = here() else { return Ok(None) };
     let Some(wk) = bound(&top) else {
@@ -83,6 +84,8 @@ fn trailer(g: &Global) -> Result<Option<(PathBuf, WorkId)>, ErrorEnv> {
     let decl = match resolve(g, OP, Some(&enrolled(&top))) {
         Ok(Some(w)) => Some(w.decl),
         Ok(None) => recording(g, OP, &wk)?,
+        // The enrolling scope's failing control is said. §FS-hook.1 item 4
+        Err(e) if e.code == "epoch_control_invalid" => return Err(e),
         Err(_) => None,
     };
     if decl.is_some_and(|d| d.commit_trailer) {
