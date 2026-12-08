@@ -3230,9 +3230,12 @@ nothing in an origin vault. Every example here is synthetic.
 2. The hello's `schema` is `"histor.replica.v1"`, `protocol` the JSON integer
    1, `histor` the sender's version, at most 64 characters of `[0-9a-z.+-]`,
    `record_schema` `"histor.record.v1"`, and `max_record_bytes` the sender's
-   limit. Each entry of `scopes` is `{scope, epoch, origin, offer, sticky, kinds}`:
+   limit. Each entry of `scopes` is `{scope, epoch, control, origin, offer, sticky, kinds}`:
    - `scope` is a scope id, and no two entries name one;
    - `epoch` is the sender's accepted epoch;
+   - `control` is the SHA-256, 64 lowercase hex, of the control record's
+     bytes the sender accepted `epoch` with and keeps ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records)
+     item 3), or null on epoch 1, which it accepts with none;
    - `origin` is the origin's last captured head, untrusted, or null when
      the sender could not read it;
    - `offer` is the head through which the sender offers records: the later
@@ -3274,7 +3277,10 @@ nothing in an origin vault. Every example here is synthetic.
      `protocol_unsupported`, `home_suspended`, `epoch_control_invalid`,
      `epoch_unaccepted`, then the view's, is the scope's code, so a scope
      whose control is invalid is refused before its epoch is compared or its
-     vault read.
+     vault read. A hello of the live epoch whose `control` does not name the
+     live control's bytes is `epoch_control_invalid` too
+     ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 2), once the epoch is compared and before the vault
+     is read.
 
    `code` and `fork_seq` are null otherwise. The limits are the session's:
    `max_record_bytes` the smaller of the enrolled and the hello's
@@ -4019,11 +4025,14 @@ forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/function
    `epoch_unaccepted`, with the control attached; a record in `rejected` is
    `record_rejected`. A missing or invalid control is
    `epoch_control_invalid`, and refuses admission, repair and reads; nothing
-   falls back to the chain alone. Every session checks the live epoch's
-   control of each offered scope before its state frame: the record must
-   parse as `histor.epoch.v1` and name the enrolled scope and epoch, an
-   epoch 1's as item 1 says, and home judges and relays only bytes it read
-   identically before and after the verifier ran. While the live epoch's
+   falls back to the chain alone. So is a hello of the live epoch whose
+   `control` ([§FS-replica.4](requirements.md#4-protocol) item 2) is not the SHA-256 of the live control's
+   bytes, or, on epoch 1, not null: home admits and repairs under no record
+   but the one the sender accepted, and relays none to it. Every session
+   checks the live epoch's control of each offered scope before its state
+   frame: the record must parse as `histor.epoch.v1` and name the enrolled
+   scope and epoch, an epoch 1's as item 1 says, and home judges and relays
+   only bytes it read identically before and after the verifier ran. While the live epoch's
    vault holds no record past genesis, that check takes in the carried set,
    before the epoch is compared: the previous epoch's control,
    `<control>/epochs/<scope_id>.e<N-1>.json`, is checked as the live one is,
@@ -4072,13 +4081,20 @@ forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/function
    ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), so the record home relays next for the same
    epoch, which the owner's tool may have put in its place ([§FS-replica.12](requirements.md#12-outside-evidence)
    item 1), is judged afresh, in the session that carries the owner's resume
-   too, after the resume is read. A record can be refused only while the
-   sender's accepted epoch is the frozen one, and then nothing is admitted
-   in the live epoch, since home admits only on a hello of it (item 2): that
-   is the one window in which a live epoch's record is replaced. A record
-   the sender accepted is kept and never replaced: home relays no record of
-   the epoch a hello offers, and one relayed for an epoch the sender has
-   accepted fails `old_epoch`, a fault that changes nothing.
+   too, after the resume is read. Until the sender accepts a record of the
+   live epoch, its hello offers the frozen one and nothing is admitted in
+   the live epoch, since home admits only on a hello of it (item 2): that is
+   the one window in which a live epoch's record is replaced, and whatever
+   record is then in place is judged afresh, whether or not one was refused
+   before. Home cannot see the window close, since the sender accepts in
+   band and the live epoch's vault is made only by a later run, so the
+   hello holds a replacement to it: the sender keeps the record it accepted
+   and its hello names it, and a live epoch whose record was replaced
+   since, before its vault exists or after, is refused
+   `epoch_control_invalid` (item 2), admitting and repairing nothing, until
+   that record is back in place. Home relays no record of the epoch a hello
+   offers, and one relayed for an epoch the sender has accepted fails
+   `old_epoch`, a fault that changes nothing.
 4. Only an accepted epoch record clears `origin_rewritten` or
    `replica_home_regressed`.
 5. A reader learns that a vault is a replica epoch from its scope file's
@@ -4129,6 +4145,9 @@ remains off.
    A live epoch's control record is replaced only in the window
    [§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 3 names, by a corrected record for the same epoch,
    the refused one set aside outside `epochs/`, where home never reads it.
+   A status read before the replacement may already be stale, and a
+   replacement made after the sender accepted refuses the live epoch until
+   the record it accepted is put back ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 2).
 2. The signer is an external, authenticated publisher of replica
    checkpoints: one witness file of `histor.witness.v1` lines
    ([§FS-witness.1](requirements.md#1-payload)) per epoch, with durable manifests. It is not histor's
@@ -4254,7 +4273,7 @@ remains off.
    | `policy_unpinned` | the record names a policy not pinned at enrollment |
    | `budget_exceeded` | a session or day budget |
    | `unit_too_large` | an object, record or unit over an enrolled or negotiated limit, with a typed `limit` |
-   | `epoch_control_invalid` | a missing or invalid epoch control |
+   | `epoch_control_invalid` | a missing or invalid epoch control, or a live one other than the record the sender accepted |
    | `epoch_unaccepted` | the hello's epoch is not the live epoch |
    | `record_rejected` | the record id is in the rejected suffix |
    | `home_suspended` | home has suspended admission |
