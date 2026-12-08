@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::common::{append, head, WORK_A};
 use crate::replica_peer::{
-    epoch_control, offered, read_only, session, tree_hash, verifier, Home, Received,
+    epoch_control, offered, read_only, script, session, tree_hash, verifier, Home, Received,
 };
 
 const A: &str = "0123456789abcdef0123456789abcdef";
@@ -127,6 +127,30 @@ fn an_epoch_control_that_does_not_verify_is_invalid() {
     read_only(&h.enrollment, h.enrollment_text(&scopes, &wrong).as_bytes());
     let r = h.receive(&mut h.command(&[]), offers());
     assert_eq!(codes(&r), vec![invalid; 5]);
+}
+
+/// §FS-replica.11 item 2: a control that changes while its verifier runs
+/// is invalid and relayed to no one, whichever epoch the hello offers: home
+/// judges only bytes it read the same before and after the verifier.
+#[test]
+fn a_control_that_changes_while_it_is_verified_is_invalid() {
+    let h = Home::new("rx-swap");
+    let swap = script("#!/bin/sh\nrm -f \"$1\" && printf swapped > \"$1\" && chmod 0444 \"$1\"\n");
+    read_only(&h.enrollment, h.enrollment_text(&[A], &swap).as_bytes());
+    let path = h.control.join(format!("epochs/{A}.e1.json"));
+    for epoch in ["1", "2"] {
+        h.control(A, &epoch_control(A, 1));
+        let mut o = offered(A, None, &[]);
+        o["epoch"] = json!(epoch);
+        let r = h.receive(&mut h.command(&[]), session(vec![o]));
+        assert_eq!(fs::read(&path).unwrap(), b"swapped", "the verifier ran");
+        let s = r.states()[0].clone();
+        assert_eq!(
+            (s["verdict"].as_str(), s["code"].as_str(), &s["control"]),
+            (Some("refused"), Some("epoch_control_invalid"), &Value::Null),
+            "epoch {epoch}"
+        );
+    }
 }
 
 /// §FS-replica.3 item 1: two scope ids sharing their first 8 hex digits

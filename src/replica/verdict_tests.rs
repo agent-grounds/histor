@@ -3,12 +3,17 @@
 //! verifier before home's vault is read. §FS-replica.4 item 3
 //! §FS-replica.11 items 1-2
 
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+use super::enroll::Receiver;
 use super::epoch::Control;
+use super::frame::Type;
+use super::hello::Offered;
 use super::layout;
-use super::proto::Head;
-use super::receive_tests::id;
+use super::proto::{Code, Head};
+use super::receive_tests::{entry, hello, id, offered, pin, row, serve, wire};
 use super::state_frame::Verdict;
 use super::verdict::judge;
 use crate::model::ids::{ObjectId, RecordId, ScopeId};
@@ -102,13 +107,7 @@ fn the_verdict_compares_the_offer_with_homes_chain() {
 #[cfg(feature = "failpoints")]
 #[test]
 fn a_verified_control_lets_home_judge_its_vault() {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-
-    use super::frame::Type;
-    use super::proto::Code;
     use super::receive::Ended;
-    use super::receive_tests::{entry, hello, offered, pin, row, serve, wire};
     use super::state_frame::State;
 
     let t = TempDir::new("receive-control");
@@ -118,28 +117,7 @@ fn a_verified_control_lets_home_judge_its_vault() {
         &t.0,
         vec![row('a'), row('b'), rejecting, row('d'), row('e')],
     );
-    let control = |c: char, epoch: u64| {
-        let path = layout::control_epoch(&e.control, &id(c), 1);
-        let rec = Control {
-            scope: id(c),
-            old_epoch: None,
-            old_head: None,
-            receipted: None,
-            corrected: None,
-            epoch,
-            endpoint: "demo.e1".into(),
-            rejected: Default::default(),
-            carried: Default::default(),
-        };
-        for (p, bytes) in [
-            (path.clone(), canonical::to_bytes(&rec.to_value()).unwrap()),
-            (layout::sig(&path), b"sig".to_vec()),
-        ] {
-            fs::write(&p, bytes).unwrap();
-            fs::set_permissions(&p, fs::Permissions::from_mode(0o444)).unwrap();
-        }
-        fs::read(path).unwrap()
-    };
+    let control = |c: char, epoch: u64| place(&e, c, epoch);
     control('a', 1);
     control('b', 2);
     control('c', 1);
@@ -192,6 +170,114 @@ fn a_verified_control_lets_home_judge_its_vault() {
         (e_control.as_slice(), &b"sig"[..])
     );
     assert!(states[..4].iter().all(|s| s.control.is_none()));
+}
+
+/// Places epoch 1's control of `c`, naming `epoch`, and its signature,
+/// each 0444, and returns the record's bytes.
+fn place(e: &Receiver, c: char, epoch: u64) -> Vec<u8> {
+    let path = layout::control_epoch(&e.control, &id(c), 1);
+    let rec = Control {
+        scope: id(c),
+        epoch,
+        endpoint: "demo.e1".into(),
+        ..control(1)
+    };
+    for (p, bytes) in [
+        (path.clone(), canonical::to_bytes(&rec.to_value()).unwrap()),
+        (layout::sig(&path), b"sig".to_vec()),
+    ] {
+        fs::write(&p, bytes).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    fs::read(path).unwrap()
+}
+
+/// §FS-replica.4 item 3: the first refusal in the order is the code. An
+/// unenrolled scope is `scope_forbidden` with a null epoch whatever kinds it
+/// declares, and a scope whose control is missing or rejected is
+/// `epoch_control_invalid` before its epoch is compared, with no control
+/// relayed. In a default build the self-owned control is refused by the
+/// guard instead of its verifier, and the code is the same.
+#[test]
+fn a_control_is_judged_before_the_epoch_it_binds() {
+    let t = TempDir::new("verdict-order");
+    let mut rejecting = row('c');
+    rejecting.control_verifier = pin("/bin/false");
+    let e = entry(&t.0, vec![row('b'), rejecting]);
+    place(&e, 'c', 1);
+    let at = |c: char, epoch: u64, kinds: &[Kind]| Offered {
+        epoch,
+        ..offered(id(c), None, kinds)
+    };
+    let h = hello(vec![
+        at('a', 1, &[Kind::Observe]),
+        at('b', 2, &[]),
+        at('c', 2, &[]),
+    ]);
+    let (_, states, refused) = serve(&e, &wire(&[(Type::Hello, h)]));
+    assert_eq!(refused, None);
+    let got: Vec<_> = states
+        .iter()
+        .map(|s| (s.epoch, s.code.map(Code::as_str), s.control.is_some()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (None, Some("scope_forbidden"), false),
+            (Some(1), Some("epoch_control_invalid"), false),
+            (Some(1), Some("epoch_control_invalid"), false),
+        ]
+    );
+}
+
+/// The paths, modes and bytes under `dir`, symlinks unfollowed.
+#[cfg(feature = "failpoints")]
+fn listing(dir: &Path) -> Vec<(std::path::PathBuf, u32, Vec<u8>)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        let meta = fs::symlink_metadata(entry.path()).unwrap();
+        let bytes = if meta.is_file() {
+            fs::read(entry.path()).unwrap()
+        } else {
+            vec![]
+        };
+        out.push((entry.path(), meta.mode(), bytes));
+        if meta.is_dir() {
+            out.extend(listing(&entry.path()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// §FS-replica.4 item 3 §FS-replica.6 item 7: an epoch vault created
+/// before its genesis was admitted, as a crash after
+/// `epoch.after_vault_create` leaves it, has no `HEAD`: home's head is null,
+/// so a null offer is `noop` and any other `send`, from genesis, and the
+/// vault is left as it was.
+#[cfg(feature = "failpoints")]
+#[test]
+fn a_vault_with_no_genesis_yet_is_sent_from_genesis() {
+    let t = TempDir::new("verdict-genesisless");
+    let e = entry(&t.0, vec![row('a')]);
+    place(&e, 'a', 1);
+    let root = layout::vault(&e.tree, &id('a'), 1);
+    Vault::create_replica(&root, Modes::REPLICA).unwrap();
+    let before = listing(&root);
+    let offer = Head {
+        seq: 3,
+        head: RecordId::from_hex(&"9".repeat(64)).unwrap(),
+    };
+    for (o, verdict) in [(None, Verdict::Noop), (Some(offer), Verdict::Send)] {
+        let h = hello(vec![offered(id('a'), o, &[Kind::Declare])]);
+        let (_, states, _) = serve(&e, &wire(&[(Type::Hello, h)]));
+        assert_eq!(
+            (states[0].verdict, states[0].code, &states[0].head),
+            (verdict, None, &None)
+        );
+    }
+    assert_eq!(listing(&root), before);
 }
 
 fn control(epoch: u64) -> Control {

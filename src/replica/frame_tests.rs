@@ -63,9 +63,9 @@ impl Rng {
 
 /// A reader that panics on any read past `allowed` bytes: a stall after
 /// them would hang a reader that asked for more.
-struct Stalls<'a> {
-    bytes: &'a [u8],
-    allowed: usize,
+pub(super) struct Stalls<'a> {
+    pub bytes: &'a [u8],
+    pub allowed: usize,
 }
 
 impl Read for Stalls<'_> {

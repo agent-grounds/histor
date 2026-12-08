@@ -24,4 +24,6 @@ mod receive_tests;
 #[cfg(test)]
 mod start_tests;
 #[cfg(test)]
+mod stream_tests;
+#[cfg(test)]
 mod verdict_tests;
