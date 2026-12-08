@@ -3,10 +3,8 @@
 //! over a synthetic repository and rhei root, and an enrolled home whose
 //! epoch vault the first unit makes; `send --via` runs `receive` on the
 //! child's stdin and stdout, two histor processes over one pipe pair. The
-//! end-to-end tests share it, each run in a child of its own (`isolated`),
-//! so the processes and pipes it drives leave nothing resident in the test
-//! process the bounded-memory tests fork their children from. Only a
-//! `failpoints` build reads the self-owned enrollment a test can write.
+//! end-to-end tests share it. Only a `failpoints` build reads the
+//! self-owned enrollment a test can write.
 #![cfg(feature = "failpoints")]
 
 use std::collections::{BTreeMap, BTreeSet};

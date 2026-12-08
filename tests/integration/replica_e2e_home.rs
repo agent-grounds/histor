@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::fixture::has_git;
 use crate::replica_pair::{ended, event, level, Pair};
-use crate::replica_wire::{isolated, ledger};
+use crate::replica_wire::ledger;
 
 /// Waits at most 30 s for a flock on `file`, as `/proc/locks` lists them.
 fn locked(file: &Path) {
@@ -36,10 +36,6 @@ fn locked(file: &Path) {
 /// the scope is sent.
 #[test]
 fn a_held_session_lock_and_a_suspension_refuse_and_leave_nothing() {
-    if !isolated("replica_e2e_home::a_held_session_lock_and_a_suspension_refuse_and_leave_nothing")
-    {
-        return;
-    }
     if !has_git() {
         return;
     }
@@ -81,9 +77,6 @@ fn a_held_session_lock_and_a_suspension_refuse_and_leave_nothing() {
 /// before it are admitted, and on the next day it is sent.
 #[test]
 fn a_spent_day_budget_waits_for_the_next_day() {
-    if !isolated("replica_e2e_home::a_spent_day_budget_waits_for_the_next_day") {
-        return;
-    }
     if !has_git() {
         return;
     }
@@ -122,9 +115,6 @@ fn a_spent_day_budget_waits_for_the_next_day() {
 /// ends `regressed`, nothing is sent, and home makes no vault.
 #[test]
 fn a_home_that_lost_its_copy_has_regressed() {
-    if !isolated("replica_e2e_home::a_home_that_lost_its_copy_has_regressed") {
-        return;
-    }
     if !has_git() {
         return;
     }

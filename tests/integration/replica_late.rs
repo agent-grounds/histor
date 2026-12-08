@@ -16,7 +16,6 @@ use crate::common::{
     append, append_record, object_path, policy_for, read_record, record_path, sha256, WORK_A,
 };
 use crate::replica_sender::*;
-use crate::replica_wire::isolated;
 
 fn oid(bytes: &[u8]) -> String {
     format!("object:{}", sha256(bytes))
@@ -128,13 +127,8 @@ fn a_late_refusal_is_read_in_the_next_scope_and_keeps_the_sender_s_code() {
 /// object's header: the unit is aborted and its scope `held`, which home's
 /// late refusal then ends with home's code, whether the next scope reads it
 /// or the sender does after `bye`. With no refusal the scope stays `held`.
-/// It runs in a child of its own, so the megabyte it streams through the
-/// test process does not count in the peak the bounded-memory tests read.
 #[test]
 fn a_late_refusal_ends_a_held_scope_with_home_s_code() {
-    if !isolated("replica_late::a_late_refusal_ends_a_held_scope_with_home_s_code") {
-        return;
-    }
     for (refuse, next_scope) in [(true, true), (true, false), (false, true)] {
         let o = Origin::new("late-held");
         let policy = policy_for(&o.vault, "capture").unwrap();

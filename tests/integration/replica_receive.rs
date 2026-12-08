@@ -13,8 +13,8 @@ use crate::common::canonical;
 use crate::replica_chain::{enroll, objects, oid, rid, scope, Chain, Objects, LIMITS, POLICY};
 use crate::replica_peer::{frame, offered, read_only, session, Home, REFUSED};
 use crate::replica_wire::{
-    bye, isolated, ledger, object_file, receipt, refused, sessions_left, unchanged, vault, Peer,
-    ABORT, DATA, NEED, OBJECT, RECORD,
+    bye, ledger, object_file, receipt, refused, sessions_left, unchanged, vault, Peer, ABORT, DATA,
+    NEED, OBJECT, RECORD,
 };
 
 const KINDS: [&str; 4] = ["capture", "declare", "erase-complete", "erase-intent"];
@@ -256,9 +256,6 @@ fn each_record_is_checked_before_any_need() {
 /// ends discards every buffer and admits nothing.
 #[test]
 fn ten_thousand_objects_arrive_in_three_pages() {
-    if !isolated("replica_receive::ten_thousand_objects_arrive_in_three_pages") {
-        return;
-    }
     let h = Home::new("rx-pages");
     let a = scope('a');
     enroll(&h, &[&a], LIMITS);

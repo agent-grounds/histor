@@ -19,8 +19,8 @@ use crate::replica_peer::frame;
 use crate::replica_peer::{hello, offered, read_only, Home, HELLO, REFUSED};
 use crate::replica_repair::{admit, findings, repair_list};
 use crate::replica_wire::{
-    armed, buffers, bye, files, held, isolated, ledger, object_file, receipt, refused,
-    sessions_left, vault, Peer, ABORT, DATA, NEED, OBJECT, RECORD,
+    armed, buffers, bye, files, held, ledger, object_file, receipt, refused, sessions_left, vault,
+    Peer, ABORT, DATA, NEED, OBJECT, RECORD,
 };
 
 const KINDS: [&str; 2] = ["capture", "erase-intent"];
@@ -243,12 +243,9 @@ fn r1_id(r: &[u8]) -> String {
 
 /// §FS-replica.6 item 5: a 64 MiB object of zeros arrives as plaintext and
 /// is stored compressed, the receiver's memory nowhere near its size. The
-/// test streams it from one 1 MiB chunk, in a child of its own.
+/// test streams it from one 1 MiB chunk.
 #[test]
 fn a_compressible_object_is_stored_compressed_in_bounded_memory() {
-    if !isolated("replica_home::a_compressible_object_is_stored_compressed_in_bounded_memory") {
-        return;
-    }
     let h = Home::new("rx-bomb");
     let a = scope('a');
     let big = 64 << 20;

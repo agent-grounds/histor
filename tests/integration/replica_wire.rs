@@ -208,30 +208,6 @@ impl Peer {
     }
 }
 
-/// Whether this is the child the test `name` runs itself in: a test that
-/// streams much through this process runs in a child of its own, so the
-/// memory it leaves resident does not count in the peak `ru_maxrss` the
-/// bounded-memory tests read, which a forked child starts from. In the
-/// parent this runs the child, asserts it passed, and returns `false`.
-pub fn isolated(name: &str) -> bool {
-    const CHILD: &str = "HISTOR_TEST_ISOLATED";
-    if std::env::var_os(CHILD).is_some() {
-        return true;
-    }
-    let out = Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--test-threads=1", "--nocapture"])
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && text.contains("1 passed"),
-        "{text}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    false
-}
-
 /// Waits for a `failpoints` build to stop at the paused point `name`.
 pub fn paused(dir: &Path, name: &str) {
     let start = std::time::Instant::now();

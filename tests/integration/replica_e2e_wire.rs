@@ -14,7 +14,6 @@ use serde_json::{json, Value};
 
 use crate::fixture::has_git;
 use crate::replica_pair::{ended, event, level, Pair};
-use crate::replica_wire::isolated;
 
 const MIB: usize = 1 << 20;
 
@@ -41,9 +40,6 @@ fn noise(path: &Path, n: usize, seed: u64) {
 /// unit it admitted before.
 #[test]
 fn units_past_one_data_frame_and_past_the_session_budget() {
-    if !isolated("replica_e2e_wire::units_past_one_data_frame_and_past_the_session_budget") {
-        return;
-    }
     if !has_git() {
         return;
     }
@@ -86,9 +82,6 @@ fn units_past_one_data_frame_and_past_the_session_budget() {
 /// nothing, and its outcome is in the state log.
 #[test]
 fn send_over_stdio_cross_wired_with_receive() {
-    if !isolated("replica_e2e_wire::send_over_stdio_cross_wired_with_receive") {
-        return;
-    }
     if !has_git() {
         return;
     }
@@ -131,9 +124,6 @@ fn send_over_stdio_cross_wired_with_receive() {
 /// from the rotation on, is a no-op for both.
 #[test]
 fn several_scopes_in_one_session_one_not_enrolled() {
-    if !isolated("replica_e2e_wire::several_scopes_in_one_session_one_not_enrolled") {
-        return;
-    }
     if !has_git() {
         return;
     }
