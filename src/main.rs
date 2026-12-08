@@ -14,6 +14,11 @@ mod git;
 // so a test build still reports anything neither used nor tested.
 #[cfg_attr(not(test), allow(dead_code))]
 mod model;
+// The receiver's handshake is the first caller; the payload types, paths
+// and checks the later replica steps use are tested until they call them
+// (§AR-replica).
+#[cfg_attr(not(test), allow(dead_code))]
+mod replica;
 mod restore;
 mod sources;
 #[cfg_attr(not(test), allow(dead_code))]
