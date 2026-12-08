@@ -156,7 +156,13 @@ pub type Reader = zstd::stream::read::Decoder<'static, io::BufReader<fs::File>>;
 /// rewinds it, so a copy of the frame is of the bytes just checked.
 /// §FS-append.1 step 4
 pub fn open_frame(vault: &Vault, id: &ObjectId) -> Result<fs::File, (&'static str, String)> {
-    let file = open_file(vault, id)?;
+    check_frame(open_file(vault, id)?, id)
+}
+
+/// [`open_frame`]'s checks on a file already opened, such as one the safe
+/// opener judged, so the one descriptor is checked and then read.
+/// §FS-append.1 step 4 §FS-replica.9 item 2
+pub fn check_frame(file: fs::File, id: &ObjectId) -> Result<fs::File, (&'static str, String)> {
     let mismatch = |d: &str| ("object_mismatch", format!("{id}: {d}"));
     let mut dec = decoder(io::BufReader::with_capacity(BUFFER, &file), id)?;
     let mut hasher = Sha256::new();

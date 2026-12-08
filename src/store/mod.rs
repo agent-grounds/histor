@@ -10,6 +10,7 @@ pub mod kinds;
 pub mod lock;
 pub mod objects;
 pub mod records;
+pub mod safe;
 pub mod vault;
 
 use std::collections::BTreeSet;

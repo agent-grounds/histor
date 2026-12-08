@@ -7,7 +7,7 @@
 | `vault.rs` | Vault paths, `VAULT_FORMAT`, create and open, mode 0700, `--store` and scope-name resolution; a replica vault's creation with its explicit modes. | [§FS-vault.1](../../requirements.md#1-layout) |
 | `canonical.rs` | The hand-written canonical serializer and the canonicality check on read, decimal-string and time formatting. | [§FS-canonical-json](../../requirements.md#fs-canonical-json-one-byte-form-for-everything-histor-writes) |
 | `objects.rs` | Hashing, staging in `tmp/`, zstd frames, fsync of files and directories, reading with hash check. | [§FS-objects.1](../../requirements.md#1-objects) |
-| `checked.rs` | An object read for a caller that keeps what it reads, its bytes checked in the one pass that yields them. | [§FS-append.1](../../requirements.md#1-order) [§FS-verify.2](../../requirements.md#2-what-it-checks) |
+| `checked.rs` | An object read for a caller that keeps what it reads, its bytes checked in the one pass that yields them; its bounded form, the decoder the sender reads an origin's frames through. | [§FS-append.1](../../requirements.md#1-order) [§FS-verify.2](../../requirements.md#2-what-it-checks) [§FS-replica.9](../../requirements.md#9-the-sender) |
 | `records.rs` | The record shape, kinds, genesis, event bodies, the erasure header, and shape validation. | [§FS-records](../../requirements.md#fs-records-the-immutable-chain) |
 | `chain.rs` | `HEAD`, walking parents, the durable append and idempotent reuse. | [§FS-append](../../requirements.md#fs-append-the-durable-append) |
 | `lock.rs` | The advisory exclusive lock on `lock`, waited for, never stolen. | [§FS-append.2](../../requirements.md#2-crashes) |

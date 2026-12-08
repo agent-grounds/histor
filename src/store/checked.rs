@@ -1,15 +1,24 @@
 //! An object read by a caller that keeps what it reads, its bytes checked
 //! in the one pass that yields them, so what the caller copied is what was
-//! checked. Verify reads every object it parses or stages this way.
-//! §FS-append.1 step 4 §FS-verify.2 item 3
+//! checked. Verify reads every object it parses or stages this way, and the
+//! sender reads an origin's frames through the bounded form, which also
+//! caps what a frame may cost to decode.
+//! §FS-append.1 step 4 §FS-verify.2 item 3 §FS-replica.9 item 2
 
-use std::io::{self, BufRead, Read};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read};
 
 use sha2::{Digest, Sha256};
 
-use super::objects::{decoder, open_file, Reader, BUFFER};
+use super::objects::{decoder, open_file, BUFFER};
 use super::vault::Vault;
 use crate::model::ids::{hex, ObjectId};
+
+/// The largest window a bounded decode accepts, as a log: 128 MiB.
+/// §FS-replica.9 item 2
+pub const WINDOW_LOG_MAX: u32 = 27;
+
+type Decoder = zstd::stream::read::Decoder<'static, BufReader<io::Take<File>>>;
 
 /// An object's bytes for a caller that keeps what it reads, checked in the
 /// one pass that yields them. They are decoded through one fixed buffer and
@@ -20,20 +29,60 @@ use crate::model::ids::{hex, ObjectId};
 /// §FS-append.1 step 4
 pub struct CheckedReader {
     id: ObjectId,
-    dec: Option<Reader>,
+    dec: Option<Decoder>,
     hasher: Sha256,
-    failure: Option<String>,
+    failure: Option<(&'static str, String)>,
+    /// The most bytes a bounded read yields; one more fails it.
+    max: Option<u64>,
+    yielded: u64,
 }
 
 /// Opens an object as a [`CheckedReader`]: the frame's own checks now, its
 /// bytes' as they are read. §FS-append.1 step 4
 pub fn open(vault: &Vault, id: &ObjectId) -> Result<CheckedReader, (&'static str, String)> {
-    let file = open_file(vault, id)?;
+    reader(open_file(vault, id)?, id, u64::MAX, None)
+}
+
+/// The bounded decoder, for a frame histor did not write and must decode
+/// before its hash is known: the sender's read of an origin object, from a
+/// file the safe opener judged. Beyond [`open`]'s checks, the frame's window
+/// may be at most 2^27 bytes, the frame at most the compress bound of
+/// `max_bytes`, and its bytes at most `max_bytes`: one byte more is
+/// `unit_too_large`. Only the sender uses it; home never decodes what a peer
+/// chose. §FS-replica.9 item 2 §FS-replica.6 item 5
+pub fn bounded(
+    file: File,
+    id: &ObjectId,
+    max_bytes: u64,
+) -> Result<CheckedReader, (&'static str, String)> {
+    let frame = usize::try_from(max_bytes)
+        .ok()
+        .map(zstd::zstd_safe::compress_bound)
+        .filter(|b| *b > 0)
+        .map_or(u64::MAX, |b| b as u64);
+    reader(file, id, frame, Some(max_bytes))
+}
+
+/// A checked reader of `file`, which reads at most one byte past `frame`.
+fn reader(
+    file: File,
+    id: &ObjectId,
+    frame: u64,
+    max: Option<u64>,
+) -> Result<CheckedReader, (&'static str, String)> {
+    let input = BufReader::with_capacity(BUFFER, file.take(frame.saturating_add(1)));
+    let mut dec = decoder(input, id)?;
+    if max.is_some() {
+        dec.window_log_max(WINDOW_LOG_MAX)
+            .map_err(|e| ("object_mismatch", format!("{id}: {e}")))?;
+    }
     Ok(CheckedReader {
         id: id.clone(),
-        dec: Some(decoder(io::BufReader::with_capacity(BUFFER, file), id)?),
+        dec: Some(dec),
         hasher: Sha256::new(),
         failure: None,
+        max,
+        yielded: 0,
     })
 }
 
@@ -41,45 +90,64 @@ impl CheckedReader {
     /// Why the bytes read so far cannot be trusted, once a read has failed;
     /// every later read fails the same way.
     pub fn failure(&self) -> Option<&str> {
-        self.failure.as_deref()
+        self.failure.as_ref().map(|(_, d)| d.as_str())
     }
 
-    fn fail(&mut self, detail: String) -> io::Error {
-        self.failure = Some(detail.clone());
+    /// The code of that failure: `unit_too_large` when a bounded read passed
+    /// its cap, `object_mismatch` otherwise.
+    pub fn failure_code(&self) -> Option<&'static str> {
+        self.failure.as_ref().map(|(c, _)| *c)
+    }
+
+    fn fail(&mut self, code: &'static str, detail: String) -> io::Error {
+        self.failure = Some((code, detail.clone()));
         io::Error::new(io::ErrorKind::InvalidData, detail)
     }
 }
 
 impl Read for CheckedReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if let Some(d) = &self.failure {
+        if let Some((_, d)) = &self.failure {
             return Err(io::Error::new(io::ErrorKind::InvalidData, d.clone()));
         }
         let Some(dec) = self.dec.as_mut().filter(|_| !buf.is_empty()) else {
             return Ok(0);
         };
-        let n = match dec.read(buf) {
+        // A bounded read asks for at most one byte past its cap.
+        let room = self.max.map_or(buf.len(), |m| {
+            let left = m.saturating_add(1) - self.yielded;
+            buf.len().min(usize::try_from(left).unwrap_or(usize::MAX))
+        });
+        let n = match dec.read(&mut buf[..room]) {
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
-            Err(e) => return Err(self.fail(format!("{}: {e}", self.id))),
+            Err(e) => return Err(self.fail("object_mismatch", format!("{}: {e}", self.id))),
         };
         if n > 0 {
+            self.yielded += n as u64;
+            if self.max.is_some_and(|m| self.yielded > m) {
+                let d = format!("{}: decodes past {} bytes", self.id, self.yielded - 1);
+                return Err(self.fail("unit_too_large", d));
+            }
             self.hasher.update(&buf[..n]);
             return Ok(n);
         }
-        // The end of the frame: nothing may follow it in the file, and what
-        // it yielded must hash to the id.
+        // The end of the frame: nothing may follow it in the file, a bounded
+        // frame must end within its cap, and what it yielded must hash to
+        // the id.
         let mut rest = self.dec.take().expect("open until its end").finish();
         let alone = match rest.fill_buf() {
-            Ok(b) => b.is_empty(),
-            Err(e) => return Err(self.fail(format!("{}: {e}", self.id))),
+            Ok(b) => b.is_empty() && rest.get_ref().limit() > 0,
+            Err(e) => return Err(self.fail("object_mismatch", format!("{}: {e}", self.id))),
         };
         let digest = hex(&std::mem::take(&mut self.hasher).finalize());
         if !alone {
-            return Err(self.fail(format!("{}: not exactly one zstd frame", self.id)));
+            let d = format!("{}: not exactly one zstd frame", self.id);
+            return Err(self.fail("object_mismatch", d));
         }
         if digest != self.id.hex() {
-            return Err(self.fail(format!("{}: bytes do not hash to the id", self.id)));
+            let d = format!("{}: bytes do not hash to the id", self.id);
+            return Err(self.fail("object_mismatch", d));
         }
         Ok(0)
     }
@@ -91,7 +159,7 @@ mod tests {
     use std::io::{Seek, Write};
 
     use super::*;
-    use crate::store::objects::{path, put};
+    use crate::store::objects::{hash, path, put};
     use crate::store::testing::TempDir;
 
     /// §FS-append.1 step 4: a checked reader yields an object's bytes and
@@ -150,5 +218,61 @@ mod tests {
         drop(f);
         assert!(r.read_to_end(&mut Vec::new()).is_err());
         assert!(r.failure().is_some());
+    }
+
+    /// A frame of `hi` as one raw block, after the frame header descriptor
+    /// `fhd` and the header fields `fields`.
+    fn raw_frame(fhd: u8, fields: &[u8]) -> Vec<u8> {
+        let mut f = vec![0x28, 0xb5, 0x2f, 0xfd, fhd];
+        f.extend(fields);
+        // The block header: last, raw, two bytes.
+        f.extend([(2 << 3) | 1, 0, 0]);
+        f.extend(b"hi");
+        f
+    }
+
+    /// §FS-replica.9 item 2: the bounded decoder yields bytes within its
+    /// bounds and refuses a window past 2^27, a frame naming a dictionary,
+    /// two frames, a trailing byte, bytes past its cap and bytes that are
+    /// not the id's.
+    #[test]
+    fn the_bounded_decoder_refuses_what_passes_its_bounds() {
+        let t = TempDir::new("objects-bounded");
+        let p = t.0.join("frame");
+        let run = |frame: &[u8], id: &ObjectId, max: u64| -> Result<Vec<u8>, &'static str> {
+            fs::write(&p, frame).unwrap();
+            let mut r = bounded(File::open(&p).unwrap(), id, max).map_err(|(c, _)| c)?;
+            let mut out = Vec::new();
+            match r.read_to_end(&mut out) {
+                Ok(_) => Ok(out),
+                Err(_) => Err(r.failure_code().expect("a failed read says why")),
+            }
+        };
+        let hi = hash(b"hi");
+        // A window descriptor of exponent 17 is 2^27, of 18 is 2^28.
+        assert_eq!(run(&raw_frame(0, &[17 << 3]), &hi, 2), Ok(b"hi".to_vec()));
+        assert_eq!(
+            run(&raw_frame(0, &[18 << 3]), &hi, 2),
+            Err("object_mismatch")
+        );
+        // Single segment with a one-byte content size, and with dictionary 7.
+        assert_eq!(run(&raw_frame(0x20, &[2]), &hi, 2), Ok(b"hi".to_vec()));
+        assert_eq!(
+            run(&raw_frame(0x21, &[7, 2]), &hi, 2),
+            Err("object_mismatch")
+        );
+
+        let bytes = b"bounded\n".repeat(100);
+        let id = hash(&bytes);
+        let good = zstd::stream::encode_all(&bytes[..], 3).unwrap();
+        assert_eq!(run(&good, &id, 800), Ok(bytes.clone()));
+        assert_eq!(run(&good, &id, 799), Err("unit_too_large"));
+        assert_eq!(run(&good, &hi, 800), Err("object_mismatch"));
+        let mut two = good.clone();
+        two.extend(&good);
+        assert_eq!(run(&two, &id, 1600), Err("object_mismatch"));
+        let mut trailing = good.clone();
+        trailing.push(0);
+        assert_eq!(run(&trailing, &id, 800), Err("object_mismatch"));
     }
 }

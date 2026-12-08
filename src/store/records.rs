@@ -323,15 +323,20 @@ pub fn path(vault: &Vault, id: &RecordId) -> PathBuf {
 pub fn read(vault: &Vault, id: &RecordId) -> Result<(Record, Vec<u8>), (&'static str, String)> {
     let p = path(vault, id);
     let bytes = fs::read(&p).map_err(|e| ("record_missing", format!("{id}: {e}")))?;
-    if &id_of(&bytes) != id {
+    Ok((parse_checked(id, &bytes)?, bytes))
+}
+
+/// [`read`]'s checks on bytes the caller read through one descriptor, such
+/// as one the safe opener judged. §FS-verify.2 item 1 §FS-replica.9 item 2
+pub fn parse_checked(id: &RecordId, bytes: &[u8]) -> Result<Record, (&'static str, String)> {
+    if &id_of(bytes) != id {
         return Err((
             "record_hash_mismatch",
             format!("{id}: bytes do not hash to the name"),
         ));
     }
-    let v = canonical::parse(&bytes).map_err(|d| ("record_noncanonical", format!("{id}: {d}")))?;
-    let r = Record::from_value(&v).map_err(|d| ("record_invalid", format!("{id}: {d}")))?;
-    Ok((r, bytes))
+    let v = canonical::parse(bytes).map_err(|d| ("record_noncanonical", format!("{id}: {d}")))?;
+    Record::from_value(&v).map_err(|d| ("record_invalid", format!("{id}: {d}")))
 }
 
 /// Every record file name in the store, as ids.
