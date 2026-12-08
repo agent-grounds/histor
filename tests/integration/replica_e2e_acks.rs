@@ -1,7 +1,8 @@
 //! An erasure delivered end to end over a real send and a real receive
 //! (§FS-replica.10): the intent goes home, home's host deletes its targets
 //! with `erase-confirm` and signs an acknowledgement, home relays it, the
-//! sender verifies, stores and echoes it, and home relays it no more.
+//! sender verifies, stores and echoes it, and home relays it no more;
+//! `replica status` shows it pending, then acknowledged.
 //! Only a `failpoints` build reads the self-owned enrollment a test can
 //! write.
 #![cfg(feature = "failpoints")]
@@ -15,6 +16,7 @@ use crate::fixture::has_git;
 use crate::replica_acks::{ack, digest, verifier};
 use crate::replica_pair::Pair;
 use crate::replica_peer::read_only;
+use crate::replica_status::status;
 
 /// The pin the scratch configuration starts with, which runs nothing.
 const UNRUN: &str =
@@ -44,6 +46,13 @@ fn an_erasure_home_confirmed_is_acknowledged_verified_echoed_and_relayed_no_more
     );
     let intent = entry["intent"].as_str().unwrap().to_string();
     let hex = intent.trim_start_matches("record:").to_string();
+    let shown = status(&p.o)["intents"].clone();
+    assert_eq!(
+        (&shown["pending"][0]["intent"], &shown["acknowledged"]),
+        (&json!(intent), &json!([])),
+        "pending until an acknowledgement is verified"
+    );
+    assert!(shown["pending"][0]["age"].is_string());
 
     let mut cmd = p
         .home
@@ -90,6 +99,19 @@ fn an_erasure_home_confirmed_is_acknowledged_verified_echoed_and_relayed_no_more
         "tank/replica@daily-1"
     );
     assert_eq!(stored["echo"], json!([{"epoch": "1", "intent": intent}]));
+    let shown = status(&p.o)["intents"].clone();
+    let acked = &shown["acknowledged"][0];
+    assert_eq!(
+        (&shown["pending"], &acked["intent"], &acked["attests"]),
+        (&json!([]), &json!(intent), &json!("live_removal_only"))
+    );
+    assert_eq!(
+        (&acked["snapshot"], &acked["verified_at"]),
+        (
+            &stored["intents"][0]["ack"]["snapshot"],
+            &stored["intents"][0]["ack"]["verified_at"]
+        )
+    );
 
     for _ in 0..2 {
         let (code, r) = p.send();
