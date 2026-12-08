@@ -1,5 +1,5 @@
 //! What bounds an admission: a buffer swapped or changed before its
-//! re-stage, a stalled peer, a held lock, the record, object, session and
+//! re-stage, a stalled peer, the record, object, session and
 //! day limits, a full device or quota, and the bounded exposure of a
 //! re-staged unit that is then refused. Each refusal leaves the vault's
 //! records and objects as they were and `incoming` empty. Only a
@@ -109,36 +109,6 @@ pub fn a_stalled_peer_is_cut() {
         .count();
     assert_eq!(cut, 1);
     untouched(&h, &a);
-}
-
-/// §FS-replica.13 item 1 §FS-replica.6 item 6: a vault lock held past the
-/// bounded wait refuses the unit `lock_failed` and the session goes on.
-#[cfg_attr(not(feature = "replica-proof"), test)]
-pub fn a_held_vault_lock_refuses_the_unit() {
-    let (h, a, mut c) = home("rx-lock", LIMITS);
-    let r1 = c.capture(&[]);
-    let r2 = c.capture(&[]);
-    let mut p = Peer::start(&mut h.command(&[]));
-    p.hello(vec![offered(
-        &a,
-        Some((1, &crate::replica_chain::rid(&r1))),
-        &KINDS,
-    )]);
-    assert_eq!(receipt(&p.unit(&[&r1], &objects(&[POLICY]))).0, 1);
-    p.next();
-    bye(p);
-    let before = held(&vault(&h, &a));
-    let lock = File::open(vault(&h, &a).join("lock")).unwrap();
-    lock.lock().unwrap();
-    let (mut cmd, _) = armed(&h, "timers=100");
-    let mut p = Peer::start(&mut cmd);
-    p.hello(vec![offered(&a, c.offer(), &KINDS)]);
-    assert_eq!(refused(&p.unit(&[&r2], &objects(&[POLICY]))), "lock_failed");
-    p.next();
-    bye(p);
-    drop(lock);
-    unchanged(&h, &a, &before);
-    assert_eq!(sessions_left(&h), 0);
 }
 
 /// §FS-replica.7 item 2 §FS-replica.6 item 1: a unit's largest record at

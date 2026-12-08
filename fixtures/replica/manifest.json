@@ -105,7 +105,8 @@
       "proof": [
         "replica_offer::a_lost_receipt_is_taken_up_and_a_head_past_the_offer_is_behind",
         "replica_judge::a_lost_receipt_resumes_with_no_duplicate",
-        "replica_e2e_resume::a_receipt_lost_after_commit_is_taken_up_by_the_next_run"
+        "replica_e2e_resume::a_receipt_lost_after_commit_is_taken_up_by_the_next_run",
+        "replica_behind_repair::a_behind_scope_answers_an_outside_id_gone_and_a_held_id_is_a_fault"
       ]
     },
     {
@@ -159,7 +160,8 @@
         "replica_cut::a_cut_lets_a_commit_under_way_finish_and_sends_no_receipt",
         "replica_handshake::sessions::a_second_concurrent_receive_gets_lock_failed_at_once",
         "replica_e2e_home::a_held_session_lock_and_a_suspension_refuse_and_leave_nothing",
-        "replica_limits::a_held_vault_lock_refuses_the_unit",
+        "replica_lock::a_held_vault_lock_refuses_the_unit",
+        "replica_lock::a_vault_lock_freed_within_the_wait_lets_the_unit_commit",
         "replica_timers::a_home_that_never_answers_is_transport_failed_within_the_stall"
       ]
     },
@@ -206,7 +208,9 @@
         "replica_epoch_bindings::a_carried_id_is_never_sized_served_or_repaired",
         "replica_sticky_repair::a_rewritten_scope_answers_every_repair_id_gone_with_no_fault",
         "replica_sticky_repair::a_regressed_scope_found_rewritten_says_so_and_makes_no_fault",
-        "replica_send_repair::more_repair_ids_than_a_list_holds_is_a_violation"
+        "replica_send_repair::more_repair_ids_than_a_list_holds_is_a_violation",
+        "replica_behind_repair::a_behind_scope_answers_an_outside_id_gone_and_a_held_id_is_a_fault",
+        "replica_behind_repair::a_carried_id_asked_of_a_behind_or_diverged_scope_is_an_organization_fault"
       ]
     },
     {

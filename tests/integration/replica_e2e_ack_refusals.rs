@@ -88,7 +88,9 @@ fn faults(p: &Pair) -> Option<Vec<Value>> {
 /// digest, milestone, scope, epoch or intent are counted and listed
 /// `binding`, session after session, and are no fault; one with no
 /// signature file is never relayed. The one the host signs after the
-/// deletion is verified, stored, shown and echoed, beside the rest.
+/// deletion is verified, stored, shown and echoed, beside the rest; the
+/// failed ones stop counting and are listed no more once the host removes
+/// them.
 #[cfg_attr(not(feature = "replica-proof"), test)]
 pub fn an_erasure_is_withheld_and_only_a_signed_bound_acknowledgement_counts() {
     if !has_git() {
@@ -165,6 +167,20 @@ pub fn an_erasure_is_withheld_and_only_a_signed_bound_acknowledgement_counts() {
     let acked = fs::read_to_string(p.home.tree.join(format!("{s}.e1.acked")));
     let echoed = (acked.unwrap(), p.o.stored()["echo"].clone());
     assert_eq!(echoed, (format!("{}\n", x.hex()), json!([])));
+
+    // Once the host removes them they are relayed no more: counted nowhere,
+    // and listed neither in the state nor in status.
+    for n in 0..wrong.len() {
+        let at = x.at(&n.to_string().repeat(64));
+        let mut sig = at.clone().into_os_string();
+        sig.push(".sig");
+        fs::remove_file(&at).unwrap();
+        fs::remove_file(sig).unwrap();
+    }
+    let (code, r) = p.send();
+    assert_eq!((code, &r["acks_rejected"]), (0, &json!(0)), "{r}");
+    let listed = (&p.o.stored()["rejected"], &status(&p.o)["rejected"]);
+    assert_eq!(listed, (&json!([]), &json!([])));
 }
 
 /// A forged signature and an empty one on statements home relays are one

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::common::{head, object_path, Env, Run};
 use crate::replica_epoch_readers::{oid, reader_verifier, Epoch, X, Y};
 #[cfg(feature = "failpoints")]
-use crate::replica_peer::Home;
+use crate::replica_peer::{tree_hash, Home};
 
 /// `restore --scope-image` of `e` into `to`.
 fn image(e: &Epoch, to: &Path, env: &[(&str, &str)]) -> Run {
@@ -96,13 +96,16 @@ pub fn the_image_of_an_epoch_is_a_package_beside_its_unchanged_vault() {
         .all(|n| !n.contains("histor-staging")));
 }
 
-/// §FS-restore.6 §FS-restore.3: a restore stopped between staging both
-/// parts and the rename publishes neither.
+/// §FS-restore.6 §FS-restore.3 §FS-acceptance.7 item 6: a restore stopped
+/// between staging both parts and the rename publishes neither and leaves
+/// nothing but its staging directory, which the next restore reclaims as it
+/// publishes; the epoch's vault is read, never written.
 #[cfg(feature = "failpoints")]
 #[cfg_attr(not(feature = "replica-proof"), test)]
 pub fn a_crash_before_the_rename_publishes_neither_part() {
     let e = Epoch::new("epoch-package-crash");
     let to = e.env.dir.join("package");
+    let (before, vault) = (names(&e.env.dir), tree_hash(&e.vault));
     let r = image(&e, &to, &[("HISTOR_FAILPOINT", "restore.before_publish")]);
     assert_eq!(
         r.code,
@@ -111,8 +114,15 @@ pub fn a_crash_before_the_rename_publishes_neither_part() {
         String::from_utf8_lossy(&r.stderr)
     );
     assert!(!to.exists());
+    let new: Vec<String> = (names(&e.env.dir).into_iter())
+        .filter(|n| !before.contains(n))
+        .collect();
+    let staging = |n: &String| n.starts_with(".package.histor-staging-");
+    assert!(new.len() == 1 && new.iter().all(staging), "left {new:?}");
     let r = image(&e, &to, &[]);
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(!names(&e.env.dir).iter().any(staging), "reclaimed");
+    assert_eq!(tree_hash(&e.vault), vault);
 }
 
 /// A restored origin of `e`'s package: its own home whose scope file `demo`

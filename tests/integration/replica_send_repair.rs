@@ -24,7 +24,7 @@ use crate::replica_sender::*;
 
 /// An origin whose captures of `bodies` were all sent and receipted. Their
 /// ids and the bodies' object ids.
-fn receipted(tag: &str, bodies: &[&[u8]]) -> (Origin, Vec<String>, Vec<String>) {
+pub fn receipted(tag: &str, bodies: &[&[u8]]) -> (Origin, Vec<String>, Vec<String>) {
     let o = Origin::new(tag);
     let records: Vec<String> = bodies
         .iter()
@@ -58,7 +58,7 @@ fn repairing(o: &Origin, verdict: &str, head: Value) -> Peer {
 }
 
 /// Ends the repair pages and the session; the scope's result.
-fn closed(o: &Origin, mut p: Peer, exit: i32) -> Value {
+pub fn closed(o: &Origin, mut p: Peer, exit: i32) -> Value {
     p.send(NEED, &json!({"ids": []}));
     p.expect(NEXT);
     p.expect(BYE);

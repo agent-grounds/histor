@@ -205,11 +205,13 @@ pub fn a_scope_without_its_chain_or_its_record_judges_nothing() {
     assert_eq!(o.logged()[0]["code"], "io_failed");
 }
 
-/// §FS-replica.11 item 3: the new state file is the commit point. A crash
-/// before it leaves epoch 1 in force, and the record, relayed again, is
-/// accepted, each piece of evidence written once; a crash after epoch 3's
-/// record is stored leaves epoch 2's carried set, kept as its evidence, the
-/// one a later record is held to.
+/// §FS-replica.11 item 3 §FS-acceptance.7 item 6: the new state file is
+/// the commit point. A crash before it leaves epoch 1 in force, its state
+/// shown with its own code and no fault, no file but the new record, its
+/// evidence, the copy it verified and a temporary file, and the record,
+/// relayed again, is accepted, each piece of evidence written once; a crash
+/// after epoch 3's record is stored leaves epoch 2's carried set, kept as
+/// its evidence, the one a later record is held to.
 #[cfg(feature = "failpoints")]
 #[cfg_attr(not(feature = "replica-proof"), test)]
 pub fn a_crash_before_the_new_state_keeps_the_old_epoch() {
@@ -227,9 +229,27 @@ pub fn a_crash_before_the_new_state_keeps_the_old_epoch() {
         p.aborted();
     };
     let (tip, before) = (head(&o.vault), kept(&o, "state.json"));
+    let files = crate::replica_wire::files;
+    let was = files(&o.state);
     let two = control(&o, 2, head_of(2, &r[1]), head_of(3, &r[2]), &[X, Z]);
     crash(&two);
     assert_eq!(kept(&o, "state.json"), before, "epoch 1 stays in force");
+    let shown = crate::replica_status::status(&o);
+    let own = (&shown["sticky"], &shown["fault"]);
+    assert_eq!(own, (&o.stored()["sticky"], &Value::Null), "{shown}");
+    let left: Vec<_> = files(&o.state)
+        .into_iter()
+        .filter(|f| !was.contains(f))
+        .collect();
+    let kinds = ["epoch.json", "epoch.json.sig"];
+    let allowed = |f: &std::path::PathBuf| {
+        let name = f.file_name().unwrap().to_string_lossy();
+        // Its evidence, and the private copy of the statement it verified.
+        let own = |d: &std::path::Path| d.ends_with("evidence") || d.ends_with("verify");
+        let evidence = f.parent().is_some_and(own);
+        kinds.contains(&name.as_ref()) || evidence || name.ends_with(".tmp")
+    };
+    assert!(left.iter().all(allowed), "left at the sender: {left:?}");
     assert_eq!(kept(&o, "epoch.json"), Some(two.clone()));
     let evidence = || ["state", "observations"].map(|f| kept(&o, &format!("evidence/e1.{f}.json")));
     let first = evidence();

@@ -49,6 +49,8 @@ mod replica_ack_faults;
 mod replica_acks;
 #[path = "../integration/replica_answers.rs"]
 mod replica_answers;
+#[path = "../integration/replica_behind_repair.rs"]
+mod replica_behind_repair;
 #[path = "../integration/replica_chain.rs"]
 mod replica_chain;
 #[path = "../integration/replica_config.rs"]
@@ -117,6 +119,8 @@ mod replica_judge;
 mod replica_late;
 #[path = "../integration/replica_limits.rs"]
 mod replica_limits;
+#[path = "../integration/replica_lock.rs"]
+mod replica_lock;
 #[path = "../integration/replica_observe.rs"]
 mod replica_observe;
 #[path = "../integration/replica_offer.rs"]

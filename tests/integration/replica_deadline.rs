@@ -16,15 +16,17 @@ use crate::replica_wire::{
     armed, buffers, ledger, sessions_left, Peer, DATA, NEED, OBJECT, RECORD,
 };
 
-/// The timers this test runs under: the 120 s stall becomes 267 ms and the
-/// 3 h deadline 24 s.
-const TIMERS: &str = "timers=450";
-const DEADLINE: Duration = Duration::from_secs(24);
+/// The timers this test runs under: the 120 s stall becomes 600 ms, so a
+/// frame every 20 ms keeps it well within the stall on a loaded machine,
+/// and the 3 h deadline 54 s.
+const TIMERS: &str = "timers=200";
+const DEADLINE: Duration = Duration::from_secs(54);
 
 /// §FS-replica.13 item 1: an object sent one byte a data frame every 20 ms,
-/// never stalling, is cut at the deadline, not before it: the sessions
-/// ledger says `transport_failed`, the process exits 1 with that envelope,
-/// and no buffer or session directory is left.
+/// never stalling, is cut at the deadline, neither before it nor long
+/// after, while frames still come: the sessions ledger says
+/// `transport_failed`, the process exits 1 with that envelope, and no
+/// buffer or session directory is left.
 #[cfg_attr(not(feature = "replica-proof"), test)]
 pub fn a_session_past_its_deadline_is_cut() {
     let h = Home::new("rx-deadline");
@@ -46,11 +48,19 @@ pub fn a_session_past_its_deadline_is_cut() {
         }
     }
     p.send(OBJECT, &json!({"id": oid(&x), "size": x.len().to_string()}));
-    while p.child.try_wait().unwrap().is_none() && start.elapsed() < DEADLINE * 3 {
+    // Frames stop only once the receive has ended, so no stall can end it.
+    let mut ended = false;
+    while !ended && start.elapsed() < DEADLINE * 3 {
         sleep(Duration::from_millis(20));
         p.raw(&frame(DATA, b"x"));
+        ended = p.child.try_wait().unwrap().is_some();
     }
     let elapsed = start.elapsed();
+    assert!(ended, "never cut while frames came, after {elapsed:?}");
+    assert!(
+        elapsed < DEADLINE + Duration::from_secs(10),
+        "cut after {elapsed:?}, long past the deadline"
+    );
     let (code, err) = p.exit_within(Duration::from_secs(20));
     assert_eq!(code, Some(1), "{err}");
     let env: Value = serde_json::from_str(&err).unwrap();
