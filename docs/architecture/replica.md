@@ -13,11 +13,15 @@ is an SSH forced command with plaintext objects is [§DA-replica-transport](../d
 | `src/cli/replica.rs` | The `clap` subcommands `receive`, `send`, `status` and `erase-confirm`. | [§FS-replica.1](../../requirements.md#1-roles-and-forms) |
 | `mod.rs` | The module root. | [§FS-replica](../../requirements.md#fs-replica-custody-copies-at-an-enrolled-home) |
 | `frame.rs` | The frame codec: length, type, per-type caps checked before the payload. | [§FS-replica.4](../../requirements.md#4-protocol) |
-| `proto.rs` | Every payload type, decoded strictly. | [§FS-replica.4](../../requirements.md#4-protocol) |
+| `proto.rs` | Every other payload type, decoded strictly. | [§FS-replica.4](../../requirements.md#4-protocol) |
+| `hello.rs` | The hello, its protocol judged before its other fields. | [§FS-replica.4](../../requirements.md#4-protocol) |
+| `state_frame.rs` | The state frame and the relayed statements it carries. | [§FS-replica.4](../../requirements.md#4-protocol) |
 | `enroll.rs` | `histor.home.v1` and the enrollment file guard. | [§FS-replica.2](../../requirements.md#2-enrollment) |
 | `layout.rs` | A full scope id and epoch to their paths. | [§FS-replica.3](../../requirements.md#3-layout-and-staging) |
 | `epoch.rs` | The epoch control record: parse, verify, bindings. | [§FS-replica.11](../../requirements.md#11-recovery-epochs-and-control-records) |
-| `receive.rs` | The receiver's session: handshake, verdicts, scope loop. | [§FS-replica.6](../../requirements.md#6-admission) |
+| `guard.rs` | The file guard for the enrollment and the control directory, and the process's ids and umask from `/proc/self/status`. | [§FS-replica.2](../../requirements.md#2-enrollment) [§FS-replica.3](../../requirements.md#3-layout-and-staging) |
+| `receive.rs` | The receiver's session: start-up checks, the session lock, the frame loop. | [§FS-replica.1](../../requirements.md#1-roles-and-forms) [§FS-replica.4](../../requirements.md#4-protocol) |
+| `verdict.rs` | Each offered scope's state frame: enrollment, kinds, control, epoch, then the verdict from the vault read-only. | [§FS-replica.4](../../requirements.md#4-protocol) |
 | `admit_session.rs`, `stage.rs` | Per-record checks, need pages, `.incoming` buffers. | [§FS-replica.6](../../requirements.md#6-admission) |
 | `ledger.rs` | The monthly ledger files. | [§FS-replica.7](../../requirements.md#7-ledger) |
 | `limits.rs` | Budgets, the no-progress watchdog and the deadline. | [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
@@ -40,9 +44,9 @@ runner every signature check shares ([§AR-witness](witness.md#ar-witness-checkp
    ([§FS-replica.6](../../requirements.md#6-admission) item 6): it goes through the store's bounded reader,
    from bytes home itself compressed. The sender decodes origin objects
    through the store's bounded decoder.
-2. The receiver's uid comes from the `Uid:` line of `/proc/self/status`, and
-   its umask from the `Umask:` line; histor calls no `libc` function for
-   either.
+2. The receiver's uid comes from the `Uid:` line of `/proc/self/status`, its
+   groups from the `Gid:` and `Groups:` lines, and its umask from the
+   `Umask:` line; histor calls no `libc` function for any of them.
 3. Every count, size and time is bounded where it is read: frame payloads
    before their first byte, need pages, scopes and acknowledgements per
    hello, ledger lines, the control directory's entries, objects and records

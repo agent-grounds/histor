@@ -2990,10 +2990,10 @@ nothing in an origin vault. Every example here is synthetic.
    `SSH_ORIGINAL_COMMAND`: an extra argument is `usage`, exit 2, before stdin
    is read. The global `--scope`, `--store`, `--format` and `--json` are
    `usage`, exit 2; `--offline` is accepted, since receive opens no channel
-   of its own. Before the hello, receive reads the `Umask:` line of
-   `/proc/self/status` and refuses with `usage`, exit 2, a umask that masks
-   group read or search (`umask & 0o050` not zero), since admitted files would
-   not be group-readable ([§FS-replica.3](requirements.md#3-layout-and-staging) item 5).
+   of its own. Before it reads the enrollment or any frame, receive reads the
+   `Umask:` line of `/proc/self/status` and refuses with `usage`, exit 2, a
+   umask that masks group read or search (`umask & 0o050` not zero), since
+   admitted files would not be group-readable ([§FS-replica.3](requirements.md#3-layout-and-staging) item 5).
 3. `receive` and `erase-confirm` refuse a vault that is not an enrolled
    replica epoch. That guards against an accident, such as the owner naming an
    origin vault; it authenticates nothing.
@@ -3013,25 +3013,33 @@ nothing in an origin vault. Every example here is synthetic.
    `schema` is `"histor.home.v1"`. The site writes it; receive and
    erase-confirm only read it. Without a readable, valid enrollment, either
    exits 2, and receive sends no frame.
-2. A release build refuses an enrollment file that the running uid owns or
-   can write. Only a `failpoints` test build accepts a file of mode 0444
-   that the running uid owns, for the isolated proof
+2. The file is opened `O_NOFOLLOW|O_NONBLOCK` and must be a regular file by
+   `fstat` before any byte of it is read. A release build refuses an
+   enrollment file that the running uid owns or can write: one another uid
+   owns is writable when the running uid is root, when others may write it,
+   or when its group may and is one of the groups on the `Gid:` and `Groups:`
+   lines of `/proc/self/status`. Only a `failpoints` test build accepts a
+   file of mode 0444 that the running uid owns, for the isolated proof
    ([§FS-acceptance.7](requirements.md#7-the-replicas-proof)).
 3. Each `[[receiver]]` entry is one (machine, organization). It names `user`,
    `uid`, `organization`, `tree`, `incoming`, `control`, `session_lock` and
    `retired`, and the finite limits `max_object_bytes`, `max_record_bytes`,
    `session_bytes`, `day_bytes` and `day_records`. `uid` and the limits are
-   integers, byte counts and a record count; `retired` is a boolean; `tree`,
-   `incoming`, `control` and `session_lock` are absolute paths; and
-   `organization` is 1 to 64 characters of `[a-z0-9-]`. `allow_same_device`,
-   a boolean, is the one optional key ([§FS-replica.3](requirements.md#3-layout-and-staging) item 3). A missing key, or
-   an unknown one, makes the enrollment invalid.
+   integers, byte counts and a record count, the uid below 2³² and each
+   limit at least 1; `retired` is a boolean; `tree`, `incoming`, `control`
+   and `session_lock` are absolute paths; `user` is 1 to 32 characters of
+   `[a-z0-9_-]`; and `organization` is 1 to 64 characters of `[a-z0-9-]`.
+   `allow_same_device`, a boolean, is the one optional key ([§FS-replica.3](requirements.md#3-layout-and-staging)
+   item 3). A missing key, or an unknown one, makes the enrollment invalid,
+   and so do two entries that name one `uid`.
 4. Each entry's `[[receiver.scope]]` rows name `id`, the full 32-hex scope id
    the owner pins, with no trust on first use; `policies`, the list of 64-hex
    policy object ids admission accepts ([§FS-replica.6](requirements.md#6-admission) item 2); `epoch`, the
    live epoch, an integer of at least 1; `frozen`, the list of the frozen
-   epochs' integers; and `control_verifier`, a `<program>@sha256:<64hex>`
-   pinned as a witness verifier is ([§FS-witness.4](requirements.md#4-verifying)). Every verifier of a signed
+   epochs' integers, each below `epoch` and none twice; and
+   `control_verifier`, a `<program>@sha256:<64hex>` pinned as a witness
+   verifier is ([§FS-witness.4](requirements.md#4-verifying)). Two rows of one entry that name one `id` make
+   the enrollment invalid. Every verifier of a signed
    statement, this one and the sender's `ack_verifier` and `control_verifier`,
    runs as a witness verifier does, with the statement's path as its one
    argument, no shell and no input, and the signature beside it at that path
@@ -3046,7 +3054,8 @@ nothing in an origin vault. Every example here is synthetic.
 5. The connection belongs to the entry whose `uid` is the process's, read
    from the `Uid:` line of `/proc/self/status`, whose real and effective uids
    must be equal. A uid no entry names, or a `retired` one, is a session
-   `refused{scope_forbidden}`, exit 1.
+   `refused{scope_forbidden}`, exit 1, sent before any frame is read; so is
+   a process whose real and effective uids differ.
 6. The owner enrolls limits only at or below an admission bound measured by
    the replica's proof in the home's own resource limits. A scope does not
    cross its admitted bound: a record past `max_record_bytes` is refused, and
@@ -3090,7 +3099,8 @@ nothing in an origin vault. Every example here is synthetic.
    its `<scope_id>.e<N>.acked`, and the tree's monthly sessions ledger
    ([§FS-replica.7](requirements.md#7-ledger)).
 3. Buffers live in `<incoming>/<scope_id>.e<N>/<session>/`, a fresh
-   directory per session. Each buffer is created `O_CREAT|O_EXCL|O_NOFOLLOW`
+   directory per session, named by 32 random lowercase hex digits, on which
+   the session holds an exclusive `flock` for its life. Each buffer is created `O_CREAT|O_EXCL|O_NOFOLLOW`
    with mode 0600 and filled through one fixed buffer, hashed as it is
    written. Receive refuses to start when `incoming` and `tree` are on one
    device (`st_dev`). Only a `failpoints` test build accepts
@@ -3098,7 +3108,9 @@ nothing in an origin vault. Every example here is synthetic.
    ([§FS-acceptance.7](requirements.md#7-the-replicas-proof)); a release build refuses an enrollment that sets it, as
    invalid. Nothing is written to the system's temporary directory. A session
    directory whose lock is free belonged to a dead session, and the next
-   receive removes it.
+   receive removes it once it holds `session_lock`, before it reads any
+   frame; it passes over any entry of `incoming` not named in this form, and
+   any that is not a directory.
 4. Admission re-stages each buffered file through the append path into the
    vault's own `tmp/`, under the vault lock, hashing and compressing it again
    ([§FS-append.1](requirements.md#1-order) step 4): a rename between the two mounts would fail, and the
@@ -3145,9 +3157,13 @@ nothing in an origin vault. Every example here is synthetic.
    byte is read. Control payloads are canonical JSON
    ([§FS-canonical-json](requirements.md#fs-canonical-json-one-byte-form-for-everything-histor-writes)) of at most 1 MiB; unknown fields are refused, and no
    payload has a free-text field. Ids are typed and full: a scope id is 32
-   lowercase hex, and a record, object, policy or fault id 64. A head is
+   lowercase hex, a record id `record:` and 64, an object or policy id
+   `object:` and 64, as records carry them ([§FS-identifiers.1](requirements.md#1-grammar)), and a fault
+   id 64 lowercase hex. A head is
    `{seq, head}`, a record's `seq` and id. `seq`, sizes and counts are
-   canonical decimal strings, and so are epoch ids, starting at `"1"`.
+   canonical decimal strings, and so are epoch ids, starting at `"1"`. A
+   decoded payload is never echoed: a field that names nothing home knows,
+   such as an unknown kind or code, is judged by its form alone.
 
    | Type | Frame | From | Payload |
    |---|---|---|---|
@@ -3175,8 +3191,10 @@ nothing in an origin vault. Every example here is synthetic.
    1, `histor` the sender's version, at most 64 characters of `[0-9a-z.+-]`,
    `record_schema` `"histor.record.v1"`, and `max_record_bytes` the sender's
    limit. Each entry of `scopes` is `{scope, epoch, origin, offer, sticky, kinds}`:
+   - `scope` is a scope id, and no two entries name one;
    - `epoch` is the sender's accepted epoch;
-   - `origin` is the origin's last captured head, untrusted;
+   - `origin` is the origin's last captured head, untrusted, or null when
+     the sender could not read it;
    - `offer` is the head through which the sender offers records: the later
      of its eligible head and its stored receipt, or null when it has neither
      ([§FS-replica.9](requirements.md#9-the-sender) item 3);
@@ -3185,15 +3203,17 @@ nothing in an origin vault. Every example here is synthetic.
      organization's fault id, its last fault entry's, null when only the
      scope's code holds ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
    - `kinds` is the sorted record kinds of the scope's records past the
-     receipt through the offer.
+     receipt through the offer, each named once in 1 to 32 characters of
+     `[a-z-]`.
 
    Each entry of `acked` is `{scope, epoch, intent}`, an acknowledgement the
    sender verified and stored and has on its `echo` list ([§FS-replica.10](requirements.md#10-erasure-at-home)
    item 6). The hello carries no scope name and no keep status. At most 256
    scopes and 1024 acknowledgements.
 3. Home answers the hello with one state frame per offered scope, in the
-   hello's order, before any unit. `epoch` is the enrolled live epoch and
-   `head` home's head in it, null while its vault does not exist. `verdict`,
+   hello's order, before any unit. `epoch` is the enrolled live epoch, null
+   for a scope home has not enrolled, and `head` home's head in it, null
+   while its vault does not exist and for a `refused` verdict. `verdict`,
    computed from that vault opened read-only, is:
    - `send` when home's head is below the offer's `seq`, or null while the
      offer is not: the sender sends from home's head, or from genesis;
@@ -3208,7 +3228,13 @@ nothing in an origin vault. Every example here is synthetic.
      `scope_forbidden` for an unenrolled scope, which the ledger counts
      without naming it, `epoch_unaccepted`, `epoch_control_invalid`,
      `home_suspended`, `protocol_unsupported` for a kind in `kinds` that home
-     does not know, or the finding code of a view home could not build.
+     does not know, or the finding code of a view home could not build, or
+     `identity_conflict` for an epoch vault whose genesis is not the pinned
+     id. The first of these that holds, in the order `scope_forbidden`,
+     `protocol_unsupported`, `home_suspended`, `epoch_control_invalid`,
+     `epoch_unaccepted`, then the view's, is the scope's code, so a scope
+     whose control is invalid is refused before its epoch is compared or its
+     vault read.
 
    `code` and `fork_seq` are null otherwise. The limits are the session's:
    `max_record_bytes` the smaller of the enrolled and the hello's
@@ -3238,12 +3264,21 @@ nothing in an origin vault. Every example here is synthetic.
    ends the session with a scope-less `refused{protocol_violation}`. A record
    frame longer than the session's `max_record_bytes` is the one exception:
    it is `unit_too_large` with `limit: record`, before any payload byte is
-   read, and it too ends the session ([§FS-replica.6](requirements.md#6-admission) item 1).
+   read, and it too ends the session ([§FS-replica.6](requirements.md#6-admission) item 1). A frame's
+   sequence is judged from its type before its cap, so an out-of-sequence
+   frame of any length is `protocol_violation`, and a payload that does not
+   decode is `protocol_violation` too. End of input before the hello is
+   complete ends the session as `protocol_violation`; after it, end of
+   input, at a frame boundary or inside a frame, ends the session as `bye`
+   does and cuts short the unit in progress ([§FS-replica.5](requirements.md#5-commit-units) item 5). Home
+   reads nothing after `bye`.
 6. Protocol version 1 is the only one accepted. Compatibility with an older
    protocol is promised only where it is implemented and tested, for N and
    N-1 where such a pair exists, and support for N-1 lands only with a
-   cross-version pipe-pair test. An unknown protocol is
-   `protocol_unsupported` before any state frame, and a kind that one
+   cross-version pipe-pair test. An unknown protocol, a hello that names
+   another `schema`, `protocol` or `record_schema` than version 1's, is
+   `protocol_unsupported` before any state frame, judged before the hello's
+   other fields, and a kind that one
    scope's `kinds` names and home does not know refuses that scope in its
    state frame while another proceeds. Home still validates every record it
    receives, not what the hello declared: an unknown record schema or kind
@@ -3711,7 +3746,12 @@ forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/function
    `epoch_unaccepted`, with the control attached; a record in `rejected` is
    `record_rejected`. A missing or invalid control is
    `epoch_control_invalid`, and refuses admission, repair and reads; nothing
-   falls back to the chain alone. Receive publishes no witness.
+   falls back to the chain alone. Every session checks the live epoch's
+   control of each offered scope before its state frame: the record must
+   parse as `histor.epoch.v1` and name the enrolled scope and epoch, an
+   epoch 1's as item 1 says, and home judges and relays only bytes it read
+   identically before and after the verifier ran. Receive publishes no
+   witness.
 3. The sender checks the signature with `control_verifier`, that `scope` is
    its own, `old_epoch` its accepted epoch, `receipted` its stored receipt,
    `corrected` on its current chain and `epoch` one past `old_epoch`; that no
@@ -3778,7 +3818,9 @@ remains off.
 1. A session ends after 120 s without progress, and at 3 h. The vault lock
    is waited for 60 s. Each (machine, organization) has one session at a
    time: receive takes `session_lock` without waiting, and a held lock is
-   `lock_failed`. A release build has no clock override.
+   `lock_failed`, a session refusal sent before any frame is read. The site
+   creates that file; a missing one is `lock_failed` too, and receive never
+   creates it. A release build has no clock override.
 2. Every size is checked before it is written, so no file-size limit trips: a
    record, object or unit over its limit is `unit_too_large`, a session or
    day budget `budget_exceeded`.
