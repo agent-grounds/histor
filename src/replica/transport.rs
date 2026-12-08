@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::frame::{self, Type, CAP};
+use super::late::Late;
 use crate::failpoint::scaled;
 use crate::store::canonical;
 
@@ -93,6 +94,9 @@ pub struct Transport {
     child: Option<Arc<Mutex<Child>>>,
     /// Whether a write failed: home may have answered before it closed.
     unwritten: bool,
+    /// Home's refusal of a scope the sender left before home's empty page,
+    /// which may come late. §FS-replica.4 item 4
+    pub late: Late,
 }
 
 impl Transport {
@@ -160,6 +164,7 @@ impl Transport {
             clock,
             child,
             unwritten: false,
+            late: Late::default(),
         }
     }
 
@@ -193,13 +198,33 @@ impl Transport {
         self.send(kind, &bytes)
     }
 
-    /// The next frame home sent, within the stall and the deadline.
+    /// The next frame home sent, within the stall and the deadline, past a
+    /// late refusal, which is kept. §FS-replica.4 item 4
     pub fn recv(&mut self) -> Result<(Type, Vec<u8>), Broken> {
-        match self.frames.recv_timeout(self.clock.left()) {
-            Ok(f) => f,
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                Err(Broken::Transport)
+        loop {
+            let (kind, payload) = match self.frames.recv_timeout(self.clock.left()) {
+                Ok(f) => f?,
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                    return Err(Broken::Transport)
+                }
+            };
+            if let Some(payload) = self.late.pass(kind, payload) {
+                return Ok((kind, payload));
             }
+        }
+    }
+
+    /// After `bye`, while a late refusal may still come, the one frame home
+    /// may send before it exits, read within the time the child has to
+    /// exit; whatever else comes then changes nothing. §FS-replica.4 item 4
+    /// §FS-replica.1 item 1
+    pub fn linger(&mut self) {
+        if !self.late.owed() {
+            return;
+        }
+        let wait = scaled(GRACE).min(self.clock.left());
+        if let Ok(Ok((kind, payload))) = self.frames.recv_timeout(wait) {
+            let _ = self.late.pass(kind, payload);
         }
     }
 

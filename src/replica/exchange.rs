@@ -24,6 +24,9 @@ enum Unit {
     Committed(Head),
     /// A new erasure reached the unit: it was aborted. §FS-replica.5 item 2
     Aborted,
+    /// A new erasure reached the unit before home's empty page: it was
+    /// aborted, and waits for a later session. §FS-replica.4 item 4
+    Waits,
     /// The scope ended: home refused it, or the sender did.
     Ended,
 }
@@ -37,7 +40,8 @@ fn end(s: &mut Scope, f: Fault) -> Result<(), Stop> {
 /// offer waits for a later session. `HEAD` is read again before each
 /// unit's pre-pass, and after a pre-pass that failed: a new erasure of an
 /// object of the unit restarts it from the new cut and counts in
-/// `erased_in_flight`. §FS-replica.5 items 1-2
+/// `erased_in_flight`, unless it aborted the unit before home's empty page,
+/// which then waits too. §FS-replica.5 items 1-2
 pub fn units(
     t: &mut Transport,
     s: &mut Scope,
@@ -71,6 +75,10 @@ pub fn units(
         };
         match unit(t, s, (first, last), &mut sized, lim, dir)? {
             Unit::Aborted => s.erased_in_flight += 1,
+            Unit::Waits => {
+                s.erased_in_flight += 1;
+                return Ok(());
+            }
             Unit::Ended => return Ok(()),
             Unit::Committed(head) => {
                 failpoint!("send.after_receipt_read_before_state");
@@ -247,7 +255,7 @@ fn unit(
                     Answer::Gone => t.send_json(Type::Gone, &json!({"id": id.to_string()}))?,
                     Answer::Serve => {
                         if !fresh(t, s, &named)? {
-                            return Ok(aborted(s));
+                            return Ok(left(t, s));
                         }
                         let flow = match sized.sizes.get(id).copied() {
                             Some(size) => stream(t, s, id, lim.max_object, size)?,
@@ -263,8 +271,7 @@ fn unit(
                         };
                         match flow {
                             Flow::Sent => drop(served.insert(id.clone())),
-                            Flow::Aborted => return Ok(Unit::Aborted),
-                            Flow::Ended => return Ok(Unit::Ended),
+                            Flow::Aborted | Flow::Ended => return Ok(left(t, s)),
                         }
                     }
                 }
@@ -303,5 +310,17 @@ fn aborted(s: &Scope) -> Unit {
     match s.ended {
         Some(_) => Unit::Ended,
         None => Unit::Aborted,
+    }
+}
+
+/// A unit left by `abort` before home's empty page. Home may have refused
+/// the scope at an earlier answer of the page, and then reads nothing of it
+/// but `next`: the unit is not restarted, and that refusal may be the next
+/// frame read. §FS-replica.4 item 4 §FS-replica.5 item 2
+fn left(t: &mut Transport, s: &Scope) -> Unit {
+    t.late.owe(&s.row.id);
+    match aborted(s) {
+        Unit::Aborted => Unit::Waits,
+        other => other,
     }
 }

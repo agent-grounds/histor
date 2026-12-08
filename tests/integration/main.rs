@@ -26,6 +26,7 @@ mod replica_handshake;
 mod replica_home;
 mod replica_hostile;
 mod replica_judge;
+mod replica_late;
 mod replica_limits;
 mod replica_open;
 mod replica_pair;

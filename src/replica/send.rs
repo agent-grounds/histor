@@ -196,6 +196,7 @@ pub fn run(config: &Config, rows: &[&Row], form: &Form, dir: &StateDir) -> Vec<R
                 };
                 finish(&mut scopes, current, stop);
             }
+            t.late.apply(&mut scopes, dir);
             t.close();
         }
     }
@@ -239,8 +240,9 @@ fn finish(scopes: &mut [Scope], current: Option<usize>, stop: Stop) {
 }
 
 /// The session: the hello, every state frame judged, then each offered
-/// scope's repair pages and units to its `next`, and `bye`.
-/// §FS-replica.4 items 3-4 §FS-replica.8 item 2
+/// scope's repair pages and units to its `next`, and `bye`, after which a
+/// late refusal may still be read. §FS-replica.4 items 3-4
+/// §FS-replica.8 item 2
 fn session(
     t: &mut Transport,
     scopes: &mut [Scope],
@@ -292,5 +294,6 @@ fn session(
     }
     *current = None;
     t.send_json(Type::Bye, &json!({}))?;
+    t.linger();
     Ok(())
 }

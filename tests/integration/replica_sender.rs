@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -169,14 +169,25 @@ pub enum Sent {
 
 /// The scripted home: frames from the sender arrive on a channel, so a read
 /// never waits past its limit, and the sender is killed when the peer drops.
+/// A gated peer reads a frame only when one is asked for, so a sender whose
+/// frame passes the pipe's buffer waits inside it until the test reads on.
 pub struct Peer {
     child: Child,
     to: Option<ChildStdin>,
     from: Receiver<(u8, Vec<u8>)>,
+    ask: Option<Sender<()>>,
 }
 
 impl Peer {
-    pub fn spawn(mut cmd: Command) -> Peer {
+    pub fn spawn(cmd: Command) -> Peer {
+        Peer::start(cmd, false)
+    }
+
+    pub fn gated(cmd: Command) -> Peer {
+        Peer::start(cmd, true)
+    }
+
+    fn start(mut cmd: Command, gated: bool) -> Peer {
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -185,7 +196,11 @@ impl Peer {
             .unwrap();
         let mut out = child.stdout.take().unwrap();
         let (tx, from) = mpsc::channel();
+        let (ask, asked) = mpsc::channel::<()>();
         std::thread::spawn(move || loop {
+            if gated && asked.recv().is_err() {
+                return;
+            }
             let mut h = [0u8; 5];
             if out.read_exact(&mut h).is_err() {
                 return;
@@ -199,11 +214,15 @@ impl Peer {
             to: child.stdin.take(),
             child,
             from,
+            ask: gated.then_some(ask),
         }
     }
 
     /// The sender's next frame; `None` once it ended its output.
     pub fn next(&mut self) -> Option<(u8, Vec<u8>)> {
+        if let Some(ask) = &self.ask {
+            let _ = ask.send(());
+        }
         match self.from.recv_timeout(Duration::from_secs(30)) {
             Ok(f) => Some(f),
             Err(mpsc::RecvTimeoutError::Disconnected) => None,
