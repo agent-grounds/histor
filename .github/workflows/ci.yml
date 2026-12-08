@@ -131,3 +131,23 @@ jobs:
           cat "$RUNNER_TEMP/bound.json"
           jq -e '.isolated == false and .failed == [] and .bound.record.measured.wall_ms > 0 and .bound.unit.measured.wall_ms > 0' "$RUNNER_TEMP/bound.json"
           test -z "$(ls -A "$RUNNER_TEMP/bound-tmp")"
+      # It refuses before it makes anything (FS-acceptance.7 item 7): under a
+      # umask the receive refuses, and with a histor that carries no pause,
+      # each exit 1 with its reason, nothing on stdout and nothing left.
+      - name: The measured bound, unisolated, refused
+        run: |
+          args="--unisolated-bound --max-record-bytes 65536 --max-object-bytes 1048576 --session-bytes 4194304"
+          for case in umask histor; do
+            dir="$RUNNER_TEMP/refused-$case"
+            mkdir "$dir"
+            case $case in
+              umask) want="the umask masks group read or search"
+                (umask 077; TMPDIR="$dir" cargo test --locked --features replica-proof --test replica -- $args) > "$dir.out" 2> "$dir.err" && exit 1 ;;
+              histor) want="carries no admit.after_head failpoint"
+                TMPDIR="$dir" cargo test --locked --features replica-proof --test replica -- $args --histor /bin/true > "$dir.out" 2> "$dir.err" && exit 1 ;;
+            esac
+            cat "$dir.err"
+            grep -F "$want" "$dir.err"
+            test ! -s "$dir.out"
+            test -z "$(ls -A "$dir")"
+          done
