@@ -4067,7 +4067,18 @@ forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/function
    nothing: the record is not accepted, changes nothing and is no fault, and
    the scope ends `refused` with `epoch_unaccepted`. Nor does a scope whose
    chain at the cut the sender cannot read judge a control: nothing changes
-   and it is no fault.
+   and it is no fault. A refused record leaves the sender nothing but its
+   fault, keyed to its cause, the scope and the accepted epoch
+   ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), so the record home relays next for the same
+   epoch, which the owner's tool may have put in its place ([§FS-replica.12](requirements.md#12-outside-evidence)
+   item 1), is judged afresh, in the session that carries the owner's resume
+   too, after the resume is read. A record can be refused only while the
+   sender's accepted epoch is the frozen one, and then nothing is admitted
+   in the live epoch, since home admits only on a hello of it (item 2): that
+   is the one window in which a live epoch's record is replaced. A record
+   the sender accepted is kept and never replaced: home relays no record of
+   the epoch a hello offers, and one relayed for an epoch the sender has
+   accepted fails `old_epoch`, a fault that changes nothing.
 4. Only an accepted epoch record clears `origin_rewritten` or
    `replica_home_regressed`.
 5. A reader learns that a vault is a replica epoch from its scope file's
@@ -4115,6 +4126,9 @@ remains off.
    on the owner's decision, a statement in the control mount: an
    acknowledgement the sender rejects ([§FS-replica.10](requirements.md#10-erasure-at-home) item 4), or a statement
    that made a fault, before the owner signs a resume ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6).
+   A live epoch's control record is replaced only in the window
+   [§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 3 names, by a corrected record for the same epoch,
+   the refused one set aside outside `epochs/`, where home never reads it.
 2. The signer is an external, authenticated publisher of replica
    checkpoints: one witness file of `histor.witness.v1` lines
    ([§FS-witness.1](requirements.md#1-payload)) per epoch, with durable manifests. It is not histor's
