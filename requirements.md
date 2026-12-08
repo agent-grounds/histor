@@ -4511,9 +4511,14 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
    artifact proves it absent.
 3. External kills at random points join a crash at every named step. After
    each, verify of the scope with its `[replica]` table finds only
-   informational findings, `HEAD` is the old or the new unit head, a retry
-   admits, orphans are only of the kinds of [§FS-replica.14](requirements.md#14-refusals-and-error-codes), and the sender's
-   state parses with no false sticky code.
+   informational findings, except that it finds `head_missing` alone in an
+   epoch's vault a crash left with no `HEAD` ([§FS-replica.14](requirements.md#14-refusals-and-error-codes) item 5), and
+   answers `scope_unknown` where the crash left no `VAULT_FORMAT` either.
+   `HEAD` is the old head or the last record of a unit of the session
+   ([§FS-replica.5](requirements.md#5-commit-units) item 1), a retry admits, orphans are only of the kinds of
+   [§FS-replica.14](requirements.md#14-refusals-and-error-codes) item 5, those it says the next lock, receive or write reclaims
+   are gone once the retry has taken that lock, run that receive or made that
+   write, and the sender's state parses with no false sticky code.
 4. Every case runs on a synthetic scope:
    - fast-forward, noop, behind, diverged at an equal `seq`, and diverged by a
      longer fork;
@@ -4580,15 +4585,26 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
    --test replica -- --manifest fixtures/replica/manifest.json`; the
    `replica-proof` feature sets `failpoints` and compiles each replica
    integration test as a plain function the runner calls. Its manifest
-   names each case of item 4 with the tests that prove it, every failpoint
-   with the crash that reaches it, the count and seed of the random kills,
-   and the limits the bound is measured at unless `--max-record-bytes` and
-   `--max-object-bytes` choose others. Inside the isolation it runs the
-   replica's integration tests, a crash at every failpoint and the random
-   kills, each crash followed by item 3's checks, and the measured bound,
-   whose wall time and peak resident memory it reports. A failpoint the
-   build declares that the manifest does not name, a case with no proof, a
-   proof the runner does not hold, or a replica integration test it does not
-   run fails the run before anything runs. The runner is a `failpoints`
-   build, so the refusals item 4 names for a default build are proved by that
-   build's own tests, which the manifest names.
+   names each case of item 4, in that item's own words, with the tests that
+   prove it, every failpoint with the crash that reaches it, the count and
+   seed of the random kills, and the limits the bound is measured at unless
+   `--max-record-bytes` and `--max-object-bytes` choose others. Inside the
+   isolation it runs the replica's integration tests, a crash at every
+   failpoint a pipe pair reaches and the random kills, each followed by item
+   3's checks, and the measured bound, whose wall time and peak resident
+   memory it reports. A kill that stops no live process is drawn again. The
+   two points no pipe pair reaches are crashed by the integration tests the
+   manifest names, each followed by what item 3 asks that applies there: a
+   restore's publication leaves nothing published and no file but its
+   staging directory, which the next restore reclaims as it publishes
+   ([§FS-restore.3](requirements.md#3-publication)); the sender's acceptance of an epoch leaves the old
+   epoch in force, its state parsing with its own sticky code, no file at
+   the sender but its state files and the temporary file
+   [§FS-replica.14](requirements.md#14-refusals-and-error-codes) item 5 allows, and the control accepted when it is relayed
+   again. A case of item 4 the manifest does not name, or one it names that
+   item 4 does not, a failpoint the build declares that the manifest does
+   not name, a case with no proof, a proof the runner does not hold, or a
+   replica integration test it does not run fails the run before anything
+   runs. The runner is a `failpoints` build, so the refusals item 4 names
+   for a default build are proved by that build's own tests, which the
+   manifest names.
