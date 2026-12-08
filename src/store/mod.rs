@@ -39,13 +39,12 @@ impl Error {
         }
     }
 
-    /// An I/O failure: `disk_full` when the disk is full, `io_failed` otherwise.
-    /// §FS-cli.6
+    /// An I/O failure: `disk_full` when the device or a quota is full,
+    /// ENOSPC or EDQUOT, `io_failed` otherwise. §FS-cli.6 §FS-replica.13 item 3
     pub fn io(context: &str, e: io::Error) -> Error {
-        let code = if e.raw_os_error() == Some(libc::ENOSPC) {
-            "disk_full"
-        } else {
-            "io_failed"
+        let code = match e.raw_os_error() {
+            Some(libc::ENOSPC | libc::EDQUOT) => "disk_full",
+            _ => "io_failed",
         };
         Error::new(code, format!("{context}: {e}"))
     }
@@ -302,6 +301,22 @@ impl Store {
             .iter()
             .flat_map(|(_, r)| r.objects.iter().cloned())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A full quota is a full disk to every writer. §FS-replica.13 item 3
+    #[test]
+    fn a_full_device_or_quota_is_disk_full() {
+        for errno in [libc::ENOSPC, libc::EDQUOT] {
+            let e = Error::io("write", io::Error::from_raw_os_error(errno));
+            assert_eq!(e.code, "disk_full", "{errno}");
+        }
+        let e = Error::io("write", io::Error::from_raw_os_error(libc::EIO));
+        assert_eq!(e.code, "io_failed");
     }
 }
 
