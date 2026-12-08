@@ -2,6 +2,7 @@
 //! temporary homes, with synthetic data only.
 
 mod append;
+mod audit;
 mod capture;
 mod common;
 mod fixture;

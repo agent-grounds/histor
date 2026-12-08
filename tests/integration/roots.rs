@@ -580,8 +580,9 @@ fn the_native_verifier_sees_exactly_the_held_bytes() {
 
 /// §FS-verify.2 item 3 §FS-verify.3: verify runs the installed native
 /// verifier on each held archive with its recorded digest. A rejection is
-/// `native_verify_failed` naming the archive; an accepting verifier, or none
-/// installed, adds no finding; nothing is staged in the vault.
+/// `native_verify_failed` naming the archive; an accepting verifier adds no
+/// finding, and none installed the informational
+/// `external_dependency_unchecked`; nothing is staged in the vault.
 #[test]
 fn verify_runs_the_native_verifier_on_held_archives() {
     let (env, _plans, _root) = setup("archive-verify");
@@ -612,7 +613,12 @@ fn verify_runs_the_native_verifier_on_held_archives() {
     assert_eq!(ok.json()["findings"], json!([]));
     let none = env.dir.join("empty-bin");
     fs::create_dir_all(&none).unwrap();
-    assert_eq!(verify(&none).code, 0);
+    let unchecked = verify(&none);
+    assert_eq!(unchecked.code, 0);
+    let f = &unchecked.json()["findings"];
+    assert_eq!(f.as_array().unwrap().len(), 1, "{f}");
+    assert_eq!(f[0]["code"], "external_dependency_unchecked");
+    assert_eq!(f[0]["object"], format!("object:{}", sha256(&bytes)));
     let bad = verify(&reject);
     assert_eq!(bad.code, 1, "{}", String::from_utf8_lossy(&bad.stdout));
     let v = bad.json();

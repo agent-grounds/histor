@@ -187,8 +187,9 @@ fn held_at_zero(
 
 /// Archives: the installed native verifier, run as keep runs it on a private
 /// copy staged outside the vault, with the digest the record carries, once
-/// per archive and digest. A rejection fails; no verifier, or evidence it does
-/// not support, adds nothing. §FS-verify.2 item 3 §FS-keep.6
+/// per archive and digest. It is looked up first: with none installed nothing
+/// is staged and each archive is unchecked. A rejection fails; evidence the
+/// verifier does not support adds nothing. §FS-verify.2 item 3 §FS-keep.6
 pub fn check_archives(
     vault: &Vault,
     cut: &[(RecordId, Record)],
@@ -201,6 +202,7 @@ pub fn check_archives(
             .ok()
             .and_then(|b| canonical::parse(&b).ok())
     };
+    let program = native::installed();
     let mut seen = BTreeSet::new();
     for (id, r) in cut {
         let Some(t) = r
@@ -228,14 +230,24 @@ pub fn check_archives(
             let Some(d) = digest(o).filter(|d| seen.insert((o.clone(), d.to_string()))) else {
                 continue;
             };
+            let Some(program) = &program else {
+                findings.push(Finding::new(
+                    "external_dependency_unchecked",
+                    Some(id),
+                    Some(o),
+                    format!("native verification: {}", native::NOT_INSTALLED),
+                ));
+                continue;
+            };
             // Missing or mismatched bytes are already an object finding.
             let Ok(bytes) = objects::read(vault, o) else {
                 continue;
             };
             let name = e.path.rsplit(|&b| b == b'/').next().unwrap_or_default();
             let name = OsStr::from_bytes(name);
+            let parent = std::env::temp_dir();
             if let Ok(Native::Failed(detail)) =
-                native::verify_staged(&std::env::temp_dir(), name, &bytes, d)
+                native::verify_copy(program, &parent, name, &mut &bytes[..], d)
             {
                 findings.push(Finding::new(
                     "native_verify_failed",
