@@ -1,6 +1,7 @@
 //! What verify does with a held archive's native verifier (§FS-verify.2
 //! item 3), which at a home a sender's archives meet: looked up before any
-//! copy is staged, and an archive no verifier was shown reported unchecked.
+//! copy is staged, an archive no verifier was shown reported unchecked, and
+//! an object whose bytes changed while it ran refusing verify.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -155,6 +156,56 @@ fn an_archive_no_verifier_was_shown_is_unchecked() {
         assert_eq!(
             verify(&[&denied, &gone, &bare], &stage),
             unchecked(0, &want)
+        );
+    }
+}
+
+/// §FS-verify.2 item 3: an object whose check passed but whose bytes then
+/// change refuses verify `io_failed`, naming it, never a staging failure
+/// reported unchecked nor a check left unrun: here the verifier's run on one
+/// archive puts other bytes in place of an archive staged after it, or of an
+/// older record's tree, which verify reads after the newer record's archive.
+#[test]
+fn an_object_changed_after_its_check_refuses_verify() {
+    for what in ["archive", "tree"] {
+        let env = Env::new(&format!("changed-{what}"));
+        let vault = env.init("demo");
+        let (one, two) = (b"one synthetic archive\n", b"two synthetic archive\n");
+        let (a, b) = (put_object(&vault, one), put_object(&vault, two));
+        let victim = match what {
+            "archive" => {
+                let both = [(&*a, "archive", "a.tar", 22), (&*b, "archive", "b.tar", 22)];
+                capture_of(&vault, &both, "c");
+                b.clone()
+            }
+            _ => {
+                let older = capture_of(&vault, &[(&b, "archive", "b.tar", 22)], "c");
+                capture_of(&vault, &[(&a, "archive", "a.tar", 22)], "c");
+                read_record(&vault, &older)["tree"].as_str().unwrap().into()
+            }
+        };
+        assert_eq!(env.histor(&["reindex"]).code, 0);
+        // A valid frame of other bytes, renamed over the victim on the first run.
+        let swap = env.dir.join("swap");
+        fs::write(&swap, zstd::stream::encode_all(&b"other\n"[..], 3).unwrap()).unwrap();
+        let victim_path = object_path(&vault, &victim);
+        let body = format!(
+            "[ ! -e '{}' ] || mv '{}' '{}'",
+            swap.display(),
+            swap.display(),
+            victim_path.display()
+        );
+        let bin = rhei(&env.dir, "swapping", &body, 0o755);
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let r = env.histor_with(&["verify", "--json"], &[("PATH", path.as_str())]);
+        assert!(!swap.exists(), "{what}: the verifier ran");
+        assert_eq!((r.code, r.out()), (1, String::new()), "{what}");
+        let err = r.error();
+        assert_eq!(err["code"], "io_failed", "{what}: {err}");
+        let want = format!("{victim}: could not be read after its check passed: ");
+        assert!(
+            err["detail"].as_str().unwrap().starts_with(&want),
+            "{what}: {err}"
         );
     }
 }
