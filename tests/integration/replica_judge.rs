@@ -209,12 +209,14 @@ fn plaintext(o: &Origin, id: &str) -> Vec<u8> {
 
 /// End to end, against the real receiver: `send --via` running `histor
 /// replica receive` over a home whose epoch holds the origin's genesis
-/// agrees the scope is level, and both exit 0. Admission waits for the
-/// receiver's slice.
+/// agrees the scope is level, and both exit 0. The epoch's vault is left as
+/// it was, and home's one ledger line is the scope's `offered` with verdict
+/// `noop` (§FS-replica.7 item 2).
 #[cfg(feature = "failpoints")]
 #[test]
 fn send_over_the_real_receive_agrees_a_level_scope() {
     use crate::replica_peer::{tree_hash, Home};
+    use crate::replica_wire::ledger;
     let home = Home::new("judge-e2e");
     let (scope, epoch) = home.epoch("work");
     home.enroll(&[&scope]);
@@ -227,7 +229,7 @@ fn send_over_the_real_receive_agrees_a_level_scope() {
         .status();
     assert!(cp.unwrap().success());
     let o = Origin::with(env, vault);
-    let before = tree_hash(&home.tree);
+    let before = tree_hash(&epoch);
     let cfg = o.config.to_str().unwrap();
     let r = o.env.histor(&[
         "--json",
@@ -244,5 +246,8 @@ fn send_over_the_real_receive_agrees_a_level_scope() {
     ]);
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
     assert_eq!(ended(&r.json()), (&json!("noop"), &Value::Null));
-    assert_eq!(tree_hash(&home.tree), before);
+    assert_eq!(tree_hash(&epoch), before);
+    let lines = ledger(&home);
+    let events: Vec<_> = lines.iter().map(|l| (&l["event"], &l["verdict"])).collect();
+    assert_eq!(events, [(&json!("offered"), &json!("noop"))], "{lines:?}");
 }
