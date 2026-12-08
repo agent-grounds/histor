@@ -130,6 +130,15 @@ impl Chain {
         self.erased.get(id).copied()
     }
 
+    /// The targets of the erase-intents at or below `last`.
+    /// §FS-replica.11 item 3
+    pub fn erased_through(&self, last: u64) -> impl Iterator<Item = &ObjectId> {
+        self.erased
+            .iter()
+            .filter(move |(_, s)| **s <= last)
+            .map(|(o, _)| o)
+    }
+
     /// The objects the records `first..=last` name.
     pub fn named_by(&self, first: u64, last: u64) -> BTreeSet<ObjectId> {
         (first..=last)

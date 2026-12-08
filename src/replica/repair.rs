@@ -22,10 +22,14 @@ use super::state::StateDir;
 use super::transport::Transport;
 use crate::model::ids::ObjectId;
 
-/// Judges a repair id. A scope whose chain the sender cannot read, or holds
-/// rewritten, is judged by its carried set alone, so its ids are `gone`: a
-/// rewritten chain says nothing of what home holds. §FS-replica.9 item 5
+/// Judges a repair id. A carried id is never asked for. A scope whose chain
+/// the sender cannot read, or holds rewritten, is judged by its carried set
+/// alone, so its other ids are `gone`: a rewritten chain says nothing of
+/// what home holds. §FS-replica.9 item 5
 fn judge(s: &Scope, id: &ObjectId) -> Answer {
+    if s.carried.contains(id) {
+        return Answer::Fault;
+    }
     let Some(chain) = s.chain.as_ref().filter(|_| !s.rewritten()) else {
         return Answer::Gone;
     };

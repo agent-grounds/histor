@@ -297,8 +297,8 @@ impl StateDir {
 
     /// Writes a file directly under the root, or under its subdirectory
     /// `sub`, durably; its path.
-    pub fn write_root(&self, sub: Option<&str>, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
-        let dir = self.made(sub.as_slice())?;
+    pub fn write_root(&self, sub: &[&str], name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+        let dir = self.made(sub)?;
         durable(&dir, name, bytes)?;
         Ok(dir.join(name))
     }

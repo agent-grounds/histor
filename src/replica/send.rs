@@ -10,7 +10,7 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use serde_json::json;
 
@@ -26,7 +26,7 @@ pub use super::scope::Scope;
 use super::scope::{self, offered, prepare, stick, Org};
 use super::state::StateDir;
 use super::transport::{Broken, Transport};
-use super::{ack_verify, acks, exchange, faults, repair};
+use super::{accept, ack_verify, acks, exchange, faults, repair};
 use crate::store::canonical;
 
 /// How the protocol travels. §FS-replica.1 item 1
@@ -244,12 +244,17 @@ fn session(
     // Every acknowledgement is judged, within the session's budget, and a
     // fault recorded, before any unit. §FS-replica.10 item 6 §FS-replica.13 item 6
     let v = ack_verify::Verifying::start(&config.ack_verifier);
-    let faulted: Vec<usize> = offer
+    let mut faulted: Vec<(usize, Cause)> = offer
         .iter()
         .zip(&states)
         .filter(|(&i, st)| ack_verify::verify(&mut scopes[i], &st.acks, &acked, &v, dir))
-        .map(|(&i, _)| i)
+        .map(|(&i, _)| (i, Cause::Ack))
         .collect();
+    // An epoch's control is accepted, or its fault recorded, before any
+    // unit too. §FS-replica.11 item 3
+    let relayed: Vec<_> = offer.iter().copied().zip(&states).collect();
+    let until = Instant::now() + t.left();
+    faulted.extend(accept::accept(scopes, &relayed, config, dir, until));
     faults::stick(scopes, &faulted, (&config.organization, faults), dir);
     for ((&i, st), plan) in offer.iter().zip(&states).zip(plans) {
         *current = Some(i);

@@ -168,7 +168,7 @@ impl Faults {
         next.push(entry);
         let v = Value::from(next.iter().map(Entry::to_value).collect::<Vec<_>>());
         let bytes = canonical::to_bytes(&v).map_err(io::Error::other)?;
-        dir.write_root(None, FILE, &bytes)?;
+        dir.write_root(&[], FILE, &bytes)?;
         self.0 = next;
         Ok(())
     }
@@ -199,15 +199,7 @@ pub fn resume(
     let Some((_, last)) = faults.sticky() else {
         return false;
     };
-    let wrote = dir
-        .write_root(Some("verify"), "statement.json", &r.statement)
-        .and_then(|p| {
-            Ok((
-                p,
-                dir.write_root(Some("verify"), "statement.json.sig", &r.sig)?,
-            ))
-        });
-    let Ok((path, _)) = wrote else {
+    let Ok(path) = super::ack_verify::private(r, dir) else {
         return false;
     };
     let auth = verifier::run_within(&config.control_verifier, &path, Env::Inherited, Some(limit));

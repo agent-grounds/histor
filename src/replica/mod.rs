@@ -2,6 +2,7 @@
 //! home's receiver and the origin's sender. Nothing here writes a
 //! vault's `HEAD`, and only `cli` depends on this module. §AR-replica
 
+mod accept;
 mod ack_verify;
 pub mod acks;
 pub mod admit_session;

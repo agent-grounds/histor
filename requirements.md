@@ -3651,14 +3651,14 @@ nothing in an origin vault. Every example here is synthetic.
    The receipted range is the records of the chain at the cut at or below the
    receipt's `seq`. Home may ask, in a unit's need pages, only for objects
    the unit's records name, never for a carried id, and is answered `gone`
-   for one the unit's own erasure withholds; one record's pages name an id once, and a later
-   record's pages may ask again for an id answered `gone`, which home did
-   not stage, but never for one served. In repair pages home may ask only for
-   objects a record of the receipted range names, at most 4096 ids in one
-   scope's pages, the repair list's cap ([§FS-replica.8](requirements.md#8-repair) item 1); and never for
-   held bytes, objects that only records
-   past the offer name, for a target of an erasure in the receipted range, or
-   for a carried id. Any other request, or a frame outside the protocol, is
+   for one the unit's own erasure withholds; one record's pages name an id
+   once, and a later record's pages may ask again for an id answered `gone`,
+   which home did not stage, but never for one served. In repair pages home
+   may ask only for objects a record of the receipted range names, at most
+   4096 ids in one scope's pages, the repair list's cap ([§FS-replica.8](requirements.md#8-repair)
+   item 1); and never for held bytes, objects that only records past the
+   offer name, for a target of an erasure in the receipted range, or for a
+   carried id. Any other request, or a frame outside the protocol, is
    `replica_refused` with detail `protocol_violation`, unless the scope has
    its own sticky code, which it keeps ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), and the
    session ends, though home's refusal of a scope the sender left before home's empty page,

@@ -227,9 +227,9 @@ pub fn echo(scopes: &[Scope], offer: &[usize]) -> Vec<Acked> {
 /// Writes `verify/statement.json` and its `.sig`, the private copy a
 /// relayed statement's verifier runs on, replacing the last.
 /// §FS-replica.9 item 6
-fn private(a: &Relayed, dir: &StateDir) -> io::Result<PathBuf> {
-    dir.write_root(Some("verify"), "statement.json.sig", &a.sig)?;
-    dir.write_root(Some("verify"), "statement.json", &a.statement)
+pub(super) fn private(a: &Relayed, dir: &StateDir) -> io::Result<PathBuf> {
+    dir.write_root(&["verify"], "statement.json.sig", &a.sig)?;
+    dir.write_root(&["verify"], "statement.json", &a.statement)
 }
 
 /// One acknowledgement checked in order: written privately, its verifier

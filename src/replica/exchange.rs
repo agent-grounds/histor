@@ -143,7 +143,8 @@ fn prepass(s: &Scope, first: u64, last: u64, lim: Limits) -> Result<Sized, Fault
         return Err(Fault::TooLarge(Limit::Unit));
     }
     let mut sizes = BTreeMap::new();
-    for o in chain.new_in(first, last) {
+    // A carried id is never asked for, so never sized. §FS-replica.5 item 4
+    for o in (chain.new_in(first, last).into_iter()).filter(|o| !s.carried.contains(o)) {
         let size = size_of(s, &o, lim, total)?;
         total += size;
         sizes.insert(o, size);
@@ -164,11 +165,14 @@ pub enum Answer {
 }
 
 /// Judges an id of a unit's need page: one the unit's records name, not
-/// erased in the receipted range; the unit's own erasure answers `gone`.
-/// §FS-replica.9 item 5
+/// carried and not erased in the receipted range; the unit's own erasure
+/// answers `gone`. §FS-replica.9 item 5
 fn judge_need(s: &Scope, named: &BTreeSet<ObjectId>, last: u64, id: &ObjectId) -> Answer {
     let erased = chain(s).erased_at(id);
-    if !named.contains(id) || erased.is_some_and(|e| s.receipted().is_some_and(|r| e <= r)) {
+    if !named.contains(id)
+        || s.carried.contains(id)
+        || erased.is_some_and(|e| s.receipted().is_some_and(|r| e <= r))
+    {
         return Answer::Fault;
     }
     match erased.is_some_and(|e| e <= last) {

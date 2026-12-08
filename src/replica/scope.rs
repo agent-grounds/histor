@@ -4,6 +4,7 @@
 //! that stick to it. §FS-replica.9 items 3-4 §FS-replica.4 item 2
 //! §FS-replica.13 item 6
 
+use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use super::config::{Config, Row};
@@ -14,6 +15,7 @@ use super::origin::{Fault, Origin};
 use super::output::{Ended, Report};
 use super::proto::{Code, Head};
 use super::state::{ScopeState, StateDir, STICKY};
+use crate::model::ids::ObjectId;
 
 /// One scope as the run carries it.
 pub struct Scope<'c> {
@@ -36,6 +38,9 @@ pub struct Scope<'c> {
     /// The acknowledgements its state frame relayed that did not pass.
     /// §FS-replica.10 item 6
     pub acks_rejected: u64,
+    /// The accepted epoch's carried set, which home never asks for.
+    /// §FS-replica.9 item 5
+    pub carried: BTreeSet<ObjectId>,
 }
 
 impl Scope<'_> {
@@ -118,11 +123,14 @@ pub fn prepare<'c>(
         units: 0,
         erased_in_flight: 0,
         acks_rejected: 0,
+        carried: BTreeSet::new(),
     };
-    let Some(state) = &s.state else {
+    let carried = (s.state.as_ref()).map(|st| super::accept::carried(dir, &row.id, st.epoch));
+    let (Some(state), Some(Ok(carried))) = (&s.state, carried) else {
         s.ended = Some(Ended::code("io_failed", None));
         return s;
     };
+    s.carried = carried;
     let (receipt, own) = (state.receipt.clone(), state.sticky);
     failpoint!("send.before_cut");
     match Chain::read(&s.origin, &row.id) {
