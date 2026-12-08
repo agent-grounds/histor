@@ -211,6 +211,12 @@ pub fn a_target_it_cannot_delete_is_io_failed_after_the_result_of_one_it_did() {
     let mode = fs::metadata(&shard).unwrap().permissions();
     assert_ne!(object_path(&vault, &objects[0]).parent(), Some(&*shard));
     fs::set_permissions(&shard, fs::Permissions::from_mode(0o555)).unwrap();
+    if fs::write(shard.join("probe"), b"").is_ok() {
+        // Permissions do not bind this user (root): nothing to provoke.
+        let _ = fs::remove_file(shard.join("probe"));
+        fs::set_permissions(&shard, mode).unwrap();
+        return;
+    }
     let out = confirm(&h, &[&scope, "1", hex], &[]);
     fs::set_permissions(&shard, mode).unwrap();
     assert_eq!(ended(&out), (Some(1), json!("io_failed")));

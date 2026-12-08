@@ -70,6 +70,12 @@ pub fn an_acknowledgement_it_cannot_store_ends_io_failed_and_is_never_echoed() {
     closed(p, &o, 0);
     let dir = o.state.join("scopes").join(&s);
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    if fs::write(dir.join("probe"), b"").is_ok() {
+        // Permissions do not bind this user (root): nothing to provoke.
+        let _ = fs::remove_file(dir.join("probe"));
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
     let mut p = o.stdio(&[]);
     p.expect(HELLO);
     p.send(STATE, &relaying(&s, "noop", head_of(2, &a), vec![good]));
