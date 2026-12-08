@@ -16,6 +16,7 @@ pub mod restore;
 pub mod show;
 pub mod trace;
 pub mod verify;
+mod verify_objects;
 
 use std::ffi::OsString;
 use std::io::Write;

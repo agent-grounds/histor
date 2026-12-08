@@ -33,3 +33,7 @@ validates its arguments and orchestrates; the work happens in the modules of
 a write lands in, resolved by which declarations own the target, and the
 append of a call's parts as one capture or one durable loss. [§FS-cli.3](../../requirements.md#3-which-scopes-a-call-may-see)
 [§FS-scope-file.5](../../requirements.md#5-ownership) [§FS-workspace.3](../../requirements.md#3-loss)
+
+`src/cli/verify_objects.rs` holds the object and erasure checks `verify.rs`
+orchestrates: presence and hash, trees, bundle dependencies, native archives
+and erasures. [§FS-verify.2](../../requirements.md#2-what-it-checks)
