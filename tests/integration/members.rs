@@ -301,7 +301,10 @@ fn a_member_names_what_its_project_records_miss() {
         (acc["state"].as_str(), acc["reason"].as_str()),
         (
             Some("gap"),
-            Some("1 of 2 agent tasks without invocation records: m-1.ticket.green")
+            Some(
+                "1 of 2 agent spawns without invocation records: \
+                 .panta/runtime/spawns/task-m-1.ticket.green-implement.json"
+            )
         )
     );
     let prompts = row(&b, "rhei-prompts", &target);

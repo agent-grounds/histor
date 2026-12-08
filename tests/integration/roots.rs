@@ -2669,8 +2669,8 @@ fn an_empty_id_names_no_run_or_session() {
 /// §DF-uncovered-agent-task-is-a-gap: an agent task the root's own spawn
 /// records show ran, but that no invocation record names, keeps the run's
 /// `tasks` to the accounting and makes the root's `accounting` row a gap
-/// naming the task; a program spawn, which writes no invocation record, and a
-/// covered agent task are no gap.
+/// naming the spawn record; a program spawn, which writes no invocation
+/// record, and a covered agent task are no gap.
 #[test]
 fn an_agent_spawn_without_accounting_is_a_named_gap() {
     let (env, _plans, root) = setup("root-uncovered");
@@ -2710,7 +2710,8 @@ fn an_agent_spawn_without_accounting_is_a_named_gap() {
     assert_eq!(acc.len(), 1, "{t}");
     assert_eq!(acc[0]["state"], "gap", "{t}");
     assert_eq!(
-        acc[0]["reason"], "1 of 2 agent tasks without invocation records: t2",
+        acc[0]["reason"],
+        "1 of 2 agent spawns without invocation records: runtime/spawns/task-t2.json",
         "{t}"
     );
     fs::write(

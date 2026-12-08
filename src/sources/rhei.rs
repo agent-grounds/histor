@@ -15,8 +15,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::capture::{coverage, evidence, Body, File};
-use super::panta;
 use super::scope::{Declarations, Origin};
+use super::{panta, spawns};
 use crate::model::ids::{encode_component, hex, ObjectId};
 use crate::model::trees::Mode;
 use crate::store::{canonical, objects, Error};
@@ -462,42 +462,6 @@ pub fn unreadable(files: &[File]) -> Vec<String> {
         .collect()
 }
 
-const SPAWNS: &[u8] = b"runtime/spawns/";
-
-/// The agent tasks a root's held spawn records show ran but that no
-/// invocation record names as its `task_id`, sorted and distinct, with the
-/// count of distinct agent tasks. A program spawn writes no invocation record,
-/// so only a record whose `kind` is `agent` is reconciled, by task.
-/// §FS-sources.1 §FS-sources.5 item 3 §DF-uncovered-agent-task-is-a-gap
-pub fn uncovered_tasks(files: &[File]) -> (Vec<String>, usize) {
-    let json = |f: &File| {
-        f.body
-            .read()
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-    };
-    let covered: BTreeSet<String> = files
-        .iter()
-        .filter(|f| is_invocation(&f.path))
-        .filter_map(|f| id_of(&json(f)?["task_id"]).map(str::to_owned))
-        .collect();
-    // A member's spawn records are its own and its project's. §FS-workspace.1
-    let agent: BTreeSet<String> = files
-        .iter()
-        .filter(|f| {
-            panta::split(&f.path)
-                .1
-                .strip_prefix(SPAWNS)
-                .is_some_and(|n| n.ends_with(b".json") && !n.contains(&b'/'))
-        })
-        .filter_map(json)
-        .filter(|v| v["kind"] == "agent")
-        .filter_map(|v| id_of(&v["task"]).map(str::to_owned))
-        .collect();
-    let n = agent.len();
-    (agent.difference(&covered).cloned().collect(), n)
-}
-
 /// A root's model rows, from its held invocation records in path order: one
 /// per distinct (run, `state`, `model`, harness), a missing field `null`, with
 /// the record count, the exact sum of the USD-priced records' `amount_micro`
@@ -822,17 +786,17 @@ pub fn inventory(root: &Root) -> Result<Inventory, Error> {
         .any(|f| f.path.starts_with(b"runtime/accounting/invocations/"));
     let unread = unreadable(&inv.files).len();
     let records = inv.files.iter().filter(|f| is_invocation(&f.path)).count();
-    let (uncovered, agents) = uncovered_tasks(&inv.files);
+    let (uncovered, agents) = spawns::unanswered(&inv.files);
     let mut gaps = Vec::new();
     if unread > 0 {
         gaps.push(format!(
             "{unread} of {records} invocation records unreadable"
         ));
     }
-    // An agent spawn no invocation record covers. §DF-uncovered-agent-task-is-a-gap
+    // An agent spawn no invocation record answers. §DF-uncovered-agent-task-is-a-gap
     if !uncovered.is_empty() {
         gaps.push(format!(
-            "{} of {agents} agent tasks without invocation records: {}",
+            "{} of {agents} agent spawns without invocation records: {}",
             uncovered.len(),
             uncovered.join(", ")
         ));

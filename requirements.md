@@ -2762,10 +2762,10 @@ an empty component ([§FS-identifiers.2](requirements.md#2-parsing)). [§DF-empt
 An invocation record that is not a JSON object establishes no run, task,
 session or model row; it is reported instead ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4, [§FS-sources.5](requirements.md#5-prompts)
 item 3). [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)
-An agent task the root's own spawn records under `runtime/spawns/`, or a
+An agent spawn the root's own spawn records under `runtime/spawns/`, or a
 Panta member's under `.panta/runtime/spawns/` ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)), show ran,
-but that no invocation record names, is no task of the run; it is a named
-`accounting` gap instead ([§FS-sources.5](requirements.md#5-prompts) item 3). [§DF-uncovered-agent-task-is-a-gap](docs/decisions/functional/uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)
+but that no invocation record answers, adds no task to the run; it is a
+named `accounting` gap instead ([§FS-sources.5](requirements.md#5-prompts) item 3). [§DF-uncovered-agent-task-is-a-gap](docs/decisions/functional/uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)
 
 The same invocation records establish the root's model rows ([§FS-trace.5](requirements.md#5-json)),
 one per distinct (run, `state`, `model`, harness), the harness named as for a
@@ -2889,10 +2889,20 @@ capability.
    records is not a JSON object, with reason `N of M invocation records
    unreadable`. [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)
    So is it when an agent spawn record (`runtime/spawns/*.json`, or a
-   member's `.panta/runtime/spawns/*.json`, with `kind` `agent`) names a
-   `task` no invocation record names, with reason `N of M
-   agent tasks without invocation records: T1, T2`, the uncovered tasks
-   sorted; with both, the reasons are joined by `; `, unreadable first.
+   member's `.panta/runtime/spawns/*.json`, with `kind` `agent`) is not
+   answered by an invocation record, with reason `N of M agent spawns
+   without invocation records: S1, S2`, the unanswered records' tree paths
+   sorted, M counting the agent spawn records; with both, the reasons are
+   joined by `; `, unreadable first. A spawn record is answered per
+   attempt, as rhei answers it: by an invocation record of its `task` whose
+   `invocation_id` ends in `::move-<moves>::attempt-<attempt>` naming the
+   spawn's own `moves` and `attempt`, and whose `state`, when both name
+   one, is the spawn's. Where either names no such attempt, as a record or
+   spawn rhei wrote before it numbered attempts, any invocation record of the
+   spawn's `task` answers it. A spawn record whose `ending` is `killed`, or
+   whose `killed` count is above zero, is never answered: an attempt of its
+   visit was killed together with its run, and such an attempt writes no
+   invocation record, so the session it ran is named nowhere.
    [§DF-uncovered-agent-task-is-a-gap](docs/decisions/functional/uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)
 
 ### 6. Forge
