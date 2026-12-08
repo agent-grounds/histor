@@ -3506,9 +3506,11 @@ nothing in an origin vault. Every example here is synthetic.
 2. Each line is `{schema, at, event, ...}`, with `at` its UTC time and
    `event` one of:
    - `offered`, one per offered enrolled scope per session, with the state
-     frame's `verdict`, `code` and `head` and, as `sticky` and `fault`, the
-     hello's sticky code and fault id or nulls, so the owner reads a
-     sender's sticky fault at home, away from the origin;
+     frame's `verdict`, `code` and `head`, the hello's `origin`, the
+     origin's last captured head as the sender sent it, or null, and, as
+     `sticky` and `fault`, the hello's sticky code and fault id or nulls, so
+     the owner reads a sender's sticky fault and its last captured head at
+     home, away from the origin;
    - `unit`, one per admitted unit, with its new `head`, its `records`
      count, its `objects` count of the objects sent for it, its `bytes`
      ([§FS-replica.6](requirements.md#6-admission) item 4), the `record_bytes` of its largest record, and

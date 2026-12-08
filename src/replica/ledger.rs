@@ -42,11 +42,13 @@ pub const MAX_CAP: u64 = 64 << 20;
 /// One line's event and its fields. §FS-replica.7 item 2
 #[derive(Clone, Debug)]
 pub enum Event<'a> {
-    /// An offered enrolled scope: its state frame and the hello's sticky.
+    /// An offered enrolled scope: its state frame, and the hello's origin
+    /// and sticky.
     Offered {
         verdict: Verdict,
         code: Option<Code>,
         head: Option<&'a Head>,
+        origin: Option<&'a Head>,
         sticky: Option<&'a Sticky>,
     },
     /// An admitted unit.
@@ -85,6 +87,7 @@ pub fn line(at: SystemTime, e: &Event<'_>) -> Option<Vec<u8>> {
             verdict,
             code,
             head,
+            origin,
             sticky,
         } => (
             "offered",
@@ -92,6 +95,7 @@ pub fn line(at: SystemTime, e: &Event<'_>) -> Option<Vec<u8>> {
                 "verdict": verdict.as_str(),
                 "code": code.map(Code::to_value),
                 "head": head.map(Head::to_value),
+                "origin": origin.map(Head::to_value),
                 "sticky": sticky.map(|s| s.code.to_value()),
                 "fault": sticky.and_then(|s| s.fault.as_ref()).map(|f| f.hex().to_string()),
             }),

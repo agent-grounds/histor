@@ -235,7 +235,7 @@ pub const TESTS: &[(&str, fn())] = &[
     t!(replica_send_repair::more_repair_ids_than_a_list_holds_is_a_violation),
     t!(replica_send_repair::a_repair_read_that_fails_after_its_header_ends_the_session),
     t!(replica_session::the_day_budget_counts_the_days_lines_alone),
-    t!(replica_session::the_ledger_carries_the_sticky_and_never_an_unenrolled_scope),
+    t!(replica_session::the_ledger_carries_the_sticky_and_origin_and_never_an_unenrolled_scope),
     t!(replica_session::a_tree_or_incoming_receive_cannot_list_refuses_to_start),
     t!(replica_session::a_peer_whose_bytes_keep_coming_is_never_cut),
     t!(replica_status::status_shows_the_local_state_with_no_transport),

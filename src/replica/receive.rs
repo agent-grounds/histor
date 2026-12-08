@@ -241,6 +241,7 @@ fn session(
                     verdict: state.verdict,
                     code: state.code,
                     head: state.head.as_ref(),
+                    origin: o.origin.as_ref(),
                     sticky: o.sticky.as_ref(),
                 };
                 ledger.epoch(&row.id, row.epoch, &e);

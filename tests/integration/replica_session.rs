@@ -61,26 +61,40 @@ pub fn the_day_budget_counts_the_days_lines_alone() {
 }
 
 /// §FS-replica.7 item 2 §FS-replica.4 item 3: the `offered` line carries
-/// the hello's sticky code and fault, the sessions file counts the
-/// unenrolled scopes, and no ledger file names an unenrolled scope.
+/// the hello's sticky code and fault and its `origin`, null when the hello's
+/// is, the sessions file counts the unenrolled scopes, and no ledger file
+/// names an unenrolled scope.
 #[cfg_attr(not(feature = "replica-proof"), test)]
-pub fn the_ledger_carries_the_sticky_and_never_an_unenrolled_scope() {
+pub fn the_ledger_carries_the_sticky_and_origin_and_never_an_unenrolled_scope() {
     let h = Home::new("rx-sticky");
-    let (a, u) = (scope('a'), scope('9'));
-    enroll(&h, &[&a], LIMITS);
+    let (a, b, u) = (scope('a'), scope('b'), scope('9'));
+    enroll(&h, &[&a, &b], LIMITS);
     let fault = "f".repeat(64);
     let mut stuck = offered(&a, None, &KINDS);
     stuck["sticky"] = json!({"code": "origin_rewritten", "fault": fault});
+    let origin = json!({"seq": "7", "head": format!("record:{}", "ab".repeat(32))});
+    let mut captured = offered(&b, None, &KINDS);
+    captured["origin"] = origin.clone();
     let mut p = Peer::start(&mut h.command(&[]));
-    p.hello(vec![stuck, offered(&u, None, &KINDS)]);
-    p.next();
-    p.next();
+    p.hello(vec![stuck, captured, offered(&u, None, &KINDS)]);
+    for _ in 0..3 {
+        p.next();
+    }
     bye(p);
     let lines = ledger(&h);
     let offered: Vec<&Value> = lines.iter().filter(|l| l["event"] == "offered").collect();
-    assert_eq!(offered.len(), 1, "{lines:?}");
-    let sticky = (&offered[0]["sticky"], &offered[0]["fault"]);
+    assert_eq!(offered.len(), 2, "{lines:?}");
+    let sticky = |l: &Value| l["sticky"] != Value::Null;
+    let (stuck, captured) = match sticky(offered[0]) {
+        true => (offered[0], offered[1]),
+        false => (offered[1], offered[0]),
+    };
+    let sticky = (&stuck["sticky"], &stuck["fault"]);
     assert_eq!(sticky, (&json!("origin_rewritten"), &json!(fault)));
+    assert_eq!(
+        (&stuck["origin"], &captured["origin"]),
+        (&Value::Null, &origin)
+    );
     let unenrolled: Vec<&Value> = lines
         .iter()
         .filter(|l| l["event"] == "unenrolled")
