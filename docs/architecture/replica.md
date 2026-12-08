@@ -22,7 +22,7 @@ is an SSH forced command with plaintext objects is [§DA-replica-transport](../d
 | `guard.rs` | The file guard for the enrollment, the control directory and the session lock, and the process's ids, capabilities and umask from `/proc/self/status`. | [§FS-replica.2](../../requirements.md#2-enrollment) [§FS-replica.3](../../requirements.md#3-layout-and-staging) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
 | `receive.rs` | The receiver's session: start-up checks, the session lock, the frame loop. | [§FS-replica.1](../../requirements.md#1-roles-and-forms) [§FS-replica.4](../../requirements.md#4-protocol) |
 | `verdict.rs` | Each offered scope's state frame: enrollment, kinds, control, epoch, then the verdict from the vault read-only. | [§FS-replica.4](../../requirements.md#4-protocol) |
-| `admit_session.rs`, `stage.rs` | Per-record checks, need pages, `.incoming` buffers. | [§FS-replica.6](../../requirements.md#6-admission) |
+| `admit_session.rs`, `need.rs`, `stage.rs` | Per-record checks, need pages and their answers, repair pages, `.incoming` buffers. | [§FS-replica.6](../../requirements.md#6-admission) [§FS-replica.8](../../requirements.md#8-repair) |
 | `ledger.rs` | The monthly ledger files. | [§FS-replica.7](../../requirements.md#7-ledger) |
 | `limits.rs` | Budgets, the no-progress watchdog and the deadline. | [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
 | `control.rs` | The control directory's suspension entries and repair list. | [§FS-replica.8](../../requirements.md#8-repair) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
@@ -52,12 +52,16 @@ runner every signature check shares ([§AR-witness](witness.md#ar-witness-checkp
    hello, ledger lines, the control directory's entries, objects and records
    against the negotiated limits, the no-progress watchdog, the session
    deadline and the bounded lock. The watchdog is a thread with atomics, not
-   `poll(2)`.
+   `poll(2)`: a read blocked on a silent peer cannot be woken without one,
+   so it cuts the session by exiting the process, once any commit or repair
+   under way has finished and the session's buffers are removed.
 4. Every directory and file the replica path creates gets its mode explicitly,
    through `DirBuilderExt::mode` and `OpenOptionsExt::mode`.
 5. The `failpoints` Cargo feature exists only in test builds. `failpoint!`
    compiles to nothing without it; with it, a point named in
-   `HISTOR_FAILPOINT` aborts the process, injects ENOSPC or EDQUOT, or scales
-   a timer. A check of the release artifact fails on any failpoint marker.
+   `HISTOR_FAILPOINT` aborts the process, injects ENOSPC or EDQUOT, or pauses
+   it until a test lets it go on; the directives also scale the timers and
+   seed the clock the ledger reads. A check of the release artifact fails on
+   any failpoint marker.
 6. No file under `src/replica/` writes a vault's `HEAD`, and no file under
    `src/store/`, `src/sources/` or `src/restore/` imports `replica`.

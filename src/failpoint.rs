@@ -12,13 +12,17 @@
 //! - `NAME=enospc` or `NAME=edquot` makes the I/O point NAME fail with that
 //!   error, as a full device or quota would, where the point is a
 //!   `failpoint_io!`; at a `failpoint!` it is ignored;
-//! - `timers=N`, N at least 1, divides every timer [`scaled`] returns by N.
+//! - `NAME=pause` stops the process the first time it reaches NAME: it
+//!   creates the file NAME in the directory `HISTOR_FAILPOINT_PAUSE` names,
+//!   and goes on once a test has removed it;
+//! - `timers=N`, N at least 1, divides every timer [`scaled`] returns by N;
+//! - `clock=S` seeds the clock [`now`] reads at S seconds after the epoch.
 //!
 //! Each point compiles the marker `histor-failpoint:NAME`, which the release
-//! check looks for. Points are named `admit.*` and `epoch.*` after the
-//! sequence they stop.
+//! check looks for. Points are named `admit.*`, `epoch.*`, `receive.*`,
+//! `repair.*` and `session.*` after the sequence they stop.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// A point that aborts the process when `HISTOR_FAILPOINT` names it;
 /// `failpoint!("name" if cond)` is one only where `cond` holds.
@@ -86,19 +90,37 @@ pub fn scaled(d: Duration) -> Duration {
     }
 }
 
+/// The time as the run uses it: the system's, except in a `failpoints`
+/// build whose `HISTOR_FAILPOINT` seeds the clock, which then runs on from
+/// the seed. A release build has no clock override. §FS-replica.13 item 1
+pub fn now() -> SystemTime {
+    #[cfg(feature = "failpoints")]
+    {
+        armed::now()
+    }
+    #[cfg(not(feature = "failpoints"))]
+    {
+        SystemTime::now()
+    }
+}
+
 #[cfg(feature = "failpoints")]
 pub use armed::{hit, hit_io};
 
 #[cfg(feature = "failpoints")]
 mod armed {
     use std::io;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::OnceLock;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     /// What a directive does at its point.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(super) enum Action {
         Abort,
         Fail(i32),
+        Pause,
     }
 
     /// The parsed `HISTOR_FAILPOINT`.
@@ -106,10 +128,11 @@ mod armed {
     pub(super) struct Directives {
         pub points: Vec<(String, Action)>,
         pub timers: u32,
+        pub clock: Option<u64>,
     }
 
     /// Every point the code declares: a directive naming another panics.
-    pub(super) const POINTS: [&str; 8] = [
+    pub(super) const POINTS: [&str; 11] = [
         "admit.after_lock",
         "admit.after_restage",
         "admit.after_object_publish",
@@ -118,6 +141,9 @@ mod armed {
         "admit.after_head",
         "epoch.after_vault_create",
         "epoch.after_genesis_record",
+        "receive.after_buffer",
+        "repair.after_replace",
+        "session.before_cleanup",
     ];
 
     /// Parses the directives; a malformed one, or one naming no declared
@@ -127,6 +153,7 @@ mod armed {
         let mut out = Directives {
             points: Vec::new(),
             timers: 1,
+            clock: None,
         };
         for d in text.split(',').map(str::trim).filter(|d| !d.is_empty()) {
             let (name, action) = match d.split_once('=') {
@@ -139,8 +166,14 @@ mod armed {
                         .unwrap_or_else(|| panic!("HISTOR_FAILPOINT: bad timers {n:?}"));
                     continue;
                 }
+                Some(("clock", s)) => {
+                    let seed = s.parse().ok();
+                    out.clock = Some(seed.unwrap_or_else(|| panic!("HISTOR_FAILPOINT: bad clock")));
+                    continue;
+                }
                 Some((name, "enospc")) => (name, Action::Fail(libc::ENOSPC)),
                 Some((name, "edquot")) => (name, Action::Fail(libc::EDQUOT)),
+                Some((name, "pause")) => (name, Action::Pause),
                 Some(_) => panic!("HISTOR_FAILPOINT: bad directive {d:?}"),
             };
             if !POINTS.contains(&name) {
@@ -168,19 +201,57 @@ mod armed {
             .map(|(_, a)| *a)
     }
 
-    /// Reaches a point: aborts when the directives name it bare.
-    pub fn hit(marker: &'static str) {
-        if action(marker) == Some(Action::Abort) {
+    /// The clock: the seed, run on by the time since it was first read.
+    pub(super) fn now() -> SystemTime {
+        static START: OnceLock<Instant> = OnceLock::new();
+        let since = START.get_or_init(Instant::now).elapsed();
+        match directives().clock {
+            Some(seed) => UNIX_EPOCH + Duration::from_secs(seed) + since,
+            None => SystemTime::now(),
+        }
+    }
+
+    /// Stops at a paused point the first time it is reached: creates the
+    /// file of its name in `HISTOR_FAILPOINT_PAUSE` and waits until it is
+    /// removed. Without the directory, the point aborts.
+    fn pause(marker: &'static str) {
+        static PAUSED: AtomicBool = AtomicBool::new(false);
+        if PAUSED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let name = marker.strip_prefix("histor-failpoint:").unwrap_or(marker);
+        let Some(dir) = std::env::var_os("HISTOR_FAILPOINT_PAUSE") else {
             std::process::abort();
+        };
+        let flag = PathBuf::from(dir).join(name);
+        if std::fs::write(&flag, b"").is_err() {
+            std::process::abort();
+        }
+        while flag.exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Reaches a point: aborts when the directives name it bare, and stops
+    /// when they pause it.
+    pub fn hit(marker: &'static str) {
+        match action(marker) {
+            Some(Action::Abort) => std::process::abort(),
+            Some(Action::Pause) => pause(marker),
+            _ => {}
         }
     }
 
     /// Reaches an I/O point: aborts when named bare, fails with the
-    /// injected error when named with one.
+    /// injected error when named with one, and stops when paused.
     pub fn hit_io(marker: &'static str) -> io::Result<()> {
         match action(marker) {
             Some(Action::Abort) => std::process::abort(),
             Some(Action::Fail(errno)) => Err(io::Error::from_raw_os_error(errno)),
+            Some(Action::Pause) => {
+                pause(marker);
+                Ok(())
+            }
             None => Ok(()),
         }
     }
@@ -192,7 +263,8 @@ mod armed {
         #[test]
         fn directives_name_points_injections_and_a_timer_scale() {
             let d = parse(
-                "admit.after_lock, admit.after_restage=edquot,timers=100,admit.after_head=enospc",
+                "admit.after_lock, admit.after_restage=edquot,timers=100,admit.after_head=enospc,\
+                 receive.after_buffer=pause,clock=1800000000",
             );
             assert_eq!(
                 d.points,
@@ -203,17 +275,20 @@ mod armed {
                         Action::Fail(libc::EDQUOT)
                     ),
                     ("admit.after_head".to_string(), Action::Fail(libc::ENOSPC)),
+                    ("receive.after_buffer".to_string(), Action::Pause),
                 ]
             );
-            assert_eq!(d.timers, 100);
+            assert_eq!((d.timers, d.clock), (100, Some(1_800_000_000)));
             assert_eq!(
                 parse(""),
                 Directives {
                     points: vec![],
-                    timers: 1
+                    timers: 1,
+                    clock: None,
                 }
             );
             assert!(std::panic::catch_unwind(|| parse("admit.after_head=later")).is_err());
+            assert!(std::panic::catch_unwind(|| parse("clock=soon")).is_err());
             assert!(std::panic::catch_unwind(|| parse("timers=0")).is_err());
             assert!(std::panic::catch_unwind(|| parse("admit.after_head_renamed")).is_err());
         }
@@ -268,5 +343,10 @@ mod tests {
         assert!(failpoint_io!("test.unnamed").is_ok());
         assert!(failpoint_io!("test.unnamed" if true).is_ok());
         assert_eq!(scaled(Duration::from_secs(60)), Duration::from_secs(60));
+        let skew = now().duration_since(SystemTime::now()).unwrap_or_default();
+        assert!(
+            skew < Duration::from_secs(1),
+            "an unseeded clock is the system's"
+        );
     }
 }

@@ -2,15 +2,22 @@
 //! home's receiver and, later, the origin's sender. Nothing here writes a
 //! vault's `HEAD`, and only `cli` depends on this module. §AR-replica
 
+pub mod admit_session;
+pub mod control;
 pub mod enroll;
 pub mod epoch;
 pub mod frame;
 pub mod guard;
 pub mod hello;
 pub mod layout;
+pub mod ledger;
+pub mod limits;
+mod need;
 pub mod proto;
 pub mod receive;
+pub mod stage;
 pub mod state_frame;
+mod unit;
 mod verdict;
 
 #[cfg(test)]

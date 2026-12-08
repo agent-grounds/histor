@@ -1,23 +1,28 @@
 //! The receiver's session: the connection's entry, the session lock, the
 //! reclaim of dead sessions' buffers, then the frames. Home answers the
 //! hello with one state frame per offered scope and takes the scopes in
-//! the hello's order, each ended by `next`, until `bye`. Stdout carries
-//! frames only, and a session-level refusal is one scope-less `refused`
-//! frame, sent when the channel allows. Admission is not built yet, so a
-//! scope's units are out of sequence. §FS-replica.4 §FS-replica.1 item 2
+//! the hello's order, each ended by `next`, until `bye`, admitting each
+//! `send` scope's units. Stdout carries frames only, and a session-level
+//! refusal is one scope-less `refused` frame, sent when the channel allows,
+//! and one line of the sessions ledger. §FS-replica.4 §FS-replica.1 item 2
+//! §FS-replica.7 item 2
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 
+use super::admit_session::{self, Session};
+use super::control::Suspension;
 use super::enroll::{Enrollment, Receiver};
 use super::frame::{self, Header, Type};
 use super::guard::{self, Of, Process};
 use super::hello::{Hello, Refusal};
 use super::layout;
-use super::proto::{abort_scope, is_empty, parse, Refused};
+use super::ledger::{self, Event};
+use super::limits::{Budget, Progress};
+use super::proto::{is_empty, parse, Code, Detail, Limit, Refused};
 use super::verdict;
-use crate::model::ids::ScopeId;
 
 /// A session-level refusal or failure: its code, exit 1.
 pub type Failed = &'static str;
@@ -53,10 +58,34 @@ struct Started<'e> {
 fn start<'e>(e: &'e Enrollment, p: &Process) -> Result<Started<'e>, Failed> {
     let entry = e.receiver(p.uid()).ok_or("scope_forbidden")?;
     // The site creates the lock; a missing one is never made here.
-    let lock = guard::open(&entry.session_lock, Of::Lock, p).map_err(|_| "lock_failed")?;
-    lock.try_lock().map_err(|_| "lock_failed")?;
+    let lock = guard::open(&entry.session_lock, Of::Lock, p)
+        .map_err(|_| ())
+        .and_then(|l| l.try_lock().map(|_| l).map_err(|_| ()));
+    let Ok(lock) = lock else {
+        return Err(logged(entry, "lock_failed"));
+    };
     reclaim(&entry.incoming);
     Ok(Started { entry, _lock: lock })
+}
+
+/// Writes a session refusal to the sessions ledger, and returns its code.
+/// §FS-replica.7 item 2
+fn logged(entry: &Receiver, code: Failed) -> Failed {
+    let detail = detail(code);
+    let e = Event::Refused {
+        code: Code::of(code),
+        detail: detail.as_ref(),
+        seq: None,
+    };
+    admit_session::ledger(entry).sessions(&e);
+    code
+}
+
+/// The one typed detail a session refusal carries: a record frame over the
+/// session's `max_record_bytes` is `unit_too_large` with `limit: record`.
+/// §FS-replica.4 item 5
+fn detail(code: Failed) -> Option<Detail> {
+    (code == "unit_too_large").then_some(Detail::Limit(Limit::Record))
 }
 
 /// Removes every session directory under `incoming` whose flock is free:
@@ -92,15 +121,24 @@ pub(super) fn reclaim(incoming: &Path) {
 /// Sends a scope-less `refused` and returns its code. The channel may be
 /// gone, so a failed write changes nothing. §FS-cli.5 item 1
 fn refuse(w: &mut impl Write, code: Failed) -> Failed {
-    let _ = frame::write_json(w, Type::Refused, &Refused::session(code).to_value());
+    let refused = Refused {
+        detail: detail(code),
+        ..Refused::session(code)
+    };
+    let _ = frame::write_json(w, Type::Refused, &refused.to_value());
     let _ = w.flush();
     code
 }
 
 /// Reads the next header and judges its sequence from its type, then its
-/// length, before any payload byte. `None` is end of input.
-/// §FS-replica.4 item 5
-fn next(r: &mut impl Read, allowed: &[Type]) -> Result<Option<Header>, Failed> {
+/// length, before any payload byte: a record over `record`, the session's
+/// `max_record_bytes`, is `unit_too_large`. `None` is end of input.
+/// §FS-replica.4 item 5 §FS-replica.6 item 1
+pub(super) fn next(
+    r: &mut impl Read,
+    allowed: &[Type],
+    record: u64,
+) -> Result<Option<Header>, Failed> {
     let h = match frame::read_header(r) {
         Ok(h) => h,
         Err(frame::Error::End | frame::Error::Truncated) => return Ok(None),
@@ -110,13 +148,15 @@ fn next(r: &mut impl Read, allowed: &[Type]) -> Result<Option<Header>, Failed> {
     if !allowed.contains(&h.kind) {
         return Err("protocol_violation");
     }
-    // No record is in sequence until admission, so the record cap is moot.
-    h.check(0).map_err(|_| "protocol_violation")?;
-    Ok(Some(h))
+    match h.check(record) {
+        Err(_) if h.kind == Type::Record => Err("unit_too_large"),
+        Err(_) => Err("protocol_violation"),
+        Ok(()) => Ok(Some(h)),
+    }
 }
 
 /// A checked header's payload, parsed. `None` is end of input.
-fn payload(r: &mut impl Read, h: &Header) -> Result<Option<serde_json::Value>, Failed> {
+pub(super) fn payload(r: &mut impl Read, h: &Header) -> Result<Option<serde_json::Value>, Failed> {
     match frame::read_payload(r, h) {
         Ok(bytes) => parse(&bytes).map(Some).map_err(|_| "protocol_violation"),
         Err(frame::Error::Io(_)) => Err("io_failed"),
@@ -133,8 +173,20 @@ pub fn run(
     r: &mut impl Read,
     w: &mut impl Write,
 ) -> Result<Summary, Failed> {
+    watched(e, p, r, w, &Progress::new())
+}
+
+/// [`run`], its progress shared with the watchdog `receive` starts.
+/// §FS-replica.13 item 1
+pub fn watched(
+    e: &Enrollment,
+    p: &Process,
+    r: &mut impl Read,
+    w: &mut impl Write,
+    progress: &Arc<Progress>,
+) -> Result<Summary, Failed> {
     let s = start(e, p).map_err(|code| refuse(w, code))?;
-    serve(s.entry, p, r, w)
+    session(s.entry, p, r, w, progress).map_err(|code| refuse(w, logged(s.entry, code)))
 }
 
 /// Serves one session on `r` and `w`, once it has started: the hello, its
@@ -147,7 +199,7 @@ pub(super) fn serve(
     r: &mut impl Read,
     w: &mut impl Write,
 ) -> Result<Summary, Failed> {
-    session(entry, p, r, w).map_err(|code| refuse(w, code))
+    session(entry, p, r, w, &Progress::new()).map_err(|code| refuse(w, logged(entry, code)))
 }
 
 fn session(
@@ -155,9 +207,10 @@ fn session(
     p: &Process,
     r: &mut impl Read,
     w: &mut impl Write,
+    progress: &Arc<Progress>,
 ) -> Result<Summary, Failed> {
     // End of input before the hello is complete is a violation.
-    let h = next(r, &[Type::Hello])?.ok_or("protocol_violation")?;
+    let h = next(r, &[Type::Hello], 0)?.ok_or("protocol_violation")?;
     let bytes = frame::read_payload(r, &h).map_err(|e| match e {
         frame::Error::Io(_) => "io_failed",
         _ => "protocol_violation",
@@ -166,20 +219,46 @@ fn session(
         Refusal::Unsupported => "protocol_unsupported",
         Refusal::Malformed(_) => "protocol_violation",
     })?;
-    let mut unenrolled = 0;
+    let suspended = Suspension::read(&entry.control);
+    let ledger = admit_session::ledger(entry);
+    let (mut unenrolled, mut scopes) = (0, Vec::with_capacity(hello.scopes.len()));
     for o in &hello.scopes {
-        unenrolled += usize::from(entry.row(&o.scope).is_none());
-        let state = verdict::state(entry, p, hello.max_record_bytes, o);
+        let (state, opened) = verdict::state(entry, p, hello.max_record_bytes, o, &suspended);
         frame::write_json(w, Type::State, &state.to_value()).map_err(|_| "io_failed")?;
+        match entry.row(&o.scope) {
+            None => unenrolled += 1,
+            Some(row) => {
+                let e = Event::Offered {
+                    verdict: state.verdict,
+                    code: state.code,
+                    head: state.head.as_ref(),
+                    sticky: o.sticky.as_ref(),
+                };
+                ledger.epoch(&row.id, row.epoch, &e);
+            }
+        }
+        scopes.push((state, opened));
     }
     w.flush().map_err(|_| "io_failed")?;
+    if unenrolled > 0 {
+        let count = unenrolled as u64;
+        ledger.sessions(&Event::Unenrolled { count });
+    }
+    let day = ledger::day(&entry.tree, crate::failpoint::now());
+    let mut s = Session {
+        entry,
+        progress: progress.clone(),
+        budget: Budget::new(entry.limits, day),
+        ledger,
+        max_record: entry.limits.max_record_bytes.min(hello.max_record_bytes),
+    };
     let ended = |ended| Ok(Summary { ended, unenrolled });
-    for o in &hello.scopes {
-        if !scope(r, &o.scope)? {
+    for (state, opened) in scopes {
+        if !admit_session::scope(&mut s, &state, opened, r, w)? {
             return ended(Ended::EndOfInput);
         }
     }
-    match next(r, &[Type::Bye])? {
+    match next(r, &[Type::Bye], 0)? {
         Some(h) => match payload(r, &h)? {
             Some(v) => is_empty(&v)
                 .map_err(|_| "protocol_violation")
@@ -187,24 +266,5 @@ fn session(
             None => ended(Ended::EndOfInput),
         },
         None => ended(Ended::EndOfInput),
-    }
-}
-
-/// Takes one offered scope's frames to its `next`; `false` is end of input.
-/// An `abort` must name the scope, and with no unit in progress discards
-/// nothing. §FS-replica.4 item 4
-fn scope(r: &mut impl Read, id: &ScopeId) -> Result<bool, Failed> {
-    loop {
-        let Some(h) = next(r, &[Type::Next, Type::Abort])? else {
-            return Ok(false);
-        };
-        let Some(v) = payload(r, &h)? else {
-            return Ok(false);
-        };
-        match h.kind {
-            Type::Next => return is_empty(&v).map(|_| true).map_err(|_| "protocol_violation"),
-            _ if abort_scope(&v).ok().as_ref() == Some(id) => {}
-            _ => return Err("protocol_violation"),
-        }
     }
 }

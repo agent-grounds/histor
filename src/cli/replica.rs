@@ -2,15 +2,20 @@
 //! `send`, `status` and `erase-confirm` follow with their slices.
 //! §FS-replica.1 §AR-replica
 
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 
 use super::{ErrorEnv, Global, Outcome};
-use crate::replica::enroll::{self, DEFAULT_PATH};
+use crate::replica::admit_session;
+use crate::replica::enroll::{self, Receiver, DEFAULT_PATH};
 use crate::replica::guard::Process;
-use crate::replica::receive;
+use crate::replica::ledger::Event;
+use crate::replica::limits::{self, Progress, Tracked};
+use crate::replica::proto::Code;
+use crate::replica::{receive, stage};
+use crate::store::canonical;
 
 const OP: &str = "replica";
 
@@ -62,13 +67,38 @@ fn detail(code: &str) -> &'static str {
         "lock_failed" => "the session lock is held or missing",
         "protocol_unsupported" => "the peer speaks another protocol",
         "protocol_violation" => "the peer broke the protocol",
+        "unit_too_large" => "a record is over the session's max_record_bytes",
+        "transport_failed" => "the peer made no progress, or the session reached its deadline",
         _ => "the session failed",
     }
 }
 
-/// Runs `receive`: the umask, then the enrollment, before any frame; then
-/// the session on stdin and stdout. A session refusal exits 1, its reused
-/// `scope_forbidden` included. §FS-replica.1 item 2 §FS-replica.2 §FS-cli.4
+/// What the watchdog does when it cuts the session: a line of the sessions
+/// ledger, one envelope on stderr, and exit 1, with no further frame.
+/// §FS-replica.13 item 1
+fn cut(entry: Option<Receiver>) -> impl FnOnce() + Send + 'static {
+    move || {
+        let code = "transport_failed";
+        if let Some(entry) = entry {
+            let e = Event::Refused {
+                code: Code::of(code),
+                detail: None,
+                seq: None,
+            };
+            admit_session::ledger(&entry).sessions(&e);
+        }
+        let env = ErrorEnv::new(OP, code, detail(code)).with_exit(1);
+        let bytes = canonical::to_bytes(&env.to_value()).unwrap_or_default();
+        let _ = std::io::stderr().write_all(&bytes);
+        std::process::exit(1);
+    }
+}
+
+/// Runs `receive`: the umask, then the enrollment and its entry's devices,
+/// before any frame; then the session on stdin and stdout, watched for
+/// progress. A session refusal exits 1, its reused `scope_forbidden`
+/// included. §FS-replica.1 item 2 §FS-replica.2 §FS-replica.3 item 3
+/// §FS-replica.13 item 1 §FS-cli.4
 fn receive_on(enrollment: &Path, p: &Process) -> Outcome {
     if !p.umask_allows_group_read() {
         let d = "the umask masks group read or search; receive needs one such as 027";
@@ -85,9 +115,22 @@ fn receive_on(enrollment: &Path, p: &Process) -> Outcome {
             return Outcome::refuse(ErrorEnv::new(OP, "usage", d));
         }
     };
-    let mut out = BufWriter::new(std::io::stdout().lock());
-    let mut input = std::io::stdin().lock();
-    match receive::run(&e, p, &mut input, &mut out) {
+    let entry = e.receiver(p.uid()).cloned();
+    if let Some(Err(why)) = entry.as_ref().map(stage::separate) {
+        let d = format!("the enrollment {} is refused: {why}", enrollment.display());
+        return Outcome::refuse(ErrorEnv::new(OP, "usage", d));
+    }
+    let progress = Progress::new();
+    limits::watch(progress.clone(), limits::timers(), cut(entry));
+    let mut out = BufWriter::new(Tracked {
+        inner: std::io::stdout().lock(),
+        progress: progress.clone(),
+    });
+    let mut input = Tracked {
+        inner: std::io::stdin().lock(),
+        progress: progress.clone(),
+    };
+    match receive::watched(&e, p, &mut input, &mut out, &progress) {
         Ok(_) => Outcome::answer(Vec::new()),
         Err(code) => Outcome::refuse(ErrorEnv::new(OP, code, detail(code)).with_exit(1)),
     }

@@ -1,0 +1,223 @@
+//! The home's ledger, `histor.replica.ledger.v1`: canonical lines of at most
+//! 4 KiB, appended `O_APPEND` to one file per epoch vault per UTC month and
+//! a sessions file per tree and month. Lines hold typed ids, heads, counts
+//! and codes only, never a peer's text or an unenrolled scope. It is written
+//! after `HEAD` and at a scope's end, so `HEAD` never depends on it, and a
+//! line that cannot be written changes nothing else. It is an untrusted
+//! report; the day's budget is read back from it. §FS-replica.7
+
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde_json::{json, Map, Value};
+
+use super::hello::Sticky;
+use super::layout;
+use super::limits::Sent;
+use super::proto::{Code, Detail, Head};
+use super::state_frame::Verdict;
+use crate::model::ids::ScopeId;
+use crate::model::trees::parse_decimal;
+use crate::store::canonical;
+use crate::store::safe::{self, Rule};
+use crate::store::vault::Modes;
+
+pub const SCHEMA: &str = "histor.replica.ledger.v1";
+
+/// The longest line, its LF included. §FS-replica.7 item 1
+pub const LINE_CAP: usize = 4096;
+
+/// One line's event and its fields. §FS-replica.7 item 2
+#[derive(Clone, Debug)]
+pub enum Event<'a> {
+    /// An offered enrolled scope: its state frame and the hello's sticky.
+    Offered {
+        verdict: Verdict,
+        code: Option<Code>,
+        head: Option<&'a Head>,
+        sticky: Option<&'a Sticky>,
+    },
+    /// An admitted unit.
+    Unit {
+        head: &'a Head,
+        records: u64,
+        objects: u64,
+        bytes: u64,
+        record_bytes: u64,
+        half: bool,
+    },
+    /// A repair batch that replaced `objects` objects.
+    Repaired { objects: u64 },
+    /// A refusal: of a scope, with the first `seq` of the unit it cut, in
+    /// the epoch's file; of the session, `seq` none, in the sessions file.
+    Refused {
+        code: Code,
+        detail: Option<&'a Detail>,
+        seq: Option<Option<u64>>,
+    },
+    /// How many offered scopes home has not enrolled, named by none.
+    Unenrolled { count: u64 },
+}
+
+fn dec(n: u64) -> Value {
+    Value::from(canonical::decimal(n))
+}
+
+/// The line of `e` at `at`, canonical; `None` past the cap, which no
+/// event's typed fields reach. §FS-replica.7 items 1-2
+pub fn line(at: SystemTime, e: &Event<'_>) -> Option<Vec<u8>> {
+    let (event, fields) = match e {
+        Event::Offered {
+            verdict,
+            code,
+            head,
+            sticky,
+        } => (
+            "offered",
+            json!({
+                "verdict": verdict.as_str(),
+                "code": code.map(Code::to_value),
+                "head": head.map(Head::to_value),
+                "sticky": sticky.map(|s| s.code.to_value()),
+                "fault": sticky.and_then(|s| s.fault.as_ref()).map(|f| f.hex().to_string()),
+            }),
+        ),
+        Event::Unit {
+            head,
+            records,
+            objects,
+            bytes,
+            record_bytes,
+            half,
+        } => (
+            "unit",
+            json!({
+                "head": head.to_value(), "records": dec(*records), "objects": dec(*objects),
+                "bytes": dec(*bytes), "record_bytes": dec(*record_bytes), "half": half,
+            }),
+        ),
+        Event::Repaired { objects } => ("repaired", json!({"objects": dec(*objects)})),
+        Event::Refused { code, detail, seq } => {
+            let mut m = json!({"code": code.to_value(), "detail": detail.map(Detail::to_value)});
+            if let Some(seq) = seq {
+                m["seq"] = seq.map_or(Value::Null, dec);
+            }
+            ("refused", m)
+        }
+        Event::Unenrolled { count } => ("unenrolled", json!({"count": dec(*count)})),
+    };
+    let mut m: Map<String, Value> = fields.as_object().cloned().unwrap_or_default();
+    m.insert("schema".into(), Value::from(SCHEMA));
+    m.insert("at".into(), Value::from(canonical::utc_time(at)));
+    m.insert("event".into(), Value::from(event));
+    let bytes = canonical::to_bytes(&Value::Object(m)).ok()?;
+    (bytes.len() <= LINE_CAP).then_some(bytes)
+}
+
+/// The UTC month `YYYY-MM` of `at`.
+fn month(at: SystemTime) -> String {
+    canonical::utc_time(at)[..7].to_string()
+}
+
+/// Appends one line, creating the file `O_NOFOLLOW` with the replica's
+/// file mode. §FS-replica.7 item 1 §FS-replica.3 item 5
+fn append(path: &Path, line: &[u8]) -> std::io::Result<()> {
+    let mut f = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .mode(Modes::REPLICA.file)
+        .open(path)?;
+    f.write_all(line)
+}
+
+/// A tree's ledger, written at the clock the run reads.
+#[derive(Clone, Debug)]
+pub struct Ledger {
+    pub tree: PathBuf,
+}
+
+impl Ledger {
+    fn write(&self, path: PathBuf, at: SystemTime, e: &Event<'_>) {
+        if let Some(line) = line(at, e) {
+            // A line that cannot be written leaves the rest as it was.
+            let _ = append(&path, &line);
+        }
+    }
+
+    /// A line of one epoch's file. §FS-replica.7 item 1
+    pub fn epoch(&self, scope: &ScopeId, epoch: u64, e: &Event<'_>) {
+        let at = crate::failpoint::now();
+        let path = layout::ledger(&self.tree, scope, epoch, &month(at));
+        self.write(path, at, e);
+    }
+
+    /// A line of the tree's sessions file. §FS-replica.7 item 1
+    pub fn sessions(&self, e: &Event<'_>) {
+        let at = crate::failpoint::now();
+        self.write(layout::sessions_ledger(&self.tree, &month(at)), at, e);
+    }
+}
+
+/// Reads one line of at most [`LINE_CAP`] bytes into `buf`; a longer one is
+/// read to its end and left empty. `false` at the end of the file.
+fn next_line(r: &mut impl BufRead, buf: &mut Vec<u8>) -> bool {
+    buf.clear();
+    let mut over = false;
+    loop {
+        let start = buf.len();
+        match r.by_ref().take(LINE_CAP as u64).read_until(b'\n', buf) {
+            Ok(0) if start == 0 && !over => return false,
+            Ok(0) => return true,
+            Ok(_) if buf.ends_with(b"\n") => {
+                if over {
+                    buf.clear();
+                }
+                return true;
+            }
+            Ok(_) => {
+                over = true;
+                buf.clear();
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+/// What the `unit` lines of the day of `at` spent, over every epoch file of
+/// the tree for its month; any other line, or one that does not parse, adds
+/// nothing. §FS-replica.7 item 3
+pub fn day(tree: &Path, at: SystemTime) -> Sent {
+    let (month, today) = (month(at), canonical::utc_time(at)[..10].to_string());
+    let suffix = format!(".ledger.{month}.jsonl");
+    let mut spent = Sent::default();
+    for entry in fs::read_dir(tree).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(epoch) = name.strip_suffix(&suffix) else {
+            continue;
+        };
+        if layout::parse_epoch_name(epoch).is_none() {
+            continue;
+        }
+        let Ok((file, _)) = safe::open(&entry.path(), Rule::default()) else {
+            continue;
+        };
+        let (mut r, mut buf) = (BufReader::new(file), Vec::new());
+        while next_line(&mut r, &mut buf) {
+            let Ok(v) = canonical::parse(&buf) else {
+                continue;
+            };
+            let on = |k: &str| v.get(k).and_then(Value::as_str);
+            if on("event") != Some("unit") || !on("at").is_some_and(|a| a.starts_with(&today)) {
+                continue;
+            }
+            let n = |k: &str| on(k).and_then(parse_decimal).unwrap_or(0);
+            spent.bytes = spent.bytes.saturating_add(n("bytes"));
+            spent.records = spent.records.saturating_add(n("records"));
+        }
+    }
+    spent
+}

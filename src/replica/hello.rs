@@ -53,6 +53,10 @@ impl FaultId {
     pub fn from_hex(h: &str) -> Option<FaultId> {
         (h.len() == 64 && is_lower_hex(h)).then(|| FaultId(h.to_string()))
     }
+
+    pub fn hex(&self) -> &str {
+        &self.0
+    }
 }
 
 /// `sticky`, `{code, fault}`: the scope's own sticky code or the

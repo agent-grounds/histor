@@ -43,9 +43,10 @@ fn an_unknown_kind_refuses_one_scope_while_a_second_proceeds() {
     assert!(r.stderr.is_empty());
 }
 
-/// §FS-replica.4 item 3: behind, diverged at an equal `seq` and
-/// diverged by home's longer fork, each judged from the live epoch's
-/// vault opened read-only, so the tree is byte for byte as it was.
+/// §FS-replica.4 item 3 §FS-replica.7 item 2: behind, diverged at an
+/// equal `seq` and diverged by home's longer fork, each judged from the
+/// live epoch's vault opened read-only, so the vault is byte for byte as
+/// it was; only the ledger beside it gains one `offered` line a session.
 #[test]
 fn behind_and_diverged_leave_the_tree_unchanged() {
     let h = Home::new("rx-verdict");
@@ -56,7 +57,7 @@ fn behind_and_diverged_leave_the_tree_unchanged() {
     );
     assert_eq!(head(&vault), r2);
     h.enroll(&[&scope]);
-    let before = tree_hash(&h.tree);
+    let before = tree_hash(&vault);
     let other = format!("record:{}", "9".repeat(64));
     for (offer, verdict, fork) in [
         (None, "behind", Value::Null),
@@ -78,7 +79,19 @@ fn behind_and_diverged_leave_the_tree_unchanged() {
         );
         assert_eq!(s["head"], json!({"seq": "2", "head": r2}));
     }
-    assert_eq!(tree_hash(&h.tree), before);
+    assert_eq!(tree_hash(&vault), before);
+    let ledgers: Vec<_> = fs::read_dir(&h.tree)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".ledger."))
+        .collect();
+    assert_eq!(ledgers.len(), 1, "{ledgers:?}");
+    let lines = fs::read_to_string(h.tree.join(&ledgers[0])).unwrap();
+    assert_eq!(
+        lines.lines().filter(|l| l.contains("\"offered\"")).count(),
+        6
+    );
 }
 
 /// §FS-replica.11 item 2: a missing control, a tampered one, one that
