@@ -127,7 +127,7 @@ jobs:
       - name: The measured bound, unisolated
         run: |
           mkdir "$RUNNER_TEMP/bound-tmp"
-          TMPDIR="$RUNNER_TEMP/bound-tmp" cargo test --locked --features replica-proof --test replica -- --unisolated-bound --max-record-bytes 65536 --max-object-bytes 1048576 > "$RUNNER_TEMP/bound.json"
+          TMPDIR="$RUNNER_TEMP/bound-tmp" cargo test --locked --features replica-proof --test replica -- --unisolated-bound --max-record-bytes 65536 --max-object-bytes 1048576 --session-bytes 4194304 > "$RUNNER_TEMP/bound.json"
           cat "$RUNNER_TEMP/bound.json"
-          jq -e '.isolated == false and .failed == [] and .bound.record.measured.wall_ms > 0' "$RUNNER_TEMP/bound.json"
+          jq -e '.isolated == false and .failed == [] and .bound.record.measured.wall_ms > 0 and .bound.unit.measured.wall_ms > 0' "$RUNNER_TEMP/bound.json"
           test -z "$(ls -A "$RUNNER_TEMP/bound-tmp")"

@@ -17,6 +17,7 @@ pub struct Args {
     pub only: Vec<String>,
     pub max_record_bytes: Option<u64>,
     pub max_object_bytes: Option<u64>,
+    pub session_bytes: Option<u64>,
     pub kills: Option<u64>,
     pub seed: Option<u64>,
     /// The span, in ms, the kills' delays are drawn within, in place of
@@ -53,6 +54,7 @@ impl Args {
             "--max-object-bytes",
             self.max_object_bytes.map(|n| n.to_string()),
         );
+        put("--session-bytes", self.session_bytes.map(|n| n.to_string()));
         put("--kills", self.kills.map(|n| n.to_string()));
         put("--seed", self.seed.map(|n| n.to_string()));
         put("--span", self.span.map(|n| n.to_string()));
@@ -82,6 +84,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--only" => a.only.push(it.next().ok_or("--only needs a section")?),
             "--max-record-bytes" => a.max_record_bytes = Some(number(&x, it.next())?),
             "--max-object-bytes" => a.max_object_bytes = Some(number(&x, it.next())?),
+            "--session-bytes" => a.session_bytes = Some(number(&x, it.next())?),
             "--kills" => a.kills = Some(number(&x, it.next())?),
             "--seed" => a.seed = Some(number(&x, it.next())?),
             "--span" => a.span = Some(number(&x, it.next())?),
@@ -103,14 +106,15 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
     if let Some(o) = a.only.iter().find(|o| !SECTIONS.contains(&o.as_str())) {
         return Err(format!("no section is named {o:?}: {SECTIONS:?}"));
     }
-    if a.max_record_bytes == Some(0) || a.max_object_bytes == Some(0) || a.jobs == Some(0) {
+    let limits = [a.max_record_bytes, a.max_object_bytes, a.session_bytes];
+    if limits.contains(&Some(0)) || a.jobs == Some(0) {
         return Err("a limit and --jobs are at least 1".into());
     }
     Ok(a)
 }
 
-/// The unisolated bound's line: both limits, each at least 1, and none of
-/// what only the isolated run reads. §FS-acceptance.7 item 7
+/// The unisolated bound's line: the three limits, each at least 1, and none
+/// of what only the isolated run reads. §FS-acceptance.7 item 7
 fn unisolated(a: Args) -> Result<Args, String> {
     let isolated = [
         ("--manifest", a.manifest.is_some()),
@@ -124,10 +128,11 @@ fn unisolated(a: Args) -> Result<Args, String> {
     if let Some((flag, _)) = isolated.iter().find(|(_, given)| *given) {
         return Err(format!("--unisolated-bound takes no {flag}"));
     }
-    match (a.max_record_bytes, a.max_object_bytes) {
-        (Some(r), Some(o)) if r > 0 && o > 0 => Ok(a),
+    match (a.max_record_bytes, a.max_object_bytes, a.session_bytes) {
+        (Some(r), Some(o), Some(s)) if r > 0 && o > 0 && s > 0 => Ok(a),
         _ => Err(
-            "--unisolated-bound needs --max-record-bytes and --max-object-bytes, each at least 1"
+            "--unisolated-bound needs --max-record-bytes, --max-object-bytes and \
+                  --session-bytes, each at least 1"
                 .into(),
         ),
     }

@@ -1,9 +1,6 @@
 {
   "schema": "histor.replica.manifest.v1",
-  "bound": {
-    "max_record_bytes": 1048576,
-    "max_object_bytes": 268435456
-  },
+  "bound": {"max_record_bytes": 1048576, "max_object_bytes": 268435456, "session_bytes": 67108864},
   "kills": {
     "count": 12,
     "seed": 20261208

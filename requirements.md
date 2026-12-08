@@ -3096,8 +3096,10 @@ nothing in an origin vault. Every example here is synthetic.
    cross its admitted bound: a record past `max_record_bytes` is refused, and
    the origin keeps custody, until the owner enrolls a new measured bound or
    capture changes and is tested. A unit's records are held in memory until
-   its commit, once each, while its objects stream to disk, so the measured
-   bound covers a unit whose records reach `session_bytes`.
+   its commit while its objects stream to disk, so the bound is measured at
+   a `session_bytes` too, with a unit whose records reach it, and the owner
+   enrolls `session_bytes`, like the record and object limits, only at or
+   below the one measured.
 7. A synthetic enrollment of one machine's organization `demo`:
 
    ```toml
@@ -3114,7 +3116,7 @@ nothing in an origin vault. Every example here is synthetic.
    retired = false
    max_object_bytes = 268435456
    max_record_bytes = 1048576
-   session_bytes = 4294967296
+   session_bytes = 536870912
    day_bytes = 8589934592
    day_records = 100000
 
@@ -4624,10 +4626,10 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
    names each case of item 4, in that item's own words, with the tests that
    prove it, every failpoint with the crash that reaches it, the count and
    seed of the random kills, and the limits the bound is measured at unless
-   `--max-record-bytes` and `--max-object-bytes` choose others. Inside the
-   isolation it runs the replica's integration tests, a crash at every
-   failpoint a pipe pair reaches and the random kills, each followed by item
-   3's checks, and the measured bound, whose wall time and peak resident
+   `--max-record-bytes`, `--max-object-bytes` and `--session-bytes` choose
+   others. Inside the isolation it runs the replica's integration tests, a
+   crash at every failpoint a pipe pair reaches and the random kills, each
+   followed by item 3's checks, and the measured bound, whose wall time and peak resident
    memory it reports, as item 7's run reports them. A kill that stops no live process is drawn again. The
    two points no pipe pair reaches are crashed by the integration tests the
    manifest names, each followed by what item 3 asks that applies there: a
@@ -4647,12 +4649,12 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
 7. The same runner measures the bound alone and unisolated, where a home's
    container allows no namespace, so the bound is measured inside the home's
    own limits ([§FS-replica.2](requirements.md#2-enrollment) item 6). It runs as `replica-<hash>
-   --unisolated-bound --max-record-bytes R --max-object-bytes O [--histor
-   FILE] [--seed N] [--work DIR]`, R and O required, no manifest read and no
-   other section run. It makes a scratch directory, mode 0700, a fresh name
-   under the temporary directory or the `--work` that must not exist, and
-   removes it when it ends, pass or fail. The synthetic origin, home and
-   sender, their verifier scripts, the `HOME`, XDG and temporary
+   --unisolated-bound --max-record-bytes R --max-object-bytes O
+   --session-bytes S [--histor FILE] [--seed N] [--work DIR]`, R, O and S
+   required, no manifest read and no other section run. It makes a scratch
+   directory, mode 0700, a fresh name under the temporary directory or the
+   `--work` that must not exist, and removes it when it ends, pass or fail.
+   The synthetic origin, home and sender, their verifier scripts, the `HOME`, XDG and temporary
    directories every process it starts is given, and the pause file all lie
    in it, so it writes nothing outside it; it opens no socket and enters no
    namespace. Before it makes anything it refuses, exit 1 with a message, to
@@ -4661,11 +4663,17 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
    carries no `admit.after_head` failpoint, where its pause waits. It prints
    one `histor.replica.report.v1` document on stdout, the report the
    isolated run writes, with `isolated` false: `passed`, `failed`, and
-   `bound`, which holds `max_record_bytes`, `max_object_bytes`, `record`
-   `{files, record_bytes, measured}` and `object` `{object_bytes,
+   `bound`, which holds `max_record_bytes`, `max_object_bytes`,
+   `session_bytes`, `record` `{files, record_bytes, measured}`, `object`
+   `{object_bytes, measured}` and `unit` `{records, record_bytes,
    measured}`, each `measured` being `{wall_ms, receive_peak_kib,
-   send_peak_kib}`; anything else it says goes to stderr. Isolation is not
-   needed there because this run proves nothing: it judges no answer a
+   send_peak_kib}`; anything else it says goes to stderr. `record` is a
+   unit whose one record nears R and `object` one whose object nears O,
+   each sent by histor's sender under a session that holds it. `unit` is
+   one unit of captures, each within R, whose records with the objects
+   they name reach S, at a home enrolled at R, O and S; histor's sender
+   sends minimal units ([§FS-replica.5](requirements.md#5-commit-units) item 1), so a scripted peer sends it
+   and its `send_peak_kib` is null. Isolation is not needed there because this run proves nothing: it judges no answer a
    hidden original, the network or the host's configuration could make pass
    ([§FS-acceptance.4](requirements.md#4-isolation) item 1), every path it reads or writes is its own, and
    what it yields is a measurement the owner reads before enrolling. Every

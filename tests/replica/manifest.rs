@@ -17,6 +17,7 @@ pub const SCHEMA: &str = "histor.replica.manifest.v1";
 pub struct Manifest {
     pub max_record_bytes: u64,
     pub max_object_bytes: u64,
+    pub session_bytes: u64,
     pub kills: u64,
     pub seed: u64,
     /// Each failpoint and its proof: `crash`, the runner's own, or an
@@ -61,6 +62,7 @@ pub fn read(path: &Path) -> Result<Manifest, String> {
     Ok(Manifest {
         max_record_bytes: number(&v["bound"], "max_record_bytes")?,
         max_object_bytes: number(&v["bound"], "max_object_bytes")?,
+        session_bytes: number(&v["bound"], "session_bytes")?,
         kills: number(&v["kills"], "count")?,
         seed: number(&v["kills"], "seed")?,
         failpoints,

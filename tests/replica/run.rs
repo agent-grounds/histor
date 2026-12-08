@@ -207,8 +207,9 @@ fn sections(args: &Args, m: &Manifest) -> (Vec<Outcome>, Value) {
     if args.runs("bound") {
         let r = args.max_record_bytes.unwrap_or(m.max_record_bytes);
         let o = args.max_object_bytes.unwrap_or(m.max_object_bytes);
-        let name = crate::bound::name(r, o);
-        let measure = move || crate::bound::measure(r, o, seed);
+        let s = args.session_bytes.unwrap_or(m.session_bytes);
+        let name = crate::bound::name(r, o, s);
+        let measure = move || crate::bound::measure(r, o, s, seed);
         bound = alone("bound", name, measure, &mut out).unwrap_or_default();
     }
     (out, bound)

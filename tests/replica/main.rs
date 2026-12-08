@@ -6,9 +6,11 @@
 //! ```text
 //! cargo test --features replica-proof --test replica -- --manifest fixtures/replica/manifest.json
 //!     [--only tests|crash|kills|bound]... [--max-record-bytes N] [--max-object-bytes N]
-//!     [--kills N] [--seed N] [--span MS] [--jobs N] [--work DIR] [--report FILE]
+//!     [--session-bytes N] [--kills N] [--seed N] [--span MS] [--jobs N] [--work DIR]
+//!     [--report FILE]
 //! cargo test --features replica-proof --test replica -- --unisolated-bound
-//!     --max-record-bytes N --max-object-bytes N [--histor FILE] [--seed N] [--work DIR]
+//!     --max-record-bytes N --max-object-bytes N --session-bytes N [--histor FILE]
+//!     [--seed N] [--work DIR]
 //! ```
 //!
 //! The outer process finds a wrapper, `unshare`, else `bwrap`, else fails

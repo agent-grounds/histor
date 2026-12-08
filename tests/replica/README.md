@@ -11,7 +11,8 @@ kills, and the measured admission bound. It is a cargo test target with
 cargo test --features replica-proof --test replica -- --manifest fixtures/replica/manifest.json
 cargo test --features replica-proof --test replica -- --manifest fixtures/replica/manifest.json --only crash
 cargo test --features replica-proof --test replica -- --manifest fixtures/replica/manifest.json \
-    --only bound --max-record-bytes 65536 --max-object-bytes 4194304 --report bound.json
+    --only bound --max-record-bytes 65536 --max-object-bytes 4194304 --session-bytes 16777216 \
+    --report bound.json
 cargo clippy --features replica-proof --test replica -- -D warnings
 ```
 
@@ -36,10 +37,10 @@ cargo test --locked --release --no-run --features replica-proof --test replica \
 #   Executable tests/replica/main.rs (target/replica-proof/release/deps/replica-<hash>)
 # copy that file and target/replica-proof/release/histor into the container, then:
 ./replica-<hash> --unisolated-bound --max-record-bytes 1048576 \
-    --max-object-bytes 268435456 --histor ./histor > bound.json
+    --max-object-bytes 268435456 --session-bytes 536870912 --histor ./histor > bound.json
 ```
 
-Both limits are required; `--seed N` replaces the noise's seed and `--work
+The three limits are required; `--seed N` replaces the noise's seed and `--work
 DIR` names the scratch directory, which must not exist. No manifest is read
 and no other section runs. Before it makes anything the run refuses, exit 1,
 root or any effective capability, a umask that masks group read or search,
@@ -83,9 +84,12 @@ those tests would run.
 
 `fixtures/replica/manifest.json` (`histor.replica.manifest.v1`) states:
 
-- `bound`: the `max_record_bytes` and `max_object_bytes` the bound is
-  measured at unless the command line chooses others. The defaults are the
-  enrollment the spec gives as its example, 1 MiB and 256 MiB.
+- `bound`: the `max_record_bytes`, `max_object_bytes` and `session_bytes`
+  the bound is measured at unless the command line chooses others. The
+  record and object limits are the enrollment the spec gives as its
+  example, 1 MiB and 256 MiB; the session is 64 MiB, so the run's own
+  measure of a unit that reaches it stays cheap, and a home measures the
+  `session_bytes` it enrolls unisolated.
 - `kills`: the count and seed of the random kills.
 - `failpoints`: every point the build declares, each with `crash`, the
   runner's own crash there, or the integration test that crashes there.
@@ -118,9 +122,12 @@ fails the run before anything runs.
   after its `HEAD`, is made directly: `index/head` withdrawn and its line
   left staged in the vault's `tmp/`.
 - `bound`, last and alone: a unit whose one record nears `max_record_bytes`
-  and one whose object nears `max_object_bytes`, each paused at its `HEAD`.
-  The report, `isolated` true, records the wall time to there and both
-  sides' peak resident memory.
+  and one whose object nears `max_object_bytes`, then, at a home enrolled at
+  `session_bytes`, one unit of captures whose records together reach it,
+  which a scripted peer sends because histor's sender sends minimal units:
+  home holds a unit's records in memory until its commit. Each is paused at
+  its `HEAD`. The report, `isolated` true, records the wall time to there
+  and the peak resident memory of both sides, the scripted peer's null.
 
 After every crash and kill [§FS-acceptance.7](../../requirements.md#7-the-replicas-proof) item 3: `verify`, run as an audit
 runs it with the scope's `[replica]` table and its control, has only

@@ -21,7 +21,7 @@ session_lock = "/run/lock/replica-demo-m1.lock"
 retired = false
 max_object_bytes = 268435456
 max_record_bytes = 1048576
-session_bytes = 4294967296
+session_bytes = 536870912
 day_bytes = 8589934592
 day_records = 100000
 
@@ -44,7 +44,7 @@ fn the_synthetic_enrollment_reads() {
         ("replica-m1-demo", "demo")
     );
     assert_eq!(r.limits.max_record_bytes, 1 << 20);
-    assert_eq!(r.limits.session_bytes, 4294967296);
+    assert_eq!(r.limits.session_bytes, 536870912);
     assert!(!r.allow_same_device);
     let id = ScopeId::from_hex("0123456789abcdef0123456789abcdef").unwrap();
     let row = r.row(&id).unwrap();

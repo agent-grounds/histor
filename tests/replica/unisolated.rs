@@ -138,18 +138,19 @@ fn measured(args: &Args, histor: PathBuf, work: &Path) -> Value {
     fs::create_dir(work.join("scripts")).unwrap();
     SCRIPTS.set(work.join("scripts")).unwrap();
     HISTOR.set(histor).unwrap();
-    let (r, o) = (
+    let (r, o, s) = (
         args.max_record_bytes.unwrap(),
         args.max_object_bytes.unwrap(),
+        args.session_bytes.unwrap(),
     );
     let seed = args.seed.unwrap_or(SEED);
     eprintln!("replica: the bound, unisolated, in {}", work.display());
     pool::hook();
-    let (bound, failed) = match pool::caught(|| crate::bound::measure(r, o, seed)) {
+    let (bound, failed) = match pool::caught(|| crate::bound::measure(r, o, s, seed)) {
         Ok(bound) => (bound, vec![]),
         Err(why) => {
-            eprintln!("FAILED {}: {why}", crate::bound::name(r, o));
-            (Value::Null, vec![crate::bound::name(r, o)])
+            eprintln!("FAILED {}: {why}", crate::bound::name(r, o, s));
+            (Value::Null, vec![crate::bound::name(r, o, s)])
         }
     };
     let _ = std::panic::take_hook();
