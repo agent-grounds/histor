@@ -15,9 +15,9 @@ crashed leaves a record with no id. Such records are common, hundreds on one
 workstation, and every one of them was silent: the session was never named,
 so nothing was held and no row said so, and a root whose other sessions were
 all held answered `complete` under a policy that requires
-`accounting-transcripts`. The session existed and its transcript is the
-evidence of what the agent did, so its absence is a gap like a transcript
-that cannot be located ([§DF-unlocated-session-is-reported](unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate)).
+`accounting-transcripts`. The record is rhei's word that it ran an agent,
+and the session's transcript is the evidence of what the agent did, so its
+absence is a gap like a transcript that cannot be located ([§DF-unlocated-session-is-reported](unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate)).
 Grading is per subject ([§DF-coverage-per-subject](coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject)), so the gap needs a
 subject of its own; the invocation is that subject, and the record's file
 name names it. The file name is unique within the root, always present and
@@ -36,4 +36,10 @@ histor: decoding harness output is praktor's
 ([§FS-sources.4](../../../requirements.md#4-decoding-is-not-histors)), and rhei, which writes the record, is the
 place that can name the session from the harness's first line. Treating
 every harness as session-bearing was rejected: a program or an unknown agent
-names no session by design, and a gap for it could never close.
+names no session by design, and a gap for it could never close. Telling
+apart a record whose launcher refused before any harness started, by its
+duration, its exit code or its log, was rejected: each is a guess or a
+decoding of harness output, and such a record reads exactly as an attempt
+killed in its first second. Its gap does not close; the one who knows no
+session ran is the writer of the record, so the remedy is there: no agent
+invocation recorded for a launcher that started no harness.
