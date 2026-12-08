@@ -3,11 +3,11 @@
 //! whether the scope holds its own `origin_rewritten` or
 //! `replica_home_regressed` from an earlier run, or the organization is
 //! sticky, an id of the receipted range is answered `gone` with no object
-//! byte. A scope whose origin was rewritten is judged by its carried set
-//! alone, so nothing a forked chain shows makes home's request a fault;
-//! for the others a request item 5 forbids still ends the session and
-//! records a fault, chained to the one before, while the scope's own code
-//! stays its result.
+//! byte. A scope whose origin was rewritten, a regressed one included, is
+//! judged by its carried set alone, so nothing a forked chain shows makes
+//! home's request a fault; for the others a request item 5 forbids still
+//! ends the session and records a fault, chained to the one before, while
+//! the scope's own code stays its result.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -83,6 +83,39 @@ fn a_rewritten_scope_answers_every_repair_id_gone_with_no_fault() {
         (&json!("rewritten"), &json!("origin_rewritten"))
     );
     assert_eq!(faults(&o), Vec::<Value>::new(), "no fault");
+}
+
+/// A scope regressed in an earlier run whose origin is then forked above
+/// its receipt takes `origin_rewritten` in its regression's place, so the
+/// rewrite is said, and is judged by its carried set alone: an id the fork
+/// names only past the offer is `gone` and no fault. The receipt stays as
+/// the regression's evidence. §FS-replica.9 items 4-5 §FS-replica.13 item 6
+#[test]
+fn a_regressed_scope_found_rewritten_says_so_and_makes_no_fault() {
+    let (o, r1) = receipted("sticky-regressed-fork");
+    assert_eq!(quiet(&o, "send", Value::Null).0, 1);
+    append(&o.vault, &[WORK_A], Some(b"two\n"));
+    failed_run(&o, &[]);
+    let fork = write_record(&o.vault, &r1, &[WORK_B], Some(&put_object(&o.vault, HELD)));
+    set_head(&o.vault, &fork);
+    let (mut p, hello) = repairing(&o, &r1);
+    let sticky = json!({"code": "origin_rewritten", "fault": null});
+    assert_eq!(hello["sticky"], sticky);
+    p.send(NEED, &json!({ "ids": [id(HELD)] }));
+    assert_eq!(p.answer(), Sent::Gone(id(HELD)));
+    p.send(NEED, &json!({"ids": []}));
+    p.expect(NEXT);
+    p.expect(BYE);
+    assert_eq!(p.finish().0, 1);
+    let r = o.logged().remove(0);
+    assert_eq!(
+        (&r["status"], &r["code"]),
+        (&json!("rewritten"), &json!("origin_rewritten"))
+    );
+    assert_eq!(faults(&o), Vec::<Value>::new(), "no fault");
+    let stored = o.stored();
+    assert_eq!(stored["sticky"], json!({"code": "origin_rewritten"}));
+    assert_eq!(stored["receipt"], head_of(1, &r1), "the evidence stays");
 }
 
 /// A scope regressed in an earlier run answers a receipted id `gone`; a

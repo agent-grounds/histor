@@ -25,6 +25,9 @@ pub struct Scope<'c> {
     /// The chain at the cut, when the vault could be read and its genesis
     /// is the configured id.
     pub chain: Option<Chain>,
+    /// Whether this run found the chain left what was observed or the
+    /// receipt, whichever code the scope ends with. §FS-replica.9 items 4-5
+    pub forked: bool,
     pub eligible: Option<Head>,
     pub offer: Option<Head>,
     pub ended: Option<Ended>,
@@ -46,11 +49,13 @@ impl Scope<'_> {
         code.is_some_and(|c| STICKY.contains(&c))
     }
 
-    /// Whether the sender holds the scope's origin rewritten: its chain then
-    /// says nothing of what home holds. §FS-replica.9 items 4-5
+    /// Whether the sender holds the scope's origin rewritten, found so by
+    /// this run or stored: its chain then says nothing of what home holds.
+    /// §FS-replica.9 items 4-5
     pub fn rewritten(&self) -> bool {
         let rewritten = Some("origin_rewritten");
-        self.ended.as_ref().and_then(|e| e.code) == rewritten
+        self.forked
+            || self.ended.as_ref().and_then(|e| e.code) == rewritten
             || self.state.as_ref().and_then(|s| s.sticky) == rewritten
     }
 
@@ -103,6 +108,7 @@ pub fn prepare<'c>(
         origin: Origin::new(&row.vault, config.origin_uid, config.max_record_bytes),
         state: dir.scope(&row.id).ok(),
         chain: None,
+        forked: false,
         eligible: None,
         offer: None,
         ended: None,
@@ -126,6 +132,7 @@ pub fn prepare<'c>(
                 }) => {
                     s.eligible = eligible;
                     if let Some(truncated) = rewritten {
+                        s.forked = true;
                         s.ended = Some(Fault::Rewritten { truncated }.ended());
                         stick(&mut s, dir);
                     }
@@ -135,9 +142,7 @@ pub fn prepare<'c>(
         }
     }
     match (own, org) {
-        (Some(code), _) if s.ended.as_ref().and_then(|e| e.code) != Some(code) => {
-            s.ended = Some(Ended::code(code, None));
-        }
+        (Some(code), _) if !s.own() => s.ended = Some(Ended::code(code, None)),
         (None, Some((code, _))) if s.ended.is_none() => s.ended = Some(Ended::code(code, None)),
         _ => {}
     }
@@ -168,21 +173,34 @@ pub fn observe(row: &Row, config: &Config, dir: &StateDir, hold: Duration) {
     };
     let receipt = state.receipt.clone();
     let found = hold::observe(dir, &row.id, &chain, receipt.as_ref(), (hold, seen()));
-    if found.is_ok_and(|s| s.rewritten.is_some()) && state.sticky.is_none() {
+    if found.is_ok_and(|s| s.rewritten.is_some()) && takes("origin_rewritten", state.sticky) {
         state.sticky = Some("origin_rewritten");
         let _ = dir.store(&row.id, &state);
     }
 }
 
+/// Whether `code` takes a scope's sticky slot from `held`: an empty slot
+/// takes any, and `origin_rewritten` takes `replica_home_regressed`'s, so a
+/// rewrite found on a regressed scope is said. §FS-replica.13 item 6
+fn takes(code: &str, held: Option<&str>) -> bool {
+    match held {
+        None => true,
+        Some(h) => h != code && code == "origin_rewritten",
+    }
+}
+
 /// Stores the code that ended `s` as its own sticky code, when it is one
-/// that sticks and the scope has none yet. §FS-replica.13 item 6
+/// that sticks and [`takes`] the scope's slot; one that cannot be stored
+/// leaves the slot as it was and ends the scope `io_failed`.
+/// §FS-replica.13 item 6
 pub fn stick(s: &mut Scope, dir: &StateDir) {
     let code = s.ended.as_ref().and_then(|e| e.code);
     let code = code.filter(|c| STICKY.contains(c));
     if let (Some(state), Some(c)) = (s.state.as_mut(), code) {
-        if state.sticky.is_none() {
-            state.sticky = Some(c);
+        if takes(c, state.sticky) {
+            let held = state.sticky.replace(c);
             if dir.store(&s.row.id, state).is_err() {
+                state.sticky = held;
                 s.ended = Some(Ended::code("io_failed", None));
             }
         }
