@@ -318,13 +318,17 @@ smallest surface. [§DF-replica-verb](docs/decisions/functional/replica-verb.md#
 
 `begin` with a command passes its child's exit through instead ([§FS-begin.6](requirements.md#6-exit-codes)).
 
-`replica send` exits 0 only if every scope ends `sent`, `noop` or `held`, and
-1 otherwise. `replica receive` exits 0 after `bye`, or at the end of input
-that follows the hello; 1 when a session-level refusal or failure ends it; and
-2 for usage. A replica outcome that reuses a code this table gives exit 2
-still exits 1: send's per-scope `identity_conflict` goes only into that
-scope's `histor.replica.result.v1` and the process exits 1, and receive's
-session `refused{scope_forbidden}` for a retired or unknown uid exits 1.
+`replica send` exits 0 only if every scope ends `sent`, `noop` or `held`, 2
+for a usage error or a `--scope` that names no configuration row
+(`scope_unknown`), and 1 otherwise; `replica status` exits 2 for the same
+two. `replica receive` exits 0 after `bye`, or at the end of input that
+follows the hello; 1 when a session-level refusal or failure ends it; and 2
+for usage. A replica outcome that reuses a code this table gives exit 2
+still exits 1, except a usage error, that `scope_unknown` and
+erase-confirm's `selector_invalid`, which exit 2: send's per-scope
+`identity_conflict` goes only into that scope's `histor.replica.result.v1`
+and the process exits 1, and receive's session `refused{scope_forbidden}`
+for a retired or unknown uid exits 1.
 [§FS-replica.14](requirements.md#14-refusals-and-error-codes)
 
 ### 5. The store is never silent about a change
@@ -3106,13 +3110,15 @@ nothing in an origin vault. Every example here is synthetic.
    ([§FS-replica.8](requirements.md#8-repair) item 1); and `suspend/` ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 5).
    `<organization>` is the entry's `organization`. The receiver opens each
    file `O_NOFOLLOW|O_NONBLOCK` and requires, by `fstat`, a regular file with
-   one link, not owned by the receiving uid and writable by its owner alone,
-   then reads it capped: 1 MiB for a repair list, 512 KiB for a control
-   record, 64 KiB for an acknowledgement or a resume record, and 8 KiB for a
-   signature. It reads at most 1024 acknowledgements and 256 suspension
-   entries. A control record that fails this is `epoch_control_invalid`; an
-   acknowledgement, a resume record or a repair list that fails it is passed
-   over, and the session goes on.
+   one link, not owned by the receiving uid and writable by its owner alone;
+   as for the enrollment ([§FS-replica.2](requirements.md#2-enrollment) item 2), only a `failpoints` test build
+   also accepts a file of mode 0444 that the receiving uid owns, for the
+   isolated proof. It then reads the file capped: 1 MiB for a repair list,
+   512 KiB for a control record, 64 KiB for an acknowledgement or a resume
+   record, and 8 KiB for a signature. It reads at most 1024 acknowledgements
+   and 256 suspension entries. A control record that fails this is
+   `epoch_control_invalid`; an acknowledgement, a resume record or a repair
+   list that fails it is passed over, and the session goes on.
 7. A snapshot taken during a session can retain that session's refused bytes
    if its buffers are snapshotted. Unsnapshotted `.incoming` closes that
    transport-buffer gap; a snapshot of `V/tmp/` or uncommitted publications
@@ -3135,11 +3141,11 @@ nothing in an origin vault. Every example here is synthetic.
    | Type | Frame | From | Payload |
    |---|---|---|---|
    | `01` | hello | sender | `{schema, protocol, histor, record_schema, max_record_bytes, scopes, acked}` (item 2) |
-   | `02` | state | home | `{scope, epoch, verdict, code, head, fork_seq, session_bytes, repair, acks, resume, control}`, one per offered scope (item 3) |
+   | `02` | state | home | `{scope, epoch, verdict, code, head, fork_seq, max_record_bytes, max_object_bytes, session_bytes, repair, acks, resume, control}`, one per offered scope (item 3) |
    | `03` | record | sender | one record's canonical bytes, at most the session's `max_record_bytes` |
    | `04` | need | home | `{ids}`: at most 4096 sorted object ids; an empty `ids` ends the requests |
    | `05` | object | sender | `{id, size}`, followed by data frames |
-   | `06` | gone | sender | `{id}`: a needed object the unit's own erasure withholds |
+   | `06` | gone | sender | `{id}`: a needed object the sender sends no byte of: one the unit's own erasure withholds, or a repair id it does not serve ([§FS-replica.8](requirements.md#8-repair) item 2) |
    | `07` | commit | sender | `{}`: ends a unit |
    | `08` | receipt | home | `{scope, epoch, head}`: the unit's new head |
    | `09` | refused | home | `{scope, code, detail}`; a null `scope` ends the session |
@@ -3163,14 +3169,17 @@ nothing in an origin vault. Every example here is synthetic.
    - `offer` is the head through which the sender offers records: the later
      of its eligible head and its stored receipt, or null when it has neither
      ([§FS-replica.9](requirements.md#9-the-sender) item 3);
-   - `sticky` is null or `{code, fault}`, with a null `fault` for a scope's
-     own sticky code ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
+   - `sticky` is null or `{code, fault}`: `code` is the scope's own sticky
+     code, or the organization fault's when the scope has none, and `fault`
+     the organization's fault id, null when only the scope's code holds
+     ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
    - `kinds` is the sorted record kinds of the scope's records past the
      receipt through the offer.
 
    Each entry of `acked` is `{scope, epoch, intent}`, an acknowledgement the
-   sender verified and stored ([§FS-replica.10](requirements.md#10-erasure-at-home)). The hello carries no scope
-   name and no keep status. At most 256 scopes and 1024 acknowledgements.
+   sender verified and stored and has on its `echo` list ([§FS-replica.10](requirements.md#10-erasure-at-home)
+   item 6). The hello carries no scope name and no keep status. At most 256
+   scopes and 1024 acknowledgements.
 3. Home answers the hello with one state frame per offered scope, in the
    hello's order, before any unit. `epoch` is the enrolled live epoch and
    `head` home's head in it, null while its vault does not exist. `verdict`,
@@ -3190,20 +3199,24 @@ nothing in an origin vault. Every example here is synthetic.
      `home_suspended`, `protocol_unsupported` for a kind in `kinds` that home
      does not know, or the finding code of a view home could not build.
 
-   `code` and `fork_seq` are null otherwise. `session_bytes` is the enrolled
-   session budget, against which the sender sizes each unit before its first
+   `code` and `fork_seq` are null otherwise. The limits are the session's:
+   `max_record_bytes` the smaller of the enrolled and the hello's
+   ([§FS-replica.6](requirements.md#6-admission) item 1), and `max_object_bytes` and `session_bytes` the
+   enrolled ones, against which the sender sizes each unit before its first
    object byte ([§FS-replica.5](requirements.md#5-commit-units) item 4). `repair` is `true` when home
    opens the scope with repair pages ([§FS-replica.8](requirements.md#8-repair)). `acks` holds at most 256
-   relayed acknowledgements of the scope and its live epoch, as many as keep
-   the frame within its cap, and none when `control` is attached; the rest
-   follow in later sessions. `resume` is the relayed resume record, in the
+   relayed acknowledgements of the scope's live and frozen epochs, as many as
+   keep the frame within its cap, and none when `control` is attached; the
+   rest follow in later sessions. `resume` is the relayed resume record, in the
    session's first state frame only, or null; and `control` is the live
    epoch's relayed control record when `code` is `epoch_unaccepted`, else
    null.
 4. After the state frames the sender takes the offered scopes in the hello's
    order and ends each with `next`, even one it sends nothing for; `bye`
    follows the last. A scope whose `repair` is `true` opens with home's repair
-   pages ([§FS-replica.8](requirements.md#8-repair) item 2). Then a `send` scope's units follow. A unit
+   pages, which the sender answers to home's empty page even for a scope it
+   refuses or holds sticky ([§FS-replica.8](requirements.md#8-repair) item 2). Then a `send` scope's units
+   follow, unless the sender refuses the scope or holds it sticky. A unit
    ([§FS-replica.5](requirements.md#5-commit-units)) is its record frames in `seq` order, then need pages,
    each id answered with an object frame and its data or with `gone`, until
    home's empty page, then `commit`, which home answers with a receipt or a
@@ -3240,11 +3253,12 @@ nothing in an origin vault. Every example here is synthetic.
 3. A unit is eligible only when every record in it has passed the hold
    ([§FS-replica.9](requirements.md#9-the-sender) item 3).
 4. Before the first object byte, a bounded pass decodes, hashes and sizes
-   each object, and the limits are checked: a record over the session's
-   `max_record_bytes`, an object over `max_object_bytes`, or a unit whose
-   records and objects together exceed the `session_bytes` of home's state
-   frame, which no session could carry, is `unit_too_large` with its
-   `limit`, reported on every run and never retried as transient. Home
+   each object, and the limits of home's state frame ([§FS-replica.4](requirements.md#4-protocol) item 3)
+   are checked: a record over its `max_record_bytes`, an object over the
+   smaller of its `max_object_bytes` and the sender's own, or a unit whose
+   records and objects together exceed its `session_bytes`, which no session
+   could carry, is `unit_too_large` with its `limit`, reported on every run
+   and never retried as transient. Home
    checks the same as each object header arrives ([§FS-replica.6](requirements.md#6-admission) item 4), and
    refuses as `budget_exceeded` a unit that exceeds only what is left of the
    session's or the day's budget. The second pass streams and hashes again;
@@ -3349,8 +3363,12 @@ nothing in an origin vault. Every example here is synthetic.
    - `repaired`, one per repair batch that replaced an object, with its
      `objects` count;
    - `erase_confirmed`, one per confirmation, with its `intent`;
-   - in the sessions file, `refused`, a session refusal with its `code`, and
-     `unenrolled`, the `count` of unenrolled scopes a hello offered.
+   - `refused`, one per refusal: in the epoch's file, a `refused` frame that
+     names the scope, with its `code`, its typed `detail` and `seq`, the
+     first record's of the unit it cut, or null when it cut none; in the
+     sessions file, a session refusal with its `code` and `detail`;
+   - in the sessions file, `unenrolled`, the `count` of unenrolled scopes a
+     hello offered.
 
    Ids, heads, counts and codes are typed as on the wire
    ([§FS-replica.4](requirements.md#4-protocol) item 1). A line holds no free text, no peer text and no
@@ -3383,7 +3401,12 @@ nothing in an origin vault. Every example here is synthetic.
    records is repaired this way too. An erased or carried id is never asked
    for: home leaves one the list names out of its pages, and refuses an
    object frame for one `erased` before any byte is buffered or the store is
-   called.
+   called. A `gone` replaces nothing. The sender has judged every state frame
+   before the first repair page, and it serves a repair id only as
+   [§FS-replica.9](requirements.md#9-the-sender) item 5 allows. For a scope it refuses, one whose state frame
+   it judged a failure there included, or while the scope or its
+   organization is sticky ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), it answers every repair id
+   `gone`, sends no object byte and judges none of those requests.
 3. Each replacement is hashed, re-staged and published in place of the
    missing or corrupt copy under the bounded lock, through the store's
    repair entry, as soon as its data is complete. It appends no record and
@@ -3458,18 +3481,27 @@ nothing in an origin vault. Every example here is synthetic.
    chain at the cut, in this order. A home `head` below the stored receipt's
    `seq`, or null while there is a receipt, is `replica_home_regressed`. A
    `diverged` verdict, or a `head` whose record is not the origin's at its
-   `seq`, is `replica_diverged`. A `head` past the origin's head, home holding
-   records the origin lacks, is `replica_behind`. A `head` past the receipt and on the origin's chain is a
-   lost receipt: the sender stores it as its receipt and sends from it
-   whatever the hold has released past it, nothing when the offer is not
-   past it. The receipted range is the records at or below the receipt. Home
-   may ask, in a unit's need pages, only for objects the unit's records name,
-   and is answered `gone` for one the unit's own erasure withholds; in repair
-   pages, only for objects a record of the receipted range names; and never
-   for a target of an erasure in the receipted range or a carried id. Any
-   other request, or a frame outside the protocol, is `replica_refused` with
-   detail `protocol_violation`, and the session ends; a code the sender does
-   not know is reported as `replica_refused`. Home's bytes are never echoed.
+   `seq`, is `replica_diverged`. A `head` past the offer, or any `head` while
+   the offer is null, is `replica_behind`: home holds records the origin
+   lacks or the hold has not released. A `head` past the receipt, at or below
+   the offer and on the origin's chain, is a lost receipt: the sender stores
+   it as its receipt and sends from it whatever the hold has released past
+   it. So home's word never moves the receipt past the offer.
+
+   The receipted range is the records at or below the receipt. Home may ask,
+   in a unit's need pages, only for objects the unit's records name, and is
+   answered `gone` for one the unit's own erasure withholds; in repair pages,
+   only for objects a record of the receipted range names; and never for held
+   bytes, an object that only records past the offer name, for a target of an
+   erasure in the receipted range, or for a carried id. Any other request, or
+   a frame outside the protocol, is `replica_refused` with detail
+   `protocol_violation`, and the session ends; a code the sender does not
+   know is reported as `replica_refused`. A repair id that an erasure of the
+   sender's chain past the receipt withholds, an intent alone included, is
+   answered `gone`, never with data: home cannot know that erasure yet, and
+   the sender computes the erasures afresh from the cut and re-reads `HEAD`
+   before each repair object, as before a unit's ([§FS-replica.5](requirements.md#5-commit-units) item 2). Home's
+   bytes are never echoed.
 6. **State.** The state directory lies outside any home directory, is owned
    by the sender's uid with mode 0755 and files 0644, and is refused when
    group- or world-writable; no key is ever in it. It holds:
@@ -3478,8 +3510,10 @@ nothing in an origin vault. Every example here is synthetic.
      scope's own sticky `{code}`; `intents`, each erase-intent a receipt
      covered, as `{epoch, intent, targets_digest, sent_at, ack}`, with `ack`
      null until a verified acknowledgement and then `{snapshot, verified_at}`;
-     and `capacity`, `{record_bytes, policy}`, the largest record sent and
-     the policy id home last refused as unpinned, or null;
+     `echo`, the `{epoch, intent}` of each verified acknowledgement the next
+     hello echoes ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6); and `capacity`,
+     `{record_bytes, policy}`, the largest record sent and the policy id home
+     last refused as unpinned, or null;
    - `scopes/<id>/observations.json`, the observations of item 3, and
      `scopes/<id>/evidence/`, the observations and records an accepted epoch
      moved aside ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 3);
@@ -3487,8 +3521,9 @@ nothing in an origin vault. Every example here is synthetic.
      record, whose `carried` is the scope's carried set;
    - `fault.json` while the organization is sticky: its canonical fault
      entry `{organization, cause, scope, epoch, at}`, where `cause` is
-     `request`, a request item 5 forbids, or `ack` or `control`, the kind of
-     statement that failed; its SHA-256 is the `fault` id
+     `request`, a request item 5 forbids, `ack`, an acknowledgement whose
+     signature failed, or `control`, a control record that failed its
+     signature or bindings; its SHA-256 is the `fault` id
      ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6);
    - `log.jsonl`, one canonical line per scope per run, `{at, result}`, the
      run's start and the `histor.replica.result.v1` it reached;
@@ -3569,22 +3604,30 @@ nothing in an origin vault. Every example here is synthetic.
    `<control>/acks/<scope_id>.e<N>.<intent hex>.json`. It attests that the
    live replica no longer holds the targets, not that snapshots or backups
    have expired.
-5. Home relays each acknowledgement and its signature verbatim in the
-   matching scope's state frame until a hello echoes it
-   ([§FS-replica.4](requirements.md#4-protocol) item 3), and appends each echoed intent id, one 64-hex id a
-   line, to `<scope_id>.e<N>.acked`, whose acknowledgements it relays no
-   more. It never verifies, makes or acts on one.
+5. Home relays each acknowledgement of a live or frozen epoch, with its
+   signature, verbatim in the matching scope's state frame until a hello
+   echoes it ([§FS-replica.4](requirements.md#4-protocol) item 3), and appends each echoed intent id, one
+   64-hex id a line, to the `<scope_id>.e<N>.acked` of the acknowledgement's
+   epoch N, whose acknowledgements it relays no more. It never verifies,
+   makes or acts on one.
 6. The sender writes the statement and signature privately in its state
    directory ([§FS-replica.9](requirements.md#9-the-sender) item 6) and runs `ack_verifier` on them as
    [§FS-replica.2](requirements.md#2-enrollment) item 4 says. It then requires the exact shape,
-   its configured scope id, its accepted epoch, an intent it sent at or below
-   its receipt, a matching `targets_digest` and the `live_removed` milestone,
-   and stores the acknowledgement, keyed by epoch and intent, before it
+   its configured scope id, an entry of its `intents` with the statement's
+   `epoch` and `intent`, which a receipt of that epoch covered, the entry's
+   `targets_digest` and the `live_removed` milestone, and stores the
+   acknowledgement in that entry, keyed by epoch and intent, before it
    echoes it. Anything else is neither counted nor echoed and adds to
-   `acks_rejected`; a bad signature is an organization fault
-   ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6). An intent whose targets are all carried into a
-   new epoch is not held by it, and status shows the old epoch's
-   acknowledgement. [§DF-replica-signed-ack](docs/decisions/functional/replica-signed-ack.md#df-replica-signed-ack-an-erasure-reaches-home-only-by-a-signed-acknowledgement-the-sender-verifies)
+   `acks_rejected`; a bad signature is also an organization fault
+   ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6), and a failed binding is not. Each acknowledgement that
+   passes, one it stored before included, joins the scope's `echo` list
+   ([§FS-replica.9](requirements.md#9-the-sender) item 6). The next hello echoes the lists' entries, at most
+   1024, and an entry leaves its list once a hello that carries it is sent,
+   so the rest wait for a later hello and one home relays again is echoed
+   again. An acknowledgement of a frozen epoch binds to that epoch's entry,
+   since accepting a new epoch keeps `intents`. An intent whose targets are
+   all carried into a new epoch is not held by it, and status shows the old
+   epoch's acknowledgement. [§DF-replica-signed-ack](docs/decisions/functional/replica-signed-ack.md#df-replica-signed-ack-an-erasure-reaches-home-only-by-a-signed-acknowledgement-the-sender-verifies)
 
 ### 11. Recovery epochs and control records
 
@@ -3637,8 +3680,9 @@ forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/function
    chain through the receipt. It then accepts in band, with no command, in one
    durable transition: the new epoch, a cleared receipt, off-chain
    observations moved to evidence, sticky codes cleared, the carried set
-   adopted and the record kept. The owner's signature is the explicit act. A
-   failed check changes nothing and is an organization fault.
+   adopted, `intents` kept with their epochs, and the record kept. The
+   owner's signature is the explicit act. A failed check changes nothing and
+   is an organization fault.
 4. Only an accepted epoch record clears `origin_rewritten` or
    `replica_home_regressed`.
 5. A reader learns that a vault is a replica epoch from its scope file's
@@ -3704,18 +3748,31 @@ remains off.
    is deleted. The host writes and removes the entries.
 6. The sender suspends what it can observe. `origin_rewritten` and
    `replica_home_regressed` stick to their scope until an accepted epoch
-   ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 4). An acknowledgement or control record that fails its
-   signature or bindings, or a request from home that [§FS-replica.9](requirements.md#9-the-sender) item 5
-   forbids, sticks to the organization: the sender records a canonical fault
-   entry ([§FS-replica.9](requirements.md#9-the-sender) item 6), whose SHA-256 is its `fault` id. Only a
+   ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 4). An acknowledgement that fails its signature
+   ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6), a control record that fails its signature or
+   bindings, or a request from home that [§FS-replica.9](requirements.md#9-the-sender) item 5 forbids, held,
+   erased, carried or out-of-unit bytes among them, sticks to the
+   organization: the sender records a canonical fault entry
+   ([§FS-replica.9](requirements.md#9-the-sender) item 6), whose SHA-256 is its `fault` id. A fault found while
+   the organization is sticky leaves that entry as it is. Only a
    `histor.resume.v1` record, `{schema, organization, fault}`, signed under
    `histor-control`, relayed by home from `<control>/resume/<organization>.json`,
    `<organization>` being the enrollment entry's, and verified with
    `control_verifier` ([§FS-replica.2](requirements.md#2-enrollment) item 4), clears it, and only when it names
-   this organization and this fault; it never clears a scope's code. A sticky
-   sender still sends its hello, with `sticky {code, fault}`, and offers no
-   unit. No flag clears a sticky code, `--hold 0` included, and nothing is
-   destroyed.
+   this organization and this fault; it never clears a scope's code.
+
+   A sticky scope is one with its own code, or any scope while the
+   organization is sticky. The sender still sends its hello, whose entry for
+   a sticky scope carries `sticky {code, fault}` ([§FS-replica.4](requirements.md#4-protocol) item 2); it
+   offers no unit for a sticky scope and answers its repair pages with `gone`
+   alone ([§FS-replica.8](requirements.md#8-repair) item 2). The organization fault's code is
+   `epoch_control_invalid` for cause `control` and `replica_refused` for
+   `request` or `ack`. A scope's own code goes in `code` even while the
+   organization is sticky, with the organization's `fault` beside it, and
+   the scope ends `rewritten` or `regressed` with it; a scope held only by
+   the organization's fault ends `refused` with the fault's code and a null
+   `detail` ([§FS-replica.9](requirements.md#9-the-sender) item 7). No flag clears a sticky code, `--hold 0`
+   included, and nothing is destroyed.
 
 ### 14. Refusals and error codes
 
@@ -3723,10 +3780,10 @@ remains off.
 
    | Code | Meaning |
    |---|---|
-   | `replica_behind` | home holds records the origin lacks: its head is past the origin's |
+   | `replica_behind` | home's head is past the sender's offer: home holds records the origin lacks or the hold has not released |
    | `replica_diverged` | home's chain forks from the origin's |
    | `replica_home_regressed` | home answers below the stored receipt |
-   | `replica_refused` | home's code is unknown, or home broke the protocol |
+   | `replica_refused` | home's code is unknown, home broke the protocol, or an acknowledgement it relayed failed its signature |
    | `origin_rewritten` | an observed head left the origin's chain; detail `truncated` for a shorter chain |
    | `transport_failed` | the transport failed, stalled or hit the deadline |
    | `protocol_unsupported` | an unknown protocol, record schema or kind, `observe` included |
@@ -3745,7 +3802,9 @@ remains off.
    `selector_invalid`, and in refused frames the verify findings
    `record_noncanonical`, `record_invalid`, `record_hash_mismatch`,
    `sequence_invalid`, `scope_mismatch`, `object_mismatch` and `erased`
-   ([§FS-verify.3](requirements.md#3-findings)). An invalid acknowledgement is a count, not an error.
+   ([§FS-verify.3](requirements.md#3-findings)). An acknowledgement that fails a binding is a count, not an
+   error; one that fails its signature makes the organization sticky
+   ([§FS-replica.13](requirements.md#13-limits-and-suspension) item 6).
 3. A replica outcome exits 0 or 1. Exit 2 is only for a usage error, a
    `--scope` that names no configuration row among them (`scope_unknown`,
    [§FS-cli.3](requirements.md#3-which-scopes-a-call-may-see) item 5), and for erase-confirm's `selector_invalid`; any other
@@ -3754,8 +3813,8 @@ remains off.
    side echoes the other's bytes into its output, its stderr or its ledger.
 5. A refusal removes exactly its own unit's buffers, staged files and the
    object files it created; nothing is quarantined, and it leaves one bounded
-   ledger line. After a crash, and never after a refusal, a replica may hold
-   only:
+   `refused` ledger line ([§FS-replica.7](requirements.md#7-ledger) item 2). After a crash, and never
+   after a refusal, a replica may hold only:
    1. staged files in the vault's `tmp/`, reclaimed under the next lock
       ([§FS-append.2](requirements.md#2-crashes) item 1);
    2. object files of a unit whose records were not all published:
@@ -4006,8 +4065,11 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
 4. Every case runs on a synthetic scope:
    - fast-forward, noop, behind, diverged at an equal `seq`, and diverged by a
      longer fork;
-   - a forged object; an oversize record, object and unit; an unenrolled
-     scope;
+   - a lost receipt adopted at or below the offer, and a home head on the
+     origin's chain but past the offer refused `replica_behind`, with no
+     receipt moved and no held object served;
+   - a forged object; an oversize record, object and unit, against enrolled
+     limits below the sender's too; an unenrolled scope;
    - an unpinned policy, a null-policy capture, a declare with a policy, and
      a bad `erase-complete` link;
    - `gone` without an erasure, and `gone` covered by an extended unit;
@@ -4021,16 +4083,22 @@ fixtures and goldens it leaves untouched. [§DF-isolated-proof](docs/decisions/f
      lacks a suspect-suffix target;
    - repair of a corrupt and of a missing object, in a scope with no new
      records too, and the refusal of an erased repair;
+   - a repair id that a pending erasure past the receipt withholds answered
+     `gone`, and repair pages offered to a sticky sender and for a scope the
+     sender judged regressed, each answered `gone` with no object byte;
    - `disk_full` by EDQUOT;
    - a FIFO and a symlink at a buffer, and a buffer changed before its
      re-stage;
    - a refused receive umask, and, in a default build, the refusal of a
-     self-owned enrollment and of `allow_same_device = true`;
-   - acknowledgements relayed until echoed, forged acknowledgements, and a
+     self-owned enrollment, of a self-owned control file and of
+     `allow_same_device = true`;
+   - acknowledgements relayed until echoed, more than 1024 of them echoed
+     over later hellos, an acknowledgement of a frozen epoch, forged
+     acknowledgements, an acknowledgement that fails only a binding, and a
      resume that clears only an organization fault;
    - erase-confirm run twice, and its refusal of an origin vault;
-   - scope ids that share an 8-hex prefix; budgets; ledger bounds and the
-     monthly ledger file;
+   - scope ids that share an 8-hex prefix; budgets; ledger bounds, a refused
+     unit's `refused` line, and the monthly ledger file;
    - a zstd bomb;
    - the sender's open of a FIFO, a symlink, a hardlink and a swapped
      directory;
