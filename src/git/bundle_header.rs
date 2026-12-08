@@ -63,12 +63,18 @@ pub fn parse(bytes: &[u8]) -> Option<Header> {
     Some(h)
 }
 
+/// The most bytes [`read`] takes before it gives a header up: far more than
+/// the refs and prerequisites of any bundle histor writes, and the bound on
+/// what an object that never ends its header can make a reader hold.
+pub const MAX_HEADER: u64 = 4 << 20;
+
 /// [`parse`] from a stream: reads the header line by line up to the blank
-/// line that ends it, never the pack after it, so a bundle of any size is
-/// read in bounded memory. §FS-append.1 step 4
+/// line that ends it, never the pack after it, and never more than
+/// [`MAX_HEADER`] bytes, so a bundle of any size, or an object that only
+/// opens like one, is read in bounded memory. §FS-append.1 step 4
 pub fn read(r: impl std::io::Read) -> Option<Header> {
     use std::io::{BufRead, Read};
-    let mut r = std::io::BufReader::new(r);
+    let mut r = std::io::BufReader::new(r.take(MAX_HEADER));
     let mut head = Vec::new();
     // The signature line, at most 16 bytes, before trusting any newline.
     (&mut r).take(16).read_until(b'\n', &mut head).ok()?;
@@ -115,5 +121,25 @@ mod tests {
         assert!(read(bytes.as_bytes()).is_some());
         assert!(read(&b"not a bundle\n\n"[..]).is_none());
         assert!(read(&b"# v2 git bundle\nno end"[..]).is_none());
+    }
+
+    /// A header that has not ended within the bound is given up, whether
+    /// its lines never end or only never stop.
+    #[test]
+    fn read_gives_up_past_the_bound() {
+        let cap = MAX_HEADER as usize;
+        let endless = |line: &[u8]| {
+            let mut b = b"# v2 git bundle\n".to_vec();
+            while b.len() <= cap {
+                b.extend_from_slice(line);
+            }
+            b.extend_from_slice(b"\n\nPACK");
+            b
+        };
+        assert!(read(&endless(b"x")[..]).is_none());
+        let line = format!("{} refs/heads/x\n", "a".repeat(40));
+        assert!(read(&endless(line.as_bytes())[..]).is_none());
+        let fits = format!("# v2 git bundle\n{line}\nPACK");
+        assert!(read(fits.as_bytes()).is_some());
     }
 }
