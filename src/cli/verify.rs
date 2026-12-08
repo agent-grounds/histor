@@ -248,16 +248,12 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         _ => None,
     };
     let closure = closure(&cut, selected.as_ref());
-    check_objects(&vault, &cut, &closure, &erasures, &mut findings);
-    check_bundles(
-        &vault,
-        &cut,
-        &closure,
-        &erasures,
-        &a.code_base,
-        &mut findings,
-    );
-    check_archives(&vault, &cut, &closure, &erasures, &mut findings);
+    // An object that cannot be read once its check passed refuses verify.
+    // §FS-verify.2 item 3
+    let refuse = |e| ErrorEnv::from_store(OP, e);
+    let sound = check_objects(&vault, &cut, &closure, &erasures, &mut findings).map_err(refuse)?;
+    check_bundles(&vault, &cut, &sound, &a.code_base, &mut findings).map_err(refuse)?;
+    check_archives(&vault, &cut, &sound, &erasures, &mut findings).map_err(refuse)?;
     check_erasures(&vault, &erasures, &mut findings);
     if a.at.is_none() && sel.is_none() {
         check_leftovers(&vault, &full, &erasures, &mut findings);

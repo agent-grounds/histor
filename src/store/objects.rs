@@ -17,7 +17,7 @@ const LEVEL: i32 = 3;
 
 /// The one buffer staging and checking stream through, whatever an object's
 /// size. §FS-append.1 step 4
-const BUFFER: usize = 64 * 1024;
+pub(super) const BUFFER: usize = 64 * 1024;
 
 /// The magic number every zstd frame opens with, little-endian.
 const MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
@@ -156,21 +156,9 @@ pub type Reader = zstd::stream::read::Decoder<'static, io::BufReader<fs::File>>;
 /// rewinds it, so a copy of the frame is of the bytes just checked.
 /// §FS-append.1 step 4
 pub fn open_frame(vault: &Vault, id: &ObjectId) -> Result<fs::File, (&'static str, String)> {
-    let p = path(vault, id);
-    let file =
-        fs::File::open(&p).map_err(|e| ("object_missing", format!("{}: {e}", p.display())))?;
+    let file = open_file(vault, id)?;
     let mismatch = |d: &str| ("object_mismatch", format!("{id}: {d}"));
-    let mut r = io::BufReader::with_capacity(BUFFER, &file);
-    let head = r.fill_buf().map_err(|e| mismatch(&e.to_string()))?;
-    if !head.starts_with(&MAGIC) {
-        return Err(mismatch("not exactly one zstd frame"));
-    }
-    if zstd::zstd_safe::get_dict_id_from_frame(head).is_some() {
-        return Err(mismatch("the frame names a dictionary"));
-    }
-    let mut dec = zstd::stream::read::Decoder::with_buffer(r)
-        .map_err(|e| mismatch(&e.to_string()))?
-        .single_frame();
+    let mut dec = decoder(io::BufReader::with_capacity(BUFFER, &file), id)?;
     let mut hasher = Sha256::new();
     io::copy(&mut dec, &mut hasher).map_err(|e| mismatch(&e.to_string()))?;
     let mut rest = dec.finish();
@@ -189,6 +177,32 @@ pub fn open_frame(vault: &Vault, id: &ObjectId) -> Result<fs::File, (&'static st
         .seek(io::SeekFrom::Start(0))
         .map_err(|e| mismatch(&e.to_string()))?;
     Ok(file)
+}
+
+/// An object's file, opened; a missing one is `object_missing`.
+pub(super) fn open_file(vault: &Vault, id: &ObjectId) -> Result<fs::File, (&'static str, String)> {
+    let p = path(vault, id);
+    fs::File::open(&p).map_err(|e| ("object_missing", format!("{}: {e}", p.display())))
+}
+
+/// The checks a frame passes before any byte of it is decoded: it opens
+/// with the zstd magic and names no dictionary. Returns its decoder, which
+/// stops at the end of that one frame.
+pub(super) fn decoder<R: BufRead>(
+    mut r: R,
+    id: &ObjectId,
+) -> Result<zstd::stream::read::Decoder<'static, R>, (&'static str, String)> {
+    let mismatch = |d: &str| ("object_mismatch", format!("{id}: {d}"));
+    let head = r.fill_buf().map_err(|e| mismatch(&e.to_string()))?;
+    if !head.starts_with(&MAGIC) {
+        return Err(mismatch("not exactly one zstd frame"));
+    }
+    if zstd::zstd_safe::get_dict_id_from_frame(head).is_some() {
+        return Err(mismatch("the frame names a dictionary"));
+    }
+    zstd::stream::read::Decoder::with_buffer(r)
+        .map(|d| d.single_frame())
+        .map_err(|e| mismatch(&e.to_string()))
 }
 
 /// Opens an object for reading: [`open_frame`]'s checks, then its bytes

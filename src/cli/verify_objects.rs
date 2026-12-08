@@ -1,66 +1,110 @@
 //! Verify's object and erasure checks: presence and hash, trees, bundle
-//! dependencies, native archives and erasures. Every object is read through
-//! `objects::open`'s one buffer: an archive or a bundle is never held, and a
-//! tree or a body only as its decoded JSON. §FS-verify.2 items 3-4
-//! §FS-append.1 step 4
+//! dependencies, native archives and erasures. Only an object whose presence
+//! and hash check passed is read on, through `checked::open`: one
+//! buffer, and one pass that checks the bytes again as it yields them, so
+//! what verify parses or stages is what it checked. An archive or a bundle
+//! is never held; a tree or a body is, as the JSON every reader of it parses
+//! whole. A read that fails after the check passed refuses verify rather
+//! than leave a check unrun. §FS-verify.2 items 3-4 §FS-append.1 step 4
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Read;
-use std::os::unix::ffi::OsStrExt;
+use std::io::{self, Read};
 use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::git::{bundle_header, cli as git};
+use crate::git::bundle_header::{self, Header};
+use crate::git::cli as git;
 use crate::model::ids::{ObjectId, RecordId};
 use crate::model::trees::Tree;
 use crate::sources::native::{self, Native};
 use crate::store::chain::Erasures;
 use crate::store::records::Record;
 use crate::store::vault::Vault;
-use crate::store::{canonical, objects, Finding};
+use crate::store::{canonical, checked, objects, Error, Finding};
 
-/// An object's checked bytes, decoded through one fixed buffer rather than
-/// read as a whole frame and then a whole copy. §FS-append.1 step 4
-fn decoded(vault: &Vault, id: &ObjectId) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    objects::open(vault, id).ok()?.read_to_end(&mut out).ok()?;
-    Some(out)
+/// The objects whose presence and hash check passed: the only ones verify
+/// reads on. §FS-verify.2 item 3
+pub type Sound = BTreeSet<ObjectId>;
+
+/// The name an archive's private copy is staged under: never one a tree
+/// entry chose, so no name keeps a copy from being staged. §FS-verify.2 item 3
+const STAGED: &str = "archive.tar";
+
+/// Why verify gives no answer: an object whose check passed could not then
+/// be read, for memory, I/O, or bytes changed meanwhile. §FS-verify.2 item 3
+fn unread(id: &ObjectId, detail: impl std::fmt::Display) -> Error {
+    Error::new(
+        "io_failed",
+        format!("{id}: could not be read after its check passed: {detail}"),
+    )
 }
 
-/// An object's checked bytes as canonical JSON.
-fn json(vault: &Vault, id: &ObjectId) -> Option<Value> {
-    decoded(vault, id).and_then(|b| canonical::parse(&b).ok())
+/// A sound object's bytes, decoded through one fixed buffer and checked
+/// again in the same pass; `None` for any other object, whose failed check
+/// is already a finding. §FS-append.1 step 4
+fn decoded(vault: &Vault, sound: &Sound, id: &ObjectId) -> Result<Option<Vec<u8>>, Error> {
+    if !sound.contains(id) {
+        return Ok(None);
+    }
+    let mut r = checked::open(vault, id).map_err(|(_, d)| unread(id, d))?;
+    let mut out = Vec::new();
+    r.read_to_end(&mut out).map_err(|e| unread(id, e))?;
+    Ok(Some(out))
+}
+
+/// A sound object's bytes as canonical JSON.
+fn json(vault: &Vault, sound: &Sound, id: Option<&ObjectId>) -> Result<Option<Value>, Error> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    Ok(decoded(vault, sound, id)?.and_then(|b| canonical::parse(&b).ok()))
+}
+
+/// A sound object read as a tree.
+fn tree(vault: &Vault, sound: &Sound, id: Option<&ObjectId>) -> Result<Option<Tree>, Error> {
+    Ok(json(vault, sound, id)?.and_then(|v| Tree::from_value(&v).ok()))
+}
+
+/// A sound bundle's header, read without its pack, which is then read
+/// through to its end only to check it, so the header is of the bytes
+/// checked. `None` when no header reads within its bound. §FS-append.1 step 4
+fn header(vault: &Vault, id: &ObjectId) -> Result<Option<Header>, Error> {
+    let mut r = checked::open(vault, id).map_err(|(_, d)| unread(id, d))?;
+    let h = bundle_header::read(&mut r);
+    io::copy(&mut r, &mut io::sink()).map_err(|e| unread(id, e))?;
+    Ok(h)
 }
 
 /// Objects: presence and hash, and each tree's entries inside its record's
-/// `objects`. Erased objects are informational. §FS-verify.2 item 3
+/// `objects`. Erased objects are informational. Returns the objects whose
+/// check passed. §FS-verify.2 item 3
 pub fn check_objects(
     vault: &Vault,
     cut: &[(RecordId, Record)],
     closure: &BTreeMap<ObjectId, RecordId>,
     erasures: &Erasures,
     findings: &mut Vec<Finding>,
-) {
+) -> Result<Sound, Error> {
+    let mut sound = Sound::new();
     for (o, rec) in closure {
         if erasures.targets.contains(o) {
             continue;
         }
-        if let Err((code, detail)) = objects::check(vault, o) {
-            findings.push(Finding::new(code, Some(rec), Some(o), detail));
+        match objects::check(vault, o) {
+            Ok(()) => {
+                sound.insert(o.clone());
+            }
+            Err((code, detail)) => findings.push(Finding::new(code, Some(rec), Some(o), detail)),
         }
     }
     for (id, r) in cut {
-        let Some(tree) = r
-            .tree
-            .as_ref()
-            .filter(|t| closure.contains_key(t) && !erasures.targets.contains(t))
-        else {
+        let Some(tree) = r.tree.as_ref() else {
             continue;
         };
-        let Some(bytes) = decoded(vault, tree) else {
+        let Some(bytes) = decoded(vault, &sound, tree)? else {
             continue;
         };
         let parsed = canonical::parse(&bytes).and_then(|v| Tree::from_value(&v));
@@ -87,44 +131,48 @@ pub fn check_objects(
             }
         }
     }
+    Ok(sound)
 }
 
 /// Bundle prerequisites, and commits held at zero distance, whose own oid is
 /// the prerequisite of their repository as restore reads it: a tip of another
 /// retained bundle, or a commit in a supplied `--code-base`; without one they
-/// are unchecked. A bundle's header is read without its pack.
+/// are unchecked, and so are those of a bundle whose header does not read
+/// within its bound. A bundle's header is read without its pack.
 /// §FS-verify.2 item 3 §FS-verify.3 §FS-restore.5 §FS-revisions.5
 pub fn check_bundles(
     vault: &Vault,
     cut: &[(RecordId, Record)],
-    closure: &BTreeMap<ObjectId, RecordId>,
-    erasures: &Erasures,
+    sound: &Sound,
     code_bases: &[PathBuf],
     findings: &mut Vec<Finding>,
-) {
+) -> Result<(), Error> {
     let mut bundles = Vec::new();
     let mut zero = Vec::new();
     for (id, r) in cut {
         zero.extend(
-            held_at_zero(vault, r, closure, erasures)
+            held_at_zero(vault, sound, r)?
                 .into_iter()
                 .map(|dep| (id.clone(), dep)),
         );
-        let Some(t) = r
-            .tree
-            .as_ref()
-            .filter(|t| closure.contains_key(t))
-            .and_then(|t| json(vault, t))
-            .and_then(|v| Tree::from_value(&v).ok())
-        else {
+        let Some(t) = tree(vault, sound, r.tree.as_ref())? else {
             continue;
         };
         for e in t.entries.iter().filter(|e| e.kind == "bundle") {
-            let Some(o) = e.object.as_ref().filter(|o| !erasures.targets.contains(o)) else {
+            let Some(o) = e.object.as_ref().filter(|o| sound.contains(o)) else {
                 continue;
             };
-            if let Some(h) = objects::open(vault, o).ok().and_then(bundle_header::read) {
-                bundles.push((id.clone(), o.clone(), h));
+            match header(vault, o)? {
+                Some(h) => bundles.push((id.clone(), o.clone(), h)),
+                None => findings.push(Finding::new(
+                    "external_dependency_unchecked",
+                    Some(id),
+                    Some(o),
+                    format!(
+                        "no git bundle header within {} bytes: prerequisites unchecked",
+                        bundle_header::MAX_HEADER
+                    ),
+                )),
             }
         }
     }
@@ -167,27 +215,18 @@ pub fn check_bundles(
             ));
         }
     }
+    Ok(())
 }
 
 /// The commits a record holds at zero distance, as `(format, oid)`: a git
 /// item whose base is its own target has no bundle, so its commit is a
-/// prerequisite like a bundle base. Read from the record's body when the
-/// closure covers it. §FS-revisions.5 §FS-restore.5
-fn held_at_zero(
-    vault: &Vault,
-    r: &Record,
-    closure: &BTreeMap<ObjectId, RecordId>,
-    erasures: &Erasures,
-) -> Vec<(String, String)> {
-    let Some(body) = r
-        .body
-        .as_ref()
-        .filter(|b| closure.contains_key(b) && !erasures.targets.contains(b))
-        .and_then(|b| json(vault, b))
-    else {
-        return Vec::new();
+/// prerequisite like a bundle base. Read from the record's body when its
+/// check passed. §FS-revisions.5 §FS-restore.5
+fn held_at_zero(vault: &Vault, sound: &Sound, r: &Record) -> Result<Vec<(String, String)>, Error> {
+    let Some(body) = json(vault, sound, r.body.as_ref())? else {
+        return Ok(Vec::new());
     };
-    body["details"]["items"]
+    Ok(body["details"]["items"]
         .as_array()
         .into_iter()
         .flatten()
@@ -198,34 +237,29 @@ fn held_at_zero(
                 i["oid"].as_str()?.to_string(),
             ))
         })
-        .collect()
+        .collect())
 }
 
 /// Archives: the installed native verifier, run as keep runs it on a private
 /// copy staged outside the vault, with the digest the record carries, once
 /// per archive and digest. It is looked up first: with none installed nothing
-/// is staged and each archive is unchecked. A rejection fails; evidence the
-/// verifier does not support adds nothing. §FS-verify.2 item 3 §FS-keep.6
+/// is staged and each archive is unchecked, as is one whose copy cannot be
+/// staged or for which no verifier found starts. A rejection fails; evidence
+/// the verifier does not support adds nothing. §FS-verify.2 item 3 §FS-keep.6
 pub fn check_archives(
     vault: &Vault,
     cut: &[(RecordId, Record)],
-    closure: &BTreeMap<ObjectId, RecordId>,
+    sound: &Sound,
     erasures: &Erasures,
     findings: &mut Vec<Finding>,
-) {
+) -> Result<(), Error> {
     let program = native::installed();
     let mut seen = BTreeSet::new();
     for (id, r) in cut {
-        let Some(t) = r
-            .tree
-            .as_ref()
-            .filter(|t| closure.contains_key(t))
-            .and_then(|t| json(vault, t))
-            .and_then(|v| Tree::from_value(&v).ok())
-        else {
+        let Some(t) = tree(vault, sound, r.tree.as_ref())? else {
             continue;
         };
-        let body = r.body.as_ref().and_then(|b| json(vault, b));
+        let body = json(vault, sound, r.body.as_ref())?;
         let items = body.as_ref().and_then(|b| b["details"]["items"].as_array());
         let digest = |o: &ObjectId| {
             items?
@@ -241,34 +275,43 @@ pub fn check_archives(
             let Some(d) = digest(o).filter(|d| seen.insert((o.clone(), d.to_string()))) else {
                 continue;
             };
-            let Some(program) = &program else {
+            let mut unchecked = |detail: &str| {
                 findings.push(Finding::new(
                     "external_dependency_unchecked",
                     Some(id),
                     Some(o),
-                    format!("native verification: {}", native::NOT_INSTALLED),
+                    format!("native verification: {detail}"),
                 ));
+            };
+            let Some(program) = &program else {
+                unchecked(native::NOT_INSTALLED);
                 continue;
             };
             // Missing or mismatched bytes are already an object finding.
-            let Ok(mut bytes) = objects::open(vault, o) else {
+            if !sound.contains(o) {
                 continue;
-            };
-            let name = e.path.rsplit(|&b| b == b'/').next().unwrap_or_default();
-            let name = OsStr::from_bytes(name);
+            }
+            let mut bytes = checked::open(vault, o).map_err(|(_, d)| unread(o, d))?;
             let parent = std::env::temp_dir();
-            if let Ok(Native::Failed(detail)) =
-                native::verify_copy(program, &parent, name, &mut bytes, d)
-            {
-                findings.push(Finding::new(
+            let verdict = native::verify_copy(program, &parent, OsStr::new(STAGED), &mut bytes, d);
+            // A copy cut short by the vault's side is no staging failure.
+            if let Some(why) = bytes.failure() {
+                return Err(unread(o, why));
+            }
+            match verdict {
+                Ok(Native::Failed(detail)) => findings.push(Finding::new(
                     "native_verify_failed",
                     Some(id),
                     Some(o),
                     detail,
-                ));
+                )),
+                Ok(Native::Unsupported(u)) if u == native::NOT_INSTALLED => unchecked(&u),
+                Ok(_) => {}
+                Err(e) => unchecked(&format!("its copy could not be staged: {}", e.detail)),
             }
         }
     }
+    Ok(())
 }
 
 /// Erasures: an intent no completion names is pending and fails; a

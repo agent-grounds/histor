@@ -1665,7 +1665,14 @@ cache, the index included. Its answer is a pure function of local bytes.
    vault: a rejection is `native_verify_failed`, and a verifier that does not
    support the evidence adds no finding. The verifier is looked up before any
    copy is staged: with none installed, nothing is staged and each archive is
-   informational `external_dependency_unchecked`.
+   informational `external_dependency_unchecked`, as is one whose copy cannot
+   be staged or for which no verifier found can be started. A bundle whose
+   header does not read within a fixed bound has its prerequisites
+   `external_dependency_unchecked` the same way. Verify reads on only an
+   object whose presence and hash check passed, and checks it again in the
+   pass that reads it; a read that then fails, for memory, I/O or bytes
+   changed meanwhile, refuses verify with `io_failed` rather than leave a
+   check unrun.
 4. Erasures, the index and the witness ([§FS-witness.4](requirements.md#4-verifying)).
 5. A replica epoch, when the scope file carries a `[replica]` table
    ([§FS-scope-file.3](requirements.md#3-keys) item 6): verify reads the epoch's control, `epoch.json`
