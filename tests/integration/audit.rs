@@ -1,11 +1,15 @@
 //! What a home's audit relies on `histor verify` for (§FS-verify): a
-//! missing native verifier looked up before any copy is staged.
+//! missing native verifier looked up before any copy is staged, and objects
+//! read in bounded memory.
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::common::*;
 
@@ -101,4 +105,87 @@ fn a_missing_verifier_is_unchecked_and_stages_nothing() {
         0,
         "the copy is removed"
     );
+}
+
+/// Stores `head` and then `len` bytes of a repeating pattern as one zstd
+/// frame, streamed in chunks: this process never holds them, since a sibling
+/// test's child inherits its resident set at fork. Returns the object id.
+fn put_streamed(vault: &Path, head: &[u8], len: usize) -> String {
+    let tmp = vault.join("tmp/streamed");
+    let mut enc = zstd::stream::write::Encoder::new(fs::File::create(&tmp).unwrap(), 3).unwrap();
+    let mut hasher = Sha256::new();
+    let mut put = |b: &[u8]| {
+        hasher.update(b);
+        enc.write_all(b).unwrap();
+    };
+    put(head);
+    let chunk: Vec<u8> = (0..1 << 20).map(|i| (i % 251) as u8).collect();
+    let mut left = len;
+    while left > 0 {
+        let n = left.min(chunk.len());
+        put(&chunk[..n]);
+        left -= n;
+    }
+    enc.finish().unwrap();
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let id = format!("object:{digest}");
+    let p = object_path(vault, &id);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::rename(&tmp, &p).unwrap();
+    id
+}
+
+/// §FS-verify.2 item 3 §FS-append.1 step 4: verify copies a held archive
+/// into its staged copy through one buffer and reads a bundle's header
+/// without its pack, so a vault holding objects larger than verify's whole
+/// data segment verifies, and the verifier still reads every byte.
+#[test]
+fn objects_larger_than_verifys_memory_verify() {
+    const BIG: usize = 48 << 20;
+    const LIMIT_KIB: usize = 32 << 10;
+    let env = Env::new("bounded");
+    let vault = env.init("demo");
+    let header = format!(
+        "# v2 git bundle\n-{} base\n{} refs/heads/main\n\n",
+        "b".repeat(40),
+        "a".repeat(40)
+    );
+    let a = put_streamed(&vault, b"", BIG);
+    let b = put_streamed(&vault, header.as_bytes(), BIG);
+    let entries = [
+        (a.as_str(), "archive", "run-1.tar", BIG),
+        (b.as_str(), "bundle", "work.bundle", header.len() + BIG),
+    ];
+    capture_of(&vault, &entries, &"c".repeat(64));
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    let seen = env.dir.join("seen");
+    let bin = counting_rhei(&env.dir, &seen);
+
+    // The data limit is set in the shell that then becomes histor.
+    let inner = env.command(&["verify", "--json"]);
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c")
+        .arg(format!("ulimit -d {LIMIT_KIB} && exec \"$0\" \"$@\""))
+        .arg(inner.get_program())
+        .args(inner.get_args())
+        .current_dir(&env.dir);
+    for (k, v) in inner.get_envs() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
+    cmd.env("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+    let out = cmd.output().unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(out.status.code(), Some(0), "{doc}");
+    // The bundle's header was read: its base is named, unchecked.
+    assert_eq!(codes(&doc), vec!["external_dependency_unchecked"], "{doc}");
+    assert_eq!(doc["findings"][0]["object"], b.as_str());
+    assert_eq!(fs::read_to_string(&seen).unwrap().trim(), BIG.to_string());
 }

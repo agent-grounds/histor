@@ -36,4 +36,4 @@ append of a call's parts as one capture or one durable loss. [§FS-cli.3](../../
 
 `src/cli/verify_objects.rs` holds the object and erasure checks `verify.rs`
 orchestrates: presence and hash, trees, bundle dependencies, native archives
-and erasures. [§FS-verify.2](../../requirements.md#2-what-it-checks)
+and erasures, each object read through one buffer. [§FS-verify.2](../../requirements.md#2-what-it-checks)

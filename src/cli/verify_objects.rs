@@ -1,10 +1,16 @@
 //! Verify's object and erasure checks: presence and hash, trees, bundle
-//! dependencies, native archives and erasures. §FS-verify.2 items 3-4
+//! dependencies, native archives and erasures. Every object is read through
+//! `objects::open`'s one buffer: an archive or a bundle is never held, and a
+//! tree or a body only as its decoded JSON. §FS-verify.2 items 3-4
+//! §FS-append.1 step 4
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
+
+use serde_json::Value;
 
 use crate::git::{bundle_header, cli as git};
 use crate::model::ids::{ObjectId, RecordId};
@@ -14,6 +20,19 @@ use crate::store::chain::Erasures;
 use crate::store::records::Record;
 use crate::store::vault::Vault;
 use crate::store::{canonical, objects, Finding};
+
+/// An object's checked bytes, decoded through one fixed buffer rather than
+/// read as a whole frame and then a whole copy. §FS-append.1 step 4
+fn decoded(vault: &Vault, id: &ObjectId) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    objects::open(vault, id).ok()?.read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+/// An object's checked bytes as canonical JSON.
+fn json(vault: &Vault, id: &ObjectId) -> Option<Value> {
+    decoded(vault, id).and_then(|b| canonical::parse(&b).ok())
+}
 
 /// Objects: presence and hash, and each tree's entries inside its record's
 /// `objects`. Erased objects are informational. §FS-verify.2 item 3
@@ -40,7 +59,7 @@ pub fn check_objects(
         else {
             continue;
         };
-        let Ok(bytes) = objects::read(vault, tree) else {
+        let Some(bytes) = decoded(vault, tree) else {
             continue;
         };
         let parsed = canonical::parse(&bytes).and_then(|v| Tree::from_value(&v));
@@ -72,8 +91,8 @@ pub fn check_objects(
 /// Bundle prerequisites, and commits held at zero distance, whose own oid is
 /// the prerequisite of their repository as restore reads it: a tip of another
 /// retained bundle, or a commit in a supplied `--code-base`; without one they
-/// are unchecked. §FS-verify.2 item 3 §FS-verify.3 §FS-restore.5
-/// §FS-revisions.5
+/// are unchecked. A bundle's header is read without its pack.
+/// §FS-verify.2 item 3 §FS-verify.3 §FS-restore.5 §FS-revisions.5
 pub fn check_bundles(
     vault: &Vault,
     cut: &[(RecordId, Record)],
@@ -90,23 +109,20 @@ pub fn check_bundles(
                 .into_iter()
                 .map(|dep| (id.clone(), dep)),
         );
-        let Some(tree) = r.tree.as_ref().filter(|t| closure.contains_key(t)) else {
-            continue;
-        };
-        let Ok(bytes) = objects::read(vault, tree) else {
-            continue;
-        };
-        let Ok(t) = canonical::parse(&bytes).and_then(|v| Tree::from_value(&v)) else {
+        let Some(t) = r
+            .tree
+            .as_ref()
+            .filter(|t| closure.contains_key(t))
+            .and_then(|t| json(vault, t))
+            .and_then(|v| Tree::from_value(&v).ok())
+        else {
             continue;
         };
         for e in t.entries.iter().filter(|e| e.kind == "bundle") {
             let Some(o) = e.object.as_ref().filter(|o| !erasures.targets.contains(o)) else {
                 continue;
             };
-            if let Some(h) = objects::read(vault, o)
-                .ok()
-                .and_then(|b| bundle_header::parse(&b))
-            {
+            if let Some(h) = objects::open(vault, o).ok().and_then(bundle_header::read) {
                 bundles.push((id.clone(), o.clone(), h));
             }
         }
@@ -166,8 +182,7 @@ fn held_at_zero(
         .body
         .as_ref()
         .filter(|b| closure.contains_key(b) && !erasures.targets.contains(b))
-        .and_then(|b| objects::read(vault, b).ok())
-        .and_then(|b| canonical::parse(&b).ok())
+        .and_then(|b| json(vault, b))
     else {
         return Vec::new();
     };
@@ -197,11 +212,6 @@ pub fn check_archives(
     erasures: &Erasures,
     findings: &mut Vec<Finding>,
 ) {
-    let parse = |o: &ObjectId| {
-        objects::read(vault, o)
-            .ok()
-            .and_then(|b| canonical::parse(&b).ok())
-    };
     let program = native::installed();
     let mut seen = BTreeSet::new();
     for (id, r) in cut {
@@ -209,12 +219,12 @@ pub fn check_archives(
             .tree
             .as_ref()
             .filter(|t| closure.contains_key(t))
-            .and_then(parse)
+            .and_then(|t| json(vault, t))
             .and_then(|v| Tree::from_value(&v).ok())
         else {
             continue;
         };
-        let body = r.body.as_ref().and_then(parse);
+        let body = r.body.as_ref().and_then(|b| json(vault, b));
         let items = body.as_ref().and_then(|b| b["details"]["items"].as_array());
         let digest = |o: &ObjectId| {
             items?
@@ -240,14 +250,14 @@ pub fn check_archives(
                 continue;
             };
             // Missing or mismatched bytes are already an object finding.
-            let Ok(bytes) = objects::read(vault, o) else {
+            let Ok(mut bytes) = objects::open(vault, o) else {
                 continue;
             };
             let name = e.path.rsplit(|&b| b == b'/').next().unwrap_or_default();
             let name = OsStr::from_bytes(name);
             let parent = std::env::temp_dir();
             if let Ok(Native::Failed(detail)) =
-                native::verify_copy(program, &parent, name, &mut &bytes[..], d)
+                native::verify_copy(program, &parent, name, &mut bytes, d)
             {
                 findings.push(Finding::new(
                     "native_verify_failed",
