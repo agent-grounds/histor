@@ -74,6 +74,24 @@ fn a_hello_is_version_one_and_strict() {
         v["scopes"] = json!([s.clone(), s]);
     });
     malformed(&|v| v["scopes"] = json!(vec![json!(null); 257]));
+    let ack = json!({"scope": "a".repeat(32), "epoch": "1", "intent": format!("record:{}", "b".repeat(64))});
+    malformed(&|v| v["acked"] = json!(vec![ack.clone(); 1025]));
+    let mut acked = hello_value();
+    acked["acked"] = json!(vec![ack.clone(); 1024]);
+    assert_eq!(hello(&acked).map(|h| h.acked.len()), Ok(1024));
+    // A scope's kinds have no count but the hello's cap. §FS-replica.4 item 2
+    let mut kinds = hello_value();
+    let many: Vec<String> = (0..300u32)
+        .map(|n| {
+            format!(
+                "k-{}{}",
+                (b'a' + (n / 26) as u8) as char,
+                (b'a' + (n % 26) as u8) as char
+            )
+        })
+        .collect();
+    kinds["scopes"][0]["kinds"] = json!(many);
+    assert_eq!(hello(&kinds).map(|h| h.scopes[0].kinds.len()), Ok(300));
     let unknown = Code::from_value(&json!("a_code_from_later")).unwrap();
     assert_eq!(
         (unknown, unknown.as_str()),
@@ -136,6 +154,24 @@ fn payloads_refuse_what_their_frame_does_not_carry() {
         control: None,
     };
     assert!(State::from_value(&s.to_value()).is_ok());
+    let relayed = s.resume.clone();
+    let refusal = |code: &'static str| State {
+        verdict: Verdict::Refused,
+        code: Some(Code::of(code)),
+        head: None,
+        ..s.clone()
+    };
+    let unaccepted = State {
+        control: relayed.clone(),
+        ..refusal("epoch_unaccepted")
+    };
+    let forbidden = State {
+        epoch: None,
+        ..refusal("scope_forbidden")
+    };
+    for good in [&unaccepted, &forbidden, &refusal("home_suspended")] {
+        assert_eq!(State::from_value(&good.to_value()).as_ref(), Ok(good));
+    }
     for bad in [
         State {
             code: Some(Code::of("scope_forbidden")),
@@ -150,11 +186,34 @@ fn payloads_refuse_what_their_frame_does_not_carry() {
             ..s.clone()
         },
         State {
-            control: s.resume.clone().or(Some(Relayed {
-                statement: vec![],
-                sig: vec![],
-            })),
+            control: relayed.clone(),
             ..s.clone()
+        },
+        State {
+            verdict: Verdict::Behind,
+            head: None,
+            ..s.clone()
+        },
+        State {
+            head: s.head.clone(),
+            ..refusal("home_suspended")
+        },
+        State {
+            epoch: None,
+            ..refusal("home_suspended")
+        },
+        State {
+            epoch: Some(1),
+            ..forbidden.clone()
+        },
+        State {
+            control: relayed.clone(),
+            ..refusal("epoch_control_invalid")
+        },
+        refusal("epoch_unaccepted"),
+        State {
+            acks: relayed.clone().into_iter().collect(),
+            ..unaccepted.clone()
         },
     ] {
         assert_eq!(

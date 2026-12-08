@@ -20,9 +20,6 @@ pub const MAX_SCOPES: usize = 256;
 /// The most acknowledgements a hello echoes. §FS-replica.13 item 4
 pub const MAX_ACKED: usize = 1024;
 
-/// The most kinds an offered scope declares: each kind name once.
-const MAX_KINDS: usize = 32;
-
 /// A record kind as a hello names it: 1 to 32 of `[a-z-]`. One home does
 /// not know is kept by its form, never echoed. §FS-replica.4 item 2
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -200,7 +197,9 @@ impl Hello {
 
 fn offered(v: &Value) -> Decoded<Offered> {
     let m = fields(v, &["scope", "epoch", "origin", "offer", "sticky", "kinds"])?;
-    let kinds = list(&m["kinds"], MAX_KINDS, KindName::from_value)?;
+    // No count of its own: the hello's 1 MiB cap bounds it, and a kind home
+    // does not know refuses only its scope. §FS-replica.4 items 2 and 6
+    let kinds = list(&m["kinds"], usize::MAX, KindName::from_value)?;
     if !kinds.windows(2).all(|w| w[0] < w[1]) {
         return Err(Malformed("kinds that are not sorted and distinct"));
     }

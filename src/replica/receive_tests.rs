@@ -206,6 +206,42 @@ fn each_offered_scope_gets_its_refusal_in_the_hellos_order() {
         .all(|s| s.max_record_bytes == 4096 && s.max_object_bytes == 1 << 20));
 }
 
+/// §FS-replica.4 items 2, 3 and 6: a session's `max_record_bytes` is the
+/// smaller of the enrolled and the hello's, and a scope may declare any
+/// number of kinds within the hello's cap: one that names kinds home does
+/// not know is refused alone while the next scope goes on.
+#[test]
+fn the_hello_sets_the_record_limit_and_its_kinds_refuse_one_scope() {
+    let t = TempDir::new("receive-limits");
+    let e = entry(&t.0, vec![row('a'), row('b')]);
+    let mut h = hello(vec![
+        offered(id('a'), None, &[]),
+        offered(id('b'), None, &[]),
+    ]);
+    h["max_record_bytes"] = json!("1000");
+    let many: Vec<String> = (0..40u8)
+        .map(|n| {
+            format!(
+                "later-{}{}",
+                (b'a' + n / 26) as char,
+                (b'a' + n % 26) as char
+            )
+        })
+        .collect();
+    h["scopes"][0]["kinds"] = json!(many);
+    let (got, states, refused) = serve(&e, &wire(&[(Type::Hello, h)]));
+    assert_eq!(
+        (got.map(|s| s.ended), refused),
+        (Ok(Ended::EndOfInput), None)
+    );
+    let codes: Vec<_> = states.iter().map(|s| s.code.map(Code::as_str)).collect();
+    assert_eq!(
+        codes,
+        vec![Some("protocol_unsupported"), Some("epoch_control_invalid")]
+    );
+    assert!(states.iter().all(|s| s.max_record_bytes == 1000));
+}
+
 /// §FS-replica.4 items 4-5: after the state frames, admission's frames are
 /// out of sequence until it is built, judged from the header alone, and so
 /// are a foreign `abort`, an early `bye` and a `next` with a payload; end

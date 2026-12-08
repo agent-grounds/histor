@@ -133,9 +133,11 @@ impl State {
         })
     }
 
-    /// Decodes a state frame and holds its fields to its verdict: a code
-    /// only for `refused`, a `fork_seq` only for `diverged`, an epoch null
-    /// and a control only for a refusal. §FS-replica.4 item 3
+    /// Decodes a state frame and holds its fields to its verdict and code:
+    /// a code only for `refused`, a `fork_seq` only for `diverged`, a head
+    /// for `behind` and `diverged` and none for `refused`, an epoch null
+    /// only for `scope_forbidden`, and a control for `epoch_unaccepted`
+    /// alone, with no acknowledgement beside it. §FS-replica.4 item 3
     pub fn from_value(v: &Value) -> Decoded<State> {
         let keys = [
             "scope",
@@ -175,10 +177,18 @@ impl State {
             control: opt(&m["control"], Relayed::from_value)?,
         };
         let refused = verdict == Verdict::Refused;
+        let code = |c: &'static str| s.code == Some(Code::Known(c));
+        let head = match verdict {
+            Verdict::Behind | Verdict::Diverged => s.head.is_some(),
+            Verdict::Refused => s.head.is_none(),
+            Verdict::Send | Verdict::Noop => true,
+        };
         let held = s.code.is_some() == refused
             && s.fork_seq.is_some() == (verdict == Verdict::Diverged)
-            && (refused || (s.epoch.is_some() && s.control.is_none()))
-            && !(refused && s.head.is_some());
+            && head
+            && s.epoch.is_none() == code("scope_forbidden")
+            && s.control.is_some() == code("epoch_unaccepted")
+            && (s.control.is_none() || s.acks.is_empty());
         held.then_some(s)
             .ok_or(Malformed("fields that do not fit the verdict"))
     }

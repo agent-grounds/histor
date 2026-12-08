@@ -136,24 +136,35 @@ fn random_state(rng: &mut Rng) -> State {
         Verdict::Refused,
     ][rng.below(5) as usize];
     let refused = verdict == Verdict::Refused;
+    let code = refused.then(|| {
+        Code::of(["scope_forbidden", "epoch_unaccepted", "home_suspended"][rng.below(3) as usize])
+    });
     let relayed = |r: &mut Rng| Relayed {
         statement: r.blob(40),
         sig: r.blob(9),
     };
+    let control = (code == Some(Code::of("epoch_unaccepted"))).then(|| relayed(rng));
     State {
         scope: rng.scope(),
-        epoch: (!refused || rng.below(2) == 0).then(|| 1 + rng.below(5)),
+        epoch: (code != Some(Code::of("scope_forbidden"))).then(|| 1 + rng.below(5)),
         verdict,
-        code: refused.then(|| Code::of("epoch_unaccepted")),
-        head: if refused { None } else { rng.maybe(Rng::head) },
+        code,
+        head: match verdict {
+            Verdict::Refused => None,
+            Verdict::Behind | Verdict::Diverged => Some(rng.head()),
+            Verdict::Send | Verdict::Noop => rng.maybe(Rng::head),
+        },
         fork_seq: (verdict == Verdict::Diverged).then(|| rng.next()),
         max_record_bytes: rng.next(),
         max_object_bytes: rng.next(),
         session_bytes: rng.next(),
         repair: rng.below(2) == 0,
-        acks: (0..rng.below(3)).map(|_| relayed(rng)).collect(),
+        acks: match control {
+            Some(_) => vec![],
+            None => (0..rng.below(3)).map(|_| relayed(rng)).collect(),
+        },
         resume: rng.maybe(relayed),
-        control: if refused { rng.maybe(relayed) } else { None },
+        control,
     }
 }
 
