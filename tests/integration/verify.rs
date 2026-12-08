@@ -33,6 +33,7 @@ fn verify(env: &Env) -> (i32, Value) {
                 .find(|f| {
                     ![
                         "erased",
+                        "erased_present",
                         "external_dependency_unchecked",
                         "orphan_staging",
                         "unreferenced_object",

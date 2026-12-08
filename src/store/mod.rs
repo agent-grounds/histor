@@ -73,8 +73,9 @@ pub const FAILING: [&str; 18] = [
 ];
 
 /// Informational verify findings. §FS-verify.3
-pub const INFORMATIONAL: [&str; 6] = [
+pub const INFORMATIONAL: [&str; 7] = [
     "erased",
+    "erased_present",
     "external_dependency_unchecked",
     "orphan_staging",
     "unreferenced_object",

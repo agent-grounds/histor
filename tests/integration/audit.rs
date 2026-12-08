@@ -1,6 +1,6 @@
-//! What a home's audit relies on `histor verify` for (§FS-verify): a
-//! missing native verifier looked up before any copy is staged, and objects
-//! read in bounded memory.
+//! What a home's audit relies on `histor verify` for (§FS-verify):
+//! `erased_present`, a missing native verifier looked up before any copy is
+//! staged, and objects read in bounded memory.
 
 use std::fs;
 use std::io::Write;
@@ -20,6 +20,35 @@ fn codes(v: &Value) -> Vec<String> {
         .iter()
         .map(|f| f["code"].as_str().unwrap().to_string())
         .collect()
+}
+
+/// §FS-verify.3 §FS-replica.10: a vault still holding the bytes of a target
+/// its chain's completed erasure names, as a home does until the owner's
+/// decision, reports the informational `erased_present`, and stays `ok`.
+#[test]
+fn erased_bytes_still_held_are_erased_present() {
+    let env = Env::new("erased-present");
+    let vault = env.init("demo");
+    let bytes = b"TOKEN=SYNTHETIC-PRESENT\n";
+    let target = format!("object:{}", sha256(bytes));
+    append(&vault, &[WORK_A], Some(bytes));
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    let e = env.histor(&["--json", "erase", &target, "--reason", "synthetic"]);
+    assert_eq!(e.code, 0, "{}", String::from_utf8_lossy(&e.stderr));
+    let complete = e.json()["record"].as_str().unwrap().to_string();
+
+    let r = env.histor(&["verify", "--json"]);
+    assert_eq!((r.code, codes(&r.json())), (0, vec!["erased".to_string()]));
+    put_object(&vault, bytes);
+    let r = env.histor(&["verify", "--json"]);
+    let doc = r.json();
+    assert_eq!((r.code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+    assert_eq!(codes(&doc), vec!["erased", "erased_present"]);
+    let f = &doc["findings"][1];
+    assert_eq!(
+        (&f["record"], &f["object"]),
+        (&json!(complete), &json!(target))
+    );
 }
 
 /// A capture holding `entries` of `(object, kind, name, bytes)`, its body

@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
+use std::fs;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -271,8 +272,10 @@ pub fn check_archives(
 }
 
 /// Erasures: an intent no completion names is pending and fails; a
-/// completed erasure informs. §FS-verify.2 item 4
-pub fn check_erasures(erasures: &Erasures, findings: &mut Vec<Finding>) {
+/// completed erasure informs, and so do the bytes of its targets still
+/// held, as at a home until the owner's decision. §FS-verify.2 item 4
+/// §FS-verify.3 §FS-replica.10
+pub fn check_erasures(vault: &Vault, erasures: &Erasures, findings: &mut Vec<Finding>) {
     for (intent, targets) in erasures.pending() {
         for t in targets {
             findings.push(Finding::new(
@@ -288,6 +291,14 @@ pub fn check_erasures(erasures: &Erasures, findings: &mut Vec<Finding>) {
     for (complete, intent) in &erasures.completions {
         for t in intents.get(intent).into_iter().copied().flatten() {
             findings.push(Finding::new("erased", Some(complete), Some(t), "erased"));
+            if fs::symlink_metadata(objects::path(vault, t)).is_ok() {
+                findings.push(Finding::new(
+                    "erased_present",
+                    Some(complete),
+                    Some(t),
+                    "the vault still holds the bytes of an erased target",
+                ));
+            }
         }
     }
 }

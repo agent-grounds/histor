@@ -256,7 +256,7 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         &mut findings,
     );
     check_archives(&vault, &cut, &closure, &erasures, &mut findings);
-    check_erasures(&erasures, &mut findings);
+    check_erasures(&vault, &erasures, &mut findings);
     if a.at.is_none() && sel.is_none() {
         check_leftovers(&vault, &full, &erasures, &mut findings);
     }
