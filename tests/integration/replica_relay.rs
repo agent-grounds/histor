@@ -13,11 +13,11 @@ use crate::common::canonical;
 use crate::replica_peer::{base64, hello, json as frame, offered, read_only, Home, Received};
 use crate::replica_peer::{BYE, HELLO, NEXT};
 
-const A: &str = "0123456789abcdef0123456789abcdef";
-const B: &str = "fedcba9876543210fedcba9876543210";
+pub const A: &str = "0123456789abcdef0123456789abcdef";
+pub const B: &str = "fedcba9876543210fedcba9876543210";
 
 /// A session offering `scopes` with no offer, its hello echoing `acked`.
-fn session(h: &Home, scopes: &[&str], acked: Value) -> Received {
+pub fn session(h: &Home, scopes: &[&str], acked: Value) -> Received {
     let mut hello = hello(scopes.iter().map(|s| offered(s, None, &[])).collect());
     hello["acked"] = acked;
     let mut input = frame(HELLO, &hello);
@@ -31,24 +31,24 @@ fn session(h: &Home, scopes: &[&str], acked: Value) -> Received {
 }
 
 /// An intent id's 64 hex digits: `digit` repeated.
-fn id(digit: char) -> String {
+pub fn id(digit: char) -> String {
     digit.to_string().repeat(64)
 }
 
 /// Places an acknowledgement of `scope`'s epoch `n` and the intent whose
 /// hex digits are `intent`, and its signature.
-fn place(h: &Home, scope: &str, n: u64, intent: &str, statement: &[u8], sig: &[u8]) {
+pub fn place(h: &Home, scope: &str, n: u64, intent: &str, statement: &[u8], sig: &[u8]) {
     let name = format!("{scope}.e{n}.{intent}.json");
     let path = h.control.join("acks").join(name);
     read_only(&path, statement);
     read_only(&path.with_extension("json.sig"), sig);
 }
 
-fn relayed(statement: &[u8], sig: &[u8]) -> Value {
+pub fn relayed(statement: &[u8], sig: &[u8]) -> Value {
     json!({"statement": base64(statement), "sig": base64(sig)})
 }
 
-fn acked(scope: &str, n: &str, intent: &str) -> Value {
+pub fn acked(scope: &str, n: &str, intent: &str) -> Value {
     json!({"scope": scope, "epoch": n, "intent": format!("record:{intent}")})
 }
 
