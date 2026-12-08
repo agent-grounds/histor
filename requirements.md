@@ -3318,7 +3318,9 @@ nothing in an origin vault. Every example here is synthetic.
    cut. It computes the effective erasures afresh from the cut, never from a
    cache, and re-reads `HEAD` before each object and before `commit`. A new
    erasure that targets an object of the current unit sends `abort`, restarts
-   from the new cut and counts in `erased_in_flight`. A missing object that
+   from the new cut and counts in `erased_in_flight`. A session sends no
+   record past its hello's offer, so a unit that the new erasure extends past
+   the offer waits for a later session. A missing object that
    no erasure withholds is `bytes_missing`.
 3. A unit is eligible only when every record in it has passed the hold
    ([§FS-replica.9](requirements.md#9-the-sender) item 3).
@@ -3531,8 +3533,10 @@ nothing in an origin vault. Every example here is synthetic.
    `max_record_bytes` and `max_object_bytes`, integers; `ack_verifier` and
    `control_verifier`, each a `<program>@sha256:<64hex>` run as
    [§FS-replica.2](requirements.md#2-enrollment) item 4 says; and `[[scope]]` rows of `name`, `id`, the full
-   32-hex id, and `vault`, an absolute path. An unknown key is `usage`.
-   `hold` is optional, `24h` when absent, and at least 24 h; a smaller one is
+   32-hex id, and `vault`, an absolute path; at most 256 rows, no two with
+   one `name` or one `id`. The file is opened `O_NOFOLLOW|O_NONBLOCK`, must
+   be a regular file by `fstat` and is read capped at 1 MiB; one that cannot
+   be read, or an unknown or missing key, is `usage`. `hold` is optional, `24h` when absent, and at least 24 h; a smaller one is
    `usage`. `--scope NAME` selects a row: an unknown name is `scope_unknown`,
    exit 2 ([§FS-cli.3](requirements.md#3-which-scopes-a-call-may-see) item 5), and `--store` is `usage`. A vault whose genesis
    differs from its row's `id` is `identity_conflict` for that scope only. A
@@ -3633,8 +3637,8 @@ nothing in an origin vault. Every example here is synthetic.
      of each acknowledgement the last session relayed and did not pass, at
      most 256, `why` being `signature`, `binding` or `not_run`
      ([§FS-replica.10](requirements.md#10-erasure-at-home) item 6); and `capacity`,
-     `{record_bytes, policy}`, the largest record sent and the policy id home
-     last refused as unpinned, or null;
+     `{record_bytes, policy}`, the largest record sent, `"0"` before any, and
+     the policy id home last refused as unpinned, or null;
    - `scopes/<id>/observations.json`, the observations of item 3, and
      `scopes/<id>/evidence/`, the observations and records an accepted epoch
      moved aside ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 3);
@@ -3657,28 +3661,34 @@ nothing in an origin vault. Every example here is synthetic.
      copy of a relayed statement, replaced by the next one, on which its
      verifier runs ([§FS-replica.2](requirements.md#2-enrollment) item 4).
 
-   Every write is a temporary file, fsync, rename and directory fsync, and
+   Send creates the state directory when it is absent, and refuses as
+   `usage`, before any scope, one that is not a directory, that another uid
+   owns, or that is group- or world-writable; where it lies is the site's to
+   check. Every write is a temporary file, fsync, rename and directory fsync, and
    `log.jsonl` is appended with `O_APPEND`. A flock on `<state>/lock` makes a
    second run `lock_failed`.
 7. **Output.** Send prints one `histor.replica.result.v1` per scope,
    `{schema, scope, epoch, status, code, detail, receipt, eligible, units, erased_in_flight, acks_rejected}`:
    - `status` is `sent` (a unit was committed and its receipt stored), `noop`
      (home holds the eligible head), `held` (new records exist and none has
-     passed the hold), `rewritten`, `regressed`, `refused` (any other
+     passed the hold, or the one unit left waits on an erasure past the
+     offer, [§FS-replica.5](requirements.md#5-commit-units) item 2), `rewritten`, `regressed`, `refused` (any other
      refusal, an unreadable vault included) or `failed` (`transport_failed`,
      `lock_failed` or `io_failed`, retried next run);
    - `code` is null for `sent`, `noop` and `held`, the error code otherwise;
-     `detail` is typed, never text: `truncated`, a `limit` of `record`,
-     `object` or `unit`, a `case` of `fifo`, `symlink`, `hardlink`, `owner`
-     or `type`, `protocol_violation` for a home that broke the protocol, or
-     the `policy` id home refused as unpinned;
+     `detail` is typed, never text: null, the string `truncated`, or
+     `protocol_violation` for a home that broke the protocol, or an object of
+     one field, a `limit` of `record`, `object` or `unit`, a `case` of
+     `fifo`, `symlink`, `hardlink`, `owner` or `type`, or the `policy` id
+     home refused as unpinned;
    - `receipt` and `eligible` are `{seq, head}` or null, and the counts are
      integers.
 
    The process exits 0 only if every scope is `sent`, `noop` or `held`, and 1
    otherwise; `--via` uses stdout and stderr as [§FS-cli.5](requirements.md#5-the-store-is-never-silent-about-a-change) item 2 says.
    `--stdio` prints no envelope: its outcome goes to the state log, and one
-   `histor.error.v1` to stderr when it fails.
+   `histor.error.v1` to stderr when it fails, with the code of the first
+   scope that did not end `sent`, `noop` or `held`.
 8. **Time.** `transport_failed` covers a transport that cannot start, ends
    early or makes no progress for 120 s, and the session's 3 h deadline.
    Transport failures are never sticky.
