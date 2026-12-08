@@ -1,6 +1,6 @@
 //! `histor replica receive [--enrollment FILE]`, the home's forced command,
-//! `send`, the origin's, and `status`, its local state; `erase-confirm`
-//! follows with its slice. §FS-replica.1 §AR-replica
+//! `erase-confirm`, which the home's host runs, `send`, the origin's, and
+//! `status`, its local state. §FS-replica.1 §AR-replica
 
 use std::ffi::OsString;
 use std::io::{BufWriter, IsTerminal, Write};
@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use clap::Subcommand;
 
-use super::{emit, Cli, ErrorEnv, Global, Outcome};
+use super::{emit, Cli, ErrorEnv, Global, Outcome, ResultEnv};
 use crate::replica::admit_session;
 use crate::replica::config::{self, Config, Row, MIN_HOLD_HOURS};
 use crate::replica::enroll::{self, Receiver, DEFAULT_PATH};
@@ -21,7 +21,7 @@ use crate::replica::output::{self, Report};
 use crate::replica::proto::Code;
 use crate::replica::send::{self, Form as Over};
 use crate::replica::state::{Refusal, StateDir};
-use crate::replica::{receive, stage, status};
+use crate::replica::{confirm, receive, stage, status};
 use crate::store::canonical;
 
 const OP: &str = "replica";
@@ -66,6 +66,23 @@ pub enum Form {
         #[arg(long, value_name = "FILE")]
         config: PathBuf,
     },
+    /// Delete one erasure's targets from a replica epoch, after the owner's decision.
+    EraseConfirm {
+        /// The enrollment to read instead of /etc/histor/home.toml.
+        // §FS-replica.10 item 2
+        #[arg(long, value_name = "FILE")]
+        enrollment: Option<PathBuf>,
+        /// The scope's full id: 32 lowercase hex digits.
+        // Not `scope`, the global option's id. §FS-replica.10 item 2
+        #[arg(value_name = "SCOPE_ID")]
+        scope_id: String,
+        /// The epoch, live or frozen: a decimal of at least 1.
+        #[arg(value_name = "EPOCH")]
+        epoch: String,
+        /// The erase-intent record whose targets to delete: 64 lowercase hex digits.
+        #[arg(value_name = "INTENT")]
+        intent: String,
+    },
 }
 
 /// `receive` takes none of the global options but `--offline`, since it
@@ -82,6 +99,10 @@ pub fn refuse_globals(a: &Args, g: &Cli) -> Option<ErrorEnv> {
         }
         Form::Send { .. } | Form::Status { .. } if g.store.is_some() => refuse(
             "replica send and status read their vaults from the configuration, never --store",
+        ),
+        // §FS-replica.10 item 2
+        Form::EraseConfirm { .. } if g.scope.is_some() || g.store.is_some() => refuse(
+            "replica erase-confirm takes its vault from the enrollment, never --scope or --store",
         ),
         _ => None,
     }
@@ -100,7 +121,31 @@ pub fn run(g: &Global, a: Args) -> Outcome {
             hold,
         } => send_on(g, &config, via, stdio, hold.as_deref()),
         Form::Status { config } => status_on(g, &config),
+        Form::EraseConfirm {
+            enrollment,
+            scope_id,
+            epoch,
+            intent,
+        } => {
+            let path = enrollment.as_deref().unwrap_or(Path::new(DEFAULT_PATH));
+            match confirm::run(path, &scope_id, &epoch, &intent, &Process::current()) {
+                Ok(id) => Outcome::changed(g, &confirmed(id), None),
+                Err(f) => {
+                    let e = ErrorEnv::new(OP, f.code, f.detail).with_exit(f.exit);
+                    match f.changed {
+                        Some(id) => Outcome::changed(g, &confirmed(id), Some(e)),
+                        None => Outcome::refuse(e),
+                    }
+                }
+            }
+        }
     }
+}
+
+/// The result of an erase-confirm that deleted: it appended no record and
+/// matched the intent. §FS-replica.10 item 2 §FS-cli.5 item 1
+fn confirmed(intent: crate::model::ids::RecordId) -> ResultEnv {
+    ResultEnv::noop(OP, Some(intent), Vec::new(), Vec::new())
 }
 
 fn usage(detail: impl Into<String>) -> Outcome {

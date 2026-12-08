@@ -22,7 +22,7 @@ use super::layout;
 use super::limits::Sent;
 use super::proto::{Code, Detail, Head};
 use super::state_frame::Verdict;
-use crate::model::ids::ScopeId;
+use crate::model::ids::{RecordId, ScopeId};
 use crate::model::trees::parse_decimal;
 use crate::store::canonical;
 use crate::store::safe::{self, Rule};
@@ -60,6 +60,8 @@ pub enum Event<'a> {
     },
     /// A repair batch that replaced `objects` objects.
     Repaired { objects: u64 },
+    /// An `erase-confirm` of `intent` that deleted every target.
+    EraseConfirmed { intent: &'a RecordId },
     /// A refusal: of a scope, with the first `seq` of the unit it cut, in
     /// the epoch's file; of the session, `seq` none, in the sessions file.
     Refused {
@@ -109,6 +111,9 @@ pub fn line(at: SystemTime, e: &Event<'_>) -> Option<Vec<u8>> {
             }),
         ),
         Event::Repaired { objects } => ("repaired", json!({"objects": dec(*objects)})),
+        Event::EraseConfirmed { intent } => {
+            ("erase_confirmed", json!({"intent": intent.to_string()}))
+        }
         Event::Refused { code, detail, seq } => {
             let mut m = json!({"code": code.to_value(), "detail": detail.map(Detail::to_value)});
             if let Some(seq) = seq {

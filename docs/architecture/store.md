@@ -12,7 +12,8 @@
 | `chain.rs` | `HEAD`, walking parents, the durable append and idempotent reuse. | [§FS-append](../../requirements.md#fs-append-the-durable-append) |
 | `lock.rs` | The advisory exclusive lock on `lock`, waited for, never stolen; admission, repair and a replica epoch's genesis wait for it within a bound. | [§FS-append.2](../../requirements.md#2-crashes) [§FS-replica.13](../../requirements.md#13-limits-and-suspension) |
 | `index.rs` | `refs/work/` and `index/`, derived only, and their rebuild. | [§FS-reindex](../../requirements.md#fs-reindex-rebuild-what-is-derived) |
-| `erasure.rs` | The containment closure, intent, deletion and completion; an intent's `targets_digest`, and the deletion `erase-confirm` makes in a replica epoch, which shares the completion's. | [§FS-erase.2](../../requirements.md#2-sequence) [§FS-replica.10](../../requirements.md#10-erasure-at-home) |
+| `erasure.rs` | The containment closure, intent, deletion and completion, and an intent's `targets_digest`. | [§FS-erase.2](../../requirements.md#2-sequence) [§FS-replica.10](../../requirements.md#10-erasure-at-home) |
+| `confirm.rs` | The deletion `erase-confirm` makes in a replica epoch, with the completion's loop. | [§FS-replica.10](../../requirements.md#10-erasure-at-home) |
 | `admit.rs` | Validation of a foreign unit: id, canonical bytes, scope, fast-forward, coverage and tree closure, each record held once; an epoch's vault made at its first commit, and only what that commit made removed when it is refused. | [§FS-replica.6](../../requirements.md#6-admission) |
 | `closure.rs` | Tree closure: each tree a unit's records name read one entry at a time, each entry at most 64 KiB, and refused at the first entry outside the record's `objects`. | [§FS-replica.6](../../requirements.md#6-admission) |
 | `view.rs` | A session's view of one epoch vault, which admission checks a unit against: built once from `HEAD`, or the genesis the pinned id derives while the vault does not exist, extended per unit, rechecked under the lock, and keeping, within a bound, the entries of each tree closure has read. | [§FS-replica.6](../../requirements.md#6-admission) |
@@ -34,6 +35,6 @@
    `chain.rs` moves `HEAD`. `repair::repair_objects` publishes a re-staged
    replacement for a missing or corrupt held object under the same bounded
    lock, appends no record, and refuses an erased or carried id first.
-   `erasure::confirm` deletes one intent's targets from a replica epoch
+   `confirm::delete_targets` deletes one intent's targets from a replica epoch
    under that bounded lock, with the loop the completion of a local erasure
    deletes with, and appends no record either.

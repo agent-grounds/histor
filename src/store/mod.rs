@@ -8,6 +8,7 @@ pub mod canonical;
 pub mod chain;
 pub mod checked;
 mod closure;
+pub mod confirm;
 pub mod erasure;
 pub mod index;
 pub mod kinds;

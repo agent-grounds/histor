@@ -5,6 +5,7 @@
 pub mod admit_session;
 mod commit;
 pub mod config;
+pub mod confirm;
 pub mod control;
 mod cut;
 pub mod enroll;

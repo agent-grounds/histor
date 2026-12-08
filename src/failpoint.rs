@@ -19,8 +19,9 @@
 //! - `clock=S` seeds the clock [`now`] reads at S seconds after the epoch.
 //!
 //! Each point compiles the marker `histor-failpoint:NAME`, which the release
-//! check looks for. Points are named `admit.*`, `epoch.*`, `receive.*`,
-//! `repair.*`, `send.*` and `session.*` after the sequence they stop.
+//! check looks for. Points are named `admit.*`, `epoch.*`, `erase_confirm.*`,
+//! `receive.*`, `repair.*`, `send.*` and `session.*` after the sequence they
+//! stop.
 
 use std::time::{Duration, SystemTime};
 
@@ -132,7 +133,7 @@ mod armed {
     }
 
     /// Every point the code declares: a directive naming another panics.
-    pub(super) const POINTS: [&str; 17] = [
+    pub(super) const POINTS: [&str; 18] = [
         "admit.after_lock",
         "admit.after_restage",
         "admit.after_object_publish",
@@ -142,6 +143,7 @@ mod armed {
         "epoch.after_vault_create",
         "epoch.after_genesis_record",
         "epoch.after_head_removed",
+        "erase_confirm.after_delete_one",
         "receive.after_buffer",
         "repair.after_replace",
         "session.before_cleanup",

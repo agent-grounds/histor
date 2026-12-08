@@ -21,6 +21,7 @@ mod replica_e2e_resume;
 mod replica_e2e_wire;
 mod replica_erase;
 mod replica_faults;
+mod replica_erasure;
 mod replica_first;
 mod replica_frames;
 mod replica_handshake;

@@ -3,7 +3,8 @@
 `src/replica/` holds the home's receiver and the origin's sender of
 [§FS-replica](../../requirements.md#fs-replica-custody-copies-at-an-enrolled-home). It writes inside a vault only through `src/store/`: the receiver
 admits through `chain::admit` and repairs through `repair::repair_objects`
-([§AR-store](store.md#ar-store-the-vault-its-chain-and-its-one-byte-form) item 4), `erase-confirm` deletes through `erasure::confirm`, and
+([§AR-store](store.md#ar-store-the-vault-its-chain-and-its-one-byte-form) item 4), `erase-confirm` deletes through
+`confirm::delete_targets`, and
 the sender never writes in a vault. Why the transport
 is an SSH forced command with plaintext objects is [§DA-replica-transport](../decisions/architectural/replica-transport.md#da-replica-transport-an-ssh-forced-command-per-connection-plaintext-objects-and-checks-outside-the-guest).
 

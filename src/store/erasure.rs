@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::chain::{self, Draft, Plan};
 use super::records::{ErasureHeader, Kind, Record};
+use super::vault::Vault;
 use super::{canonical, fsync_dir, objects, Error, Store};
 use crate::model::ids::{ObjectId, RecordId, WorkId};
 
@@ -184,19 +185,7 @@ fn complete(store: &Store, intent: &RecordId, c: &Closure) -> Result<chain::Appe
         if let Some((done, _)) = txn.erasures().completions.iter().find(|(_, i)| i == intent) {
             return Ok::<_, Error>(Plan::Reuse(done.clone()));
         }
-        for o in &header.targets {
-            let p = objects::path(&store.vault, o);
-            match fs::remove_file(&p) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(Error::io("delete erased bytes", e)),
-            }
-            // A member held only inside its archive never had a shard of its
-            // own: nothing to delete, nothing to sync. §FS-erase.4
-            if let Some(dir) = p.parent().filter(|d| d.is_dir()) {
-                fsync_dir(dir)?;
-            }
-        }
+        delete(&store.vault, &header.targets, |_| {}).1?;
         let mut d = Draft::new(Kind::EraseComplete);
         d.work = c.works.iter().cloned().collect();
         d.erasure = Some(ErasureHeader {
@@ -206,6 +195,39 @@ fn complete(store: &Store, intent: &RecordId, c: &Closure) -> Result<chain::Appe
         Ok(Plan::Append(d))
     })?
     .ok_or_else(|| Error::new("io_failed", "the erase-complete was not appended"))
+}
+
+/// Deletes the object files of `targets` with an fsync of each one's shard
+/// directory, a file already gone counting as deleted; `after` runs after
+/// each file it deletes, with the count so far. How many it deleted, and
+/// the first error, after which it deletes nothing more. §FS-erase.2 step 4
+/// §FS-erase.3 item 1
+pub(super) fn delete(
+    vault: &Vault,
+    targets: &[ObjectId],
+    mut after: impl FnMut(usize),
+) -> (usize, Result<(), Error>) {
+    let mut deleted = 0;
+    for o in targets {
+        let p = objects::path(vault, o);
+        let gone = match fs::remove_file(&p) {
+            Ok(()) => true,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return (deleted, Err(Error::io("delete erased bytes", e))),
+        };
+        // A member held only inside its archive never had a shard of its
+        // own: nothing to delete, nothing to sync. §FS-erase.4
+        if let Some(dir) = p.parent().filter(|d| d.is_dir()) {
+            if let Err(e) = fsync_dir(dir) {
+                return (deleted + usize::from(gone), Err(e));
+            }
+        }
+        if gone {
+            deleted += 1;
+            after(deleted);
+        }
+    }
+    (deleted, Ok(()))
 }
 
 #[cfg(test)]
