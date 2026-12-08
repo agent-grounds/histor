@@ -2,17 +2,20 @@
 //! no `PATH` search and nothing added to its environment, its stderr sent to
 //! `/dev/null`, or histor's own stdin and stdout for a forced command. Histor
 //! holds no socket, key or SSH knowledge. A reader thread hands home's
-//! frames over a bounded channel; the main thread waits with `recv_timeout`,
-//! and a watchdog thread with atomics ends a write that makes no progress
-//! by killing the child. §FS-replica.1 item 1 §FS-replica.9 item 8
-//! §AR-replica.2 item 3
+//! frames over a bounded channel and a writer thread takes the sender's;
+//! the main thread waits on both with `recv_timeout`, so a stalled read or
+//! write ends the session there and the run still logs its outcome. A
+//! watchdog thread with atomics kills a stalled child. §FS-replica.1 item 1
+//! §FS-replica.9 items 7-8 §AR-replica.2 item 3
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -45,7 +48,6 @@ pub enum Broken {
 struct Clock {
     start: Instant,
     moved: AtomicU64,
-    writing: AtomicBool,
     done: AtomicBool,
 }
 
@@ -83,7 +85,9 @@ impl<R: Read> Read for Ticking<R> {
 type Frame = Result<(Type, Vec<u8>), Broken>;
 
 pub struct Transport {
-    out: Box<dyn Write + Send>,
+    /// Frames for the writer thread, and its word on each.
+    writes: SyncSender<Vec<u8>>,
+    wrote: Receiver<bool>,
     frames: Receiver<Frame>,
     clock: Arc<Clock>,
     child: Option<Arc<Mutex<Child>>>,
@@ -105,9 +109,15 @@ impl Transport {
         Ok(Transport::start(Box::new(input), output, Some(child)))
     }
 
-    /// The protocol over histor's own stdin and stdout. §FS-replica.1 item 1
+    /// The protocol over histor's own stdin and stdout. The writer thread
+    /// holds its own descriptor of stdout, so a write home never reads
+    /// leaves `io::stdout`'s lock free. §FS-replica.1 item 1
     pub fn stdio() -> Transport {
-        Transport::start(Box::new(io::stdout()), io::stdin(), None)
+        let out: Box<dyn Write + Send> = match io::stdout().as_fd().try_clone_to_owned() {
+            Ok(fd) => Box::new(File::from(fd)),
+            Err(_) => Box::new(io::stdout()),
+        };
+        Transport::start(out, io::stdin(), None)
     }
 
     fn start(
@@ -118,7 +128,6 @@ impl Transport {
         let clock = Arc::new(Clock {
             start: Instant::now(),
             moved: AtomicU64::new(0),
-            writing: AtomicBool::new(false),
             done: AtomicBool::new(false),
         });
         let (tx, frames) = mpsc::sync_channel(4);
@@ -133,33 +142,40 @@ impl Transport {
                 return;
             }
         });
+        let (writes, queued) = mpsc::sync_channel::<Vec<u8>>(1);
+        let (done, wrote) = mpsc::sync_channel(1);
+        let ticks = clock.clone();
+        std::thread::spawn(move || write_frames(out, &queued, &done, &ticks));
         let child = child.map(|c| Arc::new(Mutex::new(c)));
-        let watched = (clock.clone(), child.clone());
-        std::thread::spawn(move || watch(watched.0, watched.1));
+        if let Some(c) = child.clone() {
+            let watched = clock.clone();
+            std::thread::spawn(move || watch(&watched, &c));
+        }
         Transport {
-            out,
+            writes,
+            wrote,
             frames,
             clock,
             child,
         }
     }
 
-    /// Writes one frame, in pieces, each one progress.
+    /// Writes one frame through the writer thread, and waits for it while it
+    /// makes progress, within the deadline. §FS-replica.9 item 8
     pub fn send(&mut self, kind: Type, payload: &[u8]) -> Result<(), Broken> {
         let mut bytes = Vec::with_capacity(payload.len() + 5);
         frame::write(&mut bytes, kind, payload).map_err(|_| Broken::Transport)?;
-        self.clock.writing.store(true, Ordering::Relaxed);
-        let mut wrote = Ok(());
-        for piece in bytes.chunks(PIECE) {
-            wrote = self.out.write_all(piece);
-            if wrote.is_err() {
-                break;
+        self.writes.send(bytes).map_err(|_| Broken::Transport)?;
+        loop {
+            match self.wrote.recv_timeout(self.clock.left()) {
+                Ok(true) => return Ok(()),
+                Ok(false) | Err(RecvTimeoutError::Disconnected) => return Err(Broken::Transport),
+                Err(RecvTimeoutError::Timeout) if self.clock.left().is_zero() => {
+                    return Err(Broken::Transport)
+                }
+                Err(RecvTimeoutError::Timeout) => {}
             }
-            self.clock.tick();
         }
-        let wrote = wrote.and_then(|_| self.out.flush());
-        self.clock.writing.store(false, Ordering::Relaxed);
-        wrote.map_err(|_| Broken::Transport)
     }
 
     /// Writes a control frame of `v`'s canonical bytes. §FS-canonical-json
@@ -182,7 +198,7 @@ impl Transport {
     /// exit, then kills it. §FS-replica.1 item 1
     pub fn close(self) {
         self.clock.done.store(true, Ordering::Relaxed);
-        drop(self.out);
+        drop(self.writes);
         let Some(child) = self.child else { return };
         let until = Instant::now() + scaled(GRACE);
         let mut c = child.lock().unwrap_or_else(|e| e.into_inner());
@@ -216,29 +232,40 @@ fn read_frame(r: &mut impl Read) -> Frame {
     Ok((h.kind, payload))
 }
 
-/// The watchdog: a write that makes no progress before the stall or the
-/// deadline kills the child, so the write fails; a forced command's own
-/// stdout has no child, so its process ends with `transport_failed`. A
-/// stalled read is the main thread's `recv_timeout`. §FS-replica.9 item 8
-fn watch(clock: Arc<Clock>, child: Option<Arc<Mutex<Child>>>) {
+/// The writer thread: each frame in pieces, each one progress, then its
+/// word to the main thread. A write that fails ends the thread.
+fn write_frames(
+    mut out: Box<dyn Write + Send>,
+    queued: &Receiver<Vec<u8>>,
+    done: &SyncSender<bool>,
+    clock: &Clock,
+) {
+    for bytes in queued {
+        let mut ok = true;
+        for piece in bytes.chunks(PIECE) {
+            ok = out.write_all(piece).is_ok();
+            if !ok {
+                break;
+            }
+            clock.tick();
+        }
+        ok = ok && out.flush().is_ok();
+        if done.send(ok).is_err() || !ok {
+            return;
+        }
+    }
+}
+
+/// The watchdog: a child that moves no byte before the stall or the
+/// deadline is killed, so its pipes close; the main thread has already
+/// ended the session on its own wait. §FS-replica.9 item 8
+fn watch(clock: &Clock, child: &Mutex<Child>) {
     let step = scaled(Duration::from_millis(500)).max(Duration::from_millis(5));
     while !clock.done.load(Ordering::Relaxed) {
         std::thread::sleep(step);
-        if !clock.left().is_zero() {
-            continue;
-        }
-        if let Some(c) = &child {
-            let _ = c.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        if clock.left().is_zero() {
+            let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
             return;
-        }
-        if clock.writing.load(Ordering::Relaxed) {
-            // The one `histor.error.v1` a forced command leaves. §FS-cli.5 item 1
-            let e = serde_json::json!({
-                "schema": "histor.error.v1", "operation": "replica", "exit_code": 1,
-                "code": "transport_failed", "detail": "the session stalled", "candidates": [],
-            });
-            let _ = io::stderr().write_all(&canonical::to_bytes(&e).unwrap_or_default());
-            std::process::exit(1);
         }
     }
 }

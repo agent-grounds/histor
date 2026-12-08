@@ -5,7 +5,7 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -124,10 +124,7 @@ impl StateDir {
         let absent =
             matches!(fs::symlink_metadata(root), Err(e) if e.kind() == io::ErrorKind::NotFound);
         if absent {
-            DirBuilder::new()
-                .mode(DIR_MODE)
-                .create(root)
-                .map_err(|_| Refusal::Usage("the state directory cannot be created"))?;
+            mkdir(root).map_err(|_| Refusal::Usage("the state directory cannot be created"))?;
         }
         let meta = fs::symlink_metadata(root)
             .map_err(|_| Refusal::Usage("the state directory cannot be read"))?;
@@ -150,8 +147,22 @@ impl StateDir {
             .mode(FILE_MODE)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(root.join("lock"))
-            .map_err(|_| Refusal::Locked)?;
-        lock.try_lock().map_err(|_| Refusal::Locked)?;
+            .map_err(|_| Refusal::Usage("the state directory's lock cannot be opened"))?;
+        let ours = lock.metadata().is_ok_and(|m| m.is_file() && m.uid() == uid);
+        let mode = fs::Permissions::from_mode(FILE_MODE);
+        if !ours || lock.set_permissions(mode).is_err() {
+            return Err(Refusal::Usage(
+                "the state directory's lock is not a regular file of this uid",
+            ));
+        }
+        // Only a lock another run holds is `lock_failed`. §FS-replica.9 item 6
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Err(Refusal::Locked),
+            Err(fs::TryLockError::Error(_)) => {
+                return Err(Refusal::Usage("the state directory's lock cannot be taken"))
+            }
+        }
         Ok(StateDir {
             root: root.to_path_buf(),
             uid,
@@ -193,7 +204,7 @@ impl StateDir {
         let scopes = self.root.join("scopes");
         let dir = self.scope_dir(id);
         for d in [&scopes, &dir] {
-            match DirBuilder::new().mode(DIR_MODE).create(d) {
+            match mkdir(d) {
                 Ok(()) => File::open(d.parent().expect("under the root"))?.sync_all()?,
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e),
@@ -217,6 +228,7 @@ impl StateDir {
             .mode(FILE_MODE)
             .custom_flags(libc::O_NOFOLLOW)
             .open(self.root.join("log.jsonl"))?;
+        f.set_permissions(fs::Permissions::from_mode(FILE_MODE))?;
         f.write_all(&lines)?;
         f.sync_data()
     }
@@ -233,6 +245,13 @@ impl StateDir {
     }
 }
 
+/// Creates a directory and sets its mode, whatever the umask.
+/// §FS-replica.9 item 6
+fn mkdir(d: &Path) -> io::Result<()> {
+    DirBuilder::new().mode(DIR_MODE).create(d)?;
+    fs::set_permissions(d, fs::Permissions::from_mode(DIR_MODE))
+}
+
 /// Writes `name` in `dir`: a temporary file beside it, fsync, rename and a
 /// directory fsync. A temporary file a crash left is replaced here.
 /// §FS-replica.9 item 6 §FS-replica.14 item 5
@@ -246,6 +265,7 @@ fn durable(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
             .mode(FILE_MODE)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&tmp)?;
+        f.set_permissions(fs::Permissions::from_mode(FILE_MODE))?;
         f.write_all(bytes)?;
         f.sync_all()?;
         failpoint!("send.mid_state_rename" if name == "state.json");
