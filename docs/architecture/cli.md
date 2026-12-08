@@ -35,10 +35,11 @@ append of a call's parts as one capture or one durable loss. [§FS-cli.3](../../
 [§FS-scope-file.5](../../requirements.md#5-ownership) [§FS-workspace.3](../../requirements.md#3-loss)
 
 `src/cli/replica_epoch.rs` is what every reader of a replica epoch shares:
-the scope file's `[replica]` control read through the safe opener, verified
-with its pinned verifier in the reader's environment, read again unchanged
-and bound to the scope file, and its carried set handed to the store before
-any read; for a scope image, the rest of the epoch package. [§FS-replica.11](../../requirements.md#11-recovery-epochs-and-control-records)
+the scope file's `[replica]` control read once through the safe opener,
+verified as a private copy with its pinned verifier in the reader's
+environment, and bound to the scope file's scope and epoch, and its carried
+set handed to the store before any read; for a scope image, the rest of the
+epoch package. [§FS-replica.11](../../requirements.md#11-recovery-epochs-and-control-records)
 [§FS-restore.6](../../requirements.md#6-scope-images)
 
 `src/cli/verify_objects.rs` holds the object and erasure checks `verify.rs`

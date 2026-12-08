@@ -1595,17 +1595,27 @@ package. NEW-DIR holds `<scope_id>.e<N>/`, the v1 vault with its entries
 unchanged, and `epoch/`, an epoch directory ([§FS-scope-file.3](requirements.md#3-keys) item 6)
 holding `epoch.json`, `epoch.json.sig`, `witness.jsonl` and `manifest.json`,
 copied byte for byte from the epoch directory the scope file's
-`[replica] control` names. The epoch's id is the `epoch` its `epoch.json`
-binds, and the vault's name repeats it. Both parts are staged
-under one staging directory and published by the one no-replace rename
+`[replica] control` names: the control and its signature as they were
+verified, and the witness file and manifest each opened through the safe
+opener ([§FS-replica.9](requirements.md#9-the-sender) item 2) before anything is staged and streamed with
+no size limit of their own. The epoch's id is the `epoch` the scope file
+pins and its `epoch.json` binds, and the vault's name repeats it. Both parts
+are staged under one staging directory, synced, and published by the one
+no-replace rename
 ([§FS-restore.3](requirements.md#3-publication)), so data and control arrive together or not at all. The
 verifier pin is never inside the package: the restoring scope file names it.
 Restore refuses as unauthorized, `epoch_control_invalid` before anything is
-staged, when any of the four files is missing or the control does not
-verify. A restored origin, or a re-enrolled home, names `epoch/` in its
-`[replica] control`, so its withheld carried hashes stay withheld, and a
-re-enrolled home's first epoch control carries the package's carried set
-forward. [§DF-replica-epochs](docs/decisions/functional/replica-epochs.md#df-replica-epochs-recovery-opens-a-new-epoch-and-erasures-carry-forward)
+staged, when any of the four files is missing or refused by the safe opener
+or the control does not verify. A restored origin, or a re-enrolled home,
+names `epoch/` in its `[replica] control`, so its withheld carried hashes
+stay withheld, and a re-enrolled home's first epoch control carries the
+package's carried set forward. A restored origin's sender learns no carried
+set until it accepts an epoch's record ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 3), and a
+re-enrolled home relays none for its first epoch, so the owner erases each
+carried target the restored chain references before the first send: until
+then the unit of a record naming one meets bytes the origin lacks and no
+erasure withholds, `bytes_missing` ([§FS-replica.5](requirements.md#5-commit-units) item 2), and sends
+nothing. [§DF-replica-epochs](docs/decisions/functional/replica-epochs.md#df-replica-epochs-recovery-opens-a-new-epoch-and-erasures-carry-forward)
 
 ### 7. The recovery check
 
@@ -1945,9 +1955,14 @@ mode = "off"   # off | append-only | git-backup
    ([§FS-replica.3](requirements.md#3-layout-and-staging) item 6), where the same signed record is
    `epochs/<scope_id>.e<N>.json`: the site lays out an epoch directory for
    each reader on the host, and a restored package's `epoch/` is one.
+   `control` is an absolute path: a relative one would be read against
+   whatever directory a reader runs in, and refuses, exit 2.
    `control_verifier` is
    `<program>@sha256:<64hex>`, pinned as a witness verifier is
-   ([§FS-witness.4](requirements.md#4-verifying)). A table with only one of the two keys refuses, exit 2.
+   ([§FS-witness.4](requirements.md#4-verifying)). `epoch` is the epoch's number, a positive integer, which
+   the control must bind ([§FS-replica.11](requirements.md#11-recovery-epochs-and-control-records) item 5): the scope file, not the
+   epoch directory, says which epoch the vault is. A table without all three
+   keys refuses, exit 2.
    Like every table it enters the policy object ([§FS-scope-file.1](requirements.md#1-location-and-effect)), so a
    restored origin's policy id changes, and its re-enrollment pins the new
    one.
@@ -4009,10 +4024,15 @@ forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/function
    before the epoch is compared: the previous epoch's control,
    `<control>/epochs/<scope_id>.e<N-1>.json`, is checked as the live one is,
    and every epoch vault of the scope in the tree below the live one is read
-   without its lock and never opened for writing. A previous control home
+   without its lock and never opened for writing. An earlier vault with no
+   `HEAD` counts as empty only while its records are at most its genesis,
+   what a first commit that crashed or was refused leaves
+   ([§FS-replica.6](requirements.md#6-admission) item 7); one holding any other record, or whose `HEAD`
+   cannot be told absent, is a chain home cannot read. A previous control home
    cannot check, an earlier vault whose chain it cannot read, or a target the
    carried set lacks is `epoch_control_invalid`, so a control whose carried
-   set falls short is never relayed. Receive publishes no witness.
+   set falls short is never relayed, on the live epoch or any other. Receive
+   publishes no witness.
 3. The sender checks the signature with `control_verifier`, that `scope` is
    its own, `old_epoch` its accepted epoch, `receipted` its stored receipt,
    `corrected` on its current chain and `epoch` one past `old_epoch`; that no
@@ -4020,7 +4040,12 @@ forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/function
    holds its previous carried set and every effective erasure target of its
    chain through the receipt, the targets of the erase-intents of the
    receipted range ([§FS-replica.9](requirements.md#9-the-sender) item 5). Its chain is the one at the cut,
-   and a null `corrected` is on none. It then accepts in band, with no
+   and a null `corrected` is on none. A chain that no longer holds the
+   receipt, the origin rewritten under it, is read only through the lower
+   `seq` of the receipt and `corrected`: its records past that are not ones
+   home received, and the erasures home did receive past it are in home's
+   frozen vault, which home holds the carried set to (item 2). It then
+   accepts in band, with no
    command, in one durable transition: the new epoch, a cleared receipt,
    off-chain observations moved to evidence, sticky codes cleared, the
    carried set adopted, `intents` kept with their epochs, and the record
@@ -4043,11 +4068,17 @@ forensic `erase-review` authority. [§DF-replica-epochs](docs/decisions/function
    epoch directory `control` names, from local bytes with the pinned verifier
    before any read, and every reader then treats a carried target as erased,
    "per the epoch's control record". It reads `epoch.json` and its `.sig`
-   through the safe opener ([§FS-replica.9](requirements.md#9-the-sender) item 2), runs the verifier in its
-   own environment, reads both again unchanged, and holds the record to the
-   scope file's `scope_id`; a missing or invalid control refuses the read
-   `epoch_control_invalid`, exit 1. A read of a carried target is refused
-   `erased`, as a read of an erased one is.
+   once through the safe opener ([§FS-replica.9](requirements.md#9-the-sender) item 2), writes those bytes to
+   a private copy, in a fresh directory only its owner may open under the
+   system's temporary directory and removed afterwards, runs the verifier in
+   its own environment on that copy, never on the epoch directory, and
+   parses exactly the bytes it verified. It holds the record to the scope
+   file's `scope_id` and to the `epoch` its `[replica]` table pins, so a
+   genuine record of another epoch of the scope does not pass; a missing or
+   invalid control refuses the read `epoch_control_invalid`, exit 1. A read
+   that resolves its scope among several authorized ones refuses so too when
+   any of them is such an epoch, rather than answer from the others. A read
+   of a carried target is refused `erased`, as a read of an erased one is.
    `erase` alone decides "already erased" from the chain's own intents, so a
    carried target the chain references stays natively erasable.
 6. `--store` alone is not a replica read: it reads the chain alone, without
