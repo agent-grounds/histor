@@ -1,6 +1,7 @@
 //! What a home's audit relies on `histor verify` for (§FS-verify): the kind
 //! rules, `erased_present`, a missing native verifier looked up before any
-//! copy is staged, and objects read in bounded memory.
+//! copy is staged, objects read in bounded memory, and `--scope` with
+//! `--store` loading the scope file that pins the witness verifier.
 
 use std::fs;
 use std::io::Write;
@@ -252,4 +253,71 @@ fn objects_larger_than_verifys_memory_verify() {
     assert_eq!(codes(&doc), vec!["external_dependency_unchecked"], "{doc}");
     assert_eq!(doc["findings"][0]["object"], b.as_str());
     assert_eq!(fs::read_to_string(&seen).unwrap().trim(), BIG.to_string());
+}
+
+/// §FS-verify.4 §FS-witness.4 §FS-cli.3: the audit's invocation, `--scope`
+/// with `--store` on a copy of the vault elsewhere, loads the scope file
+/// from its own config home, so the pinned verifier authenticates the
+/// checkpoint and `--require-witness` passes; `--store` alone loads no
+/// verifier and cannot pass.
+#[test]
+fn the_audit_passes_only_with_its_scope_file() {
+    let env = Env::new("audit");
+    let vault = env.init("demo");
+    append(&vault, &[WORK_A], Some(b"held"));
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    let snapshot = env.dir.join("snapshot/tree/demo");
+    fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
+    let cp = Command::new("cp")
+        .arg("-a")
+        .arg(&vault)
+        .arg(&snapshot)
+        .status()
+        .unwrap();
+    assert!(cp.success());
+
+    let verifier = env.dir.join("verify-witness");
+    fs::write(&verifier, "#!/bin/sh\ntest -s \"$1\"\n").unwrap();
+    fs::set_permissions(&verifier, fs::Permissions::from_mode(0o755)).unwrap();
+    let pin = sha256(&fs::read(&verifier).unwrap());
+    let text = fs::read_to_string(env.scope_file("demo")).unwrap().replace(
+        "[witness]\n",
+        &format!(
+            "[witness]\nverifier = \"{}@sha256:{pin}\"\n",
+            verifier.display()
+        ),
+    );
+    let config = env.dir.join("audit-config");
+    let scopes = config.join("histor/scopes");
+    fs::create_dir_all(&scopes).unwrap();
+    fs::write(scopes.join("demo.toml"), text).unwrap();
+
+    let h = head(&vault);
+    let r = read_record(&vault, &h);
+    let line = json!({"schema": "histor.witness.v1", "scope": r["scope"], "seq": r["seq"],
+                      "head": h, "previous": r["parent"]});
+    let witness = env.dir.join("witness.jsonl");
+    fs::write(&witness, canonical(&line)).unwrap();
+
+    let (store, file) = (snapshot.to_str().unwrap(), witness.to_str().unwrap());
+    let audit = |scope: &[&str]| {
+        let mut args = scope.to_vec();
+        args.extend(["--store", store, "verify", "--witness-file", file]);
+        args.extend(["--require-witness", "--json"]);
+        env.histor_with(&args, &[("XDG_CONFIG_HOME", config.to_str().unwrap())])
+    };
+    let r = audit(&["--scope", "demo"]);
+    let doc = r.json();
+    assert_eq!((r.code, doc["status"].as_str()), (0, Some("ok")), "{doc}");
+    assert_eq!(doc["witness"]["state"], "equal");
+    assert_eq!(doc["witness"]["authenticated"], true);
+
+    let r = audit(&[]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    assert_eq!(r.error()["code"], "witness_failed");
+    let w = &r.json()["witness"];
+    assert_eq!(
+        (&w["state"], &w["authenticated"]),
+        (&json!("equal"), &json!(false))
+    );
 }
