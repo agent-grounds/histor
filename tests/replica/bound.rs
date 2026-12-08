@@ -26,6 +26,11 @@ use crate::replica_pair::{level, Pair};
 /// What one capture's object id costs its record: `"object:<64hex>",`.
 const PER_FILE: u64 = 74;
 
+/// The bound's name in a report's `failed`.
+pub fn name(r: u64, o: u64) -> String {
+    format!("max_record_bytes {r}, max_object_bytes {o}")
+}
+
 /// Measures both units at R and O, and returns the report's `bound`.
 pub fn measure(r: u64, o: u64, seed: u64) -> Value {
     let session = 2 * (r + o) + (16 << 20);
@@ -121,7 +126,7 @@ fn unit(p: &Pair, what: &str) -> Value {
         (Some(0), &json!("sent"), &json!(1)),
         "one unit: {result}"
     );
-    println!(
+    eprintln!(
         "bound {what}: wall {} ms, receive peak {} KiB, send peak {} KiB",
         wall.as_millis(),
         receive.map_or("?".into(), |k| k.to_string()),

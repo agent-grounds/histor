@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use crate::common::{read_record, Env, Run};
+use crate::common::{histor_bin, read_record, Env, Run};
 
 /// Git with no user or system configuration and fixed identities.
 pub fn git(dir: &Path, args: &[&str]) -> String {
@@ -128,7 +128,7 @@ impl Env {
 
     /// Runs histor in `dir` with `env` and `stdin`.
     pub fn histor_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Run {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_histor"));
+        let mut cmd = Command::new(histor_bin());
         cmd.args(args)
             .current_dir(dir)
             .env("HOME", self.dir.join("home"))

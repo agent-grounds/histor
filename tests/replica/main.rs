@@ -7,6 +7,8 @@
 //! cargo test --features replica-proof --test replica -- --manifest fixtures/replica/manifest.json
 //!     [--only tests|crash|kills|bound]... [--max-record-bytes N] [--max-object-bytes N]
 //!     [--kills N] [--seed N] [--span MS] [--jobs N] [--work DIR] [--report FILE]
+//! cargo test --features replica-proof --test replica -- --unisolated-bound
+//!     --max-record-bytes N --max-object-bytes N [--histor FILE] [--seed N] [--work DIR]
 //! ```
 //!
 //! The outer process finds a wrapper, `unshare`, else `bwrap`, else fails
@@ -14,6 +16,10 @@
 //! itself inside it with `--inside`; the inner process checks its isolation
 //! and the manifest before it runs anything. The phase-1 runner's isolation
 //! is reused as it is; its goldens are not touched. §FS-acceptance.4
+//!
+//! `--unisolated-bound` measures the admission bound alone, with no
+//! isolation, in a scratch directory it makes and removes, for a home
+//! whose container allows no namespace. §FS-acceptance.7 item 7
 //!
 //! The integration modules below are the replica's integration tests and
 //! the helpers they share. The `replica-proof` feature, which this target
@@ -34,6 +40,7 @@ mod pool;
 mod procs;
 mod run;
 mod table;
+mod unisolated;
 mod units;
 
 #[allow(dead_code)]

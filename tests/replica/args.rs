@@ -1,5 +1,7 @@
 //! The runner's command line. Every option but `--inside` is passed on to
-//! the inner run unchanged. §FS-acceptance.7 item 6
+//! the inner run unchanged. `--unisolated-bound` runs the measured bound
+//! alone, with its limits required and the isolated run's own options
+//! refused. §FS-acceptance.7 items 6-7
 
 use std::path::PathBuf;
 
@@ -21,6 +23,10 @@ pub struct Args {
     /// the calibrating send's.
     pub span: Option<u64>,
     pub jobs: Option<usize>,
+    /// The measured bound alone, unisolated. §FS-acceptance.7 item 7
+    pub unisolated_bound: bool,
+    /// The `failpoints` histor the unisolated bound runs.
+    pub histor: Option<PathBuf>,
 }
 
 impl Args {
@@ -80,8 +86,16 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--seed" => a.seed = Some(number(&x, it.next())?),
             "--span" => a.span = Some(number(&x, it.next())?),
             "--jobs" => a.jobs = Some(number(&x, it.next())?),
+            "--unisolated-bound" => a.unisolated_bound = true,
+            "--histor" => a.histor = Some(path(it.next())?),
             _ => return Err(format!("unknown argument {x:?}")),
         }
+    }
+    if a.unisolated_bound {
+        return unisolated(a);
+    }
+    if a.histor.is_some() {
+        return Err("--histor goes with --unisolated-bound alone".into());
     }
     if a.manifest.is_none() {
         return Err("--manifest fixtures/replica/manifest.json is required".into());
@@ -93,4 +107,28 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Args, String> {
         return Err("a limit and --jobs are at least 1".into());
     }
     Ok(a)
+}
+
+/// The unisolated bound's line: both limits, each at least 1, and none of
+/// what only the isolated run reads. §FS-acceptance.7 item 7
+fn unisolated(a: Args) -> Result<Args, String> {
+    let isolated = [
+        ("--manifest", a.manifest.is_some()),
+        ("--inside", a.inside.is_some()),
+        ("--report", a.report.is_some()),
+        ("--only", !a.only.is_empty()),
+        ("--kills", a.kills.is_some()),
+        ("--span", a.span.is_some()),
+        ("--jobs", a.jobs.is_some()),
+    ];
+    if let Some((flag, _)) = isolated.iter().find(|(_, given)| *given) {
+        return Err(format!("--unisolated-bound takes no {flag}"));
+    }
+    match (a.max_record_bytes, a.max_object_bytes) {
+        (Some(r), Some(o)) if r > 0 && o > 0 => Ok(a),
+        _ => Err(
+            "--unisolated-bound needs --max-record-bytes and --max-object-bytes, each at least 1"
+                .into(),
+        ),
+    }
 }

@@ -22,13 +22,9 @@ thread_local! {
     static PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Runs `jobs` on `threads` threads and returns their outcomes in the
-/// order given, printing each as it ends.
-pub fn run(section: &str, jobs: Vec<Job>, threads: usize) -> Vec<Outcome> {
-    let n = jobs.len();
-    let queue: Arc<Mutex<VecDeque<(usize, Job)>>> =
-        Arc::new(Mutex::new(jobs.into_iter().enumerate().collect()));
-    let done: Arc<Mutex<Vec<(usize, Outcome)>>> = Arc::new(Mutex::new(Vec::new()));
+/// Keeps each panic's message, with where it was raised, for [`caught`]
+/// on the thread that raised it.
+pub fn hook() {
     std::panic::set_hook(Box::new(|info| {
         let at = info
             .location()
@@ -42,6 +38,26 @@ pub fn run(section: &str, jobs: Vec<Job>, threads: usize) -> Vec<Outcome> {
         };
         PANIC.with(|p| *p.borrow_mut() = Some(format!("{text}{at}")));
     }));
+}
+
+/// Runs `f` under [`hook`]: what it returned, or its panic's message.
+pub fn caught<T>(f: impl FnOnce() -> T) -> Result<T, String> {
+    PANIC.with(|p| p.borrow_mut().take());
+    catch_unwind(AssertUnwindSafe(f)).map_err(|_| {
+        PANIC
+            .with(|p| p.borrow_mut().take())
+            .unwrap_or_else(|| "it panicked".into())
+    })
+}
+
+/// Runs `jobs` on `threads` threads and returns their outcomes in the
+/// order given, printing each as it ends.
+pub fn run(section: &str, jobs: Vec<Job>, threads: usize) -> Vec<Outcome> {
+    let n = jobs.len();
+    let queue: Arc<Mutex<VecDeque<(usize, Job)>>> =
+        Arc::new(Mutex::new(jobs.into_iter().enumerate().collect()));
+    let done: Arc<Mutex<Vec<(usize, Outcome)>>> = Arc::new(Mutex::new(Vec::new()));
+    hook();
     let workers: Vec<_> = (0..threads.clamp(1, n.max(1)))
         .map(|_| {
             let (queue, done) = (queue.clone(), done.clone());
@@ -52,16 +68,9 @@ pub fn run(section: &str, jobs: Vec<Job>, threads: usize) -> Vec<Outcome> {
                     return;
                 };
                 let start = Instant::now();
-                PANIC.with(|p| p.borrow_mut().take());
-                let failed = catch_unwind(AssertUnwindSafe(job)).is_err();
-                let failure = failed.then(|| {
-                    PANIC
-                        .with(|p| p.borrow_mut().take())
-                        .unwrap_or_else(|| "it panicked".into())
-                });
                 let o = Outcome {
                     name,
-                    failure,
+                    failure: caught(job).err(),
                     secs: start.elapsed().as_secs_f64(),
                 };
                 let verdict = if o.failure.is_some() { "FAILED" } else { "ok" };

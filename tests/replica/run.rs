@@ -1,7 +1,8 @@
 //! The runner's two halves: outside, the isolation, or the prerequisite's
 //! failure; inside, the manifest checked whole, then the sections in order,
 //! and a report. The bound runs last and alone, so nothing else shares the
-//! machine while it is measured. §FS-acceptance.7 §FS-acceptance.4
+//! machine while it is measured. `--unisolated-bound` runs that alone and
+//! unisolated instead (`unisolated.rs`). §FS-acceptance.7 §FS-acceptance.4
 #![warn(dead_code, unused_imports)]
 
 use std::collections::BTreeSet;
@@ -32,6 +33,7 @@ pub fn main() -> i32 {
         }
     };
     match &args.inside {
+        _ if args.unisolated_bound => crate::unisolated::main(&args),
         Some(work) => inside(&args, work),
         None => outer(&args),
     }
@@ -99,7 +101,7 @@ fn outer(args: &Args) -> i32 {
 /// there: `work`, which must not exist, or a fresh name under the
 /// temporary directory. A run so removes only what it made, and nothing
 /// another user placed at a name it could guess is ever reused.
-fn work_dir(work: Option<&Path>) -> Result<PathBuf, String> {
+pub fn work_dir(work: Option<&Path>) -> Result<PathBuf, String> {
     let make = |d: &Path| fs::DirBuilder::new().mode(0o700).create(d);
     if let Some(w) = work {
         let made = make(w).map(|_| w.to_path_buf());
@@ -160,6 +162,7 @@ fn inside(args: &Args, work: &Path) -> i32 {
     }
     let report = json!({
         "schema": "histor.replica.report.v1",
+        "isolated": true,
         "passed": outcomes.len() - failed.len(),
         "failed": failed.iter().map(|o| o.name.clone()).collect::<Vec<_>>(),
         "bound": bound,
@@ -204,7 +207,7 @@ fn sections(args: &Args, m: &Manifest) -> (Vec<Outcome>, Value) {
     if args.runs("bound") {
         let r = args.max_record_bytes.unwrap_or(m.max_record_bytes);
         let o = args.max_object_bytes.unwrap_or(m.max_object_bytes);
-        let name = format!("max_record_bytes {r}, max_object_bytes {o}");
+        let name = crate::bound::name(r, o);
         let measure = move || crate::bound::measure(r, o, seed);
         bound = alone("bound", name, measure, &mut out).unwrap_or_default();
     }

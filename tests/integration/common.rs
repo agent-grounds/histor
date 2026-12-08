@@ -5,12 +5,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub struct Env {
     pub dir: PathBuf,
+}
+
+/// The histor the tests run, when the replica proof's unisolated bound
+/// names one; unset, the build's own. §FS-acceptance.7 item 7
+pub static HISTOR: OnceLock<PathBuf> = OnceLock::new();
+
+/// The histor binary the tests run.
+pub fn histor_bin() -> &'static Path {
+    HISTOR
+        .get()
+        .map_or(Path::new(env!("CARGO_BIN_EXE_histor")), PathBuf::as_path)
 }
 
 pub struct Run {
@@ -90,7 +102,7 @@ impl Env {
 
     /// The `histor` command in this home, not yet run.
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_histor"));
+        let mut cmd = Command::new(histor_bin());
         cmd.args(args)
             .current_dir(&self.dir)
             .env("HOME", self.dir.join("home"))

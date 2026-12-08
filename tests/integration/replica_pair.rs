@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::common::{head, object_path, read_record, record_path, Env, Run};
+use crate::common::{head, histor_bin, object_path, read_record, record_path, Env, Run};
 use crate::fixture::{git, repo, rhei_root};
 use crate::replica_peer::{read_only, verifier, Home};
 use crate::replica_repair::findings;
@@ -189,8 +189,9 @@ impl Pair {
             .command(&["--json", "replica", "send", "--config"]);
         cmd.arg(&self.o.config)
             .args(args)
-            .args(["--via", env!("CARGO_BIN_EXE_histor"), "replica", "receive"])
-            .arg("--enrollment")
+            .arg("--via")
+            .arg(histor_bin())
+            .args(["replica", "receive", "--enrollment"])
             .arg(&self.home.enrollment);
         cmd
     }

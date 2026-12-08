@@ -103,7 +103,10 @@ jobs:
   # The replica's proof runs only isolated, as phase 1's does, and fails
   # rather than pass without it (FS-acceptance.7 item 6). It is not part of
   # --all-targets, so its own Clippy step lints it. The report carries the
-  # measured bound's wall time and peak memory.
+  # measured bound's wall time and peak memory. The bound alone runs once
+  # more unisolated, as a home container runs it (FS-acceptance.7 item 7):
+  # it passes, prints its report alone on stdout and leaves its temporary
+  # directory as it found it.
   replica:
     runs-on: ubuntu-24.04
     steps:
@@ -121,3 +124,10 @@ jobs:
       - name: The measured bound
         if: always()
         run: cat "$RUNNER_TEMP/replica-report.json" || true
+      - name: The measured bound, unisolated
+        run: |
+          mkdir "$RUNNER_TEMP/bound-tmp"
+          TMPDIR="$RUNNER_TEMP/bound-tmp" cargo test --locked --features replica-proof --test replica -- --unisolated-bound --max-record-bytes 65536 --max-object-bytes 1048576 > "$RUNNER_TEMP/bound.json"
+          cat "$RUNNER_TEMP/bound.json"
+          jq -e '.isolated == false and .failed == [] and .bound.record.measured.wall_ms > 0' "$RUNNER_TEMP/bound.json"
+          test -z "$(ls -A "$RUNNER_TEMP/bound-tmp")"

@@ -24,6 +24,39 @@ and removes it after a pass. The default is a fresh
 `$TMPDIR/histor-replica-<pid>-<n>`, made the same way, so the runner never
 empties or reuses a directory it did not make.
 
+## The measured bound, unisolated
+
+A home whose container allows no namespace measures the bound inside its own
+limits with the same runner, alone and unisolated
+[§FS-acceptance.7](../../requirements.md#7-the-replicas-proof) item 7:
+
+```text
+cargo test --locked --release --no-run --features replica-proof --test replica \
+    --target-dir target/replica-proof
+#   Executable tests/replica/main.rs (target/replica-proof/release/deps/replica-<hash>)
+# copy that file and target/replica-proof/release/histor into the container, then:
+./replica-<hash> --unisolated-bound --max-record-bytes 1048576 \
+    --max-object-bytes 268435456 --histor ./histor > bound.json
+```
+
+Both limits are required; `--seed N` replaces the noise's seed and `--work
+DIR` names the scratch directory, which must not exist. No manifest is read
+and no other section runs. Before it makes anything the run refuses, exit 1,
+root or any effective capability, a umask that masks group read or search,
+which the receive refuses, a missing `git`, `/bin/sh`, `/bin/cat`,
+`/usr/bin/sha256sum` or `/usr/bin/cut`, and a histor without the
+`admit.after_head` failpoint it pauses at. It then sets the isolated run's
+fixed environment, makes the scratch directory, mode 0700, points `TMPDIR`,
+`HOME` and the XDG directories into it, writes its verifier scripts there
+rather than to the build's temporary directory, measures the bound as the
+`bound` section does, removes the directory, pass or fail, and prints the
+report, `isolated` false, alone on stdout; its progress goes to stderr. A run
+killed from outside leaves the directory behind. The histor it runs is a
+`failpoints` build and is never installed; its own target directory keeps it
+from replacing a release build's `histor`. Both binaries link the C library
+dynamically, so they are built where it is no newer than the container's,
+such as in a container of the same release.
+
 ## Isolation
 
 The runner reuses phase 1's isolation as it is (`#[path]` to
@@ -86,8 +119,8 @@ fails the run before anything runs.
   left staged in the vault's `tmp/`.
 - `bound`, last and alone: a unit whose one record nears `max_record_bytes`
   and one whose object nears `max_object_bytes`, each paused at its `HEAD`.
-  The report records the wall time to there and both sides' peak resident
-  memory.
+  The report, `isolated` true, records the wall time to there and both
+  sides' peak resident memory.
 
 After every crash and kill [§FS-acceptance.7](../../requirements.md#7-the-replicas-proof) item 3: `verify`, run as an audit
 runs it with the scope's `[replica]` table and its control, has only

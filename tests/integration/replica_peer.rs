@@ -131,13 +131,21 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// Where [`script`] writes, when the replica proof's unisolated bound
+/// names its scratch directory; unset, the build's temporary directory.
+/// §FS-acceptance.7 item 7
+pub static SCRIPTS: OnceLock<PathBuf> = OnceLock::new();
+
 /// A synthetic program and its pin. Written once, under its own digest, so
 /// no test writes an executable another test may be starting.
 pub fn script(body: &str) -> String {
     static WRITING: Mutex<()> = Mutex::new(());
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let pin = sha256(body.as_bytes());
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("histor-verify-{}", &pin[..16]));
+    let dir = SCRIPTS
+        .get()
+        .map_or(Path::new(env!("CARGO_TARGET_TMPDIR")), PathBuf::as_path);
+    let path = dir.join(format!("histor-verify-{}", &pin[..16]));
     if !path.exists() {
         let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
         fs::write(&tmp, body).unwrap();
