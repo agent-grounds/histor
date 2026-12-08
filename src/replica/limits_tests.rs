@@ -97,17 +97,20 @@ fn dog(p: &Arc<Progress>, stall: Duration) -> (Arc<AtomicBool>, std::thread::Joi
 /// §FS-replica.13 item 1: a byte read from or written to the peer is
 /// progress: a peer that trickles bytes, each within the stall, is never
 /// cut, however long it runs past the stall; once its bytes stop, it is.
-/// No work lock is held, so only the bytes keep the session alive.
+/// No work lock is held, so only the bytes keep the session alive. The
+/// bytes come 50 ms apart and the stall is a second, so a thread woken
+/// late on a loaded machine is not read as a stall.
 #[test]
 fn bytes_to_or_from_the_peer_keep_a_session_alive() {
     let p = Progress::new();
-    let stall = Duration::from_millis(150);
+    let stall = Duration::from_secs(1);
     let (cut, d) = dog(&p, stall);
     let (done, got) = mpsc::channel();
     let progress = p.clone();
+    let start = std::time::Instant::now();
     std::thread::spawn(move || {
         let mut r = Tracked {
-            inner: Trickle(8, Duration::from_millis(50)),
+            inner: Trickle(32, Duration::from_millis(50)),
             progress: progress.clone(),
         };
         let mut w = Tracked {
@@ -121,12 +124,13 @@ fn bytes_to_or_from_the_peer_keep_a_session_alive() {
         }
         done.send(w.inner.len()).unwrap();
     });
-    let moved = got.recv_timeout(Duration::from_secs(20));
-    assert_eq!(moved, Ok(8), "every byte moved, the session never cut");
+    let moved = got.recv_timeout(Duration::from_secs(60));
+    assert_eq!(moved, Ok(32), "every byte moved, the session never cut");
     assert!(
         !cut.load(Ordering::SeqCst),
         "past the stall while bytes move"
     );
+    assert!(start.elapsed() > 2 * stall, "the bytes ran past the stall");
     d.join().unwrap();
     assert!(cut.load(Ordering::SeqCst), "cut once the bytes stopped");
     assert_eq!(

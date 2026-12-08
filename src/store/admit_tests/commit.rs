@@ -49,30 +49,35 @@ fn the_bounded_lock_gives_up_with_lock_failed() {
 
 /// §FS-append.2 item 3 §FS-replica.6 item 6 step 1: a local append holding
 /// the lock while admission waits on it completes as it always did, and
-/// admission, once it has the lock, sees the `HEAD` it moved.
+/// admission, once it has the lock, sees the `HEAD` it moved. Admission
+/// ends after the instant the append, still under the lock, read last,
+/// however late either thread is woken.
 #[test]
 fn a_local_append_while_admission_waits_is_unaffected() {
     let mut h = home("admit-beside");
     let unit = h.unit(&[&capture(&h.tip(), b"one", &[])], &[POLICY, b"one"]);
     let (tx, rx) = std::sync::mpsc::channel();
     let store = &h.store;
-    let (local, refused, waited) = std::thread::scope(|s| {
+    let (local, refused, ended) = std::thread::scope(|s| {
         let local = s.spawn(move || {
-            chain::append::<Error, _>(store, |_| {
+            let mut held = None;
+            let appended = chain::append::<Error, _>(store, |_| {
                 tx.send(()).unwrap();
                 std::thread::sleep(Duration::from_millis(300));
+                held = Some(Instant::now());
                 Ok(Plan::Append(Draft::new(Kind::Declare)))
-            })
+            });
+            (appended, held.unwrap())
         });
         rx.recv().unwrap();
-        let start = Instant::now();
         let refused = chain::admit(store, &mut h.view, unit.clone(), LIMIT);
-        (local.join().unwrap(), refused, start.elapsed())
+        let ended = Instant::now();
+        (local.join().unwrap(), refused, ended)
     });
-    let local = local.unwrap().unwrap();
+    let (local, held) = (local.0.unwrap().unwrap(), local.1);
     assert!(local.new && local.unsynced.is_none());
     assert_eq!(h.store.head().unwrap(), local.record);
-    assert!(waited >= Duration::from_millis(200), "admission waited");
+    assert!(ended > held, "admission waited for the append's lock");
     assert_eq!(code(refused), "sequence_invalid");
 }
 
