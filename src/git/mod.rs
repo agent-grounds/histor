@@ -4,4 +4,5 @@ pub mod blame;
 pub mod bundle;
 pub mod bundle_header;
 pub mod cli;
+pub mod landing;
 pub mod revision;

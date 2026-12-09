@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use serde_json::{json, Value};
 
 use super::capture::{evidence, relation, Body, File, Hold, Part};
-use crate::git::revision;
+use crate::git::{landing, revision};
 use crate::model::trees::Mode;
 use crate::store::Error;
 
@@ -201,7 +201,7 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
         (Some(oid), Some(dir)) => {
             let head = v["headRefOid"].as_str();
             let base = v["baseRefOid"].as_str();
-            revision::landing(dir, oid, head, base)
+            landing::landing(dir, oid, head, base)
                 .map_err(|e| Error::new("source_unavailable", format!("{target}: {e}")))?
         }
         _ => None,
@@ -211,7 +211,7 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
     // one step away. §FS-revisions.7 item 1 §DF-landing-names-the-lack
     let style = landing.as_ref().and_then(|l| l.style);
     if state.as_deref() == Some("merged") && style.is_none() {
-        let why = undetermined(target, &v, merge, repo, landing.is_some())
+        let why = undetermined(target, &v, merge, repo, landing.as_ref())
             .map_err(|e| Error::new("source_unavailable", format!("{target}: {e}")))?;
         p.findings
             .push(("no_landing_observed", format!("{target}: {why}")));
@@ -251,16 +251,21 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
 /// undetermined: the merge commit the forge or the checkout lacks, the head
 /// the checkout lacks with the forge ref to fetch it from, or a head its
 /// merge commit already contains with no base oid to bound it, each with the
-/// step that completes the landing. §FS-revisions.7 item 1
-/// §DF-landing-names-the-lack
+/// step that completes the landing; or, with all of them there, the cause
+/// the landing names. §FS-revisions.7 item 1 §DF-landing-names-the-lack
+/// §DF-rebase-copies
 fn undetermined(
     target: &str,
     v: &Value,
     merge: Option<&str>,
     repo: Option<&Path>,
-    has_merge: bool,
+    landing: Option<&landing::Landing>,
 ) -> Result<String, String> {
     let rest = "so the landing of commits other than the merge commit is undetermined";
+    if let Some(why) = landing.and_then(|l| l.why.as_deref()) {
+        return Ok(format!("{why}, {rest}"));
+    }
+    let has_merge = landing.is_some();
     let Some(merge) = merge else {
         return Ok("the forge names no merge commit, so no landing is observed".into());
     };

@@ -2400,9 +2400,23 @@ delta without commits, so its bundle is cut at the base's parents instead.
    - `merge` when the merge commit has two parents: it lands, and so does
      every commit reachable from its second parent and not its first;
    - `rebase` when the pull request's N commits, `git rev-list HEAD ^BASE` of
-     its head and base oids, match the N first-parent commits ending at the
-     merge commit by `git patch-id --stable`, in order: each of those lands;
-   - `squash` otherwise: the merge commit lands.
+     its head and base oids, pair in order with the N first-parent commits
+     ending at the merge commit, each of those a copy of its pair: a
+     non-merge commit that keeps the pair's author line (name, email and
+     date) and message byte for byte, as a rebase does, and makes the pair's
+     change. It makes it when the two changes have one `git patch-id
+     --stable` computed without context lines, or when the copy changes no
+     path the pair did not and holds the pair's version of every path the
+     pair changed, as a copy the base at merge already made empty does. Each
+     copy lands, whatever the base did before the merge;
+   - `squash` when the merge commit is one non-merge commit that makes the
+     pull request's whole change, from the merge base of its parent and the
+     head to the head, by the same two tests: the merge commit lands.
+
+   A merge commit that ends a rebase whose copy makes another change than its
+   pair, as a conflict resolved in the rebase leaves it, or that is neither a
+   rebase nor a squash of the pull request's commits, has `merge_style`
+   `null` and lands alone, as below, never as a `squash`. [§DF-rebase-copies](docs/decisions/functional/rebase-copies.md#df-rebase-copies-a-rebase-merge-is-read-from-its-copies-whatever-its-base-did)
 
    Without the base oid in the checkout, as a `--from-json` from a gh whose
    `pr view` has no `baseRefOid` gives it, the pull request's commits are
@@ -2421,7 +2435,10 @@ delta without commits, so its bundle is cut at the base's parents instead.
    detail `<target>: <cause>`, naming what was missing: an enrolled checkout
    of its repository, its merge commit in that checkout, its head oid in that
    checkout, with `git fetch <remote> refs/pull/<N>/head` to fetch it, or a
-   base oid when its merge commit already contains its head. The finding
+   base oid when its merge commit already contains its head; or, with all of
+   them there, the copy that makes another change than the commit it copies,
+   or that the merge commit is neither a rebase nor a squash of the pull
+   request's N commits. The finding
    withholds no receipt and is never recorded: the record is unchanged, a
    repeat that appends nothing reports it again, and once the checkout has
    what it named a repeat keep appends the complete landing. [§DF-landing-names-the-lack](docs/decisions/functional/landing-names-the-lack.md#df-landing-names-the-lack-keep-names-what-an-undetermined-landing-lacks)

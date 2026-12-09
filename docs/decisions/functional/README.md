@@ -104,6 +104,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-pr-joins](pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works) | E2E-3: a kept pull request's block joins it to its works |
 | [§DF-forge-query](forge-query.md#df-forge-query-an-online-pull-request-is-asked-of-the-forges-graphql-api) | E2E-22: an online pull request is asked of the forge's GraphQL API |
 | [§DF-merge-styles](merge-styles.md#df-merge-styles-every-commit-a-merged-pull-request-landed-lands-it) | E2E-23: every commit a merged pull request landed lands it |
+| [§DF-rebase-copies](rebase-copies.md#df-rebase-copies-a-rebase-merge-is-read-from-its-copies-whatever-its-base-did) | attribution E2E: a rebase merge is read from its copies, whatever its base did |
 | [§DF-landing-without-base](landing-without-base.md#df-landing-without-base-a-landing-the-checkout-cannot-tell-is-a-gap) | R2-28: a landing the checkout cannot tell is a gap |
 | [§DF-pr-json-names-its-target](pr-json-names-its-target.md#df-pr-json-names-its-target-a-pull-request-object-is-held-only-under-the-pull-request-it-describes) | E2E r3: a pull-request object is held only under the pull request it describes |
 | [§DF-noop-rewrite-supersedes-nothing](noop-rewrite-supersedes-nothing.md#df-noop-rewrite-supersedes-nothing-a-rewrite-that-changed-nothing-declares-no-predecessor) | E2E r3: a rewrite that changed nothing declares no predecessor |

@@ -69,7 +69,7 @@ verified set to the store before any read, so `store`, `sources` and
 | Task | Owns |
 |---|---|
 | T2 Core | `Cargo.toml`, `src/main.rs`, `src/cli/mod.rs`, the twelve phase-1 verbs' argument structs, `init`, `log`, `show`, `verify` and `reindex` bodies, `src/model/`, `src/store/` except `erasure.rs`, `src/git/cli.rs`, `src/witness/checkpoint.rs` |
-| T3 Capture | `keep`, `begin` and `hook` bodies, `src/git/revision.rs`, `src/git/bundle.rs`, `src/sources/`, `src/witness/publish.rs` |
+| T3 Capture | `keep`, `begin` and `hook` bodies, `src/git/revision.rs`, `src/git/landing.rs`, `src/git/bundle.rs`, `src/sources/`, `src/witness/publish.rs` |
 | T4 Query and recovery | `trace`, `link`, `restore` and `erase` bodies, `src/trace/`, `src/restore/`, `src/git/blame.rs`, `src/git/bundle_header.rs`, `src/store/erasure.rs` |
 | T5 Acceptance | `tests/phase1/`, `fixtures/phase1/`, the CI cargo job |
 | Replica ([§RM-home](../roadmap.md#rm-home-one-checked-custody-copy-at-home-before-phase-2)) | `src/cli/replica.rs` and `replica_receive.rs`, `src/replica/`, `src/failpoint.rs`, `src/store/admit.rs`, `view.rs`, `kinds.rs`, `safe.rs`, `repair.rs` and `withheld.rs`, `src/witness/verifier.rs`, `tests/replica/`, `fixtures/replica/`, and the plumbing each names in the files it touches |

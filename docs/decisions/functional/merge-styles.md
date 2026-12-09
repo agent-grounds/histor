@@ -30,3 +30,11 @@ as candidates was rejected: the merge commit is observed, so a candidate
 would leave a landed line without its pull request. Asking the forge for its
 commit list was rejected: a rebase merge's list names the pre-rebase commits,
 which still need the checkout to pair.
+
+**Amended: a rebase is read from its copies, and a squash is proven.** The
+patch-id this rule paired by hashes a diff's context lines, so a rebase onto a
+base that had moved beside the pull request's lines, or had already made its
+change, read as a squash that landed the merge commit alone. A copy now keeps
+its pair's author and message and makes its pair's change, judged without
+context lines or by the paths it holds; a squash must make the whole change;
+anything else is `null`. [§DF-rebase-copies](rebase-copies.md#df-rebase-copies-a-rebase-merge-is-read-from-its-copies-whatever-its-base-did)
