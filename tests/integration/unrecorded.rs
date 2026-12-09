@@ -9,8 +9,9 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::common::Env;
+use crate::common::{head, Env};
 use crate::fixture::{commit, git, has_git, repo};
+use crate::members::member;
 use crate::unkept::{gaps, transcripts};
 
 const ID: &str = "5d1e8c2a-7b3f-4a6e-9c0d-1e2f3a4b5c6d";
@@ -169,4 +170,71 @@ fn a_session_of_an_undeclared_origin_is_refused_for_a_work_too() {
     let r = env.histor(&["--json", "keep", "--scope", "demo", &other, "--work", &work]);
     assert_eq!(r.code, 1, "{}", r.out());
     assert_eq!(r.error()["code"], "custody_refused");
+}
+
+/// §FS-keep.2 item 2 §FS-scope-file.5 item 2
+/// §DF-unrecorded-session-resolves-to-its-work: two scopes that both enroll
+/// sessions and give the same locators, no `--scope`. A session `a`'s
+/// accounting names is kept in `a`, with or without `--work`; one no
+/// accounting names is kept for its work in the scope that records the work,
+/// and refused `work_unrecorded` for a work none records; and `--scope b`
+/// never keeps as `b`'s unrecorded session one `a`'s accounting names, alone
+/// or beside a session no accounting names.
+#[test]
+fn a_session_resolves_to_the_scope_naming_it_then_to_its_works() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("unrecorded-scopes");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let other = repo(&env.dir.join("other"), "sha1");
+    let runs = [("ticket.implement", "implement", Some("s-1"))];
+    let (root, _) = member(&env.dir.join("plans/panta"), "m-1", &runs);
+    env.scope("a", &[&env.dir.join("plans")], &[&app], &[]);
+    env.scope("b", &[&env.dir.join("elsewhere")], &[&other], &[]);
+    let begin = |dir: &Path, scope: &str, extra: &[&str]| {
+        let r = env.histor_in(
+            dir,
+            &[&["begin", "--scope", scope], extra].concat(),
+            &[],
+            b"",
+        );
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        r.out().trim().to_string()
+    };
+    let wa = begin(&app, "a", &["--rhei", root.to_str().unwrap()]);
+    let wb = begin(&other, "b", &["--repo", other.to_str().unwrap()]);
+    let dir = env.dir.join("home/.claude1/projects/-srv-elsewhere");
+    let own = format!("{}{}", line("user", None), line("assistant", Some(OPUS)));
+    write(&dir.join(format!("{ID}.jsonl")), &own);
+    let held_in = |args: &[&str], scope: &str| {
+        let r = env.histor(&[&["--json", "keep"], args].concat());
+        assert_eq!(
+            r.code,
+            0,
+            "{args:?}: {}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+        let record = r.json()["record"].as_str().unwrap().to_string();
+        assert!(
+            record.ends_with(&head(&env.vault(scope))),
+            "{args:?} not in {scope}"
+        );
+    };
+    let named = "session:local/claude-code/s-1";
+    held_in(&[named], "a");
+    held_in(&[named, "--work", &wa], "a");
+    held_in(&[SEL, "--work", &wa], "a");
+    held_in(&[SEL, "--work", &wb], "b");
+    let r = env.histor(&["--json", "keep", "--scope", "b", named, "--work", &wb]);
+    assert_eq!(r.code, 2, "{}", r.out());
+    assert_eq!(r.error()["code"], "scope_forbidden");
+    let before = head(&env.vault("b"));
+    let r = env.histor(&["--json", "keep", "--scope", "b", named, SEL, "--work", &wb]);
+    assert_eq!(r.code, 2, "{}", r.out());
+    assert_eq!(head(&env.vault("b")), before, "a's session kept in b");
+    let none = "histor:v1:00000000000000000000000000000000";
+    let r = env.histor(&["--json", "keep", SEL, "--work", none]);
+    assert_eq!(r.code, 2, "{}", r.out());
+    assert_eq!(r.error()["code"], "work_unrecorded");
 }

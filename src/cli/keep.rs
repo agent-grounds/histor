@@ -16,7 +16,7 @@ use clap::ValueEnum;
 use serde_json::{json, Value};
 
 use super::capture::{
-    commit, other_owners, recorded, resolve, result, work, Batch, Failure, Writer,
+    commit, other_owners, recorded, records, resolve, result, work, Batch, Failure, Writer,
 };
 use super::{emit, parse_selector, ErrorEnv, Global, Outcome, ResultEnv};
 use crate::git;
@@ -596,6 +596,72 @@ fn pr_part(
     forge::part(target, bytes, pr_checkout(d, host, owner, repo).as_deref())
 }
 
+/// The scope a keep of `tgts` lands in, marking in `declared` each pull
+/// request some probed scope declares. A session is first the one a root's
+/// accounting names, in that root's scope. Only a session no scope's
+/// accounting names is kept for `--work W`, and then only in a scope that
+/// records W: a scope that could merely hold it never competes with the
+/// scope that names it, nor with the scope its work is in. A scope that
+/// could hold it while none records W refuses `work_unrecorded`.
+/// §FS-keep.2 item 2 §FS-scope-file.5 item 2
+/// §DF-unrecorded-session-resolves-to-its-work
+fn owner(
+    g: &Global,
+    tgts: &[Tgt],
+    repo: Option<&Path>,
+    work: Option<&WorkId>,
+    declared: &std::cell::RefCell<Vec<bool>>,
+) -> Result<Option<Writer>, ErrorEnv> {
+    // The sessions some probed scope's accounting names, which no scope keeps
+    // as unrecorded.
+    let named = std::cell::RefCell::new(vec![false; tgts.len()]);
+    let all = |d: &Declarations, for_work: bool| {
+        for (i, t) in tgts.iter().enumerate() {
+            let marks = match t {
+                Tgt::Pr(..) => declared,
+                Tgt::Session(..) => &named,
+                _ => continue,
+            };
+            if owns(d, t, repo, false) {
+                marks.borrow_mut()[i] = true;
+            }
+        }
+        let named = named.borrow();
+        let mut each = tgts.iter().enumerate();
+        each.all(|(i, t)| owns(d, t, repo, for_work && !named[i]))
+    };
+    // Every loadable scope is probed before a resolve answers none.
+    let found = resolve(g, OP, Some(&|d: &Declarations| all(d, false)))?;
+    let session = tgts.iter().any(|t| matches!(t, Tgt::Session(..)));
+    let wk = match work {
+        Some(wk) if found.is_none() && session => wk,
+        _ => return Ok(found),
+    };
+    let (could, failed) = (std::cell::Cell::new(false), std::cell::RefCell::new(None));
+    let probe = |d: &Declarations| {
+        if !all(d, true) {
+            return false;
+        }
+        could.set(true);
+        records(g, OP, &d.name, wk).unwrap_or_else(|e| {
+            failed.borrow_mut().get_or_insert(e);
+            false
+        })
+    };
+    let found = resolve(g, OP, Some(&probe))?;
+    if let Some(e) = failed.into_inner() {
+        return Err(e);
+    }
+    match (found, could.get()) {
+        (None, true) => Err(ErrorEnv::new(
+            OP,
+            "work_unrecorded",
+            format!("{wk}: no scope that could keep the session has recorded such work"),
+        )),
+        (found, _) => Ok(found),
+    }
+}
+
 /// `keep TARGET...`. §FS-keep.2 §FS-keep.3 §FS-keep.4
 fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     let tgts: Vec<Tgt> = a
@@ -609,15 +675,7 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     // The pull requests some probed scope declares, so a refusal can name
     // the one none does. §FS-scope-file.5 item 4
     let declared = std::cell::RefCell::new(vec![false; tgts.len()]);
-    let probe = |d: &Declarations| {
-        for (i, t) in tgts.iter().enumerate() {
-            if matches!(t, Tgt::Pr(..)) && owns(d, t, repo, false) {
-                declared.borrow_mut()[i] = true;
-            }
-        }
-        tgts.iter().all(|t| owns(d, t, repo, a.work.is_some()))
-    };
-    let Some(w) = resolve(g, OP, Some(&probe))? else {
+    let Some(w) = owner(g, &tgts, repo, w_work.as_ref(), &declared)? else {
         let session = tgts.iter().find(|t| matches!(t, Tgt::Session(..)));
         let undeclared = tgts
             .iter()

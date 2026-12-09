@@ -159,6 +159,21 @@ pub fn recorded(op: &str, store: &Store, wk: &WorkId) -> Result<bool, ErrorEnv> 
     Ok(chain.into_iter().any(|(_, r)| r.records(&wk)))
 }
 
+/// Whether scope `name`'s vault records `wk`, asked of one scope among the
+/// several a probe weighs: a vault that does not open records nothing, a
+/// replica epoch whose control fails refuses, and `--store` is the vault of
+/// `--scope` alone. §FS-keep.2 item 2 §FS-replica.11 item 5 §FS-cli.2 item 2
+pub fn records(g: &Global, op: &str, name: &str, wk: &WorkId) -> Result<bool, ErrorEnv> {
+    if g.store.is_some() && g.scope.as_deref() != Some(name) {
+        return Ok(false);
+    }
+    let Ok(t) = named_target(g, op, name) else {
+        return Ok(false);
+    };
+    let opened = super::replica_epoch::probed(t.open(op))?;
+    Ok(opened.is_some_and(|s| recorded(op, &s, wk) == Ok(true)))
+}
+
 /// The scope that recorded `wk`, for a worktree no authorized scope enrolls:
 /// the one `--scope` names, or else the one authorized scope, whose vault
 /// records the work. None or several is `None`; a replica epoch whose

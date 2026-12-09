@@ -768,7 +768,13 @@ The five forms are mutually exclusive; mixing them is exit 2.
    exit 1, unless the call names `--work W`. Then a session of an origin the
    scope declares, whose harness the scope gives locators, is kept as an
    unrecorded session of W, as a commit's ledger names a session rhei's
-   accounting does not. [§FS-sources.3](requirements.md#3-sessions-in-phase-1) [§DF-unrecorded-session-is-kept-for-its-work](docs/decisions/functional/unrecorded-session-is-kept-for-its-work.md#df-unrecorded-session-is-kept-for-its-work-a-session-no-accounting-names-is-kept-when-a-keep-names-its-work-and-answers-for-it-as-unrecorded)
+   accounting does not. A session resolves first to the scope whose roots'
+   accounting names it, with or without `--work`, and an explicit scope
+   never keeps as unrecorded a session another scope's accounting names
+   ([§FS-scope-file.5](requirements.md#5-ownership) item 2). Only a session no authorized scope's
+   accounting names resolves by W, to the scope that records W; one a scope
+   could keep while none records W is refused `work_unrecorded`, exit 2.
+   [§DF-unrecorded-session-resolves-to-its-work](docs/decisions/functional/unrecorded-session-resolves-to-its-work.md#df-unrecorded-session-resolves-to-its-work-a-session-resolves-to-the-scope-naming-it-and-only-then-to-the-scope-recording-its-work) [§FS-sources.3](requirements.md#3-sessions-in-phase-1) [§DF-unrecorded-session-is-kept-for-its-work](docs/decisions/functional/unrecorded-session-is-kept-for-its-work.md#df-unrecorded-session-is-kept-for-its-work-a-session-no-accounting-names-is-kept-when-a-keep-names-its-work-and-answers-for-it-as-unrecorded)
 3. A `mail:` id, once its phase starts; in phase 1 it is `not_enrolled`.
 4. A typed `pr:` id, with an optional `--from-json FILE` holding the forge's
    pull-request JSON; without it, `gh` is asked, and under `--offline` the
