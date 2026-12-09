@@ -55,7 +55,7 @@ pub const STATES: [&str; 6] = [
 ];
 
 /// The gap codes, each added to the spec before it is emitted. §FS-trace.6
-pub const GAP_CODES: [&str; 15] = [
+pub const GAP_CODES: [&str; 16] = [
     "missing_required",
     "object_mismatch",
     "erased",
@@ -67,6 +67,7 @@ pub const GAP_CODES: [&str; 15] = [
     "work_unknown",
     "work_unrecorded",
     "claim_unrecognized",
+    "commits_undetermined",
     "editor_unavailable",
     "retired_plan_unindexed_phase1",
     "loss",
@@ -383,7 +384,8 @@ pub struct Walk<'a> {
     pub reached: Vec<bool>,
     states: RefCell<BTreeMap<ObjectId, &'static str>>,
     /// The block lines of each pull request's newest observation that join
-    /// nothing. §FS-revisions.8 item 7
+    /// nothing, and the newest observations that could not list their
+    /// commits. §FS-revisions.8 item 7
     claims: Vec<claims::Claim>,
 }
 
@@ -1299,12 +1301,12 @@ pub fn answer(
         push_gap(&mut gaps, gap(id, "no_landing_observed", d, Value::Null));
     }
 
-    // A block line that joins nothing is named on its pull request.
-    // §FS-revisions.8 item 7 §DF-pr-works-follow-the-newest-observation
+    // A block line that joins nothing, or commits a keep could not list, is
+    // named on its pull request. §FS-revisions.8 item 7
+    // §DF-pr-works-follow-the-newest-observation §DF-unlisted-commits-are-a-gap
     for c in w.claims.iter().filter(|c| w.component.contains(&c.pr)) {
-        let d = format!("the block names {}, but {}", c.work, c.why);
         let ev = evidence(Some(&c.record), c.object.as_ref(), json!("pull.json"));
-        push_gap(&mut gaps, gap(&c.pr, "claim_unrecognized", &d, ev));
+        push_gap(&mut gaps, gap(&c.pr, c.code, &c.detail, ev));
     }
 
     // A line's editor needs a recorded or observed authored relation.

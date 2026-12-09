@@ -2397,8 +2397,9 @@ fn a_pull_request_without_its_base_oid_lands_what_its_checkout_shows() {
 /// request kept in an ordinary clone, which never fetched the pull request's
 /// head, lands only its merge commit, and keep says why: a
 /// `no_landing_observed` finding names the head oid the checkout lacks and
-/// the ref to fetch it from, the receipt still standing. Once the head is
-/// fetched, a repeat keep lands every rebased commit and reports nothing.
+/// the ref to fetch it from, the receipt still standing, and so does a
+/// `commits_undetermined` finding. Once the head is fetched, a repeat keep
+/// lands every rebased commit and reports nothing.
 #[test]
 fn a_landing_the_checkout_cannot_tell_names_the_head_it_lacks() {
     if !has_git() {
@@ -2448,13 +2449,19 @@ fn a_landing_the_checkout_cannot_tell_names_the_head_it_lacks() {
     let v = keep_pr();
     assert_eq!(v["status"], "held", "{v}");
     assert_eq!(v["receipt"], v["record"], "the pull request is held: {v}");
+    // §FS-revisions.8 item 6: nor can it list the pull request's commits.
     let findings = v["findings"].as_array().unwrap();
-    assert_eq!(findings.len(), 1, "{v}");
-    let f = &findings[0];
-    assert_eq!(f["code"], "no_landing_observed", "{v}");
-    let detail = f["detail"].as_str().unwrap();
-    for part in [target, p2.as_str(), "refs/pull/5/head"] {
-        assert!(detail.contains(part), "{detail:?} names {part}");
+    let codes: Vec<_> = findings.iter().map(|f| f["code"].clone()).collect();
+    assert_eq!(
+        codes,
+        ["commits_undetermined", "no_landing_observed"],
+        "{v}"
+    );
+    for f in findings {
+        let detail = f["detail"].as_str().unwrap();
+        for part in [target, p2.as_str(), "refs/pull/5/head"] {
+            assert!(detail.contains(part), "{detail:?} names {part}");
+        }
     }
     let b = body(&env, "demo", v["record"].as_str().unwrap());
     assert_eq!(

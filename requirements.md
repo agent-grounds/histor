@@ -1125,8 +1125,8 @@ its newest capture holds; an older capture's rows answer with `--at`.
 `missing_required`, `object_mismatch`, `erased`, `unsupported`,
 `review_absent`, `no_target`, `no_landing_observed`, `cause_unknown`,
 `work_unknown`, `work_unrecorded`, `claim_unrecognized`,
-`editor_unavailable`, `retired_plan_unindexed_phase1`, `loss` and
-`code_unheld`. A new code is added here before code emits it.
+`commits_undetermined`, `editor_unavailable`,
+`retired_plan_unindexed_phase1`, `loss` and `code_unheld`. A new code is added here before code emits it.
 
 ### 7. The PR block
 
@@ -1371,7 +1371,11 @@ Histor-Work: histor:v1:<32hex>
    `claim_unrecognized`: a pull request of the component whose newest
    observation's block names a work it does not join ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests)
    item 7), with the pull request as subject, the record as evidence and a
-   detail naming the work and why.
+   detail naming the work and why;
+   `commits_undetermined`: a pull request of the component whose newest
+   observation could not list its commits ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) items 6-7), with
+   the pull request as subject, the record as evidence and the observation's
+   detail.
    `code_unheld`: in a recovery tree's manifest only, a code id `BUILD.json`
    lists that no reached record holds and no `repo/` contains ([§FS-restore.5](requirements.md#5-missing-bytes)).
 8. **Status.** `no_record` when the answer reaches no retained record,
@@ -2567,8 +2571,16 @@ delta without commits, so its bundle is cut at the base's parents instead.
    pull request thereby reaches each commit before any work, and with it
    every work a keep joined the commit to, by its trailer or by `--work`
    ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1), so a commit another work made is never left out of
-   the answer about the pull request that carries it. Without the head in
-   the checkout only the head commit is related. The relation is followed
+   the answer about the pull request that carries it. When the keep cannot
+   list them, because no checkout of the repository is enrolled, the forge
+   names no head oid, the checkout lacks the head, or it has neither the
+   base oid nor the merge commit, only the head commit is related, the item
+   records `commits_undetermined`, a detail naming what was lacking and the
+   step that lists them, its identity includes that detail so a keep after
+   the checkout gained it appends, and keep adds a `commits_undetermined`
+   finding to its result ([§FS-output.3](requirements.md#3-historresultv1) item 6), detail `<target>: <cause>`.
+   [§DF-unlisted-commits-are-a-gap](docs/decisions/functional/unlisted-commits-are-a-gap.md#df-unlisted-commits-are-a-gap-a-pull-request-whose-commits-the-keep-could-not-list-is-a-gap-and-its-last-listing-stands)
+   The relation is followed
    from the pull request to the commit only, never from a commit into a pull
    request it is part of ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1).
    [§DF-pr-commits-are-part-of-it](docs/decisions/functional/pr-commits-are-part-of-it.md#df-pr-commits-are-part-of-it-a-pull-requests-commits-are-part-of-it-so-its-answer-names-every-work-behind-them)
@@ -2588,6 +2600,12 @@ delta without commits, so its bundle is cut at the base's parents instead.
    the pull request again clears the gap. An edited description can
    therefore never add a work to a pull request, or keep one there, that
    nothing else ties to it. [§DF-pr-works-follow-the-newest-observation](docs/decisions/functional/pr-works-follow-the-newest-observation.md#df-pr-works-follow-the-newest-observation-a-pull-requests-works-follow-its-declarations-and-its-newest-block-never-an-older-one)
+   When the newest observation records `commits_undetermined` (item 6), the
+   commits of the newest observation that listed them count beside its own,
+   and trace reports the gap `commits_undetermined` on the pull request, so a
+   keep that could not list the commits never takes a work out of the answer
+   and the answer is not complete until a keep lists them.
+   [§DF-unlisted-commits-are-a-gap](docs/decisions/functional/unlisted-commits-are-a-gap.md#df-unlisted-commits-are-a-gap-a-pull-request-whose-commits-the-keep-could-not-list-is-a-gap-and-its-last-listing-stands)
 
 ## FS-workspace: a workspace is deleted only after its custody
 

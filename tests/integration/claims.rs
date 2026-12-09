@@ -6,7 +6,7 @@ use std::fs;
 use serde_json::{json, Value};
 
 use crate::common::*;
-use crate::fixture::{git, has_git, repo};
+use crate::fixture::{commit, git, has_git, repo};
 use crate::works::{gaps, gate, run, scope, signed, works, PR, UNRECORDED};
 
 /// Keeps pull request `pr` open at `head` over `base` under `--work w`, its
@@ -139,4 +139,80 @@ fn a_commit_the_newest_head_dropped_takes_its_work_out() {
     assert_eq!(observe(&env, PR, w1, [&base, h1], ""), "held");
     let (code, t) = gate(&env, PR);
     assert_eq!((code, works(&t)), (0, vec![w1.clone()]), "{t}");
+}
+
+/// §FS-revisions.8 items 6-7 §FS-trace.9 item 7 §DF-unlisted-commits-are-a-gap:
+/// pull request #5 carries W2's commit below W1's head. A later keep names a
+/// base oid the checkout never fetched, so it cannot list #5's commits: keep
+/// reports `commits_undetermined` naming that base, and #5 still answers for
+/// W2, partial with that gap, until a keep with a base the checkout has lists
+/// them again. Pull request #6, of one commit, is partial while its base is
+/// unfetched, and the same JSON kept once it is fetched appends and clears
+/// the gap.
+#[test]
+fn a_keep_that_cannot_list_the_commits_leaves_them_and_a_gap() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("works-pr-unlisted");
+    let app = repo(&env.dir.join("app"), "sha1");
+    scope(&env, &app, &env.dir.join("plans"), r#"["reviewed-code"]"#);
+    let dir = app.to_str().unwrap();
+    let base = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["checkout", "-q", "-b", "f"]);
+    let (w1, w2) = (
+        run(&env, &["begin", "--repo", dir]),
+        run(&env, &["begin", "--repo", dir]),
+    );
+    let c2 = signed(&app, "c2", &w2);
+    run(&env, &["keep", &c2, "--repo", dir, "--work", &w2]);
+    let h1 = signed(&app, "c1", &w1);
+    let review = ["--as", "reviewed", "--review", "o/r/t/1", "--work", &w1];
+    run(
+        &env,
+        &[&["keep", &h1, "--repo", dir][..], &review[..]].concat(),
+    );
+    let mut both = vec![w1.clone(), w2.clone()];
+    both.sort();
+    assert_eq!(observe(&env, PR, &w1, [&base, &h1], ""), "held");
+    let (code, t) = gate(&env, PR);
+    assert_eq!((code, works(&t)), (0, both.clone()), "{t}");
+
+    let unfetched = "e".repeat(40);
+    let v = json!({
+        "state": "OPEN", "body": "", "baseRefName": "main", "baseRefOid": unfetched,
+        "headRefName": "f", "headRefOid": h1.trim_start_matches("git:"),
+    });
+    let file = env.dir.join("pull.json");
+    fs::write(&file, v.to_string()).unwrap();
+    let args = ["--json", "keep", PR, "--work", &w1, "--from-json"];
+    let r = run(&env, &[&args[..], &[file.to_str().unwrap()]].concat());
+    let r: Value = serde_json::from_str(&r).unwrap();
+    assert_eq!(r["findings"][0]["code"], "commits_undetermined", "{r}");
+    let (code, t) = gate(&env, PR);
+    assert_eq!((code, works(&t)), (3, both.clone()), "{t}");
+    let g = gaps(&t, PR);
+    assert_eq!(g.len(), 1, "{t}");
+    assert!(
+        g[0].starts_with("commits_undetermined the checkout "),
+        "{t}"
+    );
+    assert!(g[0].contains(&format!("lacks its base {unfetched}")), "{t}");
+
+    assert_eq!(observe(&env, PR, &w1, [&base, &h1], ""), "held");
+    let (code, t) = gate(&env, PR);
+    assert_eq!((code, works(&t)), (0, both), "{t}");
+
+    // The same JSON, once the checkout fetched the base it lacked, appends.
+    let other = env.dir.join("other");
+    git(&env.dir, &["clone", "-q", dir, other.to_str().unwrap()]);
+    git(&other, &["checkout", "-q", "-b", "m", &base]);
+    let moved = commit(&other, "m.txt", "m\n", "main moves");
+    let p6 = "pr:forge.example/acme/app#6";
+    for left in [1, 0] {
+        assert_eq!(observe(&env, p6, &w2, [&moved, &c2], ""), "held");
+        let (_, t) = gate(&env, p6);
+        assert_eq!(gaps(&t, p6).len(), left, "{t}");
+        git(&app, &["fetch", "-q", other.to_str().unwrap(), "m"]);
+    }
 }

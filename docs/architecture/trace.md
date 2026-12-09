@@ -18,7 +18,9 @@ answer that three renderers print. [§FS-trace](../../requirements.md#fs-trace-w
    in for a work's missing root or session. [§FS-trace.9](../../requirements.md#9-what-the-walk-reads)
 6. Before the walk, a pull request's observed joins and commits are read from
    its newest observation alone, and a block line nothing else ties to the
-   pull request is set aside as a `claim_unrecognized` gap (`claims.rs`).
+   pull request is set aside as a `claim_unrecognized` gap (`claims.rs`); a
+   newest observation that could not list the commits keeps the last listing
+   standing and is a `commits_undetermined` gap.
    [§FS-revisions.8](../../requirements.md#8-links-in-commits-and-pull-requests)
    The walk follows a pull request's commit relation from the pull request
    only, so a commit never enters a pull request that carries it.

@@ -19,6 +19,6 @@ a reply line, the model that served it, and nothing else of any line
 | `served.rs` | The models that served a held Claude Code session, read from its transcript and its subagents' transcripts as the session item's `served` rows. | [§FS-sources.8](../../requirements.md#8-served-models) |
 | `unnamed.rs` | An agent invocation of a session-bearing harness that names no session: an `invocation` node with an `accounting-transcripts` gap. | [§FS-sources.3](../../requirements.md#3-sessions-in-phase-1) |
 | `forge.rs` | Pull-request observations from `--from-json` or from `gh`. | [§FS-sources.6](../../requirements.md#6-forge) |
-| `pull.rs` | A pull request's commits, its head and the range the checkout lists, each `part-of` it. | [§FS-revisions.8](../../requirements.md#8-links-in-commits-and-pull-requests) |
+| `pull.rs` | A pull request's commits, its head and the range the checkout lists, each `part-of` it, or why the checkout could not list them. | [§FS-revisions.8](../../requirements.md#8-links-in-commits-and-pull-requests) |
 | `ephor.rs` | Matter identity and retirement ledger entries. | [§FS-workspace.5](../../requirements.md#5-retirement) |
 | `workspace.rs` | The disposal boundary: contained roots, uncommitted files, omissions and the stable-inventory check. | [§FS-workspace.2](../../requirements.md#2-disposal) |

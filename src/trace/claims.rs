@@ -1,8 +1,9 @@
 //! A pull request's observed relations, read from its newest observation: an
 //! older observation's block joins and commits stand only while the newest
 //! repeats them, and a block line nothing else ties to the pull request is a
-//! claim, not a join. §FS-revisions.8 item 7
-//! §DF-pr-works-follow-the-newest-observation
+//! claim, not a join. An observation that could not list the commits leaves
+//! the last listing standing and is a gap. §FS-revisions.8 item 7
+//! §DF-pr-works-follow-the-newest-observation §DF-unlisted-commits-are-a-gap
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,21 +12,28 @@ use serde_json::Value;
 use super::{node_kind, Body, Loaded, Rel};
 use crate::model::ids::{ObjectId, RecordId};
 
-/// A block line of a pull request's newest observation that joins nothing.
+/// A gap of a pull request's newest observation: a block line that joins
+/// nothing, or commits it could not list.
 pub struct Claim {
     pub pr: String,
-    pub work: String,
+    pub code: &'static str,
+    pub detail: String,
     pub record: RecordId,
     pub object: Option<ObjectId>,
-    pub why: &'static str,
 }
 
 const UNRECORDED: &str = "the scope has recorded no such work";
 const UNTIED: &str = "nothing besides the block ties it to the pull request";
 
-/// The pull requests a record observes, each with the head its observation
-/// names as a revision selector.
-fn observed(l: &Loaded<'_>) -> BTreeMap<String, Option<String>> {
+/// What an observation says of a pull request: its head as a revision
+/// selector, and why its commits are undetermined when they are.
+struct Seen {
+    head: Option<String>,
+    unlisted: Option<String>,
+}
+
+/// The pull requests a record observes.
+fn observed(l: &Loaded<'_>) -> BTreeMap<String, Seen> {
     let Body::Ok(b) = &l.body else {
         return BTreeMap::new();
     };
@@ -37,7 +45,9 @@ fn observed(l: &Loaded<'_>) -> BTreeMap<String, Option<String>> {
                 .as_str()
                 .filter(|t| node_kind(t) == Some("pr"))?;
             let head = i["head_oid"].as_str().filter(|o| !o.is_empty());
-            Some((pr.to_string(), head.map(crate::sources::pull::selector)))
+            let head = head.map(crate::sources::pull::selector);
+            let unlisted = i["commits_undetermined"].as_str().map(str::to_string);
+            Some((pr.to_string(), Seen { head, unlisted }))
         })
         .collect()
 }
@@ -64,23 +74,36 @@ fn of_observation(r: &Rel, pr: &str) -> bool {
 }
 
 /// Leaves in `records`, oldest first, each pull request's observed relations
-/// that its newest observation records, less the block joins nothing else
-/// ties to it, and returns those as claims.
+/// that its newest observation records, with the commits of the newest that
+/// listed them when it could not, less the block joins nothing else ties to
+/// it, and returns those and each unlisted newest observation as claims.
 pub fn settle(records: &mut [Loaded<'_>]) -> Vec<Claim> {
-    let obs: Vec<BTreeMap<String, Option<String>>> = records.iter().map(observed).collect();
-    let mut newest: BTreeMap<String, usize> = BTreeMap::new();
+    let obs: Vec<BTreeMap<String, Seen>> = records.iter().map(observed).collect();
+    let (mut newest, mut listed) = (BTreeMap::new(), BTreeMap::new());
     for (i, o) in obs.iter().enumerate() {
-        for pr in o.keys() {
+        for (pr, seen) in o {
             newest.insert(pr.clone(), i);
+            if seen.unlisted.is_none() {
+                listed.insert(pr.clone(), i);
+            }
         }
     }
-    let ids = |pr: &str, l: &Loaded<'_>| -> BTreeSet<String> {
+    let ids = |pr: &str, l: &Loaded<'_>, commits: bool| -> BTreeSet<String> {
         let own = l.relations.iter().filter(|r| of_observation(r, pr));
+        let own = own.filter(|r| !commits || is_commit(r));
         own.map(|r| r.id.clone()).collect()
     };
     let kept: BTreeMap<String, BTreeSet<String>> = newest
         .iter()
-        .map(|(pr, &i)| (pr.clone(), ids(pr, &records[i])))
+        .map(|(pr, &i)| {
+            let mut kept = ids(pr, &records[i], false);
+            // An unlisted observation keeps the last listing standing.
+            // §FS-revisions.8 item 7 §DF-unlisted-commits-are-a-gap
+            if let (Some(_), Some(&j)) = (&obs[i][pr].unlisted, listed.get(pr)) {
+                kept.extend(ids(pr, &records[j], true));
+            }
+            (pr.clone(), kept)
+        })
         .collect();
     for (l, o) in records.iter_mut().zip(&obs) {
         let older = |r: &Rel| {
@@ -97,14 +120,24 @@ pub fn settle(records: &mut [Loaded<'_>]) -> Vec<Claim> {
     let mut claims = Vec::new();
     let mut void = BTreeSet::new();
     for (pr, &i) in &newest {
+        let l = &records[i];
+        let claim = |code, detail| Claim {
+            pr: pr.clone(),
+            code,
+            detail,
+            record: l.id.clone(),
+            object: l.rec.body.clone(),
+        };
+        if let Some(why) = &obs[i][pr].unlisted {
+            claims.push(claim("commits_undetermined", why.clone()));
+        }
         let mut commits: BTreeSet<&str> = all
             .iter()
             .filter(|r| r.to == *pr && matches!(r.ty.as_str(), "lands" | "part-of"))
             .filter(|r| node_kind(&r.from) == Some("revision"))
             .map(|r| r.from.as_str())
             .collect();
-        commits.extend(obs[i][pr].as_deref());
-        let l = &records[i];
+        commits.extend(obs[i][pr].head.as_deref());
         for r in l
             .relations
             .iter()
@@ -123,13 +156,8 @@ pub fn settle(records: &mut [Loaded<'_>]) -> Vec<Claim> {
                 (true, true) => continue,
             };
             void.insert(r.id.clone());
-            claims.push(Claim {
-                pr: pr.clone(),
-                work: w.to_string(),
-                record: l.id.clone(),
-                object: l.rec.body.clone(),
-                why,
-            });
+            let detail = format!("the block names {w}, but {why}");
+            claims.push(claim("claim_unrecognized", detail));
         }
     }
     for l in records.iter_mut() {
