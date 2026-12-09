@@ -922,10 +922,11 @@ fn link_refuses_unrecorded_minted_ids_and_self_relations() {
 }
 
 /// A work a record names only as a relation endpoint (a capture's part-of
-/// from a `Histor-Work` trailer) is recorded: link takes it as show and trace
-/// present it. §FS-link item 2 §DF-link-endpoints
+/// from a `Histor-Work` trailer) is shown, but not recorded: link refuses it
+/// and writes nothing, since a declaration would then name it in a `work`
+/// array. §FS-link item 2 §DF-a-work-is-recorded-by-a-policy
 #[test]
-fn link_takes_a_work_a_record_names_only_through_a_relation() {
+fn link_refuses_a_work_a_record_names_only_through_a_relation() {
     let fx = fixture("link-relation-work");
     let none = json!({"record": null, "object": null, "locator": null});
     let body = event(
@@ -945,10 +946,15 @@ fn link_takes_a_work_a_record_names_only_through_a_relation() {
     );
     let r = fx.env.histor(&["show", "--scope", "demo", WORK_B]);
     assert_eq!(r.code, 0, "{}", r.out());
+    let before = head(&fx.vault);
     let r = fx
         .env
         .histor(&["link", "--scope", "demo", REV, WORK_B, "--as", "authored"]);
-    assert_eq!(r.code, 0, "{}", r.out());
+    assert_eq!(
+        (r.code, r.error()["code"].clone()),
+        (2, json!("selector_invalid"))
+    );
+    assert_eq!(head(&fx.vault), before, "nothing written");
 }
 
 /// A malformed selector's refusal names the form it came closest to: a short

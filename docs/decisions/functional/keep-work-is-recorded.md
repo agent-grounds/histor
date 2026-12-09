@@ -1,7 +1,8 @@
 # DF-keep-work-is-recorded: keep joins only a work the scope has recorded
 
 **Decision.** `keep --work W`, with targets or with `--dispose`, refuses a
-well-formed W that no record of the scope names in its `work` array, with the
+well-formed W the scope has not recorded, one no `bind`, `capture` or `loss`
+names in its `work` array ([§DF-a-work-is-recorded-by-a-policy](a-work-is-recorded-by-a-policy.md#df-a-work-is-recorded-by-a-policy-a-work-is-recorded-only-by-a-record-that-retains-a-policy)), with the
 code `work_unrecorded`, exit 2, and appends nothing. `begin --work` already
 refuses such a work, and a work first enters a scope through a `begin`, so a
 keep can only add items to a work the scope knows. A malformed id stays

@@ -22,6 +22,7 @@ mod members;
 mod pr_block;
 mod query;
 mod read;
+mod recorded;
 mod replica_ack_bounds;
 mod replica_ack_faults;
 mod replica_acks;

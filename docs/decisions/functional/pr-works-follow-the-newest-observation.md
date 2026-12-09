@@ -5,7 +5,7 @@ with basis `observed` and locator `pull.json`, the joins its block's
 `Histor-Work:` lines make and the commits it names, count only while the
 newest observation of that pull request in the cut records them too. A
 `--work` join a keep declared stays. A line of the newest block joins its work
-only when some record of the scope names the work in its `work` array and
+only when the scope has recorded the work ([§DF-a-work-is-recorded-by-a-policy](a-work-is-recorded-by-a-policy.md#df-a-work-is-recorded-by-a-policy-a-work-is-recorded-only-by-a-record-that-retains-a-policy)) and
 something besides the block ties it to the pull request: a declared join, or a
 commit `part-of` both the pull request and the work. A line that fails is
 reported as the gap `claim_unrecognized` on the pull request, naming the work

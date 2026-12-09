@@ -147,14 +147,16 @@ pub fn resolve(
     }
 }
 
-/// Whether any record of the scope names the work, the rule a link endpoint
-/// follows. §FS-begin.2 §FS-link
+/// Whether a record of the scope records the work, the rule a link endpoint
+/// follows: a `bind`, `capture` or `loss` names it, never a `declare` alone.
+/// §FS-begin.2 §FS-link item 2 §DF-a-work-is-recorded-by-a-policy
 pub fn recorded(op: &str, store: &Store, wk: &WorkId) -> Result<bool, ErrorEnv> {
     let head = store.head().map_err(|e| ErrorEnv::from_store(op, e))?;
     let chain = store
         .chain(&head)
         .map_err(|e| ErrorEnv::from_store(op, e))?;
-    Ok(chain.into_iter().any(|(_, r)| r.work.contains(wk)))
+    let wk = wk.to_string();
+    Ok(chain.into_iter().any(|(_, r)| r.records(&wk)))
 }
 
 /// The scope that recorded `wk`, for a worktree no authorized scope enrolls:

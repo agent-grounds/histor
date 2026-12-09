@@ -6,8 +6,9 @@ work or one of its parts: an entity `part-of` the work, or `part-of` one of its
 parts, through no other work, as the root a `begin` bound, the runs and
 sessions `part-of` that root, a commit its trailer or a keep joins, and a pull
 request with its commits. A head is the work's on the same terms. A work no
-reached record names in its `work` array has no retained policy and adds the
-gap `work_unrecorded`. Each subject is still graded on its own rows, whichever
+reached `bind`, `capture` or `loss` names in its `work` array has no retained
+policy and adds the gap `work_unrecorded`, and one whose policy cannot be read
+adds `missing_required` ([§DF-a-work-is-recorded-by-a-policy](a-work-is-recorded-by-a-policy.md#df-a-work-is-recorded-by-a-policy-a-work-is-recorded-only-by-a-record-that-retains-a-policy)). Each subject is still graded on its own rows, whichever
 work it belongs to ([§DF-coverage-per-subject](coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject)). [§FS-trace.9](../../../requirements.md#9-what-the-walk-reads) [§FS-trace.6](../../../requirements.md#6-gap-codes)
 
 **Why.** The rule was that a required source no row names is a gap, and in an

@@ -121,6 +121,14 @@ impl Record {
         }
     }
 
+    /// Whether this record records `work`: it retains a policy, as a `bind`,
+    /// `capture` or `loss` does, and names the work in its `work` array. A
+    /// `declare`'s or an erasure's `work` array names a work and records
+    /// none. §FS-link item 2 §DF-a-work-is-recorded-by-a-policy
+    pub fn records(&self, work: &str) -> bool {
+        self.policy.is_some() && self.work.iter().any(|w| w.to_string() == work)
+    }
+
     pub fn to_value(&self) -> Value {
         let erasure = self.erasure.as_ref().map_or(Value::Null, |e| {
             json!({

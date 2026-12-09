@@ -1143,16 +1143,27 @@ pub fn answer(
     }
     for work in &works {
         let Some((pl, policy)) = w.policy(std::slice::from_ref(work)) else {
-            // A work no reached record binds has no policy to be graded by.
-            // §FS-trace.9 item 6 §DF-each-work-is-graded-on-its-own
-            if !w
-                .reached()
-                .any(|l| l.rec.work.iter().any(|x| x.to_string() == *work))
-            {
-                let d = "no retained record names the work in its work array, \
-                         so nothing this scope bound says what it requires";
-                push_gap(&mut gaps, gap(work, "work_unrecorded", d, Value::Null));
-            }
+            // A work with no policy to be graded by is a gap, never skipped:
+            // a declare's work array records nothing. §FS-trace.9 item 6
+            // §DF-each-work-is-graded-on-its-own §DF-a-work-is-recorded-by-a-policy
+            let binding = w.reached().filter(|l| l.rec.records(work)).last();
+            let g = match binding {
+                None => gap(
+                    work,
+                    "work_unrecorded",
+                    "no retained bind, capture or loss names the work in its work \
+                     array, so nothing this scope bound says what it requires",
+                    Value::Null,
+                ),
+                Some(l) => gap(
+                    work,
+                    "missing_required",
+                    "the policy retained for the work cannot be read, so nothing \
+                     says what it requires",
+                    evidence(Some(l.id), l.rec.policy.as_ref(), Value::Null),
+                ),
+            };
+            push_gap(&mut gaps, g);
             continue;
         };
         // The rows of its own parts and heads are the work's: a sibling

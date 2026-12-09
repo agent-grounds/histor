@@ -112,8 +112,11 @@ pub fn settle(records: &mut [Loaded<'_>]) -> Vec<Claim> {
         };
         l.relations.retain(|r| !older(r));
     }
+    // A bind, capture or loss records a work; a declare's work array does
+    // not. §DF-a-work-is-recorded-by-a-policy
     let recorded: BTreeSet<String> = records
         .iter()
+        .filter(|l| l.rec.policy.is_some())
         .flat_map(|l| l.rec.work.iter().map(ToString::to_string))
         .collect();
     let all: Vec<&Rel> = records.iter().flat_map(|l| &l.relations).collect();

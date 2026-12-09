@@ -573,7 +573,7 @@ worktree. [§DF-explicit-binding](docs/decisions/functional/explicit-binding.md#
 | Situation | Behavior |
 |---|---|
 | `--rhei ROOT` | Reuses the work already bound to that enrolled root, across detached retries and runs; the first bind of a root mints it. A ROOT that is not a rhei root ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)) is a `usage` error, exit 2, exactly as `keep` says of it, and binds nothing. |
-| `--work E` | Deliberately joins E, even from another worktree, and records a separate launch. E must be a work the scope has recorded, as a link endpoint must ([§FS-link](requirements.md#fs-link-declare-a-missing-association)); otherwise begin refuses with `selector_invalid`, exit 2, and binds nothing. |
+| `--work E` | Deliberately joins E, even from another worktree, and records a separate launch. E must be a work the scope has recorded, as a link endpoint must ([§FS-link](requirements.md#fs-link-declare-a-missing-association) item 2); otherwise begin refuses with `selector_invalid`, exit 2, and binds nothing. |
 | Neither | Mints a fresh work F, even when `HISTOR_WORK=E` is inherited. |
 | `--rhei ROOT --work E`, with ROOT bound to another work | Refuses the conflicting join, exit 2. |
 | A new root at a reused path | Binds the new root's work: a root is its identity, not its path. |
@@ -790,8 +790,8 @@ The five forms are mutually exclusive; mixing them is exit 2.
    each item is `part-of` it with basis `declared`, the assertion trace and
    restore reach the item by ([§FS-trace.9](requirements.md#9-what-the-walk-reads)). It belongs to `--dispose` as
    well, so a disposal names the work begun in its worktree. `HISTOR_WORK` is
-   never read implicitly by `keep`. W must be a work some record of the
-   scope names in its `work` array, as `begin --work` requires
+   never read implicitly by `keep`. W must be a work the scope has
+   recorded ([§FS-link](requirements.md#fs-link-declare-a-missing-association) item 2), as `begin --work` requires
    ([§FS-begin.2](requirements.md#2-which-work)): a well-formed W no record names is refused
    `work_unrecorded`, exit 2, before anything is read or appended, so a
    caller tells a work unknown here, such as one a copied trailer names,
@@ -1000,9 +1000,16 @@ binding reaches answers `partial` with the gap `work_unknown`
    be different entities. A git id must be a full oid or resolve uniquely in
    `--repo`. An id histor mints resolves only once a record of the scope
    names it, as its work, a relation endpoint or a target, as `show` finds
-   it: a work, or a rhei root, run or review (a run or review also through
-   its root). A forge, session, matter or mail id is its producer's
-   own name and resolves as written. An invalid endpoint is exit 2.
+   it: a rhei root, run or review (a run or review also through its root).
+   A work resolves only once the scope has recorded it: a `bind`, `capture`
+   or `loss`, a record that retains a policy, names it in its `work` array,
+   as `begin` and a keep under it write. A work only a relation names, as a
+   commit's trailer or a pull request's block does, or only a `declare`'s or
+   an erasure's `work` array, is not recorded, so a declaration never brings
+   one into the scope. `begin --work`, `keep --work` and trace ([§FS-trace.9](requirements.md#9-what-the-walk-reads)
+   item 6) read the same rule. A forge, session, matter or mail id is its
+   producer's own name and resolves as written. An invalid endpoint is exit
+   2. [§DF-a-work-is-recorded-by-a-policy](docs/decisions/functional/a-work-is-recorded-by-a-policy.md#df-a-work-is-recorded-by-a-policy-a-work-is-recorded-only-by-a-record-that-retains-a-policy)
    [§DF-link-endpoints](docs/decisions/functional/link-endpoints.md#df-link-endpoints-a-link-joins-two-different-entities-histor-can-name)
 3. Link appends one `declare` record holding the assertion with basis
    `declared` and the optional evidence. An identical assertion is `noop`.
@@ -1290,9 +1297,13 @@ Histor-Work: histor:v1:<32hex>
    is `part-of`. So in an answer with several works no work's rows stand in
    for another's: a work with no root, run or session of its own is a
    `missing_required` gap of its own, whatever its siblings hold. A work no
-   reached record names in its `work` array, as one only a commit's trailer
-   names, has no retained policy: it adds a `work_unrecorded` gap with the
-   work as subject, since nothing this scope bound says what it requires.
+   reached `bind`, `capture` or `loss` names in its `work` array, as one only
+   a commit's trailer, a block or a declaration names ([§FS-link](requirements.md#fs-link-declare-a-missing-association) item 2), has
+   no retained policy: it adds a `work_unrecorded` gap with the work as
+   subject, since nothing this scope bound says what it requires. A work
+   whose newest such record's policy cannot be read adds a `missing_required`
+   gap with the work as subject. No work of the answer goes ungraded.
+   [§DF-a-work-is-recorded-by-a-policy](docs/decisions/functional/a-work-is-recorded-by-a-policy.md#df-a-work-is-recorded-by-a-policy-a-work-is-recorded-only-by-a-record-that-retains-a-policy)
    [§DF-each-work-is-graded-on-its-own](docs/decisions/functional/each-work-is-graded-on-its-own.md#df-each-work-is-graded-on-its-own-each-work-of-an-answer-is-graded-on-its-own-rows)
    [§DF-coverage-per-subject](docs/decisions/functional/coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject) `reviewed-code`
    also grades every head: each subject of a `produced-code` row that no
@@ -1366,8 +1377,8 @@ Histor-Work: histor:v1:<32hex>
    subject, so a range names the lines that reach no work and gives them the
    row the lines alone would give.
    [§DF-line-blame-runs](docs/decisions/functional/line-blame-runs.md#df-line-blame-runs-a-line-answer-maps-each-run-of-lines-to-its-revision)
-   `work_unrecorded`: a work of the answer that no reached record names in
-   its `work` array (item 6), with the work as subject;
+   `work_unrecorded`: a work of the answer that no reached `bind`, `capture`
+   or `loss` names in its `work` array (item 6), with the work as subject;
    `claim_unrecognized`: a pull request of the component whose newest
    observation's block names a work it does not join ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests)
    item 7), with the pull request as subject, the record as evidence and a
@@ -2591,7 +2602,7 @@ delta without commits, so its bundle is cut at the base's parents instead.
    the pull request holds them too. A later observation whose block drops a
    line, or whose head moved, thereby takes the older join away; a declared
    `--work` join stays. A line of the newest block joins its work only when
-   some record of the scope names the work in its `work` array and
+   the scope has recorded the work ([§FS-link](requirements.md#fs-link-declare-a-missing-association) item 2) and
    something besides the block ties the work to the pull request: a declared
    join, or a commit `part-of` both. A line that fails joins nothing: trace
    reports it as the gap `claim_unrecognized`, with the pull request as

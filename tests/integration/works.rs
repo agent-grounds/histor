@@ -245,6 +245,30 @@ fn a_pull_request_answers_for_the_work_of_each_of_its_commits() {
     }
 }
 
+/// A scope over a fresh `app` whose pull request [`PR`] is kept under a begun
+/// work W, at a reviewed head of W above a commit whose trailer names
+/// [`UNRECORDED`], held under W as the wiring holds it. Returns W.
+pub fn unrecorded_trailer(env: &Env) -> String {
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    scope(env, &app, &plans, r#"["reviewed-code", "produced-code"]"#);
+    let dir = app.to_str().unwrap();
+    let w = run(env, &["begin", "--repo", dir]);
+    let base = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["checkout", "-q", "-b", "f"]);
+    let copied = signed(&app, "copied", UNRECORDED);
+    let head = signed(&app, "own", &w);
+    run(env, &["keep", &copied, "--repo", dir, "--work", &w]);
+    let review = ["--as", "reviewed", "--review", "o/r/t/1", "--work", &w];
+    run(
+        env,
+        &[&["keep", &head, "--repo", dir][..], &review[..]].concat(),
+    );
+    let body = run(env, &["trace", &w, "--format", "pr"]);
+    keep_pr(env, &w, &base, &head, &body);
+    w
+}
+
 /// §FS-trace.9 items 6-7 §DF-each-work-is-graded-on-its-own: a commit whose
 /// trailer names a work this scope never bound, held under the shipping work
 /// as the wiring holds it, puts that work into the pull request's answer with
@@ -256,23 +280,7 @@ fn a_commit_naming_an_unrecorded_work_leaves_its_pull_request_partial() {
         return;
     }
     let env = Env::new("works-unrecorded-trailer");
-    let app = repo(&env.dir.join("app"), "sha1");
-    let plans = env.dir.join("plans");
-    scope(&env, &app, &plans, r#"["reviewed-code", "produced-code"]"#);
-    let dir = app.to_str().unwrap();
-    let w = run(&env, &["begin", "--repo", dir]);
-    let base = git(&app, &["rev-parse", "HEAD"]);
-    git(&app, &["checkout", "-q", "-b", "f"]);
-    let copied = signed(&app, "copied", UNRECORDED);
-    let head = signed(&app, "own", &w);
-    run(&env, &["keep", &copied, "--repo", dir, "--work", &w]);
-    let review = ["--as", "reviewed", "--review", "o/r/t/1", "--work", &w];
-    run(
-        &env,
-        &[&["keep", &head, "--repo", dir][..], &review[..]].concat(),
-    );
-    let body = run(&env, &["trace", &w, "--format", "pr"]);
-    keep_pr(&env, &w, &base, &head, &body);
+    unrecorded_trailer(&env);
 
     let (code, t) = gate(&env, PR);
     assert_eq!(code, 3, "{t}");

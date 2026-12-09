@@ -107,9 +107,11 @@ fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, Err
             sel.kind()
         ))),
         Selector::Work(work) => {
-            // Named as a record's work or a relation endpoint, as show finds it.
-            if ns.contains(&work.to_string()) {
-                Ok(work.to_string())
+            // Recorded by a bind, capture or loss, never by a trailer, a block
+            // or a declaration alone. §FS-link item 2 §DF-a-work-is-recorded-by-a-policy
+            let work = work.to_string();
+            if w.records.iter().any(|l| l.rec.records(&work)) {
+                Ok(work)
             } else {
                 Err(invalid(format!("{s}: the scope has recorded no such work")))
             }
