@@ -68,8 +68,10 @@ fn reviewed_pair(env: &Env, app: &Path) -> (String, [String; 2], String) {
     (w, [a1, a2], b)
 }
 
-/// Keeps pull request #4 merged at `merge`, its body the work's block.
-fn keep_merged(env: &Env, body: &str, head: &str, merge: &str) {
+/// Keeps pull request #4 merged at `merge` under `--work w`, as the wiring
+/// keeps it, its body the work's block: the block alone never leads a query
+/// of the work into the pull request. §DF-a-block-join-is-entered-from-the-pr
+fn keep_merged(env: &Env, w: &str, body: &str, head: &str, merge: &str) {
     let pr = json!({
         "state": "MERGED", "body": body, "baseRefName": "main", "baseRefOid": merge,
         "headRefName": "f", "headRefOid": head, "mergeCommit": {"oid": merge},
@@ -80,6 +82,8 @@ fn keep_merged(env: &Env, body: &str, head: &str, merge: &str) {
         env,
         &[
             "pr:forge.example/acme/app#4",
+            "--work",
+            w,
             "--from-json",
             file.to_str().unwrap(),
         ],
@@ -101,7 +105,7 @@ fn a_rebase_merge_names_every_copy_it_lands() {
     let c1 = git(&app, &["rev-parse", "HEAD"]);
     git(&app, &["cherry-pick", &a2]);
     let c2 = git(&app, &["rev-parse", "HEAD"]);
-    keep_merged(&env, &body, &a2, &c2);
+    keep_merged(&env, &w, &body, &a2, &c2);
     let mut landed = [format!("git:sha1:{c1}"), format!("git:sha1:{c2}")];
     landed.sort();
     let want = format!(
@@ -125,7 +129,7 @@ fn a_squash_keeps_its_one_landed_line_beside_the_review() {
     git(&app, &["merge", "-q", "--squash", "f"]);
     git(&app, &["commit", "-q", "-m", "Squash (#4)"]);
     let sq = git(&app, &["rev-parse", "HEAD"]);
-    keep_merged(&env, &body, &a2, &sq);
+    keep_merged(&env, &w, &body, &a2, &sq);
     let want = format!(
         "{START}Histor-Work: {w}\nHistor-Reviewed: git:sha1:{a2}\n\
          Histor-Landed: git:sha1:{sq}\n{END}"

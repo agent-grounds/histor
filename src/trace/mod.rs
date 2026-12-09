@@ -563,9 +563,10 @@ impl<'a> Walk<'a> {
         // The far end is the work that rewrote the near one.
         let rewriter =
             |r: &Rel, near: &str, far: &str| work(far) && r.ty == "rewrites" && r.to == near;
-        // A commit never enters a pull request that carries it.
-        // §FS-trace.9 item 1 §DF-pr-commit-is-entered-from-the-pr
-        let into_pr = |r: &Rel, near: &str| claims::is_commit(r) && r.from == near;
+        // A commit never enters a pull request that carries it, nor a work
+        // one whose block names it. §FS-trace.9 item 1
+        // §DF-pr-commit-is-entered-from-the-pr §DF-a-block-join-is-entered-from-the-pr
+        let into_pr = claims::only_from_pr;
         let mut component: BTreeSet<String> = seeds.iter().cloned().collect();
         self.grow(&mut component, |r, near, far| {
             !(work(near) || rewriter(r, near, far) || into_pr(r, near))

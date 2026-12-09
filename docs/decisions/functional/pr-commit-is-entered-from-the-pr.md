@@ -8,8 +8,10 @@ of its commits and every work they are `part-of`. A query that reaches a
 commit before the pull request, whether it names the commit, another pull
 request that carries it, or anything else that reaches it first, never enters
 a pull request through that relation, so it never joins that pull request's
-works. A pull request a query reaches some other way, as one `part-of` a work
-of the query, still reaches its commits.
+works. A pull request a query reaches some other way, as one a keep declared
+`part-of` a work of the query, still reaches its commits. A join the pull
+request's block makes is entered the same way
+([§DF-a-block-join-is-entered-from-the-pr](a-block-join-is-entered-from-the-pr.md#df-a-block-join-is-entered-from-the-pr-a-work-never-reaches-a-pull-request-through-that-pull-requests-block)).
 [§FS-trace.9](../../../requirements.md#9-what-the-walk-reads) item 1 [§FS-revisions.8](../../../requirements.md#8-links-in-commits-and-pull-requests) item 6
 
 **Why.** The relation says that the pull request carries the commit

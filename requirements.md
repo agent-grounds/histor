@@ -1215,6 +1215,14 @@ Histor-Work: histor:v1:<32hex>
    so a commit's answer names its own works, not every work of its pull
    request, and stacked pull requests sharing a commit never join each
    other's works. [§DF-pr-commit-is-entered-from-the-pr](docs/decisions/functional/pr-commit-is-entered-from-the-pr.md#df-pr-commit-is-entered-from-the-pr-a-pull-request-reaches-its-commits-and-a-commit-never-reaches-the-pull-requests-that-carry-it)
+   A join a pull request's block makes ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 5) is entered
+   the same way, only from the pull request's side: a query that reaches a
+   work never goes on through it to a pull request whose block names the
+   work. A work's own pull requests are those a keep's `--work` or a `link`
+   declared part of it. So the block an upper stacked pull request splices,
+   which names the lower one's work through the commit they share, never
+   puts the upper one, its head, reviews or landings into the lower one's
+   answer or into that work's. [§DF-a-block-join-is-entered-from-the-pr](docs/decisions/functional/a-block-join-is-entered-from-the-pr.md#df-a-block-join-is-entered-from-the-pr-a-work-never-reaches-a-pull-request-through-that-pull-requests-block)
    The walk reads a pull
    request's observed joins and commits from its newest observation only,
    and a block line nothing else ties to the pull request joins nothing
@@ -2574,6 +2582,9 @@ delta without commits, so its bundle is cut at the base's parents instead.
    [§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) requires. [§DF-pr-joins](docs/decisions/functional/pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works)
    A join stands only while the newest observation's block names it and
    something besides the block ties its work to the pull request (item 7).
+   It is followed from the pull request to the work only, never from the
+   work into the pull request ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1).
+   [§DF-a-block-join-is-entered-from-the-pr](docs/decisions/functional/a-block-join-is-entered-from-the-pr.md#df-a-block-join-is-entered-from-the-pr-a-work-never-reaches-a-pull-request-through-that-pull-requests-block)
 6. Keeping a pull request also records each of its commits `part-of` it,
    with basis `observed` and locator `pull.json`: the commit its `headRefOid`
    names, and in the checkout [§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) item 1 reads, when it has that

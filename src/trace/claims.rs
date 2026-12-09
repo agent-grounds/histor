@@ -66,6 +66,16 @@ pub fn is_commit(r: &Rel) -> bool {
     by_pull(r) && node_kind(&r.from) == Some("revision") && node_kind(&r.to) == Some("pr")
 }
 
+/// Whether the walk must not follow `r` from `near`: a relation an
+/// observation of a pull request records, a commit of it or a join its block
+/// makes, is followed only from the pull request, so a commit never leads
+/// into a pull request that carries it and a work never into one whose block
+/// names it. §FS-trace.9 item 1 §DF-pr-commit-is-entered-from-the-pr
+/// §DF-a-block-join-is-entered-from-the-pr
+pub fn only_from_pr(r: &Rel, near: &str) -> bool {
+    by_pull(r) && node_kind(near) != Some("pr")
+}
+
 /// Whether `r` is one of the relations an observation of `pr` records: a
 /// block join or a commit of it. §FS-revisions.8 items 5-6
 fn of_observation(r: &Rel, pr: &str) -> bool {

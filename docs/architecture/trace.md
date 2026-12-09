@@ -25,6 +25,8 @@ answer that three renderers print. [§FS-trace](../../requirements.md#fs-trace-w
    newest observation that could not list the commits keeps the last listing
    standing and is a `commits_undetermined` gap.
    [§FS-revisions.8](../../requirements.md#8-links-in-commits-and-pull-requests)
-   The walk follows a pull request's commit relation from the pull request
-   only, so a commit never enters a pull request that carries it.
+   The walk follows a pull request's commit relation and its block's joins
+   from the pull request only (`claims::only_from_pr`), so a commit never
+   enters a pull request that carries it, nor a work one whose block names
+   it.
    [§FS-trace.9](../../requirements.md#9-what-the-walk-reads) item 1
