@@ -261,11 +261,21 @@ pub fn pr(a: &Answer) -> Vec<u8> {
                     token(&r["invocations"])
                 ));
             }
+            let mut named: Vec<&str> = Vec::new();
             for r in rows(v, "reviews") {
                 out.push_str(&format!("Histor-Reviewed: {}\n", token(&r["reviewed_oid"])));
                 if !r["landed_oid"].is_null() {
                     out.push_str(&format!("Histor-Landed: {}\n", token(&r["landed_oid"])));
+                    named.extend(r["landed_oid"].as_str());
                 }
+            }
+            // Every landed revision no review row pairs, as a rebase's
+            // copies. §FS-trace.7 item 2 §DF-every-landed-revision-is-named
+            for l in a.landed.iter().filter(|l| !named.contains(&l.as_str())) {
+                out.push_str(&format!(
+                    "Histor-Landed: {}\n",
+                    token(&Value::from(l.as_str()))
+                ));
             }
         }
         if a.links.pr_cost {

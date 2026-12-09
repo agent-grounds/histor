@@ -18,6 +18,7 @@ mod init;
 mod landing;
 mod launch;
 mod members;
+mod pr_block;
 mod query;
 mod read;
 mod replica_ack_bounds;

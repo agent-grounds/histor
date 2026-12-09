@@ -1125,6 +1125,15 @@ Histor-Work: histor:v1:<32hex>
 2. With `[links] pr_models` or `pr_cost`, it may add at most one line per model
    row and one cost line. These distinguish reviewed from landed revisions,
    and exact recorded cost from a rounded summary.
+   With `pr_models`, each review row adds `Histor-Reviewed: <reviewed_oid>`,
+   followed by `Histor-Landed: <landed_oid>` when the row pairs it with a
+   landed revision ([§FS-trace.5](requirements.md#5-json)); then each revision that `lands` in the
+   answer and no such line names adds one `Histor-Landed: <revision>` line,
+   in selector order, so the block names every revision that lands, whatever
+   the merge style: the copies of a rebase merge each, which no review row
+   pairs, and the one revision of a squash or a merge commit, which every
+   review row pairs as before.
+   [§DF-every-landed-revision-is-named](docs/decisions/functional/every-landed-revision-is-named.md#df-every-landed-revision-is-named-the-pr-block-names-every-revision-that-lands)
 3. It never includes a private path, a matter title or a transcript snippet.
    With `pr_description = false` the block is empty between its markers.
 4. Histor never writes the forge: the caller splices the block into the

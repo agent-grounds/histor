@@ -769,6 +769,9 @@ pub struct Answer {
     pub status: &'static str,
     pub works: Vec<String>,
     pub links: Links,
+    /// Every revision that `lands` in the answer, in selector order.
+    /// §FS-trace.7 item 2 §DF-every-landed-revision-is-named
+    pub landed: Vec<String>,
 }
 
 /// Sorts rows by their key, `null` before any value, then by canonical row
@@ -1372,6 +1375,7 @@ pub fn answer(
         status,
         works,
         links,
+        landed: landed.into_iter().collect(),
     }
 }
 
