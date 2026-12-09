@@ -3157,6 +3157,8 @@ order is read.
    after `--model`. rhei writes both records once, from one resolution, so a
    record that disagrees was rewritten; a record with no held start record,
    or whose start record is not an agent's or hands no model, is not judged.
+   Such a record counts in its model row under no model (`model` `null`),
+   so neither model is claimed.
    [§DF-model-matches-its-start-record](docs/decisions/functional/model-matches-its-start-record.md#df-model-matches-its-start-record-an-invocation-record-whose-model-its-start-record-did-not-hand-is-a-gap)
    A spawn record is answered per
    attempt, as rhei answers it: by an invocation record of its `task` whose

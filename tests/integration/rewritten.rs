@@ -109,7 +109,7 @@ impl Fx {
                 format!(
                     "{} {}",
                     m["role"].as_str().unwrap(),
-                    m["model"].as_str().unwrap()
+                    m["model"].as_str().unwrap_or("null")
                 )
             })
             .collect();
@@ -151,6 +151,17 @@ fn a_record_its_start_record_contradicts_is_a_gap() {
         .map(|g| (g["subject"].as_str().unwrap(), g["code"].as_str().unwrap()))
         .collect();
     assert_eq!(gaps, [(target.as_str(), "missing_required")], "{t}");
+    assert_eq!(
+        Fx::models(&t),
+        ["implement null"],
+        "neither model is claimed"
+    );
+    let pr = block(&fx);
+    assert!(
+        pr.contains("Histor-Model: implement unknown claude-code 1\n"),
+        "{pr}"
+    );
+    assert!(!pr.contains(HAIKU) && !pr.contains(OPUS), "{pr}");
 }
 
 /// §FS-sources.5 item 3: the record rhei wrote, whose model is the one its

@@ -486,6 +486,7 @@ pub fn models(files: &[File], root: &Root) -> Vec<Value> {
         evidence: Value,
     }
     let mut rows: BTreeMap<Key, Row> = BTreeMap::new();
+    let contested: BTreeSet<String> = started::mismatched(files).into_iter().collect();
     for f in files.iter().filter(|f| is_invocation(&f.path)) {
         let Ok(bytes) = f.body.read() else {
             continue;
@@ -496,7 +497,10 @@ pub fn models(files: &[File], root: &Root) -> Vec<Value> {
         let text = |k: &str| v[k].as_str().map(String::from);
         let h = harness(&v);
         let subject = id_of(&v["run_id"]).map_or_else(|| root.selector(), |r| root.run_selector(r));
-        let key = (subject, text("state"), text("model"), h.map(String::from));
+        // Neither of two models that disagree is claimed. §DF-model-matches-its-start-record
+        let path = String::from_utf8_lossy(&f.path);
+        let model = text("model").filter(|_| !contested.contains(path.as_ref()));
+        let key = (subject, text("state"), model, h.map(String::from));
         let row = rows.entry(key).or_insert_with(|| Row {
             invocations: 0,
             known: None,
@@ -504,7 +508,7 @@ pub fn models(files: &[File], root: &Root) -> Vec<Value> {
             sessions: BTreeSet::new(),
             evidence: evidence(
                 ObjectId::from_hex(&hex(&Sha256::digest(&bytes))).as_ref(),
-                Some(&String::from_utf8_lossy(&f.path)),
+                Some(&path),
             ),
         });
         row.invocations += 1;
