@@ -561,9 +561,12 @@ impl<'a> Walk<'a> {
         // The far end is the work that rewrote the near one.
         let rewriter =
             |r: &Rel, near: &str, far: &str| work(far) && r.ty == "rewrites" && r.to == near;
+        // A commit never enters a pull request that carries it.
+        // §FS-trace.9 item 1 §DF-pr-commit-is-entered-from-the-pr
+        let into_pr = |r: &Rel, near: &str| claims::is_commit(r) && r.from == near;
         let mut component: BTreeSet<String> = seeds.iter().cloned().collect();
         self.grow(&mut component, |r, near, far| {
-            !(work(near) || rewriter(r, near, far))
+            !(work(near) || rewriter(r, near, far) || into_pr(r, near))
         });
         let rewriters: BTreeSet<String> = self
             .records
@@ -573,7 +576,9 @@ impl<'a> Walk<'a> {
             .filter(|r| component.contains(&r.to) && !component.contains(&r.from))
             .map(|r| r.from.clone())
             .collect();
-        self.grow(&mut component, |_, _, far| !work(far));
+        self.grow(&mut component, |r, near, far| {
+            !(work(far) || into_pr(r, near))
+        });
         // A relation reaches its record only inside the component: one into a
         // work the walk did not enter is not followed. §DF-works-are-not-crossed
         let mut reached: Vec<bool> = self

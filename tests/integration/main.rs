@@ -89,6 +89,7 @@ mod review;
 mod roots;
 mod served;
 mod sessions;
+mod stacks;
 mod subagents;
 mod unnamed;
 mod vanished;

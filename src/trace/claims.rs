@@ -42,15 +42,25 @@ fn observed(l: &Loaded<'_>) -> BTreeMap<String, Option<String>> {
         .collect()
 }
 
-/// Whether `r` is one of the relations an observation of `pr` records: a
-/// block join or a commit of it. §FS-revisions.8 items 5-6
-fn of_observation(r: &Rel, pr: &str) -> bool {
-    let joins = r.from == pr && node_kind(&r.to) == Some("work");
-    let commit = r.to == pr && node_kind(&r.from) == Some("revision");
+/// Whether `r` is a `part-of` an observation of a pull request records.
+fn by_pull(r: &Rel) -> bool {
     r.basis == "observed"
         && r.ty == "part-of"
         && r.written.get("locator").and_then(Value::as_str) == Some("pull.json")
-        && (joins || commit)
+}
+
+/// Whether `r` relates a commit to a pull request an observation names it in,
+/// a relation the walk enters only from the pull request. §FS-revisions.8
+/// item 6 §FS-trace.9 item 1 §DF-pr-commit-is-entered-from-the-pr
+pub fn is_commit(r: &Rel) -> bool {
+    by_pull(r) && node_kind(&r.from) == Some("revision") && node_kind(&r.to) == Some("pr")
+}
+
+/// Whether `r` is one of the relations an observation of `pr` records: a
+/// block join or a commit of it. §FS-revisions.8 items 5-6
+fn of_observation(r: &Rel, pr: &str) -> bool {
+    let joins = r.from == pr && node_kind(&r.to) == Some("work") && by_pull(r);
+    joins || (r.to == pr && is_commit(r))
 }
 
 /// Leaves in `records`, oldest first, each pull request's observed relations

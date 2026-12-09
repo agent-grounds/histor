@@ -20,3 +20,6 @@ answer that three renderers print. [§FS-trace](../../requirements.md#fs-trace-w
    its newest observation alone, and a block line nothing else ties to the
    pull request is set aside as a `claim_unrecognized` gap (`claims.rs`).
    [§FS-revisions.8](../../requirements.md#8-links-in-commits-and-pull-requests)
+   The walk follows a pull request's commit relation from the pull request
+   only, so a commit never enters a pull request that carries it.
+   [§FS-trace.9](../../requirements.md#9-what-the-walk-reads) item 1

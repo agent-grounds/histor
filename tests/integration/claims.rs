@@ -11,7 +11,7 @@ use crate::works::{gaps, gate, run, scope, signed, works, PR, UNRECORDED};
 
 /// Keeps pull request `pr` open at `head` over `base` under `--work w`, its
 /// body `body`, and returns the keep's status.
-fn observe(env: &Env, pr: &str, w: &str, [base, head]: [&str; 2], body: &str) -> String {
+pub fn observe(env: &Env, pr: &str, w: &str, [base, head]: [&str; 2], body: &str) -> String {
     let v = json!({
         "state": "OPEN", "body": body, "baseRefName": "main", "baseRefOid": base,
         "headRefName": "f", "headRefOid": head.trim_start_matches("git:"),

@@ -1201,7 +1201,14 @@ Histor-Work: histor:v1:<32hex>
    pull request #7 `part-of` W1 and W2 and #8 `part-of` W2 and W3 never put
    W1 into W3's answer. A pull request's commits are `part-of` it
    ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 6), so the works of a query of the pull request
-   include every work one of its commits is `part-of`. The walk reads a pull
+   include every work one of its commits is `part-of`. That relation enters
+   the pull request only from the pull request's side, as `rewrites` enters
+   its work only from the work's: a query that reaches a commit before the
+   pull request never goes on through it to a pull request that carries it,
+   so a commit's answer names its own works, not every work of its pull
+   request, and stacked pull requests sharing a commit never join each
+   other's works. [§DF-pr-commit-is-entered-from-the-pr](docs/decisions/functional/pr-commit-is-entered-from-the-pr.md#df-pr-commit-is-entered-from-the-pr-a-pull-request-reaches-its-commits-and-a-commit-never-reaches-the-pull-requests-that-carry-it)
+   The walk reads a pull
    request's observed joins and commits from its newest observation only,
    and a block line nothing else ties to the pull request joins nothing
    ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 7). A record's `work` array joins nothing by itself:
@@ -2561,7 +2568,9 @@ delta without commits, so its bundle is cut at the base's parents instead.
    every work a keep joined the commit to, by its trailer or by `--work`
    ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1), so a commit another work made is never left out of
    the answer about the pull request that carries it. Without the head in
-   the checkout only the head commit is related.
+   the checkout only the head commit is related. The relation is followed
+   from the pull request to the commit only, never from a commit into a pull
+   request it is part of ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1).
    [§DF-pr-commits-are-part-of-it](docs/decisions/functional/pr-commits-are-part-of-it.md#df-pr-commits-are-part-of-it-a-pull-requests-commits-are-part-of-it-so-its-answer-names-every-work-behind-them)
 7. A pull request's observed relations are its newest observation's: the
    `part-of` relations a record observing the pull request holds with basis
