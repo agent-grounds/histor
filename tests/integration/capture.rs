@@ -183,6 +183,7 @@ fn a_revision_is_held_self_contained_and_a_repeat_is_noop() {
     // Restore places the bundle by its repo-key and materializes the
     // revision from it. §FS-keep.9 item 3 §FS-restore.2
     let w = format!("histor:v1:{}", "c".repeat(32));
+    crate::common::record_work(&env, "demo", &w);
     let app_dir = app.to_str().unwrap();
     let worked = keep(&env, &["--repo", app_dir, &a, "--work", &w]);
     assert_eq!(
@@ -939,6 +940,7 @@ fn a_zero_distance_revision_restores_from_its_code_base() {
     );
     fs::write(&file, text).unwrap();
     let w = format!("histor:v1:{}", "d".repeat(32));
+    crate::common::record_work(&env, "demo", &w);
     let k = keep(&env, &["--repo", app_dir, &m, "--work", &w]);
     assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
     assert_eq!(k.json()["items"][0]["tree"], serde_json::Value::Null);
@@ -1254,6 +1256,7 @@ fn a_restorable_bundle_materializes_beside_one_missing_its_base() {
         fs::write(&file, text).unwrap();
     };
     let w = format!("histor:v1:{}", "e".repeat(32));
+    crate::common::record_work(&env, "demo", &w);
     declare(&cust);
     let kx = keep(&env, &["--repo", app_dir, &x, "--work", &w]);
     assert_eq!(kx.json()["items"][0]["status"], "held_dependent");

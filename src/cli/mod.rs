@@ -237,10 +237,11 @@ pub fn dispatch(cli: Cli) -> Outcome {
 
 /// The error codes of §FS-cli.6, besides verify finding codes; the
 /// replica's sixteen last, all exit 1.
-pub const ERROR_CODES: [&str; 35] = [
+pub const ERROR_CODES: [&str; 36] = [
     "usage",
     "selector_invalid",
     "selector_ambiguous",
+    "work_unrecorded",
     "path_missing",
     "scope_forbidden",
     "scope_unknown",
@@ -280,8 +281,8 @@ pub const ERROR_CODES: [&str; 35] = [
 /// [`named_target`] refuses with exit 2. §FS-cli.4 §FS-cli.3 item 4
 pub fn exit_for(code: &str) -> i32 {
     match code {
-        "usage" | "selector_invalid" | "selector_ambiguous" | "path_missing"
-        | "scope_forbidden" | "identity_conflict" | "destination_exists" => 2,
+        "usage" | "selector_invalid" | "selector_ambiguous" | "work_unrecorded"
+        | "path_missing" | "scope_forbidden" | "identity_conflict" | "destination_exists" => 2,
         _ => 1,
     }
 }

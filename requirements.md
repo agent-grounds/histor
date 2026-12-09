@@ -317,7 +317,7 @@ smallest surface. [§DF-replica-verb](docs/decisions/functional/replica-verb.md#
 |---|---|
 | 0 | An answered read (complete, partial or no record), or a successful mutation. |
 | 1 | An operational or integrity error, a missing or moved vault, a refused custody, or a failed loss write. |
-| 2 | A usage error: an ambiguous or invalid selector, a path missing at the revision, an unknown or forbidden scope name, a conflicting identity, or an existing destination. |
+| 2 | A usage error: an ambiguous or invalid selector, a work the scope has not recorded, a path missing at the revision, an unknown or forbidden scope name, a conflicting identity, or an existing destination. |
 | 3 | `trace --require-complete`: the answer is partial. |
 | 4 | `trace --require-complete`: there is no record. |
 
@@ -369,8 +369,8 @@ for a retired or unknown uid exits 1.
 ### 6. Error codes
 
 The `code` of an error is one of: `usage`, `selector_invalid`,
-`selector_ambiguous`, `path_missing`, `scope_forbidden`, `scope_unknown`,
-`identity_conflict`, `destination_exists`, `custody_refused`,
+`selector_ambiguous`, `work_unrecorded`, `path_missing`, `scope_forbidden`,
+`scope_unknown`, `identity_conflict`, `destination_exists`, `custody_refused`,
 `ownership_unknown`, `inventory_changed`, `bytes_missing`, `disk_full`,
 `io_failed`, `loss_write_failed`, `lock_failed`, `source_unavailable`,
 `witness_failed`, `not_implemented`, `replica_behind`, `replica_diverged`,
@@ -790,7 +790,13 @@ The five forms are mutually exclusive; mixing them is exit 2.
    each item is `part-of` it with basis `declared`, the assertion trace and
    restore reach the item by ([§FS-trace.9](requirements.md#9-what-the-walk-reads)). It belongs to `--dispose` as
    well, so a disposal names the work begun in its worktree. `HISTOR_WORK` is
-   never read implicitly by `keep`.
+   never read implicitly by `keep`. W must be a work some record of the
+   scope names in its `work` array, as `begin --work` requires
+   ([§FS-begin.2](requirements.md#2-which-work)): a well-formed W no record names is refused
+   `work_unrecorded`, exit 2, before anything is read or appended, so a
+   caller tells a work unknown here, such as one a copied trailer names,
+   from a malformed id, which stays `selector_invalid`.
+   [§DF-keep-work-is-recorded](docs/decisions/functional/keep-work-is-recorded.md#df-keep-work-is-recorded-keep-joins-only-a-work-the-scope-has-recorded)
 6. `--require-held` exits 1 unless every item is `held` or `held_dependent`.
    `--allow-loss REASON` turns bytes that cannot be held into a durable `loss`
    record ([§FS-workspace.3](requirements.md#3-loss)). Giving both is exit 2,

@@ -94,3 +94,4 @@ mod vanished;
 mod verify;
 mod verify_native;
 mod verify_objects;
+mod works;

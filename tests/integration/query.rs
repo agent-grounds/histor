@@ -1850,6 +1850,8 @@ fn a_commit_a_held_bundle_carries_is_held() {
         &format!("B\n\nHistor-Work: {w}"),
     );
     env.scope("demo", &[], &[&app], &[]);
+    record_work(&env, "demo", &w);
+    record_work(&env, "demo", &w2);
     let dir = app.to_str().unwrap();
     let r = env.histor(&["keep", "--scope", "demo", "--repo", dir, &b, "--work", &w]);
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
