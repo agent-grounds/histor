@@ -9,7 +9,8 @@ the session. The session is then `unheld`, as one no locator finds, with an
 item names the path it found as `paths`, `keep --all` reports it with a
 `bytes_missing` finding and a `null` receipt, and a single-target keep of the
 session refuses `bytes_missing`, exit 1. A session the scope already holds
-keeps its held capture, as when its transcript vanishes
+keeps its held capture while that capture still answers for it
+([§DF-held-transcript-is-judged](held-transcript-is-judged.md#df-held-transcript-is-judged-a-held-capture-answers-for-a-session-only-while-its-bytes-are-the-sessions)), as when its transcript vanishes
 ([§DF-held-session-source-may-vanish](held-session-source-may-vanish.md#df-held-session-source-may-vanish-a-held-sessions-vanished-transcript-blocks-nothing)). A secrets file and a file that is not a regular
 one are still never read ([§DF-secret-transcript-is-not-taken](secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken),
 [§DF-special-transcript-is-not-opened](special-transcript-is-not-opened.md#df-special-transcript-is-not-opened-a-transcript-that-is-not-a-regular-file-is-never-opened)).

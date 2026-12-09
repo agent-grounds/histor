@@ -941,6 +941,17 @@ erased one is ([§FS-erase.3](requirements.md#3-rules) item 2).
    `accounting-transcripts` row stays the held one, and the call keeps
    everything else with its receipt.
    [§DF-held-session-source-may-vanish](docs/decisions/functional/held-session-source-may-vanish.md#df-held-session-source-may-vanish-a-held-sessions-vanished-transcript-blocks-nothing)
+   That holds only while the newest such capture still answers for the
+   session: never when the transcript it holds is empty or erased; never
+   when the session's files are now ambiguous or outside what its start
+   record names ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)), as the held bytes cannot say which file is
+   the session's now; and, when its file is now empty or another's, only
+   when the held bytes name the session's id. Otherwise its `unheld` item
+   and finding stand, as for a session the scope never held. A named
+   transcript that cannot be read still refuses nothing for a held session,
+   so the scope is never stuck; trace grades one held empty
+   ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6).
+   [§DF-held-transcript-is-judged](docs/decisions/functional/held-transcript-is-judged.md#df-held-transcript-is-judged-a-held-capture-answers-for-a-session-only-while-its-bytes-are-the-sessions)
    A session whose transcript is a secrets file ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)) is
    likewise an `unheld` item with an `accounting-transcripts` gap; its
    transcript path is a `secret` omission of the record instead of a finding,
@@ -1328,7 +1339,13 @@ Histor-Work: histor:v1:<32hex>
    reason `no retained capture holds its transcript`, with the session as
    subject and the model row's evidence. So the answer grades a session
    whichever keeps ran, and a held sibling session never stands in for it.
-   [§DF-named-session-is-graded](docs/decisions/functional/named-session-is-graded.md#df-named-session-is-graded-a-session-an-invocation-record-names-is-graded-whether-or-not-a-capture-holds-it) `reviewed-code`
+   [§DF-named-session-is-graded](docs/decisions/functional/named-session-is-graded.md#df-named-session-is-graded-a-session-an-invocation-record-names-is-graded-whether-or-not-a-capture-holds-it)
+   A session whose newest reached capture holds its transcript, the
+   `transcript` entry at `<harness>/<file name>`, as no bytes has each
+   `present` row of that source graded `gap`, reason `its transcript is
+   empty`, whatever the capture said, as a histor that held any located
+   file, or a transcript cut between the check and the hold, left one.
+   [§DF-held-transcript-is-judged](docs/decisions/functional/held-transcript-is-judged.md#df-held-transcript-is-judged-a-held-capture-answers-for-a-session-only-while-its-bytes-are-the-sessions) `reviewed-code`
    also grades every head: each subject of a `produced-code` row that no
    `superseded-code` row names. A head no `reviewed-code` row names adds a
    coverage row in state `gap` with the head as subject, so approval of a

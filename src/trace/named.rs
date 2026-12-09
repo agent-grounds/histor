@@ -8,6 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
+use super::{node_kind, top_level};
+use crate::model::trees::Entry;
+use crate::sources::capture::top;
+use crate::sources::locate::EMPTY;
+
 /// The source a session's transcript is graded by. §FS-sources.3
 const SOURCE: &str = "accounting-transcripts";
 
@@ -45,6 +50,47 @@ pub fn unkept(models: &[Value], coverage: &[Value]) -> Vec<Value> {
         }
     }
     out.into_values().collect()
+}
+
+/// Whether each session's newest reached capture holds its transcript, the
+/// `transcript` at `<top>/<harness>/<file name>`, as no bytes.
+#[derive(Default)]
+pub struct Empty(BTreeMap<String, bool>);
+
+impl Empty {
+    /// Reads the session transcripts among one reached record's entries;
+    /// records come oldest first, so the newest capture's stands.
+    pub fn read(&mut self, entries: &[&Entry]) {
+        for e in entries.iter().filter(|e| e.kind == "transcript") {
+            let Some(t) = top_level(&e.path).filter(|t| node_kind(t) == Some("session")) else {
+                continue;
+            };
+            let rel = &e.path[(top(&t).len() + 1).min(e.path.len())..];
+            if rel.iter().filter(|b| **b == b'/').count() == 1 {
+                self.0.insert(t, e.bytes == 0);
+            }
+        }
+    }
+
+    /// Grades each `present` transcript row of a session whose newest
+    /// capture holds its transcript empty a `gap`: no bytes hold none of the
+    /// session, whatever the capture that held them said, as a histor that
+    /// held any located file, or a file cut between the check and the hold,
+    /// left them. §FS-trace.9 item 6 §DF-held-transcript-is-judged
+    pub fn apply(&self, coverage: &mut [Value]) {
+        let empty = |r: &Value| {
+            r["subject"]
+                .as_str()
+                .is_some_and(|s| self.0.get(s) == Some(&true))
+        };
+        let rows = coverage
+            .iter_mut()
+            .filter(|r| r["source"] == SOURCE && r["state"] == "present");
+        for r in rows.filter(|r| empty(r)) {
+            r["state"] = json!("gap");
+            r["reason"] = json!(EMPTY);
+        }
+    }
 }
 
 #[cfg(test)]

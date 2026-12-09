@@ -862,6 +862,7 @@ pub fn answer(
     let mut launches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut served = served::Served::default();
     let mut held = rewritten::Held::default();
+    let mut empty = named::Empty::default();
     let mut seen_gaps: BTreeSet<(String, String, String)> = BTreeSet::new();
     let mut push_gap = |gaps: &mut Vec<Value>, g: Value| {
         let key = (
@@ -901,6 +902,7 @@ pub fn answer(
         for g in held.read(i, w, l, &entries) {
             push_gap(&mut gaps, g);
         }
+        empty.read(&entries);
         let Body::Ok(body) = &l.body else {
             continue;
         };
@@ -1017,6 +1019,8 @@ pub fn answer(
         }
     }
     coverage.extend(observed.into_values().flat_map(|(_, rows)| rows));
+    // A session held as no bytes. §DF-held-transcript-is-judged
+    empty.apply(&mut coverage);
     let mut models: Vec<Value> = model_rows.into_values().flat_map(|(_, r)| r).collect();
     // Each row names the model that served it. §FS-sources.8 §DF-served-models
     served.apply(&mut models);

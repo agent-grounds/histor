@@ -70,7 +70,17 @@ enum Content {
 }
 
 fn content(path: &Path, id: &[u8]) -> std::io::Result<Content> {
-    let mut f = fs::File::open(path)?;
+    read_content(fs::File::open(path)?, id)
+}
+
+/// Whether bytes read from `r` hold the session of native id `id`: they are
+/// not empty and name it, as a transcript must to be held. A read that
+/// fails holds none. §DF-held-transcript-is-judged
+pub fn holds(r: impl Read, id: &[u8]) -> bool {
+    matches!(read_content(r, id), Ok(Content::Names))
+}
+
+fn read_content(mut f: impl Read, id: &[u8]) -> std::io::Result<Content> {
     let mut buf = vec![0u8; 64 * 1024];
     let mut carry: Vec<u8> = Vec::new();
     let mut any = false;

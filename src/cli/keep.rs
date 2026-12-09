@@ -22,12 +22,12 @@ use super::{emit, parse_selector, ErrorEnv, Global, Outcome, ResultEnv};
 use crate::git;
 use crate::model::ids::{encode_component, ObjectId, WorkId};
 use crate::model::selectors::{ForgeKind, Selector};
-use crate::model::trees::{path_field, Mode};
+use crate::model::trees::{path_field, Entry, Mode, Tree};
 use crate::sources::capture::{coverage, evidence, relation, Body, File, Hold, Part};
 use crate::sources::revisions::{self, Ask, Revision};
 use crate::sources::rhei::{self, Native, Root, Session};
 use crate::sources::scope::Declarations;
-use crate::sources::{forge, locate, sessions, spawns, unnamed, workspace};
+use crate::sources::{forge, held, locate, sessions, spawns, unnamed, workspace};
 use crate::store::{self, canonical, objects, Error, Finding};
 use crate::trace;
 use crate::witness::publish;
@@ -1153,22 +1153,34 @@ fn push_prs(
 /// cannot be read or located, as one its harness cleaned up: its failure, or
 /// its unlocated `unheld` part, is dropped, so it adds no item and no finding
 /// and its newest coverage stays the held one. Held is a `held` item of an
-/// earlier record whose objects no erasure withholds.
-/// §FS-keep.7 item 4 §DF-held-session-source-may-vanish §DF-newest-coverage
+/// earlier record whose objects no erasure withholds. An `unheld` part is
+/// dropped only while the newest such capture still answers for the session:
+/// one whose held transcript is empty, erased or no longer the session's, or
+/// whose files are now ambiguous or ruled out by its start record, is
+/// reported instead. A failure never blocks a held session's scope; trace
+/// grades a transcript held empty. §FS-keep.7 item 4
+/// §DF-held-session-source-may-vanish §DF-newest-coverage
+/// §DF-held-transcript-is-judged
 fn drop_held_sessions(store: &store::Store, b: &mut Batch) -> Result<(), ErrorEnv> {
     let session = |t: &str| t.starts_with("session:");
     // A secrets or special transcript is reported by its omission, never
     // dropped. §DF-secret-transcript-is-not-taken
     // §DF-special-transcript-is-not-opened
     let unlocated = |p: &Part| p.hold == Hold::Unheld && p.omitted.is_empty() && session(&p.target);
-    if !b.failures.iter().any(|f| session(&f.target)) && !b.parts.iter().any(unlocated) {
+    let asked: BTreeSet<String> = (b.failures.iter().map(|f| &f.target))
+        .chain(b.parts.iter().filter(|p| unlocated(p)).map(|p| &p.target))
+        .filter(|t| session(t))
+        .cloned()
+        .collect();
+    if asked.is_empty() {
         return Ok(());
     }
     let err = |e| ErrorEnv::from_store(OP, e);
     let head = store.head().map_err(err)?;
     let chain = store.chain(&head).map_err(err)?;
     let erased = &store.erasures().map_err(err)?.targets;
-    let mut held = BTreeSet::new();
+    // Each asked session's newest held capture, with its transcript entry.
+    let mut newest: BTreeMap<String, Option<Entry>> = BTreeMap::new();
     for (_, r) in chain {
         let Some(v) = r.body.and_then(|o| store.object(&o).ok()) else {
             continue;
@@ -1176,6 +1188,7 @@ fn drop_held_sessions(store: &store::Store, b: &mut Batch) -> Result<(), ErrorEn
         let Ok(v) = canonical::parse(&v) else {
             continue;
         };
+        let mut found = Vec::new();
         for i in v["details"]["items"].as_array().into_iter().flatten() {
             let whole = i["files"].as_array().into_iter().flatten().all(|f| {
                 f["object"]
@@ -1183,15 +1196,35 @@ fn drop_held_sessions(store: &store::Store, b: &mut Batch) -> Result<(), ErrorEn
                     .and_then(ObjectId::from_hex)
                     .is_some_and(|o| !erased.contains(&o))
             });
-            if let (true, Some(t)) = (i["status"] == "held" && whole, i["target"].as_str()) {
-                held.insert(t.to_string());
+            let t = i["target"].as_str().filter(|t| asked.contains(*t));
+            if let (true, Some(t)) = (i["status"] == "held" && whole, t) {
+                found.extend((!newest.contains_key(t)).then(|| t.to_string()));
             }
         }
+        if found.is_empty() {
+            continue;
+        }
+        let tree = r.tree.and_then(|o| store.object(&o).ok());
+        let tree = tree.and_then(|b| canonical::parse(&b).ok());
+        let tree = tree.and_then(|v| Tree::from_value(&v).ok());
+        for t in found {
+            let e = tree
+                .as_ref()
+                .and_then(|tr| held::transcript(tr, &t))
+                .cloned();
+            newest.insert(t, e);
+        }
     }
+    let answers = |p: &Part| {
+        let why = p.details.get("unheld").and_then(Value::as_str);
+        let id = p.details.get("native_id").and_then(Value::as_str);
+        let id = id.unwrap_or_default();
+        let e = newest.get(&p.target);
+        e.is_some_and(|e| held::answers(store, erased, e.as_ref(), why, id))
+    };
     b.failures
-        .retain(|f| !(session(&f.target) && held.contains(&f.target)));
-    b.parts
-        .retain(|p| !(unlocated(p) && held.contains(&p.target)));
+        .retain(|f| !(session(&f.target) && newest.contains_key(&f.target)));
+    b.parts.retain(|p| !(unlocated(p) && answers(p)));
     Ok(())
 }
 

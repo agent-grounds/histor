@@ -267,3 +267,37 @@ fn a_lone_transcript_in_its_project_is_held() {
     assert_eq!(object, object_of(&only));
     assert_eq!(row["state"], "present", "{row}");
 }
+
+/// §FS-keep.7 item 4 §DF-held-transcript-is-judged: a held session whose
+/// transcript went on growing while a diverged copy appeared beside it, so
+/// that nothing decides which file is its transcript now, is not answered
+/// for by its held prefix: `--all` records it `unheld` as ambiguous and
+/// reports it, and its row is a gap.
+#[test]
+fn a_held_session_whose_copies_diverged_since_is_a_gap() {
+    let argv = |_: &Path| json!(["claude", "-p", "<prompt>"]);
+    let (env, home) = setup("copies-held-diverged", argv);
+    let live = home.join(format!(".claude2/projects/{SLUG}/{ID}.jsonl"));
+    write(&live, &line(1));
+    let a = keep_all(&env);
+    assert_eq!(a["findings"], Value::Array(vec![]), "{a}");
+    assert_eq!(held(&env).1["state"], "present");
+    write(&live, &format!("{}{}", line(1), line(2)));
+    let copy = home.join(format!(".claude1.bak/projects/{SLUG}/{ID}.jsonl"));
+    write(&copy, &format!("{}{}", line(1), line(3)));
+    let a = keep_all(&env);
+    let found: Vec<&str> = a["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["detail"].as_str())
+        .collect();
+    let reason = "its transcript is ambiguous: files with different bytes name its session id \
+                  and its start record decides none of them";
+    assert_eq!(found, [format!("{SEL}: {reason}")], "{a}");
+    let row = held(&env).1;
+    assert_eq!(
+        (row["state"].as_str(), row["reason"].as_str()),
+        (Some("gap"), Some(reason))
+    );
+}

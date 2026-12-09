@@ -6,10 +6,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use crate::common::{Env, Run};
-use crate::fixture::{has_git, repo};
+use crate::common::{append_record, canonical, put_object, read_record, Env, Run};
+use crate::fixture::{has_git, object, repo};
 use crate::members::member;
 use crate::unkept::{gaps, scope, transcripts};
 
@@ -164,4 +164,90 @@ fn a_held_session_emptied_later_stays_held() {
     let (code, t) = fx.trace();
     assert_eq!(code, 0, "{t}");
     assert_eq!(transcripts(&t, S2)["state"], "present", "{t}");
+}
+
+/// Holds everything, the root as part of the work, then appends a capture
+/// of the `--all` record's body and tree with S2's transcript the empty
+/// object, as a histor that held whatever file it located wrote one.
+fn held_empty(fx: &Fx) {
+    let a = fx.all();
+    let r = fx.keep(fx.root.to_str().unwrap());
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let vault = fx.env.vault("demo");
+    let rec = read_record(&vault, a["record"].as_str().unwrap());
+    let mut tree: Value =
+        serde_json::from_slice(&object(&fx.env, "demo", rec["tree"].as_str().unwrap())).unwrap();
+    let empty = put_object(&vault, b"");
+    let main = format!("{}/claude-code/s-2.jsonl", S2.replace('/', "%2F"));
+    let entries = tree["entries"].as_array_mut().unwrap();
+    let e = entries
+        .iter_mut()
+        .find(|e| e["path"] == main.as_str())
+        .unwrap();
+    e["object"] = json!(empty);
+    e["bytes"] = json!("0");
+    let tree = put_object(&vault, &canonical(&tree));
+    let body = rec["body"].as_str().unwrap();
+    let extra = [empty.as_str()];
+    append_record(
+        &vault,
+        "capture",
+        &[],
+        Some(&tree),
+        Some(body),
+        &extra,
+        Value::Null,
+    );
+}
+
+/// §FS-trace.9 item 6 §FS-keep.7 item 4 §DF-held-transcript-is-judged: a
+/// session whose newest held capture holds its transcript empty is graded a
+/// gap whatever that capture said, and is not kept by it: with its
+/// transcript still empty, `--all` records it `unheld` and reports it.
+#[test]
+fn a_session_held_empty_is_not_kept_by_that_capture() {
+    let Some(fx) = setup("transcript-held-empty") else {
+        return;
+    };
+    held_empty(&fx);
+    let empty = |t: &Value| {
+        let row = transcripts(t, S2);
+        (row["state"].clone(), row["reason"].clone())
+    };
+    let (code, t) = fx.trace();
+    assert_eq!(code, 3, "{t}");
+    assert_eq!(empty(&t), (json!("gap"), json!("its transcript is empty")));
+    fs::write(fx.transcript("s-2"), b"").unwrap();
+    let a = fx.all();
+    let found: Vec<&str> = a["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["detail"].as_str())
+        .collect();
+    assert_eq!(found, [format!("{S2}: its transcript is empty")], "{a}");
+    let (code, t) = fx.trace();
+    assert_eq!(code, 3, "{t}");
+    assert_eq!(empty(&t), (json!("gap"), json!("its transcript is empty")));
+}
+
+/// §FS-trace.9 item 6 §DF-held-session-source-may-vanish
+/// §DF-held-transcript-is-judged: once the transcript a session was held
+/// empty as can no longer be read, `--all` passes over it as over any held
+/// session, so the scope is not stuck, and the trace still grades it a gap.
+#[test]
+fn a_session_held_empty_whose_transcript_vanished_is_still_a_gap() {
+    let Some(fx) = setup("transcript-held-empty-gone") else {
+        return;
+    };
+    held_empty(&fx);
+    fs::remove_file(fx.transcript("s-2")).unwrap();
+    fx.all();
+    let (code, t) = fx.trace();
+    assert_eq!(code, 3, "{t}");
+    let row = transcripts(&t, S2);
+    assert_eq!(
+        (row["state"].as_str(), row["reason"].as_str()),
+        (Some("gap"), Some("its transcript is empty"))
+    );
 }
