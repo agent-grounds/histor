@@ -11,6 +11,10 @@ that is neither a regular file nor a directory is a `special-file` omission,
 and no link is followed. A symlink or special file standing where the
 directory would is a `special-file` omission at `<harness>/<directory name>`
 too, so a session directory a link replaces is named rather than passed over.
+Such a link, and one at its `subagents/` directory or in that tree, also
+makes the session's `accounting-transcripts` row a gap, since a subagent's
+work may stand behind it
+([§DF-subagent-is-part-of-its-session](subagent-is-part-of-its-session.md#df-subagent-is-part-of-its-session-a-subagents-transcript-is-held-as-part-of-its-session)).
 An unreadable file in the tree is a gap of the session
 ([§DF-unreadable-session-file-is-a-gap](unreadable-session-file-is-a-gap.md#df-unreadable-session-file-is-a-gap-a-session-file-histor-cannot-read-is-a-gap-of-its-session)).
 [§FS-sources.3](../../../requirements.md#3-sessions-in-phase-1)

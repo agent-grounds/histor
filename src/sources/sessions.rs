@@ -16,6 +16,7 @@ use super::locate::{self, Located};
 use super::rhei::{self, Root, Session};
 use super::scope::Declarations;
 use super::served;
+use super::subagents;
 use crate::model::ids::ObjectId;
 use crate::model::trees::Mode;
 use crate::store::Error;
@@ -138,6 +139,20 @@ impl Tally {
     fn unreadable(&mut self, p: &mut Part, rel: &[u8]) {
         p.omitted.push((rel.to_vec(), UNREADABLE.into()));
         self.unread.push(rel.to_vec());
+    }
+
+    /// The gap reason of the files it could not read, if any.
+    /// §DF-unreadable-session-file-is-a-gap
+    fn reason(&mut self) -> Option<String> {
+        let n = self.unread.len();
+        self.unread.sort();
+        let names: Vec<_> = self
+            .unread
+            .iter()
+            .map(|r| String::from_utf8_lossy(r))
+            .collect();
+        let (all, names) = (n + self.held, names.join(", "));
+        (n > 0).then(|| format!("{n} of {all} files beside its transcript cannot be read: {names}"))
     }
 }
 
@@ -268,18 +283,21 @@ fn hold(
         body: Body::Path(path.clone()),
     });
     let mut t = Tally::default();
-    let mut subagents = None;
     let at = |name: &OsString| [format!("{}/", s.harness).as_bytes(), name.as_bytes()].concat();
-    match session_dir(path) {
+    let dir = match session_dir(path) {
         Beside::Dir(dir, name) => {
             walk(&dir, &at(&name), &mut p, &mut t)?;
-            subagents = Some([&at(&name)[..], b"/subagents/"].concat());
+            Some(at(&name))
         }
-        Beside::Special(name) => p.omitted.push((at(&name), "special-file".into())),
-        Beside::Nothing => {}
-    }
+        Beside::Special(name) => {
+            p.omitted.push((at(&name), "special-file".into()));
+            Some(at(&name))
+        }
+        Beside::Nothing => None,
+    };
     // Its transcripts, whose served models staging reads. §FS-sources.8 item 1
     if s.harness == served::HARNESS {
+        let subagents = dir.as_ref().map(|d| [&d[..], b"/subagents/"].concat());
         p.scanned = served::scanned(&p.files, subagents.as_deref());
     }
     p.inventory = json!({"harness": s.harness, "native_id": s.native_id});
@@ -288,25 +306,21 @@ fn hold(
     p.details.insert("native_id".into(), json!(s.native_id));
     p.details
         .insert("path".into(), json!(path.to_string_lossy()));
-    // A file beside it it cannot read is a gap. §DF-unreadable-session-file-is-a-gap
-    let (state, reason) = match t.unread.len() {
-        0 => ("present", String::new()),
-        n => {
-            t.unread.sort();
-            let all = n + t.held;
-            let names: Vec<_> = t
-                .unread
-                .iter()
-                .map(|r| String::from_utf8_lossy(r))
-                .collect();
-            let names = names.join(", ");
-            let reason =
-                format!("{n} of {all} files beside its transcript cannot be read: {names}");
-            ("gap", reason)
-        }
-    };
-    p.coverage
-        .push(coverage(&target, "accounting-transcripts", state, &reason));
+    // A file beside it it cannot read is a gap, and so is a subagent its
+    // directory shows that it does not hold, which its inventory names so a
+    // capture graded before is not repeated. §DF-subagent-is-part-of-its-session
+    let unheld = dir.map_or_else(Vec::new, |d| subagents::unheld(&p, &s.harness, &d));
+    if !unheld.is_empty() {
+        p.inventory["unheld_subagents"] = json!(unheld);
+    }
+    let gaps: Vec<String> = t.reason().into_iter().chain(unheld).collect();
+    let state = if gaps.is_empty() { "present" } else { "gap" };
+    p.coverage.push(coverage(
+        &target,
+        "accounting-transcripts",
+        state,
+        &gaps.join("; "),
+    ));
     root.inspect(|root| part_of(&mut p, root, s));
     Ok(Some(p))
 }

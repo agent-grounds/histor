@@ -63,6 +63,13 @@ the projection must be
 that already has a row under the same role and subject needs no second one,
 so a subagent on its session's model adds nothing.
 
+**A subagent not held.** A subagent whose transcript the session does not
+hold, a meta file standing alone or a link where its transcripts would be,
+names no model, so the rows would read as complete without it. Its session's
+`accounting-transcripts` row is a gap naming it instead
+([§DF-subagent-is-part-of-its-session](subagent-is-part-of-its-session.md#df-subagent-is-part-of-its-session-a-subagents-transcript-is-held-as-part-of-its-session)),
+so no answer that reaches the session reads as complete.
+
 **Freshness.** The models are read from the bytes a keep stages, as it
 stages them, in the one read that hashes them
 ([§DF-capture-identity](capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity)).

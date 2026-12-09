@@ -16,5 +16,6 @@ pub mod served;
 pub mod sessions;
 pub mod spawns;
 pub mod started;
+pub mod subagents;
 pub mod unnamed;
 pub mod workspace;

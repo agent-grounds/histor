@@ -3096,6 +3096,24 @@ tree it holds, and P1, P2 their paths under the session, such as
 `claude-code/<directory name>/subagents/<file>`, sorted. The keep reports a
 `bytes_missing` finding naming each, so the receipt is `null` ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4). A transcript that cannot be read
 still refuses, as below. [§DF-unreadable-session-file-is-a-gap](docs/decisions/functional/unreadable-session-file-is-a-gap.md#df-unreadable-session-file-is-a-gap-a-session-file-histor-cannot-read-is-a-gap-of-its-session)
+A subagent the session's directory shows but histor does not hold makes the
+`accounting-transcripts` row a `gap` too. In a Claude Code session, a
+`<name>.meta.json` under `subagents/`, at any depth, with nothing standing at
+`<name>.jsonl` beside it is a subagent without a transcript, reason
+`N subagents without a transcript: S1, S2`, each S its path under
+`subagents/` without `.meta.json`. A symlink or special file standing at
+`subagents/` or anywhere in its tree, or, in a session of any harness, where
+the session's directory would, is not followed, reason `N links or special
+files where its subagents would be kept, not followed: P1, P2`, their paths
+under the session. Names are sorted, and a noun is singular when N is 1.
+File names alone decide, so no turn is read ([§FS-sources.4](requirements.md#4-decoding-is-not-histors)). One session's
+reasons join with `; `, unreadable files first, then subagents without a
+transcript, then links. These reasons are part of the session's inventory
+([§FS-append.3](requirements.md#3-idempotency)), so a session held `present` before histor graded its
+subagents is captured anew by the next keep. They report no finding and the
+receipt stands: no bytes histor could fetch are missing. A transcript with no
+directory beside it stays no gap, as above.
+[§DF-subagent-is-part-of-its-session](docs/decisions/functional/subagent-is-part-of-its-session.md#df-subagent-is-part-of-its-session-a-subagents-transcript-is-held-as-part-of-its-session)
 Only an absolute `store_path` names a transcript. A relative one is never
 joined to the working directory or to any other base ([§FS-sources.2](requirements.md#2-joining)): the
 record names no transcript path, so the same scope holds the same bytes from
@@ -3326,6 +3344,11 @@ carries it as `message.model`.
    with the first such transcript's path as locator. A session whose
    transcripts name no model adds one such row with `model` `null`,
    counting 1, its locator `null`. [§DF-unrecorded-session-is-kept-for-its-work](docs/decisions/functional/unrecorded-session-is-kept-for-its-work.md#df-unrecorded-session-is-kept-for-its-work-a-session-no-accounting-names-is-kept-when-a-keep-names-its-work-and-answers-for-it-as-unrecorded)
+6. A subagent whose transcript the session does not hold names no model, so
+   the rows cannot be complete without it: its session's
+   `accounting-transcripts` row is a `gap` that names it ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)), and
+   every answer reaching the session says so.
+   [§DF-subagent-is-part-of-its-session](docs/decisions/functional/subagent-is-part-of-its-session.md#df-subagent-is-part-of-its-session-a-subagents-transcript-is-held-as-part-of-its-session)
 
 ## FS-coverage: graded answers and named gaps
 
