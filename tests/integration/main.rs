@@ -20,6 +20,7 @@ mod init;
 mod landing;
 mod launch;
 mod members;
+mod moved;
 mod pr_block;
 mod query;
 mod read;

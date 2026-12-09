@@ -270,7 +270,7 @@ fn session_selector(origin: &str, harness: &str, native_id: &str) -> String {
 /// An id a record field names: a non-empty string. An empty one names
 /// nothing, as an absent one does, so no selector histor prints has an empty
 /// component. §FS-identifiers.2 §DF-empty-id-names-none
-pub(super) fn id_of(v: &Value) -> Option<&str> {
+pub fn id_of(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty())
 }
 

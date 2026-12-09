@@ -898,7 +898,7 @@ pub fn answer(
         }
         artifacts.add(i, w, l);
         // An invocation record held with other bytes before. §DF-held-record-is-not-rewritten
-        for g in held.read(i, l, &entries) {
+        for g in held.read(i, w, l, &entries) {
             push_gap(&mut gaps, g);
         }
         let Body::Ok(body) = &l.body else {

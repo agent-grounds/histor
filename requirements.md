@@ -2980,6 +2980,13 @@ the rewriting record and object as its evidence, and keeps the rows of the
 root's newest capture before the first that rewrote one, so a rewritten
 model or session never enters the answer or the PR block.
 [§DF-held-record-is-not-rewritten](docs/decisions/functional/held-record-is-not-rewritten.md#df-held-record-is-not-rewritten-an-invocation-record-held-with-other-bytes-before-is-a-conflict-and-the-first-bytes-stay-its-rows)
+rhei also never moves or removes a record, and names each with a file
+name it never reuses, so a later capture of the root that no longer holds
+a path an older one held, or that holds at a path no older capture held a
+record whose `invocation_id` an older capture held at another path, rewrote
+it in the same way: the same gap names the path that is gone, or the path
+and the invocation, and the root's rows stay those before it.
+[§DF-held-record-is-not-moved](docs/decisions/functional/held-record-is-not-moved.md#df-held-record-is-not-moved-an-invocation-record-gone-from-its-path-or-held-again-at-another-is-a-conflict)
 [§DF-models-from-accounting](docs/decisions/functional/models-from-accounting.md#df-models-from-accounting-a-roots-invocation-records-are-its-model-rows)
 [§DF-model-row-names-its-run](docs/decisions/functional/model-row-names-its-run.md#df-model-row-names-its-run-a-model-row-names-the-run-or-root-it-counts)
 Where the held sessions show another model served them, trace names it
