@@ -88,6 +88,7 @@ mod replica_unreadable;
 mod replica_verdict;
 mod replica_wire;
 mod review;
+mod rewritten;
 mod roots;
 mod served;
 mod sessions;

@@ -3138,7 +3138,17 @@ order is read.
    which the capture omits as `unlisted`, P being `runtime/spawns` or
    `.panta/runtime/spawns`: its spawns cannot be reconciled. A project with
    no `runtime/spawns` is no such gap, since a member run on its own keeps
-   its records in its root. A spawn record is answered per
+   its records in its root. So is it, with reason `N of M invocation records
+   name a model their start record did not hand: P1, P2` last, when an
+   invocation record's `model` is not the model the agent start record
+   naming its `invocation_id` handed: the held configuration that start
+   record stores (`config`, stored `original` or `redacted`) names it as
+   `model_name`, else `model`, and with none naming one, its `argv` names it
+   after `--model`. rhei writes both records once, from one resolution, so a
+   record that disagrees was rewritten; a record with no held start record,
+   or whose start record is not an agent's or hands no model, is not judged.
+   [§DF-model-matches-its-start-record](docs/decisions/functional/model-matches-its-start-record.md#df-model-matches-its-start-record-an-invocation-record-whose-model-its-start-record-did-not-hand-is-a-gap)
+   A spawn record is answered per
    attempt, as rhei answers it: by an invocation record of its `task` whose
    `invocation_id` ends in `::move-<moves>::attempt-<attempt>` naming the
    spawn's own `moves` and `attempt`, and whose `state`, when both name

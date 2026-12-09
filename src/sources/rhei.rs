@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::capture::{coverage, evidence, Body, File};
 use super::scope::{Declarations, Origin};
-use super::{panta, pinned, spawns};
+use super::{panta, pinned, spawns, started};
 use crate::model::ids::{encode_component, hex, ObjectId};
 use crate::model::trees::Mode;
 use crate::store::{canonical, objects, Error};
@@ -810,6 +810,15 @@ pub fn inventory(root: &Root) -> Result<Inventory, Error> {
         ));
     }
     gaps.extend(spawns::unlisted(&inv.files, &inv.omitted));
+    // A record whose model its start record did not hand. §DF-model-matches-its-start-record
+    let rewritten = started::mismatched(&inv.files);
+    if !rewritten.is_empty() {
+        gaps.push(format!(
+            "{} of {records} invocation records name a model their start record did not hand: {}",
+            rewritten.len(),
+            rewritten.join(", ")
+        ));
+    }
     inv.coverage.push(match (accounting, gaps.is_empty()) {
         (false, _) => coverage(&target, "accounting", "gap", MISSING_EVIDENCE),
         (true, true) => coverage(&target, "accounting", "present", ""),
