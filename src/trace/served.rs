@@ -36,9 +36,14 @@ fn named(r: &Value) -> Named {
     (f("subject"), f("role"), f("harness"), f("model"))
 }
 
-/// Each session's served rows, from the newest reached capture of it.
+/// Each session's served rows, from the newest reached capture of it, and
+/// the harness and capture evidence of each whose newest capture held it
+/// unrecorded. §DF-unrecorded-session-is-kept-for-its-work
 #[derive(Default)]
-pub struct Served(BTreeMap<String, Vec<Transcript>>);
+pub struct Served(
+    BTreeMap<String, Vec<Transcript>>,
+    BTreeMap<String, (Value, Value)>,
+);
 
 impl Served {
     /// Reads a reached record's held session items, a newer capture of a
@@ -65,6 +70,13 @@ impl Served {
                 })
             });
             self.0.insert(t.to_string(), rows.collect());
+            let capture = json!({"record": null, "object": null, "locator": null});
+            match item["unrecorded"] == true {
+                true => self
+                    .1
+                    .insert(t.into(), (item["harness"].clone(), l.fill(Some(&capture)))),
+                false => self.1.remove(t),
+            };
         }
     }
 
@@ -76,6 +88,12 @@ impl Served {
     /// a `transcript` row with no spend of its own. §FS-sources.8 items 2 to 4
     /// §FS-coverage.6 §DF-served-models
     pub fn apply(&self, models: &mut Vec<Value>) {
+        let invoked: BTreeSet<String> = models
+            .iter()
+            .filter(|r| r["source_unit"] == "invocation")
+            .flat_map(|r| r["transcripts"].as_array().into_iter().flatten())
+            .filter_map(|s| s.as_str().map(String::from))
+            .collect();
         let mut further: BTreeMap<(Named, Option<String>), _> = BTreeMap::new();
         for row in models.iter_mut() {
             if row["source_unit"] != "invocation" {
@@ -122,6 +140,32 @@ impl Served {
                 models.push(row(f));
             }
         }
+        // A session no invocation row names. §FS-sources.8 item 5
+        for (s, (harness, capture)) in self.1.iter().filter(|(s, _)| !invoked.contains(*s)) {
+            models.extend(self.unrecorded(s, harness, capture));
+        }
+    }
+
+    /// An unrecorded session's rows: one per model its transcripts served,
+    /// else one naming none. §FS-sources.8 item 5
+    /// §DF-unrecorded-session-is-kept-for-its-work
+    fn unrecorded(&self, s: &str, harness: &Value, capture: &Value) -> Vec<Value> {
+        let mut by_model: BTreeMap<Option<&str>, (u64, &Value)> = BTreeMap::new();
+        for t in self.0.get(s).into_iter().flatten() {
+            for m in &t.models {
+                by_model.entry(Some(m)).or_insert((0, &t.evidence)).0 += 1;
+            }
+        }
+        if by_model.is_empty() {
+            by_model.insert(None, (1, capture));
+        }
+        let row = |(m, (n, ev)): (Option<&str>, (u64, &Value))| {
+            json!({"subject": s, "model": m, "harness": harness, "role": "unrecorded",
+                   "invocations": n.to_string(), "source_unit": "transcript",
+                   "known_micro_usd": null, "unknown_count": n.to_string(), "prompts": [],
+                   "transcripts": [s], "evidence": ev})
+        };
+        by_model.into_iter().map(row).collect()
     }
 }
 
@@ -140,4 +184,32 @@ fn row(f: Further) -> Value {
         r["requested"] = json!(requested);
     }
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unrecorded_session_answers_until_an_invocation_row_names_it() {
+        let ev = json!({"record": "r"});
+        let mut s = Served::default();
+        for id in ["s:1", "s:2"] {
+            s.1.insert(id.into(), (json!("claude-code"), ev.clone()));
+        }
+        let named = json!({"source_unit": "invocation", "transcripts": ["s:1"],
+                           "model": "m", "role": "implement"});
+        let mut models = vec![named];
+        s.apply(&mut models);
+        assert_eq!(models.len(), 2, "{models:?}");
+        let r = &models[1];
+        assert_eq!(
+            (r["subject"].as_str(), r["role"].as_str()),
+            (Some("s:2"), Some("unrecorded"))
+        );
+        assert_eq!(
+            (&r["model"], &r["invocations"], &r["evidence"]),
+            (&Value::Null, &json!("1"), &ev)
+        );
+    }
 }

@@ -765,7 +765,10 @@ The five forms are mutually exclusive; mixing them is exit 2.
 1. An enrolled `rhei:` identity, or a local root path that resolves to one.
 2. A qualified `session:` id. A named session still needs phase-1 accounting
    authorization: one that no ingested root's accounting names is refused,
-   exit 1. [§FS-sources.3](requirements.md#3-sessions-in-phase-1)
+   exit 1, unless the call names `--work W`. Then a session of an origin the
+   scope declares, whose harness the scope gives locators, is kept as an
+   unrecorded session of W, as a commit's ledger names a session rhei's
+   accounting does not. [§FS-sources.3](requirements.md#3-sessions-in-phase-1) [§DF-unrecorded-session-is-kept-for-its-work](docs/decisions/functional/unrecorded-session-is-kept-for-its-work.md#df-unrecorded-session-is-kept-for-its-work-a-session-no-accounting-names-is-kept-when-a-keep-names-its-work-and-answers-for-it-as-unrecorded)
 3. A `mail:` id, once its phase starts; in phase 1 it is `not_enrolled`.
 4. A typed `pr:` id, with an optional `--from-json FILE` holding the forge's
    pull-request JSON; without it, `gh` is asked, and under `--offline` the
@@ -2992,6 +2995,13 @@ twice.
 
 Phase 1 holds whole, accounting-named, authorized session blobs only
 (`sessions = "accounting"`). No arbitrary interactive transcript is taken.
+The one other session held is one a keep names with the work it belongs to
+([§FS-keep.2](requirements.md#2-targets) item 2), and no enrolled root's accounting names: an unrecorded
+session. It is located by the scope's locators for its harness by its native
+id and chosen among the candidates by their bytes alone, as it has no start
+record; it is held as any session below, `part-of` its work and nothing else,
+its item marked `unrecorded` `true`, and graded by `accounting-transcripts`
+as any session is. [§DF-unrecorded-session-is-kept-for-its-work](docs/decisions/functional/unrecorded-session-is-kept-for-its-work.md#df-unrecorded-session-is-kept-for-its-work-a-session-no-accounting-names-is-kept-when-a-keep-names-its-work-and-answers-for-it-as-unrecorded)
 A session's `<harness>` is its invocation record's `agent_family`, or its
 `agent` when the record names no family; the agent slot a family runs under
 never names a session. [§DF-session-harness-is-the-family](docs/decisions/functional/session-harness-is-the-family.md#df-session-harness-is-the-family-a-session-is-named-by-its-harness-family-not-its-agent-slot)
@@ -3251,6 +3261,17 @@ carries it as `message.model`.
 4. A row whose model is the one requested carries no `requested`, so a
    session served by the model rhei requested, and one held before histor
    read served models, leave the rows as they were.
+5. An unrecorded session ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)) whose newest reached capture holds
+   it, and that no invocation model row of the answer names in its
+   `transcripts`, adds a row per model a transcript of it served, its own or
+   a subagent's: `subject` the session, `role` `unrecorded`, `harness` its
+   harness, `source_unit` `transcript`, `invocations` the number of its
+   transcripts that model served, `known_micro_usd` `null` and
+   `unknown_count` the same number, since no record holds its spend,
+   `prompts` empty, `transcripts` the session, and as evidence its capture
+   with the first such transcript's path as locator. A session whose
+   transcripts name no model adds one such row with `model` `null`,
+   counting 1, its locator `null`. [§DF-unrecorded-session-is-kept-for-its-work](docs/decisions/functional/unrecorded-session-is-kept-for-its-work.md#df-unrecorded-session-is-kept-for-its-work-a-session-no-accounting-names-is-kept-when-a-keep-names-its-work-and-answers-for-it-as-unrecorded)
 
 ## FS-coverage: graded answers and named gaps
 

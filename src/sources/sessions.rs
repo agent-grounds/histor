@@ -214,12 +214,32 @@ fn readable(path: &Path) -> Result<(), Error> {
 /// §FS-sources.3 §DF-secret-transcript-is-not-taken §DF-whole-session
 /// §DF-special-transcript-is-not-opened
 pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, Error> {
-    let path = match locate::choose(d, Some(&root.path), s) {
+    hold(d, &root.origin, Some(root), s)
+}
+
+/// The part holding a session of `origin` no root's accounting names, kept
+/// for the work a keep names: as [`part`], `part-of` nothing but that work,
+/// its item `unrecorded`. §FS-sources.3 §DF-unrecorded-session-is-kept-for-its-work
+pub fn unrecorded(d: &Declarations, origin: &str, s: &Session) -> Result<Option<Part>, Error> {
+    let mut p = hold(d, origin, None, s)?;
+    for p in p.iter_mut() {
+        p.details.insert("unrecorded".into(), json!(true));
+    }
+    Ok(p)
+}
+
+fn hold(
+    d: &Declarations,
+    origin: &str,
+    root: Option<&Root>,
+    s: &Session,
+) -> Result<Option<Part>, Error> {
+    let path = match locate::choose(d, root.map(|r| r.path.as_path()), s) {
         Located::At(path) => path,
         Located::Nowhere => return Ok(None),
         // What it found holds none of the session. §DF-transcript-names-its-session
         Located::Not(reason, paths) => {
-            let mut p = unheld(root, s, &reason);
+            let mut p = unheld_of(origin, root, s, &reason);
             let paths = paths.iter().map(|p| json!(p.to_string_lossy())).collect();
             p.details.insert("paths".into(), Value::Array(paths));
             return Ok(Some(p));
@@ -234,11 +254,11 @@ pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, 
         None
     };
     if let Some((detail, reason)) = refused {
-        let mut p = unheld(root, s, detail);
+        let mut p = unheld_of(origin, root, s, detail);
         p.omitted.push((record_name(s, path), reason.into()));
         return Ok(Some(p));
     }
-    let target = s.selector(&root.origin);
+    let target = s.selector(origin);
     readable(path)?;
     let mut p = Part::new(target.clone(), Hold::Held);
     p.files.push(File {
@@ -291,7 +311,7 @@ pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, 
     };
     p.coverage
         .push(coverage(&target, "accounting-transcripts", state, &reason));
-    part_of(&mut p, root, s);
+    root.inspect(|root| part_of(&mut p, root, s));
     Ok(Some(p))
 }
 
@@ -309,7 +329,11 @@ pub fn unreadable(p: &Part) -> Vec<String> {
 /// What a session's accounting cannot locate: an `unheld` part, `part-of`
 /// its root, with an `accounting-transcripts` gap. §FS-keep.7 item 4
 pub fn unheld(root: &Root, s: &Session, detail: &str) -> Part {
-    let target = s.selector(&root.origin);
+    unheld_of(&root.origin, Some(root), s, detail)
+}
+
+fn unheld_of(origin: &str, root: Option<&Root>, s: &Session, detail: &str) -> Part {
+    let target = s.selector(origin);
     let mut p = Part::new(target.clone(), Hold::Unheld);
     p.inventory = json!({"harness": s.harness, "native_id": s.native_id, "unheld": detail});
     p.details.insert("kind".into(), json!("session"));
@@ -318,7 +342,7 @@ pub fn unheld(root: &Root, s: &Session, detail: &str) -> Part {
     p.details.insert("unheld".into(), json!(detail));
     p.coverage
         .push(coverage(&target, "accounting-transcripts", "gap", detail));
-    part_of(&mut p, root, s);
+    root.inspect(|root| part_of(&mut p, root, s));
     p
 }
 

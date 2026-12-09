@@ -97,6 +97,7 @@ mod subagents;
 mod transcripts;
 mod unkept;
 mod unnamed;
+mod unrecorded;
 mod vanished;
 mod verify;
 mod verify_native;

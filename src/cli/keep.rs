@@ -283,11 +283,13 @@ fn pr_aliases(d: &Declarations, host: &str, owner: &str, repo: &str) -> Vec<Stri
         .collect()
 }
 
-fn owns(d: &Declarations, t: &Tgt, repo: Option<&Path>) -> bool {
+fn owns(d: &Declarations, t: &Tgt, repo: Option<&Path>, work: bool) -> bool {
     match t {
         Tgt::RootPath(p) => rhei::at_path(d, p).is_some(),
         Tgt::RootId(o, id) => rhei::by_id(d, o, id).is_some(),
-        Tgt::Session(o, h, n) => session_root(d, o, h, n).is_some(),
+        Tgt::Session(o, h, n) => {
+            session_root(d, o, h, n).is_some() || (work && unrecorded(d, o, h).is_some())
+        }
         Tgt::Pr(host, owner, repo, _) => pr_owned(d, host, owner, repo),
         Tgt::Git(_) => repo.is_some_and(|r| revisions::enrolled(d, r).is_some()),
     }
@@ -609,11 +611,11 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     let declared = std::cell::RefCell::new(vec![false; tgts.len()]);
     let probe = |d: &Declarations| {
         for (i, t) in tgts.iter().enumerate() {
-            if matches!(t, Tgt::Pr(..)) && owns(d, t, repo) {
+            if matches!(t, Tgt::Pr(..)) && owns(d, t, repo, false) {
                 declared.borrow_mut()[i] = true;
             }
         }
-        tgts.iter().all(|t| owns(d, t, repo))
+        tgts.iter().all(|t| owns(d, t, repo, a.work.is_some()))
     };
     let Some(w) = resolve(g, OP, Some(&probe))? else {
         let session = tgts.iter().find(|t| matches!(t, Tgt::Session(..)));
@@ -669,9 +671,15 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
                 push_root(&mut b, &root, &naming(d, &root));
             }
             Tgt::Session(o, h, n) => {
-                let (root, s) = session_root(d, o, h, n).expect("owned");
-                origin.get_or_insert(root.origin.clone());
-                push_session(&mut b, d, &root, &s);
+                origin.get_or_insert(o.clone());
+                match session_root(d, o, h, n) {
+                    Some((root, s)) => push_session(&mut b, d, o, Some(&root), &s),
+                    // Kept for its work alone. §DF-unrecorded-session-is-kept-for-its-work
+                    None => {
+                        let s = unrecorded(d, o, h).expect("owned")(n);
+                        push_session(&mut b, d, o, None, &s);
+                    }
+                }
             }
             Tgt::Pr(host, owner, repo_name, n) => {
                 let host = pr_host(d, host).expect("owned");
@@ -733,18 +741,24 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
 /// Adds one session kept alone to `b`: its part when it is held, else the
 /// failure that refuses the call. A secrets or special transcript is never
 /// taken and refuses `custody_refused`, naming the path; one that holds none
-/// of the session, or that nothing locates, refuses `bytes_missing`.
+/// of the session, or that nothing locates, refuses `bytes_missing`. With no
+/// `root`, the session is one no accounting names, kept for its work.
 /// §FS-keep.5 §DF-secret-transcript-is-not-taken
 /// §DF-special-transcript-is-not-opened §DF-transcript-names-its-session
-fn push_session(b: &mut Batch, d: &Declarations, root: &Root, s: &Session) {
-    let target = s.selector(&root.origin);
+/// §DF-unrecorded-session-is-kept-for-its-work
+fn push_session(b: &mut Batch, d: &Declarations, origin: &str, root: Option<&Root>, s: &Session) {
+    let target = s.selector(origin);
     let refuse = |code, detail| Failure {
         target: target.clone(),
         code,
         detail,
         path: None,
     };
-    match sessions::part(d, root, s) {
+    let part = match root {
+        Some(root) => sessions::part(d, root, s),
+        None => sessions::unrecorded(d, origin, s),
+    };
+    match part {
         Ok(Some(p)) if p.hold == Hold::Unheld => {
             let code = match p.omitted.is_empty() {
                 true => "bytes_missing",
@@ -759,6 +773,25 @@ fn push_session(b: &mut Batch, d: &Declarations, root: &Root, s: &Session) {
         Ok(None) => b.failures.push(refuse("bytes_missing", UNLOCATED.into())),
         Err(e) => b.failures.push(failure(target, e)),
     }
+}
+
+/// A session of `origin` and `harness` no root's accounting names, as a keep
+/// naming its work holds it: the scope declares the origin and gives the
+/// harness locators. §FS-keep.2 item 2 §DF-unrecorded-session-is-kept-for-its-work
+fn unrecorded<'a>(
+    d: &Declarations,
+    origin: &str,
+    harness: &'a str,
+) -> Option<impl Fn(&str) -> Session + 'a> {
+    let declared = d.sessions_enrolled && d.origins.iter().any(|o| o.name == origin);
+    (declared && !d.locators(harness).is_empty()).then_some(move |native: &str| Session {
+        harness: harness.to_string(),
+        native_id: native.to_string(),
+        store_path: None,
+        run: None,
+        invocation: String::new(),
+        invocation_sha: String::new(),
+    })
 }
 
 /// Refuses a `--work` no record of the scope names, with a code of its own so
