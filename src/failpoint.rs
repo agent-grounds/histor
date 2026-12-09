@@ -21,8 +21,8 @@
 //!
 //! Each point compiles the marker `histor-failpoint:NAME`, which the release
 //! check looks for. Points are named `admit.*`, `epoch.*`, `erase_confirm.*`,
-//! `receive.*`, `repair.*`, `restore.*`, `send.*` and `session.*` after the
-//! sequence they stop.
+//! `keep.*`, `receive.*`, `repair.*`, `restore.*`, `send.*` and `session.*`
+//! after the sequence they stop.
 
 use std::time::{Duration, SystemTime};
 
@@ -134,7 +134,7 @@ mod armed {
     }
 
     /// Every point the code declares: a directive naming another panics.
-    pub(super) const POINTS: [&str; 20] = [
+    pub(super) const POINTS: [&str; 21] = [
         "admit.after_lock",
         "admit.after_restage",
         "admit.after_object_publish",
@@ -145,6 +145,7 @@ mod armed {
         "epoch.after_genesis_record",
         "epoch.after_head_removed",
         "erase_confirm.after_delete_one",
+        "keep.before_stage",
         "receive.after_buffer",
         "repair.after_replace",
         "restore.before_publish",

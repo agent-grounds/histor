@@ -60,7 +60,12 @@ the projection must be
 that already has a row under the same role and subject needs no second one,
 so a subagent on its session's model adds nothing.
 
-**Freshness.** The models are read from the transcript as the keep's walk
-finds it, before the bytes are staged. A transcript only grows, so every model
-read is in the bytes held. A reply appended between the two reads is held,
-and its model is read when a later keep captures the session again.
+**Freshness.** The models are read from the bytes a keep stages, as it
+stages them, in the one read that hashes them
+([§DF-capture-identity](capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity)).
+An earlier read, at the walk, left a window: a reply appended between it and
+the staging was held with its model unread, and every later keep of the
+same bytes was a repeat that discarded its own read with what it staged. Read as staged, the models name exactly the replies held. The `served`
+rows are also part of the session's inventory, so a session held before
+histor read served models, whose capture records none, is captured anew by
+the next keep rather than repeated with its models unread forever.

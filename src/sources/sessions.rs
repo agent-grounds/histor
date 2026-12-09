@@ -278,13 +278,9 @@ fn hold(
         Beside::Special(name) => p.omitted.push((at(&name), "special-file".into())),
         Beside::Nothing => {}
     }
-    // The models that served it, from its transcripts. §FS-sources.8 item 1
-    let served = match s.harness == served::HARNESS {
-        true => served::rows(&p.files, subagents.as_deref()),
-        false => Vec::new(),
-    };
-    if !served.is_empty() {
-        p.details.insert("served".into(), Value::Array(served));
+    // Its transcripts, whose served models staging reads. §FS-sources.8 item 1
+    if s.harness == served::HARNESS {
+        p.scanned = served::scanned(&p.files, subagents.as_deref());
     }
     p.inventory = json!({"harness": s.harness, "native_id": s.native_id});
     p.details.insert("kind".into(), json!("session"));

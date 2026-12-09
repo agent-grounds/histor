@@ -3279,13 +3279,19 @@ carries it as `message.model`.
 
 1. A keep holding a `claude-code` session reads `message.model` from those
    lines of its transcript and of each `*.jsonl` file it holds under the
-   session's `subagents/` directory, and nothing else of any line.
+   session's `subagents/` directory, and nothing else of any line. It reads
+   them from the bytes it stages, as it stages them ([§FS-append.1](requirements.md#1-order) step 4),
+   so a reply appended while the keep runs is named exactly when it is held.
    `<synthetic>`, which the harness writes for a reply no model made, an empty
    value, and a line that is not such a JSON object name no model. The
    session's item row records them as `served`: one `{transcript, models}`
    row per file that names a model, `transcript` its path under the session
    (`claude-code/<file name>` for the transcript) and `models` the distinct
-   models it names, sorted. A session of another harness records none.
+   models it names, sorted. A session of another harness records none. The
+   `served` rows are part of the session's inventory ([§FS-append.3](requirements.md#3-idempotency)), so a
+   keep whose rows differ from those of the capture it would repeat, such as
+   one of a session held before histor read served models, is a new
+   observation and records them.
    [§DF-served-models](docs/decisions/functional/served-models.md#df-served-models-a-model-row-names-the-model-that-served-it)
 2. Trace joins them to each invocation model row ([§FS-sources.1](requirements.md#1-what-each-source-can-establish)) through its
    `transcripts`, from the newest reached capture of each session. The row
@@ -3304,7 +3310,8 @@ carries it as `message.model`.
    capture with the first such transcript's path as locator.
 4. A row whose model is the one requested carries no `requested`, so a
    session served by the model rhei requested, and one held before histor
-   read served models, leave the rows as they were.
+   read served models until a keep captures it again (item 1), leave the rows
+   as they were.
 5. An unrecorded session ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)) whose newest reached capture holds
    it, and that no invocation model row of the answer names in its
    `transcripts`, adds a row per model a transcript of it served, its own or

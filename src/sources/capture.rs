@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::rhei::VANISHED;
+use super::served;
 use crate::git;
 use crate::model::ids::{hex, ObjectId, RecordId, WorkId};
 use crate::model::trees::{check_omissions, omission, path_field, Entry, Mode, Tree};
@@ -124,11 +125,14 @@ fn stage(txn: &Txn<'_>, f: &File) -> Result<Option<Staged>, Error> {
 
 /// Stages a part's files under the lock. A live root's file gone since the
 /// inventory leaves the part, omitted as `vanished`, and refuses nothing,
-/// unless the part's rows were read from it: that one refuses.
+/// unless the part's rows were read from it: that one refuses. The files
+/// `scanned` names give the part its `served` rows as they are staged.
 /// §FS-append.1 step 4 §FS-workspace.3 §DF-vanished-root-file-is-omitted
+/// §FS-sources.8 item 1
 fn stage_part(txn: &Txn<'_>, p: &mut Part) -> Result<Vec<Option<Staged>>, Error> {
     let mut staged = Vec::with_capacity(p.files.len());
     let mut held = Vec::with_capacity(p.files.len());
+    let mut rows = Vec::new();
     for f in std::mem::take(&mut p.files) {
         let s = match &f.body {
             Body::Path(path) if p.live => match open(path) {
@@ -141,10 +145,21 @@ fn stage_part(txn: &Txn<'_>, p: &mut Part) -> Result<Vec<Option<Staged>>, Error>
                 }
                 Err(e) => return Err(unopened(path, e)),
             },
+            // The models a session's transcripts name, read from the bytes
+            // staged. §FS-sources.8 item 1 §DF-served-models
+            Body::Path(path) if p.scanned.contains(&f.path) => {
+                let mut t = served::Tee::new(open(path).map_err(|e| unopened(path, e))?);
+                let s = txn.stage(&mut t)?;
+                rows.extend(t.row(&f.path));
+                Some(s)
+            }
             _ => stage(txn, &f)?,
         };
         staged.push(s);
         held.push(f);
+    }
+    if !rows.is_empty() {
+        p.details.insert("served".into(), Value::Array(rows));
     }
     p.files = held;
     Ok(staged)
@@ -223,6 +238,9 @@ pub struct Part {
     pub live: bool,
     /// The files a live root's rows are read from. §DF-vanished-root-file-is-omitted
     pub pinned: BTreeSet<Vec<u8>>,
+    /// The files whose served models are read as they are staged, into the
+    /// item row's `served`. §FS-sources.8 item 1
+    pub scanned: BTreeSet<Vec<u8>>,
 }
 
 impl Part {
@@ -245,6 +263,7 @@ impl Part {
             reviews: Vec::new(),
             live: false,
             pinned: BTreeSet::new(),
+            scanned: BTreeSet::new(),
         }
     }
 }
@@ -374,10 +393,15 @@ fn part_identity(p: &Part, staged: &[Option<Staged>]) -> Value {
         })
         .collect();
     let omitted: Vec<Value> = p.omitted.iter().map(|(o, r)| omission(o, r)).collect();
-    json!({
+    let mut v = json!({
         "target": p.target, "status": p.hold.as_str(), "files": files,
         "omitted": omitted, "inventory": p.inventory, "relations": p.relations,
-    })
+    });
+    // A session's served models are part of its inventory. §FS-sources.8 item 1
+    if let Some(rows) = p.details.get("served") {
+        v["served"] = rows.clone();
+    }
+    v
 }
 
 /// The time-free identity of a request holding `parts` with `details`.
@@ -535,6 +559,8 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         .map(|p| (p.target.clone(), p.hold, p.dependencies.clone()))
         .collect();
     let mut omitted_rows = Vec::new();
+    // Between the walk that found the files and the staging that reads them.
+    failpoint!("keep.before_stage");
     let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
         let contains = req.details.get("contains").and_then(Value::as_array);
         refuse_erased_members(txn, contains.map_or(&[], Vec::as_slice))?;
@@ -721,5 +747,17 @@ mod tests {
             assert_eq!(untop(&top(t)).as_deref(), Some(t));
         }
         assert_eq!(untop("a%3Ab"), None);
+    }
+
+    /// §FS-sources.8 item 1 §FS-append.3: a session's `served` rows are part
+    /// of its identity, so a capture held before histor read them, which
+    /// records none, is no repeat of one that reads them.
+    #[test]
+    fn served_rows_are_part_of_a_parts_identity() {
+        let mut p = Part::new("session:local/claude-code/s", Hold::Held);
+        let bare = part_identity(&p, &[]);
+        let row = json!({"transcript": "claude-code/s.jsonl", "models": ["m"]});
+        p.details.insert("served".into(), json!([row]));
+        assert_ne!(part_identity(&p, &[]), bare);
     }
 }

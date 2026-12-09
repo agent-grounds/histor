@@ -92,6 +92,8 @@ mod review;
 mod rewritten;
 mod roots;
 mod served;
+#[cfg(feature = "failpoints")]
+mod served_race;
 mod sessions;
 mod stacks;
 mod subagents;
