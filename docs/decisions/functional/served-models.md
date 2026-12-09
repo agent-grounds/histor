@@ -72,3 +72,10 @@ same bytes was a repeat that discarded its own read with what it staged. Read as
 rows are also part of the session's inventory, so a session held before
 histor read served models, whose capture records none, is captured anew by
 the next keep rather than repeated with its models unread forever.
+
+**Lenient lines.** The harness serializes a reply with JavaScript's
+`JSON.stringify`, which writes a lone UTF-16 surrogate in a string as an
+escape a strict JSON reader refuses. That one escape anywhere in a reply's
+line would drop the reply's model unread, so a line a strict read refuses is
+read again with every surrogate escape read as U+FFFD; nothing but the model
+is kept either way.

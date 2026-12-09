@@ -326,3 +326,24 @@ fn a_further_model_is_counted_under_each_request() {
     let cost = "0 micro-USD exactly as recorded; 2 of unknown cost";
     assert_eq!(fx.block(), block_of(&fx.work, &lines, cost));
 }
+
+/// §FS-sources.8 item 1 §DF-served-models: a reply line carrying an escaped
+/// lone surrogate, which a strict JSON reader refuses, still names its model.
+#[test]
+fn a_lone_surrogate_escape_hides_no_model() {
+    let Some(fx) = setup("served-surrogate", &[("s-s", OPUS)]) else {
+        return;
+    };
+    let mut text = lines(&[OPUS]);
+    let content = r#"[{"type":"text","text":"\ud83d \\ud83d"}]"#;
+    let reply =
+        format!(r#"{{"type":"assistant","message":{{"model":"{SONNET}","content":{content}}}}}"#);
+    text.push_str(&format!("{reply}\n"));
+    write(&fx.store.join("s-s.jsonl"), &text);
+    fx.keep();
+    let lines = [
+        format!("implement {OPUS} claude-code 1"),
+        format!("implement {SONNET} claude-code 1 transcript requested {OPUS}"),
+    ];
+    assert_eq!(fx.block(), block_of(&fx.work, &lines, UNPRICED));
+}

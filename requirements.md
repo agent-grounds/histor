@@ -3283,15 +3283,16 @@ carries it as `message.model`.
    them from the bytes it stages, as it stages them ([§FS-append.1](requirements.md#1-order) step 4),
    so a reply appended while the keep runs is named exactly when it is held.
    `<synthetic>`, which the harness writes for a reply no model made, an empty
-   value, and a line that is not such a JSON object name no model. The
-   session's item row records them as `served`: one `{transcript, models}`
-   row per file that names a model, `transcript` its path under the session
-   (`claude-code/<file name>` for the transcript) and `models` the distinct
-   models it names, sorted. A session of another harness records none. The
-   `served` rows are part of the session's inventory ([§FS-append.3](requirements.md#3-idempotency)), so a
-   keep whose rows differ from those of the capture it would repeat, such as
-   one of a session held before histor read served models, is a new
-   observation and records them.
+   value, and a line that is not such a JSON object name no model; an escaped
+   lone UTF-16 surrogate in a line, which the harness can write, is read as
+   U+FFFD, so the line still names its model. The session's item row records
+   them as `served`: one `{transcript, models}` row per file that names a
+   model, `transcript` its path under the session (`claude-code/<file name>`
+   for the transcript) and `models` the distinct models it names, sorted. A
+   session of another harness records none. The `served` rows are part of the
+   session's inventory ([§FS-append.3](requirements.md#3-idempotency)), so a keep whose rows differ from those
+   of the capture it would repeat, such as one of a session held before
+   histor read served models, is a new observation and records them.
    [§DF-served-models](docs/decisions/functional/served-models.md#df-served-models-a-model-row-names-the-model-that-served-it)
 2. Trace joins them to each invocation model row ([§FS-sources.1](requirements.md#1-what-each-source-can-establish)) through its
    `transcripts`, from the newest reached capture of each session. The row
