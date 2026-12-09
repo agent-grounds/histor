@@ -13,6 +13,7 @@ pub mod revisions;
 pub mod rhei;
 pub mod scope;
 pub mod served;
+mod session_tree;
 pub mod sessions;
 pub mod spawns;
 pub mod started;
