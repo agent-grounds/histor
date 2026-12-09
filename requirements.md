@@ -1135,7 +1135,8 @@ its newest capture holds; an older capture's rows answer with `--at`.
 `review_absent`, `no_target`, `no_landing_observed`, `cause_unknown`,
 `work_unknown`, `work_unrecorded`, `claim_unrecognized`,
 `commits_undetermined`, `editor_unavailable`,
-`retired_plan_unindexed_phase1`, `loss` and `code_unheld`. A new code is added here before code emits it.
+`retired_plan_unindexed_phase1`, `loss`, `code_unheld` and
+`record_rewritten`. A new code is added here before code emits it.
 
 ### 7. The PR block
 
@@ -2967,7 +2968,16 @@ and a run's row counts that run's records alone; `role` is the `state`,
 `unknown_count` counts the others. `transcripts` lists the sessions the
 records name, `prompts` is empty, and the evidence is the row's first record
 by path. A newer capture of the root replaces an older one's rows, so
-cumulative spend is never counted twice ([§FS-coverage.6](requirements.md#6-models-and-cost)). [§DF-models-from-accounting](docs/decisions/functional/models-from-accounting.md#df-models-from-accounting-a-roots-invocation-records-are-its-model-rows)
+cumulative spend is never counted twice ([§FS-coverage.6](requirements.md#6-models-and-cost)), unless it holds
+other bytes at an invocation record path an older reached capture of the
+root holds: rhei writes each record once, so the first bytes held are the
+record. Trace then reports a `record_rewritten` gap with the root as
+`subject`, the path and the record that first held it in its `detail`, and
+the rewriting record and object as its evidence, and keeps the rows of the
+root's newest capture before the first that rewrote one, so a rewritten
+model or session never enters the answer or the PR block.
+[§DF-held-record-is-not-rewritten](docs/decisions/functional/held-record-is-not-rewritten.md#df-held-record-is-not-rewritten-an-invocation-record-held-with-other-bytes-before-is-a-conflict-and-the-first-bytes-stay-its-rows)
+[§DF-models-from-accounting](docs/decisions/functional/models-from-accounting.md#df-models-from-accounting-a-roots-invocation-records-are-its-model-rows)
 [§DF-model-row-names-its-run](docs/decisions/functional/model-row-names-its-run.md#df-model-row-names-its-run-a-model-row-names-the-run-or-root-it-counts)
 Where the held sessions show another model served them, trace names it
 ([§FS-sources.8](requirements.md#8-served-models)).

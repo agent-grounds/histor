@@ -165,3 +165,110 @@ fn a_record_its_start_record_agrees_with_is_no_gap() {
     assert_eq!(code, 0, "{t}");
     assert_eq!(Fx::models(&t), [format!("implement {OPUS}")]);
 }
+
+/// The gaps of `t` as `(subject, code)`.
+fn gaps(t: &Value) -> Vec<(String, String)> {
+    let gaps = t["gaps"].as_array().unwrap();
+    let pair = |g: &Value| {
+        (
+            g["subject"].as_str().unwrap().into(),
+            g["code"].as_str().unwrap().into(),
+        )
+    };
+    gaps.iter().map(pair).collect()
+}
+
+/// The work's PR block.
+fn block(fx: &Fx) -> String {
+    let args = ["trace", "--scope", "demo", &fx.work, "--format", "pr"];
+    fx.env.histor(&args).out()
+}
+
+/// The root's id, as the keep named its target.
+fn root_id(v: &Value) -> String {
+    v["items"][0]["target"].as_str().unwrap().to_string()
+}
+
+/// §FS-sources.1 §FS-trace.6 §DF-held-record-is-not-rewritten: a record
+/// rewritten after a keep held it, its start record rewritten to agree, is a
+/// `record_rewritten` gap of its root, and the answer and the PR block keep
+/// the model the record first held named.
+#[test]
+fn a_held_record_rewritten_later_is_a_conflict_and_its_rows_stay() {
+    let Some(fx) = setup("rewritten-held") else {
+        return;
+    };
+    let root = root_id(&fx.keep());
+    fx.rewrite(HAIKU);
+    let project = fx.root.parent().unwrap();
+    let config = json!({"agent": "cld", "family": "claude-code", "model": HAIKU,
+                        "model_name": HAIKU, "model_provider": "anthropic"});
+    let config = retain(project, config.to_string().as_bytes());
+    let id: Value = serde_json::from_slice(&fs::read(&fx.record).unwrap()).unwrap();
+    let id = id["invocation_id"].as_str().unwrap();
+    agent_start(project, id, retain(project, b"prompt\n"), config);
+    let v = fx.keep();
+    let b = body(&fx.env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(
+        row(&b, "accounting", &root)["state"],
+        "present",
+        "the start record agrees"
+    );
+    let (code, t) = fx.trace();
+    assert_eq!(code, 3, "{t}");
+    assert_eq!(
+        gaps(&t),
+        [(root.clone(), "record_rewritten".to_string())],
+        "{t}"
+    );
+    let g = &t["gaps"][0];
+    let detail = g["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with(&format!(
+            "runtime/accounting/invocations/{:032x}.json holds other bytes",
+            1
+        )),
+        "{detail}"
+    );
+    assert_eq!(Fx::models(&t), [format!("implement {OPUS}")]);
+    let pr = block(&fx);
+    assert!(
+        pr.contains(&format!("Histor-Model: implement {OPUS} claude-code 1\n")),
+        "{pr}"
+    );
+    assert!(!pr.contains(HAIKU), "{pr}");
+}
+
+/// §FS-sources.1 §DF-held-record-is-not-rewritten: a held record rewritten
+/// to name another session, whose transcript names it, credits that session
+/// to nothing: the rewrite is a gap, and the rows still name the session the
+/// record first named.
+#[test]
+fn a_held_record_rewritten_to_another_session_is_a_conflict() {
+    let Some(fx) = setup("rewritten-session") else {
+        return;
+    };
+    let root = root_id(&fx.keep());
+    let foreign = fx.env.dir.join("other/s-9.jsonl");
+    fs::create_dir_all(foreign.parent().unwrap()).unwrap();
+    fs::write(&foreign, "{\"sessionId\":\"s-9\"}\n").unwrap();
+    let mut v: Value = serde_json::from_slice(&fs::read(&fx.record).unwrap()).unwrap();
+    v["cli_session"] = json!({"id": "s-9", "store_path": foreign.to_str().unwrap()});
+    fs::write(&fx.record, v.to_string()).unwrap();
+    fx.keep();
+    let (code, t) = fx.trace();
+    assert_eq!(code, 3, "{t}");
+    assert!(
+        gaps(&t).contains(&(root, "record_rewritten".to_string())),
+        "{t}"
+    );
+    let named: Vec<&str> = t["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["transcripts"].as_array().unwrap())
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(named.len(), 1, "{t}");
+    assert!(named[0].ends_with("/s-1"), "{t}");
+}

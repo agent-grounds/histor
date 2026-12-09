@@ -446,7 +446,8 @@ fn report_run(path: &[u8]) -> Option<String> {
     Some(id.to_owned()).filter(|id| !id.is_empty())
 }
 
-pub(super) fn is_invocation(path: &[u8]) -> bool {
+/// Whether a root-relative path is one of the root's invocation records.
+pub fn is_invocation(path: &[u8]) -> bool {
     path.strip_prefix(INVOCATIONS)
         .is_some_and(|n| n.ends_with(b".json") && !n.contains(&b'/'))
 }

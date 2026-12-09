@@ -9,6 +9,7 @@ mod heads;
 mod named;
 mod parts;
 pub mod render;
+mod rewritten;
 mod served;
 
 use std::cell::RefCell;
@@ -56,7 +57,7 @@ pub const STATES: [&str; 6] = [
 ];
 
 /// The gap codes, each added to the spec before it is emitted. §FS-trace.6
-pub const GAP_CODES: [&str; 16] = [
+pub const GAP_CODES: [&str; 17] = [
     "missing_required",
     "object_mismatch",
     "erased",
@@ -73,6 +74,7 @@ pub const GAP_CODES: [&str; 16] = [
     "retired_plan_unindexed_phase1",
     "loss",
     "code_unheld",
+    "record_rewritten",
 ];
 
 /// The gap a corrupt object leaves: its held bytes do not hash to its id,
@@ -859,6 +861,7 @@ pub fn answer(
     let mut retired: Vec<(String, usize, &Loaded<'_>)> = Vec::new();
     let mut launches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut served = served::Served::default();
+    let mut held = rewritten::Held::default();
     let mut seen_gaps: BTreeSet<(String, String, String)> = BTreeSet::new();
     let mut push_gap = |gaps: &mut Vec<Value>, g: Value| {
         let key = (
@@ -894,6 +897,10 @@ pub fn answer(
             push_gap(&mut gaps, g);
         }
         artifacts.add(i, w, l);
+        // An invocation record held with other bytes before. §DF-held-record-is-not-rewritten
+        for g in held.read(i, l, &entries) {
+            push_gap(&mut gaps, g);
+        }
         let Body::Ok(body) = &l.body else {
             continue;
         };
@@ -949,6 +956,10 @@ pub fn answer(
                 continue;
             }
             let root = root.map_or(l.id.to_string(), String::from);
+            // Rows read after a rewrite are not the root's. §DF-held-record-is-not-rewritten
+            if held.after_rewrite(&root, i) {
+                continue;
+            }
             let slot = model_rows.entry(root).or_insert((i, Vec::new()));
             if slot.0 != i {
                 *slot = (i, Vec::new());
