@@ -134,7 +134,7 @@ mod armed {
     }
 
     /// Every point the code declares: a directive naming another panics.
-    pub(super) const POINTS: [&str; 21] = [
+    pub(super) const POINTS: [&str; 20] = [
         "admit.after_lock",
         "admit.after_restage",
         "admit.after_object_publish",
@@ -145,7 +145,6 @@ mod armed {
         "epoch.after_genesis_record",
         "epoch.after_head_removed",
         "erase_confirm.after_delete_one",
-        "keep.before_stage",
         "receive.after_buffer",
         "repair.after_replace",
         "restore.before_publish",

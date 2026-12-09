@@ -559,8 +559,6 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         .map(|p| (p.target.clone(), p.hold, p.dependencies.clone()))
         .collect();
     let mut omitted_rows = Vec::new();
-    // Between the walk that found the files and the staging that reads them.
-    failpoint!("keep.before_stage");
     let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
         let contains = req.details.get("contains").and_then(Value::as_array);
         refuse_erased_members(txn, contains.map_or(&[], Vec::as_slice))?;

@@ -15,7 +15,7 @@ use crate::fixture::{body, commit, git, has_git, repo, rhei_root, tree};
 
 /// Runs histor with `args` and calls `between` once it waits on the vault's
 /// lock: after its inventory, before anything is staged.
-fn around(env: &Env, vault: &Path, args: &[&str], between: impl FnOnce()) -> Run {
+pub fn around(env: &Env, vault: &Path, args: &[&str], between: impl FnOnce()) -> Run {
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
