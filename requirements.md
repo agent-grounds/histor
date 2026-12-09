@@ -3300,8 +3300,10 @@ carries it as `message.model`.
    none; otherwise it names the first model they served, in byte order, and
    keeps the requested one as `requested`.
 3. Each other model a transcript of the row's sessions served, its
-   transcript or a subagent's, that no row of the same `subject`, `role` and
-   `harness` names, adds such a row: `source_unit` `transcript`,
+   transcript or a subagent's, that no invocation row of the same `subject`,
+   `role` and `harness` names, adds such a row for the row's requested model,
+   so the transcripts of rows that requested different models are never
+   counted under one of them: `source_unit` `transcript`,
    `invocations` the number of those transcripts it served, `requested` the
    row's requested model unless it is this one (item 4),
    `known_micro_usd` `null` and `unknown_count` `0`, since its invocations'

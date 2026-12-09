@@ -301,3 +301,28 @@ fn the_requested_model_serving_leaves_the_block_as_it_was() {
         "{item}"
     );
 }
+
+/// §FS-sources.8 item 3 §DF-served-models: two rows of one role that
+/// requested different models, each with a subagent on a third, give the
+/// third one row per request, each counting its own transcript, rather than
+/// crediting the first request with both.
+#[test]
+fn a_further_model_is_counted_under_each_request() {
+    let Some(fx) = setup("served-two", &[("s-1", OPUS), ("s-2", SONNET)]) else {
+        return;
+    };
+    for (id, model) in [("s-1", OPUS), ("s-2", SONNET)] {
+        write(&fx.store.join(format!("{id}.jsonl")), &lines(&[model]));
+        let sub = fx.store.join(format!("{id}/subagents/agent-1.jsonl"));
+        write(&sub, &lines(&[HAIKU]));
+    }
+    fx.keep();
+    let lines = [
+        format!("implement {HAIKU} claude-code 1 transcript requested {OPUS}"),
+        format!("implement {HAIKU} claude-code 1 transcript requested {SONNET}"),
+        format!("implement {OPUS} claude-code 1"),
+        format!("implement {SONNET} claude-code 1"),
+    ];
+    let cost = "0 micro-USD exactly as recorded; 2 of unknown cost";
+    assert_eq!(fx.block(), block_of(&fx.work, &lines, cost));
+}

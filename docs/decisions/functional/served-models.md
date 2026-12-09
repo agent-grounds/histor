@@ -13,10 +13,13 @@ aside. The session's item row records the distinct models of each file as
   and keeps the requested one as `requested`. Its counts and spend stay, since
   they are the same invocations.
 - Each other model that served a transcript of those sessions, a subagent's
-  included, and that no row of the same subject, role and harness names, adds
-  such a row: `source_unit` `transcript`, counting the transcripts it served,
-  with `requested` the row's requested model and no spend of its own,
-  `known_micro_usd` `null` and `unknown_count` `0`.
+  included, and that no invocation row of the same subject, role and harness
+  names, adds such a row for the row's requested model: `source_unit`
+  `transcript`, counting the transcripts it served, with `requested` the
+  row's requested model and no spend of its own, `known_micro_usd` `null` and
+  `unknown_count` `0`. Two rows that requested different models, each with a
+  subagent on a third, give the third two rows, one per request, rather than
+  crediting one request with both rows' transcripts.
 
 The PR block prints `Histor-Model: <role> <model> <harness> <invocations>`, then
 the source unit when it is not `invocation`, then `requested <requested>` when

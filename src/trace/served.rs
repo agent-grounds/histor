@@ -84,8 +84,9 @@ impl Served {
     /// it requested when that model served its sessions' own transcripts or
     /// they name none, and otherwise the first that served them, keeping the
     /// requested one; each other model that served a transcript of its
-    /// sessions, and that no row of its subject, role and harness names, adds
-    /// a `transcript` row with no spend of its own. §FS-sources.8 items 2 to 4
+    /// sessions, and that no invocation row of its subject, role and harness
+    /// names, adds a `transcript` row for its request with no spend of its
+    /// own. §FS-sources.8 items 2 to 4
     /// §FS-coverage.6 §DF-served-models
     pub fn apply(&self, models: &mut Vec<Value>) {
         let invoked: BTreeSet<String> = models
@@ -134,11 +135,11 @@ impl Served {
                 slot.1.extend(sessions);
             }
         }
-        let mut seen: BTreeSet<Named> = models.iter().map(named).collect();
-        for f in further {
-            if seen.insert(f.0 .0.clone()) {
-                models.push(row(f));
-            }
+        // Only an invocation row naming the model stops one; the rows of
+        // different requests stay apart. §FS-sources.8 item 3
+        let seen: BTreeSet<Named> = models.iter().map(named).collect();
+        for f in further.into_iter().filter(|f| !seen.contains(&f.0 .0)) {
+            models.push(row(f));
         }
         // A session no invocation row names. §FS-sources.8 item 5
         for (s, (harness, capture)) in self.1.iter().filter(|(s, _)| !invoked.contains(*s)) {
