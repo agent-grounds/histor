@@ -17,7 +17,8 @@ answer that three renderers print. [§FS-trace](../../requirements.md#fs-trace-w
    `part-of` it through no other work, so a sibling work's rows never stand
    in for a work's missing root or session. [§FS-trace.9](../../requirements.md#9-what-the-walk-reads) A work no
    record retaining a policy names (`Record::records`, the rule `link`,
-   `begin --work` and `keep --work` share) is a gap, never skipped.
+   `begin --work` and a block line share; any keep under the work writes
+   such a record) is a gap, never skipped.
    [§FS-link](../../requirements.md#fs-link-declare-a-missing-association) item 2
 6. Before the walk, a pull request's observed joins and commits are read from
    its newest observation alone, and a block line nothing else ties to the

@@ -257,12 +257,6 @@ pub fn append(vault: &Path, work: &[&str], body: Option<&[u8]>) -> String {
     id
 }
 
-/// Records `work` in the scope's chain by a hand append, as the `begin` that
-/// bound it would, so a keep may name it. §FS-keep.3 item 5
-pub fn record_work(env: &Env, scope: &str, work: &str) {
-    append(&env.vault(scope), &[work], None);
-}
-
 pub const WORK_A: &str = "histor:v1:0123456789abcdef0123456789abcdef";
 pub const WORK_B: &str = "histor:v1:fedcba9876543210fedcba9876543210";
 

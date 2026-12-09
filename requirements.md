@@ -799,13 +799,20 @@ The five forms are mutually exclusive; mixing them is exit 2.
    each item is `part-of` it with basis `declared`, the assertion trace and
    restore reach the item by ([§FS-trace.9](requirements.md#9-what-the-walk-reads)). It belongs to `--dispose` as
    well, so a disposal names the work begun in its worktree. `HISTOR_WORK` is
-   never read implicitly by `keep`. W must be a work the scope has
-   recorded ([§FS-link](requirements.md#fs-link-declare-a-missing-association) item 2), as `begin --work` requires
-   ([§FS-begin.2](requirements.md#2-which-work)): a well-formed W no record names is refused
-   `work_unrecorded`, exit 2, before anything is read or appended, so a
-   caller tells a work unknown here, such as one a copied trailer names,
-   from a malformed id, which stays `selector_invalid`.
-   [§DF-keep-work-is-recorded](docs/decisions/functional/keep-work-is-recorded.md#df-keep-work-is-recorded-keep-joins-only-a-work-the-scope-has-recorded)
+   never read implicitly by `keep`. W is any well-formed work id, as phase 1
+   has always taken it: a W the scope has not recorded is recorded by the
+   record the keep appends, a `capture` or `loss` that retains a policy and
+   names W in its `work` array ([§FS-link](requirements.md#fs-link-declare-a-missing-association) item 2), so a keep, like a `begin`, brings a work
+   into the scope. A malformed id is `selector_invalid`, exit 2. Only a
+   session no accounting names needs a W that some scope records already
+   ([§FS-keep.2](requirements.md#2-targets) item 2). A work a keep records this way, as one a
+   commit's copied trailer names, has no root, launch or session of its own
+   until a `begin` or another keep gives it one: trace grades it on its own
+   parts, so it is a gap of every answer that reaches it whose policy
+   requires one of those, never covered by a sibling work's rows
+   ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6), and a block line naming it joins its pull request
+   only when something besides the block ties them ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 7).
+   [§DF-keep-work-is-recorded](docs/decisions/functional/keep-work-is-recorded.md#df-keep-work-is-recorded-keep---work-records-the-work-it-names-on-first-use-as-before)
 6. `--require-held` exits 1 unless every item is `held` or `held_dependent`.
    `--allow-loss REASON` turns bytes that cannot be held into a durable `loss`
    record ([§FS-workspace.3](requirements.md#3-loss)). Giving both is exit 2,
@@ -1028,8 +1035,10 @@ binding reaches answers `partial` with the gap `work_unknown`
    as `begin` and a keep under it write. A work only a relation names, as a
    commit's trailer or a pull request's block does, or only a `declare`'s or
    an erasure's `work` array, is not recorded, so a declaration never brings
-   one into the scope. `begin --work`, `keep --work` and trace ([§FS-trace.9](requirements.md#9-what-the-walk-reads)
-   item 6) read the same rule. A forge, session, matter or mail id is its
+   one into the scope. `begin --work`, a session kept for its work
+   ([§FS-keep.2](requirements.md#2-targets) item 2), a block line ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 7) and trace
+   ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 6) read the same rule; `keep --work` of any other target
+   records the work it names ([§FS-keep.3](requirements.md#3-roles-and-options) item 5). A forge, session, matter or mail id is its
    producer's own name and resolves as written. An invalid endpoint is exit
    2. [§DF-a-work-is-recorded-by-a-policy](docs/decisions/functional/a-work-is-recorded-by-a-policy.md#df-a-work-is-recorded-by-a-policy-a-work-is-recorded-only-by-a-record-that-retains-a-policy)
    [§DF-link-endpoints](docs/decisions/functional/link-endpoints.md#df-link-endpoints-a-link-joins-two-different-entities-histor-can-name)

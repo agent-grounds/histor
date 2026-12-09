@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::common::{head, read_record, record_work, sha256, Env, Run};
+use crate::common::{head, read_record, sha256, Env, Run};
 use crate::fixture::{body, commit, git, has_git, object, repo, rhei_root, tree};
 
 fn keep(env: &Env, args: &[&str]) -> crate::common::Run {
@@ -245,7 +245,6 @@ fn a_target_held_inside_an_all_record_is_noop() {
         assert_eq!(head(&vault), before, "a matching target appends nothing");
     }
     let work = "histor:v1:0123456789abcdef0123456789abcdef";
-    record_work(&env, "demo", work);
     let r = keep(
         &env,
         &["--scope", "demo", root.to_str().unwrap(), "--work", work],

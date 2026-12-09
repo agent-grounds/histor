@@ -19,9 +19,12 @@ every source, while the second work traced alone was `partial`. The question
 about the pull request is whether every cause behind it is held, so each work
 has to show its own. The parts of a work are what its relations already say
 it is made of, so the rule reads nothing new. A work only a trailer names has
-no policy in the cut: no `begin` bound it here, and a keep can no longer name
-it ([§DF-keep-work-is-recorded](keep-work-is-recorded.md#df-keep-work-is-recorded-keep-joins-only-a-work-the-scope-has-recorded)). Skipping its grading, as before, made it
-invisible; a gap of its own says the cause is not held here.
+no policy in the cut, since no `begin` bound it here and no keep named it.
+Skipping its grading, as before, made it invisible; a gap of its own says the
+cause is not held here. A work a keep recorded on first use, as a wiring
+that honours a copied trailer records it ([§DF-keep-work-is-recorded](keep-work-is-recorded.md#df-keep-work-is-recorded-keep---work-records-the-work-it-names-on-first-use-as-before)), has a
+policy but no root, launch or session of its own, so its own parts leave
+each source that needs one a gap.
 
 **Alternatives.** Grading each work on the rows of the records whose `work`
 array names it was rejected: one `keep --all` record names every work it

@@ -13,8 +13,8 @@ use crate::works::{gaps, gate, run, unrecorded_trailer, PR, UNRECORDED};
 /// §FS-link item 2 §FS-trace.9 item 6 §DF-a-work-is-recorded-by-a-policy: the
 /// work only a commit's trailer names cannot be linked into the scope, and a
 /// declaration an older histor wrote, naming it in its `work` array, records
-/// it neither for trace nor for `keep --work`: the pull request stays
-/// `partial` with the same `work_unrecorded` gap.
+/// it neither for trace, nor for a block line, nor for `begin --work`: the
+/// pull request stays `partial` with the same `work_unrecorded` gap.
 #[test]
 fn no_link_or_declaration_records_a_work_a_trailer_alone_names() {
     if !has_git() {
@@ -71,11 +71,10 @@ fn no_link_or_declaration_records_a_work_a_trailer_alone_names() {
         "claim_unrecognized the block names {UNRECORDED}, but the scope has recorded no such work"
     );
     assert_eq!((code, gaps(&t, PR)), (3, vec![claim]), "{t}");
-    let keep = [
-        "--json", "keep", "--scope", "demo", PR, "--work", UNRECORDED,
-    ];
-    let r = env.histor(&[&keep[..], &["--from-json", json.to_str().unwrap()]].concat());
-    assert_eq!(refused(&r), (2, "work_unrecorded".into()), "{}", r.out());
+    let app = env.dir.join("app");
+    let begin = ["--json", "begin", "--scope", "demo", "--work", UNRECORDED];
+    let r = env.histor(&[&begin[..], &["--repo", app.to_str().unwrap()]].concat());
+    assert_eq!(refused(&r), (2, "selector_invalid".into()), "{}", r.out());
 }
 
 /// §FS-trace.9 item 6 §DF-each-work-is-graded-on-its-own: a capture binds

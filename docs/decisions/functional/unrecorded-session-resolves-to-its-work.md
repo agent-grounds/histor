@@ -9,7 +9,9 @@ scope's accounting names the session, and the call names `--work W`, does it
 resolve to a scope that could keep it as an unrecorded session of W
 ([§DF-unrecorded-session-is-kept-for-its-work](unrecorded-session-is-kept-for-its-work.md#df-unrecorded-session-is-kept-for-its-work-a-session-no-accounting-names-is-kept-when-a-keep-names-its-work-and-answers-for-it-as-unrecorded)) and whose vault records W. When some scope
 could keep it and none records W, the keep is refused `work_unrecorded`,
-exit 2, as a W the one scope does not record always was. [§FS-keep.2](../../../requirements.md#2-targets) item 2
+exit 2: such a session's only tie to a scope is W, so unlike a keep of any
+other target, whose owner records W on first use
+([§DF-keep-work-is-recorded](keep-work-is-recorded.md#df-keep-work-is-recorded-keep---work-records-the-work-it-names-on-first-use-as-before)), it never records W itself. [§FS-keep.2](../../../requirements.md#2-targets) item 2
 [§FS-scope-file.5](../../../requirements.md#5-ownership) item 2
 
 **Why.** Every scope that enrolls sessions and gives the usual harness

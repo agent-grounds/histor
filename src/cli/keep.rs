@@ -16,7 +16,7 @@ use clap::ValueEnum;
 use serde_json::{json, Value};
 
 use super::capture::{
-    commit, other_owners, recorded, records, resolve, result, work, Batch, Failure, Writer,
+    commit, other_owners, records, resolve, result, work, Batch, Failure, Writer,
 };
 use super::{emit, parse_selector, ErrorEnv, Global, Outcome, ResultEnv};
 use crate::git;
@@ -708,7 +708,6 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
             ),
         });
     };
-    known_work(&w, w_work.as_ref())?;
     let d = &w.decl;
     let mut b = Batch::new(d.name.clone());
     b.observation = a.observation.clone();
@@ -850,20 +849,6 @@ fn unrecorded<'a>(
         invocation: String::new(),
         invocation_sha: String::new(),
     })
-}
-
-/// Refuses a `--work` no record of the scope names, with a code of its own so
-/// the caller tells a work unknown here from a malformed id.
-/// §FS-keep.3 item 5 §DF-keep-work-is-recorded
-fn known_work(w: &Writer, wk: Option<&WorkId>) -> Result<(), ErrorEnv> {
-    match wk {
-        Some(wk) if !recorded(OP, &w.store, wk)? => Err(ErrorEnv::new(
-            OP,
-            "work_unrecorded",
-            format!("{wk}: the scope has recorded no such work"),
-        )),
-        _ => Ok(()),
-    }
 }
 
 /// A review id names one commit: binding it to a target other than the one
@@ -1691,7 +1676,6 @@ fn dispose(g: &Global, dir: &Path, a: &Args) -> Result<Outcome, ErrorEnv> {
             format!("no authorized scope owns {}", dir.display()),
         ));
     };
-    known_work(&w, w_work.as_ref())?;
     mixed_ownership(g, &w.decl, &dir)?;
     let (parts, failures, print) =
         dispose_parts(&w.decl, &dir, true).map_err(|e| ErrorEnv::from_store(OP, e))?;

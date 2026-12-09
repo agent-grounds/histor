@@ -13,16 +13,16 @@ use crate::fixture::{commit, git, has_git, repo, rhei_root};
 /// another vault's commit carries one.
 pub const UNRECORDED: &str = "histor:v1:0badc0de0badc0de0badc0de0badc0de";
 
-/// §FS-keep.3 item 5 §DF-keep-work-is-recorded: `keep --work` of a work no
-/// record names refuses `work_unrecorded`, exit 2, and appends nothing, for
-/// targets and for a disposal alike; a begun work is kept, and a malformed id
-/// stays `selector_invalid`.
+/// §FS-keep.3 item 5 §DF-keep-work-is-recorded: `keep --work` of a well-formed
+/// work no record names holds its target and records the work on first use,
+/// as phase 1 always has, for targets and for a disposal alike, so a later
+/// `begin --work` joins it; a malformed id stays `selector_invalid`.
 #[test]
-fn keep_refuses_a_work_the_scope_never_recorded() {
+fn keep_records_a_work_on_first_use() {
     if !has_git() {
         return;
     }
-    let env = Env::new("works-unrecorded");
+    let env = Env::new("works-first-use");
     let app = repo(&env.dir.join("app"), "sha1");
     let wt = env.dir.join("wt");
     git(
@@ -31,43 +31,100 @@ fn keep_refuses_a_work_the_scope_never_recorded() {
     );
     env.scope("demo", &[], &[&app], &[]);
     let dir = app.to_str().unwrap();
-    let c = commit(
-        &app,
-        "b.txt",
-        "b\n",
-        &format!("Copy a change\n\nHistor-Work: {UNRECORDED}"),
-    );
+    let c = commit(&app, "b.txt", "b\n", "A change");
     let target = format!("git:{c}");
-    let vault = env.vault("demo");
-    let before = head(&vault);
     let keep = |work: &str| {
         env.histor(&[
             "--json", "keep", "--scope", "demo", &target, "--repo", dir, "--as", "produced",
             "--work", work,
         ])
     };
-    let refused = |r: &Run| (r.code, r.error()["code"].clone());
+    let r = keep("histor:v1:0bad");
+    assert_eq!(
+        (r.code, r.error()["code"].clone()),
+        (2, json!("selector_invalid"))
+    );
+    let begin = |w: &str| env.histor(&["begin", "--scope", "demo", "--repo", dir, "--work", w]);
+    assert_eq!(begin(UNRECORDED).code, 2, "nothing recorded it yet");
 
     let r = keep(UNRECORDED);
-    assert_eq!(refused(&r), (2, "work_unrecorded".into()), "{}", r.out());
-    let detail = r.error()["detail"].as_str().unwrap().to_string();
-    assert!(detail.contains("recorded no such work"), "{detail}");
-    let wt = std::fs::canonicalize(&wt).unwrap();
-    let args = ["keep", "--scope", "demo", "--dispose", wt.to_str().unwrap()];
-    let d = env.histor(&[&args[..], &["--work", UNRECORDED]].concat());
-    assert_eq!(refused(&d), (2, "work_unrecorded".into()));
-    assert_eq!(head(&vault), before, "a refused keep appends nothing");
-    assert_eq!(
-        refused(&keep("histor:v1:0bad")),
-        (2, "selector_invalid".into())
-    );
-
-    let b = env.histor(&["begin", "--scope", "demo", "--repo", dir]);
+    assert_eq!((r.code, r.json()["status"].clone()), (0, json!("held")));
+    let record = read_record(&env.vault("demo"), &head(&env.vault("demo")));
+    assert_eq!(record["work"], json!([UNRECORDED]), "{record}");
+    let b = begin(UNRECORDED);
     assert_eq!(b.code, 0, "{}", String::from_utf8_lossy(&b.stderr));
-    let begun = b.out().trim().to_string();
-    let r = keep(&begun);
-    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
-    assert_eq!(r.json()["status"], "held");
+    assert_eq!(b.out().trim(), UNRECORDED);
+
+    let other = "histor:v1:0123456789abcdef0123456789abcdee";
+    let wt = fs::canonicalize(&wt).unwrap();
+    let args = ["keep", "--scope", "demo", "--dispose", wt.to_str().unwrap()];
+    let d = env.histor(&[&args[..], &["--work", other]].concat());
+    assert_eq!(d.code, 0, "{}", String::from_utf8_lossy(&d.stderr));
+    let record = read_record(&env.vault("demo"), &head(&env.vault("demo")));
+    assert_eq!(record["work"], json!([other]), "{record}");
+}
+
+/// Break 0 of the attribution attack. §FS-keep.3 item 5 §FS-trace.9 item 6
+/// §DF-keep-work-is-recorded §DF-each-work-is-graded-on-its-own: a commit whose
+/// trailer was copied from another vault's commit, kept under that foreign
+/// work as a wiring that honours its trailer keeps it, records the work on
+/// first use. The pull request it reaches answers for the phantom work, which
+/// has no root, launch or session of its own, so the answer is `partial` with
+/// that work's own gap, never `complete` behind the shipping work's rows.
+#[test]
+fn a_copied_trailers_work_kept_under_its_own_id_leaves_its_pull_request_partial() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("works-phantom");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    let root = rhei_root(&plans.join("a"), "s-a", &env.dir.join("sessions/s-a.jsonl"));
+    scope(
+        &env,
+        &app,
+        &plans,
+        r#"["workspace", "reviewed-code", "produced-code"]"#,
+    );
+    let (dir, rd) = (app.to_str().unwrap(), root.to_str().unwrap());
+    let w = run(&env, &["begin", "--rhei", rd, "--repo", dir]);
+    run(&env, &["keep", rd, "--work", &w]);
+    let base = git(&app, &["rev-parse", "HEAD"]);
+    git(&app, &["checkout", "-q", "-b", "f"]);
+    let copied = signed(&app, "copied", UNRECORDED);
+    let head = signed(&app, "own", &w);
+    run(
+        &env,
+        &["keep", &copied, "--repo", dir, "--work", UNRECORDED],
+    );
+    let review = ["--as", "reviewed", "--review", "o/r/t/1", "--work", &w];
+    run(
+        &env,
+        &[&["keep", &head, "--repo", dir][..], &review[..]].concat(),
+    );
+    let body = run(&env, &["trace", &w, "--format", "pr"]);
+    keep_pr(&env, &w, &base, &head, &body);
+
+    let (code, t) = gate(&env, PR);
+    assert_eq!((code, t["status"].as_str()), (3, Some("partial")), "{t}");
+    let mut want = vec![w.clone(), UNRECORDED.to_string()];
+    want.sort();
+    assert_eq!(works(&t), want, "{t}");
+    let phantom = gaps(&t, UNRECORDED);
+    assert_eq!(
+        phantom,
+        ["missing_required required source workspace is gap"],
+        "{t}"
+    );
+    let all = t["gaps"].as_array().unwrap();
+    assert_eq!(all.len(), phantom.len(), "only the phantom work's: {t}");
+    let block = run(&env, &["trace", PR, "--format", "pr"]);
+    assert!(
+        block.contains(&format!("Histor-Work: {UNRECORDED}")),
+        "{block}"
+    );
+    let (code, alone) = gate(&env, UNRECORDED);
+    assert_eq!((code, gaps(&alone, UNRECORDED)), (3, phantom), "{alone}");
 }
 
 pub const PR: &str = "pr:forge.example/acme/app#5";
