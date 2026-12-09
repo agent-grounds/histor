@@ -187,3 +187,83 @@ fn diverged_copies_nothing_decides_are_a_gap() {
     assert_eq!(one.code, 1, "{}", one.out());
     assert_eq!(one.error()["code"], "bytes_missing");
 }
+
+const OUTSIDE: &str =
+    "its transcript is outside the store or project directory its start record names";
+
+/// The session's one transcript at `at` under the home, from a start record
+/// whose argument list `argv` makes: `--all` records the session `unheld`
+/// with [`OUTSIDE`] and the path, and a keep of it alone refuses.
+fn ruled_out(tag: &str, argv: impl Fn(&Path) -> Value, at: &str) {
+    let (env, home) = setup(tag, argv);
+    let only = write(&home.join(at), &format!("{}{}", line(1), line(2)));
+    let a = keep_all(&env);
+    assert!(a["receipt"].is_null(), "{a}");
+    let found: Vec<&str> = a["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["detail"].as_str())
+        .collect();
+    assert_eq!(found, [format!("{SEL}: {OUTSIDE}")], "{a}");
+    let (object, row) = held(&env);
+    assert_eq!(object, None, "the transcript is not held");
+    assert_eq!(
+        (row["state"].as_str(), row["reason"].as_str()),
+        (Some("gap"), Some(OUTSIDE))
+    );
+    let b = crate::fixture::body(&env, "demo", a["record"].as_str().unwrap());
+    let items = b["details"]["items"].as_array().unwrap();
+    let item = items.iter().find(|i| i["target"] == SEL).unwrap();
+    assert_eq!(item["paths"], json!([only.to_str().unwrap()]), "{item}");
+    let one = env.histor(&["--json", "keep", "--scope", "demo", SEL]);
+    assert_eq!(one.code, 1, "{}", one.out());
+    assert_eq!(one.error()["code"], "bytes_missing");
+}
+
+/// §FS-sources.3 §DF-transcript-inside-its-start-record: the one transcript
+/// that names the session, in the project directory of another directory
+/// than the one its start record started in, as another plan's session
+/// whose id a rewritten record names, is none of the session's.
+#[test]
+fn a_lone_transcript_in_another_project_is_a_gap() {
+    let argv = |_: &Path| json!(["claude", "-p", "<prompt>"]);
+    let at = format!(".claude1/projects/-srv-work-other/{ID}.jsonl");
+    ruled_out("copies-lone-project", argv, &at);
+}
+
+/// §FS-sources.3 §DF-transcript-inside-its-start-record: the one transcript,
+/// in the right project directory but under another store than the one the
+/// start record's `env` wrapper set, is none of the session's.
+#[test]
+fn a_lone_transcript_under_another_store_is_a_gap() {
+    let argv = |home: &Path| {
+        let store = format!("CLAUDE_CONFIG_DIR={}", home.join(".claude2").display());
+        json!(["env", store, "claude", "-p", "<prompt>"])
+    };
+    let at = format!(".claude1/projects/{SLUG}/{ID}.jsonl");
+    ruled_out("copies-lone-store", argv, &at);
+}
+
+/// §FS-sources.3 §DF-transcript-inside-its-start-record: a store a shell's
+/// command string sets, as rhei hands a launcher, is the shell's to expand
+/// and rules nothing out: the one transcript in the start record's project
+/// directory is held, whichever store it is under.
+#[test]
+fn a_lone_transcript_in_its_project_is_held() {
+    let argv = |home: &Path| {
+        let store = home.join(".claude2");
+        let set = format!("CLAUDE_CONFIG_DIR={} exec claude \"$@\"", store.display());
+        json!(["sh", "-lc", set, "cld", "-p", "<prompt>"])
+    };
+    let (env, home) = setup("copies-lone-held", argv);
+    let only = write(
+        &home.join(format!(".claude1/projects/{SLUG}/{ID}.jsonl")),
+        &line(1),
+    );
+    let a = keep_all(&env);
+    assert_eq!(a["findings"], Value::Array(vec![]), "{a}");
+    let (object, row) = held(&env);
+    assert_eq!(object, object_of(&only));
+    assert_eq!(row["state"], "present", "{row}");
+}

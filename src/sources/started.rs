@@ -31,12 +31,19 @@ impl Start {
         }
     }
 
-    /// The value the argument list sets `name` to, as the `NAME=value`
-    /// assignment an `env` wrapper takes before the command.
+    /// The value the argument list sets `name` to, as one of the `NAME=value`
+    /// assignments an `env` wrapper takes before the command. An assignment
+    /// inside a shell command string is not read: its value is the shell's
+    /// to expand. §DF-transcript-inside-its-start-record
     pub fn env(&self, name: &str) -> Option<&str> {
-        let at = format!("{name}=");
-        let set = self.argv.iter().find_map(|a| a.strip_prefix(&at));
-        set.filter(|v| !v.is_empty())
+        let (first, rest) = self.argv.split_first()?;
+        if Path::new(first).file_name().is_none_or(|n| n != "env") {
+            return None;
+        }
+        let set = rest.iter().map_while(|a| a.split_once('='));
+        let mut set = set.take_while(|(k, _)| !k.is_empty() && !k.starts_with('-'));
+        let value = set.find_map(|(k, v)| (k == name).then_some(v));
+        value.filter(|v| !v.is_empty())
     }
 }
 
@@ -181,6 +188,18 @@ mod tests {
         assert_eq!(s.env("CLAUDE_CONFIG_DIR"), Some("/h/.claude2"));
         assert_eq!(s.env("CODEX_HOME"), None);
         assert_eq!(s.cwd.as_deref(), Some("/w"));
+        // A shell's command string, as rhei hands one, names no store.
+        let shell = Start::parse(&json!({"argv": ["sh", "-lc",
+            "CLAUDE_CONFIG_DIR=\"$HOME/.claude2\" exec claude \"$@\"", "cld"]}));
+        assert_eq!(shell.env("CLAUDE_CONFIG_DIR"), None);
+        let after = Start::parse(&json!({"argv": ["/usr/bin/env", "A=1",
+            "claude", "CLAUDE_CONFIG_DIR=/h/.claude2"]}));
+        assert_eq!(
+            after.env("CLAUDE_CONFIG_DIR"),
+            None,
+            "an argument of the command"
+        );
+        assert_eq!(after.env("A"), Some("1"));
     }
 
     #[test]

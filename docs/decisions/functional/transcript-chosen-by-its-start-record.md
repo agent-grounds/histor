@@ -16,7 +16,8 @@ histor chooses among them instead of taking the first in byte order:
 
 A file that does not name the id is no candidate at all
 ([§DF-transcript-names-its-session](transcript-names-its-session.md#df-transcript-names-its-session-a-transcript-holds-its-session-only-when-its-bytes-name-the-session)). A single candidate is
-still held as before, wherever it is. [§FS-sources.3](../../../requirements.md#3-sessions-in-phase-1) [§FS-scope-file.3](../../../requirements.md#3-keys) item 4
+held unless its start record rules it out
+([§DF-transcript-inside-its-start-record](transcript-inside-its-start-record.md#df-transcript-inside-its-start-record-a-transcript-its-start-record-rules-out-is-none-of-the-sessions)). [§FS-sources.3](../../../requirements.md#3-sessions-in-phase-1) [§FS-scope-file.3](../../../requirements.md#3-keys) item 4
 
 **Why.** The default locator spans every account directory,
 `~/.claude*/projects/*/<id>.jsonl`, and took the first match in byte order.

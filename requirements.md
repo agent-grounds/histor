@@ -3024,15 +3024,29 @@ goes on writing it there. Copies that diverged are narrowed by the start
 record of the session's naming invocation, the `*.start.json` under the
 root's, or its Panta project's, `runtime/evidence/runs/` whose
 `invocation_id` is the record's: to those under the store directory its
-argument list sets for the harness as an `env` assignment
-(`CLAUDE_CONFIG_DIR` for `claude-code`, `CODEX_HOME` for `codex`), and, for
-`claude-code`, in the project directory its `cwd` names, each byte of `cwd`
-that is not an ASCII letter or digit a `-`. When those are not one
+argument list sets for the harness as an assignment of an `env` wrapper,
+the absolute path an argument after a leading `env` and before its command
+gives (`CLAUDE_CONFIG_DIR` for `claude-code`, `CODEX_HOME` for `codex`;
+an assignment inside a shell's command string is the shell's to expand and
+sets none), and, for `claude-code`, in the project directory its `cwd`
+names, as recorded or resolved, each byte of `cwd` that is not an ASCII
+letter or digit a `-`. When those are not one
 transcript, the session is `unheld` as below, reason `its transcript is
 ambiguous: files with different bytes name its session id and its start
 record decides none of them`, with the files that name it as its `paths`;
 no copy is held as the session's.
 [§DF-transcript-chosen-by-its-start-record](docs/decisions/functional/transcript-chosen-by-its-start-record.md#df-transcript-chosen-by-its-start-record-among-copies-of-a-transcript-the-sessions-own-is-held-or-none)
+The one transcript found, a lone file that names the session, whether its
+record names the path or a locator finds it, or the longest of prefix
+copies, is none of the session's when that start record rules it out: a
+lone file under another
+store than the one it sets, or any of them in a `claude-code` project
+directory, a directory under one named `projects`, other than its `cwd`'s.
+The session is then `unheld` as below, reason `its transcript is outside
+the store or project directory its start record names`, with that file as
+its `paths`. A file outside that layout is not ruled out by the project,
+and with no start record nothing is.
+[§DF-transcript-inside-its-start-record](docs/decisions/functional/transcript-inside-its-start-record.md#df-transcript-inside-its-start-record-a-transcript-its-start-record-rules-out-is-none-of-the-sessions)
 A session is its transcript and, when one stands beside the transcript's
 path, the directory named by the transcript's file name without its
 extension, where a harness keeps subagent transcripts and offloaded tool

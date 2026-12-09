@@ -169,30 +169,84 @@ fn one(copies: &[&Copy]) -> Option<PathBuf> {
     all.then(|| longest.path.clone())
 }
 
-/// The copies the start record of the session's naming invocation allows:
-/// those under the store its `env` wrapper set, and for Claude Code those in
-/// the project directory of the directory it started in. With no start
-/// record, or one that says neither, every copy.
-/// §DF-transcript-chosen-by-its-start-record
-fn started<'a>(root: Option<&Path>, s: &Session, copies: &'a [Copy]) -> Vec<&'a Copy> {
-    let Some(start) = root.and_then(|r| started::of(r, &s.invocation)) else {
-        return copies.iter().collect();
-    };
-    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let store = store_variable(&s.harness)
-        .and_then(|v| start.env(v))
+/// What the start record of the session's naming invocation says of where
+/// its harness keeps the transcript: under the store its `env` wrapper set,
+/// as an absolute path, and for Claude Code in the project directory of the
+/// directory it started in, named from that directory as recorded and as
+/// resolved. §DF-transcript-chosen-by-its-start-record
+/// §DF-transcript-inside-its-start-record
+struct Kept {
+    store: Option<PathBuf>,
+    projects: Vec<String>,
+}
+
+fn real(p: &Path) -> PathBuf {
+    fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+fn kept(root: Option<&Path>, s: &Session) -> Option<Kept> {
+    let start = started::of(root?, &s.invocation)?;
+    let store = store_variable(&s.harness).and_then(|v| start.env(v));
+    let store = store
+        .filter(|d| d.starts_with('/'))
         .map(|d| real(Path::new(d)));
-    let project = start.cwd.as_deref().filter(|_| s.harness == "claude-code");
-    let project = project.map(slug);
-    let allows = |c: &&Copy| {
-        let in_store = store.as_ref().is_none_or(|d| real(&c.path).starts_with(d));
-        let dir = c.path.parent().and_then(Path::file_name);
-        let in_project = project
-            .as_ref()
-            .is_none_or(|p| dir.is_some_and(|n| n.as_bytes() == p.as_bytes()));
-        in_store && in_project
-    };
-    copies.iter().filter(allows).collect()
+    let mut projects = Vec::new();
+    if let Some(cwd) = start.cwd.as_deref().filter(|_| s.harness == "claude-code") {
+        projects.push(slug(cwd));
+        let resolved = slug(&real(Path::new(cwd)).to_string_lossy());
+        if resolved != projects[0] {
+            projects.push(resolved);
+        }
+    }
+    Some(Kept { store, projects })
+}
+
+impl Kept {
+    fn in_store(&self, p: &Path) -> bool {
+        self.store.as_ref().is_none_or(|d| real(p).starts_with(d))
+    }
+
+    fn is_project(&self, dir: Option<&std::ffi::OsStr>) -> bool {
+        dir.is_some_and(|n| self.projects.iter().any(|p| n.as_bytes() == p.as_bytes()))
+    }
+
+    /// Whether a diverged copy is the one the start record names: under its
+    /// store and in its project directory, where it names them.
+    fn chooses(&self, p: &Path) -> bool {
+        let dir = p.parent().and_then(Path::file_name);
+        self.in_store(p) && (self.projects.is_empty() || self.is_project(dir))
+    }
+
+    /// Whether the start record rules a transcript out: under another store
+    /// than the one it names, when `store` asks that, or in a Claude Code
+    /// project directory, under a `projects` directory, other than its own.
+    /// A file outside that layout is not ruled out by the project.
+    /// §DF-transcript-inside-its-start-record
+    fn rules_out(&self, p: &Path, store: bool) -> bool {
+        let dir = p.parent();
+        let layout = dir
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "projects");
+        let elsewhere =
+            layout && !self.projects.is_empty() && !self.is_project(dir.and_then(Path::file_name));
+        (store && !self.in_store(p)) || elsewhere
+    }
+}
+
+/// Why the one transcript found lies where its start record says its
+/// harness did not keep it. §DF-transcript-inside-its-start-record
+pub const OUTSIDE: &str =
+    "its transcript is outside the store or project directory its start record names";
+
+/// The transcript `path`, unless its start record rules it out; `store`
+/// asks the store too, which the longest of prefix copies is not asked: a
+/// harness that moved the session went on writing it under another store.
+fn inside(kept: Option<&Kept>, path: PathBuf, store: bool) -> Located {
+    match kept.is_some_and(|k| k.rules_out(&path, store)) {
+        true => Located::Not(OUTSIDE.into(), vec![path]),
+        false => Located::At(path),
+    }
 }
 
 /// The session's transcript among its candidates. Only a candidate whose
@@ -200,11 +254,13 @@ fn started<'a>(root: Option<&Path>, s: &Session, copies: &'a [Copy]) -> Vec<&'a 
 /// holds none of the session. Candidates of the same bytes, or each a prefix
 /// of the longest, are one transcript. Copies that differ otherwise are
 /// narrowed to those the session's start record allows, and are ambiguous
-/// unless those are one transcript. A secrets file, one that is not a
-/// regular file and one that cannot be read are left to the session part to
-/// refuse, as before, when no other candidate names the session.
+/// unless those are one transcript. The one transcript, a lone candidate or
+/// the longest of prefix copies, is none of the session's when its start
+/// record rules it out. A secrets file, one that is not a regular file and
+/// one that cannot be read are left to the session part to refuse, as
+/// before, when no other candidate names the session.
 /// §FS-sources.3 §DF-transcript-names-its-session
-/// §DF-transcript-chosen-by-its-start-record
+/// §DF-transcript-chosen-by-its-start-record §DF-transcript-inside-its-start-record
 pub fn choose(d: &Declarations, root: Option<&Path>, s: &Session) -> Located {
     let all = candidates(d, s);
     if all.is_empty() {
@@ -232,14 +288,16 @@ pub fn choose(d: &Declarations, root: Option<&Path>, s: &Session) -> Located {
         let why = if empty { EMPTY } else { FOREIGN };
         return Located::Not(why.into(), all);
     }
+    let kept = kept(root, s);
     if let [only] = naming[..] {
-        return Located::At(only.clone());
+        return inside(kept.as_ref(), only.clone(), true);
     }
     let copies: Vec<Copy> = naming.iter().filter_map(|p| copy(p)).collect();
     if let Some(p) = one(&copies.iter().collect::<Vec<_>>()) {
-        return Located::At(p);
+        return inside(kept.as_ref(), p, false);
     }
-    let allowed = started(root, s, &copies);
+    let chooses = |c: &&Copy| kept.as_ref().is_none_or(|k| k.chooses(&c.path));
+    let allowed: Vec<&Copy> = copies.iter().filter(chooses).collect();
     match one(&allowed) {
         Some(p) => Located::At(p),
         None => Located::Not(AMBIGUOUS.into(), naming.into_iter().cloned().collect()),
