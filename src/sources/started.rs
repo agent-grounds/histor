@@ -57,9 +57,22 @@ fn runs(root: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Whether `start` is the start record rhei wrote for the invocation record
+/// `record`: an agent's (`kind` `agent`), of the record's `task_id` and
+/// `state`. rhei writes both from one identity, the `invocation_id` that
+/// spells the task and state too, so a record naming another invocation's
+/// start record was rewritten. §FS-sources.5 item 3
+/// §DF-record-names-its-own-start-record
+fn owns(start: &Value, record: &Value) -> bool {
+    start["kind"] == "agent"
+        && id_of(&start["task_id"]) == id_of(&record["task_id"])
+        && id_of(&start["state"]) == id_of(&record["state"])
+}
+
 /// The start record of the invocation the record `invocation`, relative to
 /// `root`, names by its `invocation_id`, read from disk: the first
-/// `*.start.json` of `root`'s runs whose `invocation_id` is that one.
+/// `*.start.json` of `root`'s runs with that `invocation_id` that is the
+/// record's own. §DF-record-names-its-own-start-record
 pub fn of(root: &Path, invocation: &str) -> Option<Start> {
     let record: Value = serde_json::from_slice(&fs::read(root.join(invocation)).ok()?).ok()?;
     let id = id_of(&record["invocation_id"])?;
@@ -76,7 +89,7 @@ pub fn of(root: &Path, invocation: &str) -> Option<Start> {
                 let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
                     continue;
                 };
-                if id_of(&v["invocation_id"]) == Some(id) {
+                if id_of(&v["invocation_id"]) == Some(id) && owns(&v, &record) {
                     return Some(Start::parse(&v));
                 }
             }
@@ -116,27 +129,64 @@ fn handed<'a>(v: &Value, object: impl Fn(&str) -> Option<&'a File>) -> Option<St
     })
 }
 
-/// The paths of a root's held invocation records whose `model` is not the
-/// model their start record handed the agent, sorted: rhei writes both once,
-/// from the same resolution, so a record that disagrees with its start record
-/// was rewritten. A record with no held start record, or whose start record
-/// is not an agent's or says no model, is not judged here. §FS-sources.5 item 3
+/// How a root's held invocation records stand against the start records
+/// naming their `invocation_id`, each list of record paths sorted.
+/// §FS-sources.5 item 3 §DF-record-names-its-own-start-record
 /// §DF-model-matches-its-start-record
-pub fn mismatched(files: &[File]) -> Vec<String> {
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Judged {
+    /// Records naming no `invocation_id`, which rhei writes on every one, in
+    /// a root holding a start record that names one.
+    pub unnamed: Vec<String>,
+    /// Records whose `invocation_id` a held start record names, though no
+    /// agent start record of the record's task and state names it.
+    pub foreign: Vec<String>,
+    /// Records whose `model` is not the model their own start record handed.
+    pub mismatched: Vec<String>,
+}
+
+impl Judged {
+    /// The records whose model is not claimed: neither of two that disagree,
+    /// nor one histor cannot hold to the start record rhei wrote with it.
+    pub fn contested(&self) -> std::collections::BTreeSet<&str> {
+        let all = self
+            .unnamed
+            .iter()
+            .chain(&self.foreign)
+            .chain(&self.mismatched);
+        all.map(String::as_str).collect()
+    }
+}
+
+/// Judges each held invocation record by the start record its
+/// `invocation_id` names: a record naming none, in a root holding a start
+/// record that names one, is `unnamed`, one whose id
+/// names only start records that are not its own is `foreign`, and one whose
+/// own start record handed another model than its `model` is `mismatched`:
+/// rhei writes both once, from the same resolution, so each was rewritten. A
+/// record whose id no held start record names, as one of a run made before
+/// rhei recorded evidence, or whose own start record says no model, is not
+/// judged here. §FS-sources.5 item 3 §DF-record-names-its-own-start-record
+/// §DF-model-matches-its-start-record
+pub fn judged(files: &[File]) -> Judged {
     let by_path: BTreeMap<&[u8], &File> = files.iter().map(|f| (&f.path[..], f)).collect();
-    let mut starts: BTreeMap<String, String> = BTreeMap::new();
+    let read = |f: &File| {
+        let b = f.body.read().ok()?;
+        serde_json::from_slice::<Value>(&b)
+            .ok()
+            .filter(Value::is_object)
+    };
+    let mut starts: BTreeMap<String, Vec<(Value, Option<String>)>> = BTreeMap::new();
     for f in files {
         // A member's start records name objects at their own prefix. §FS-workspace.1
         let (at, p) = panta::split(&f.path);
         if !(p.starts_with(b"runtime/evidence/runs/") && p.ends_with(b".start.json")) {
             continue;
         }
-        let Some(v) = f
-            .body
-            .read()
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        else {
+        let Some(v) = read(f) else {
+            continue;
+        };
+        let Some(id) = id_of(&v["invocation_id"]).map(String::from) else {
             continue;
         };
         let object = |h: &str| {
@@ -147,32 +197,34 @@ pub fn mismatched(files: &[File]) -> Vec<String> {
             .concat();
             by_path.get(&path[..]).copied()
         };
-        // Only an agent's start record hands a model.
-        let agent = v.get("kind").is_none_or(|k| k == "agent");
-        if let (true, Some(id), Some(model)) =
-            (agent, id_of(&v["invocation_id"]), handed(&v, object))
-        {
-            starts.entry(id.to_string()).or_insert(model);
+        let model = handed(&v, object);
+        starts.entry(id).or_default().push((v, model));
+    }
+    let mut out = Judged::default();
+    for f in files.iter().filter(|f| is_invocation(&f.path)) {
+        let Some(v) = read(f) else {
+            continue;
+        };
+        let path = String::from_utf8_lossy(&f.path).into_owned();
+        let Some(id) = id_of(&v["invocation_id"]) else {
+            // Where rhei keyed its start records, it keyed this record too.
+            if !starts.is_empty() {
+                out.unnamed.push(path);
+            }
+            continue;
+        };
+        let Some(named) = starts.get(id) else {
+            continue;
+        };
+        match named.iter().find(|(s, _)| owns(s, &v)) {
+            None => out.foreign.push(path),
+            Some((_, Some(m))) if v["model"].as_str() != Some(m) => out.mismatched.push(path),
+            Some(_) => {}
         }
     }
-    let mut out: Vec<String> = files
-        .iter()
-        .filter(|f| is_invocation(&f.path))
-        .filter(|f| {
-            let v = f
-                .body
-                .read()
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-            let Some(v) = v else {
-                return false;
-            };
-            let start = id_of(&v["invocation_id"]).and_then(|id| starts.get(id));
-            start.is_some_and(|m| v["model"].as_str() != Some(m))
-        })
-        .map(|f| String::from_utf8_lossy(&f.path).into_owned())
-        .collect();
-    out.sort();
+    out.unnamed.sort();
+    out.foreign.sort();
+    out.mismatched.sort();
     out
 }
 
@@ -218,12 +270,12 @@ mod tests {
             file(&format!("runtime/evidence/objects/sha256/{sha}"), config),
             file(
                 "runtime/evidence/runs/r/a.start.json",
-                json!({"invocation_id": "a",
+                json!({"kind": "agent", "invocation_id": "a",
                 "config": {"sha256": sha, "stored": "original"}, "argv": ["x"]}),
             ),
             file(
                 "runtime/evidence/runs/r/b.start.json",
-                json!({"invocation_id": "b",
+                json!({"kind": "agent", "invocation_id": "b",
                 "argv": ["claude", "--model", "m-2"]}),
             ),
             file(
@@ -240,8 +292,63 @@ mod tests {
             ),
         ];
         assert_eq!(
-            mismatched(&files),
+            judged(&files).mismatched,
             ["runtime/accounting/invocations/2.json"]
         );
+    }
+
+    #[test]
+    fn a_record_is_judged_only_by_the_agent_start_record_of_its_task_and_state() {
+        let file = |path: &str, v: Value| File {
+            path: path.as_bytes().to_vec(),
+            kind: "file",
+            mode: crate::model::trees::Mode::File,
+            body: crate::sources::capture::Body::Bytes(v.to_string().into_bytes()),
+        };
+        let start = |kind: &str, id: &str, state: &str| {
+            json!({"kind": kind, "invocation_id": id, "task_id": "t", "state": state,
+                   "argv": ["claude", "--model", "m-1"]})
+        };
+        let record = |id: Option<&str>, state: &str| {
+            let mut v = json!({"task_id": "t", "state": state, "model": "m-9"});
+            if let Some(id) = id {
+                v["invocation_id"] = json!(id);
+            }
+            v
+        };
+        let runs = "runtime/evidence/runs/r";
+        let mut files = vec![
+            file(
+                &format!("{runs}/a.start.json"),
+                start("agent", "a", "implement"),
+            ),
+            file(
+                &format!("{runs}/p.start.json"),
+                start("program", "p", "gate"),
+            ),
+        ];
+        let records = [
+            (None, "review"),
+            (Some("p"), "gate"),
+            (Some("a"), "review"),
+            (Some("a"), "implement"),
+            (Some("z"), "review"),
+        ];
+        for (n, (id, state)) in records.into_iter().enumerate() {
+            let path = format!("runtime/accounting/invocations/{}.json", n + 1);
+            files.push(file(&path, record(id, state)));
+        }
+        let j = judged(&files);
+        assert_eq!(j.unnamed, ["runtime/accounting/invocations/1.json"]);
+        assert_eq!(
+            j.foreign,
+            [
+                "runtime/accounting/invocations/2.json",
+                "runtime/accounting/invocations/3.json"
+            ],
+            "a program's start record, and an agent's of another state"
+        );
+        assert_eq!(j.mismatched, ["runtime/accounting/invocations/4.json"]);
+        assert_eq!(j.contested().len(), 4, "the unstarted record is not judged");
     }
 }

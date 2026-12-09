@@ -50,8 +50,9 @@ fn setup(tag: &str, argv: impl Fn(&Path) -> Value) -> (Env, PathBuf) {
         &root.join("runtime/accounting/invocations/i2.json"),
         &record.to_string(),
     );
-    let start = json!({"kind": "agent", "invocation_id": inv, "argv": argv(&home),
-        "cwd": "/srv/work/app", "phase": "start", "run_id": "r1"});
+    let start = json!({"kind": "agent", "invocation_id": inv, "task_id": "p1.ticket",
+        "state": "implement", "argv": argv(&home), "cwd": "/srv/work/app", "phase": "start",
+        "run_id": "r1"});
     write(
         &root.join("runtime/evidence/runs/r1/s2.start.json"),
         &start.to_string(),

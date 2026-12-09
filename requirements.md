@@ -3059,7 +3059,8 @@ a harness that moves a session to another account copies the transcript and
 goes on writing it there. Copies that diverged are narrowed by the start
 record of the session's naming invocation, the `*.start.json` under the
 root's, or its Panta project's, `runtime/evidence/runs/` whose
-`invocation_id` is the record's: to those under the store directory its
+`invocation_id` is the record's and that is the record's own, an agent's of
+its `task_id` and `state` ([§FS-sources.5](requirements.md#5-prompts) item 3): to those under the store directory its
 argument list sets for the harness as an assignment of an `env` wrapper,
 the absolute path an argument after a leading `env` and before its command
 gives (`CLAUDE_CONFIG_DIR` for `claude-code`, `CODEX_HOME` for `codex`;
@@ -3205,12 +3206,12 @@ order is read.
    under `.panta/runtime/evidence/runs/`, each naming an object at its own
    prefix ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)). It is also a `gap` when any agent invocation
    has no start record: an invocation record whose `invocation_id` no held
-   start record names, at either place, as one of a run made before rhei
-   recorded evidence, with reason `N of M agent invocations without a start
-   record`, where M counts the invocation records naming an
-   `invocation_id`; with missing bytes too, both reasons are given, that one
-   first, joined by `; `. A record naming no `invocation_id` cannot be
-   matched and is not counted.
+   agent start record (`kind` `agent`) names, at either place, as one of a
+   run made before rhei recorded evidence, with reason `N of M agent
+   invocations without a start record`, where M counts the invocation
+   records naming an `invocation_id`; with missing bytes too, both reasons
+   are given, that one first, joined by `; `. A record naming no
+   `invocation_id` is not counted here: the `accounting` row judges it.
    [§DF-every-invocation-has-its-start-record](docs/decisions/functional/every-invocation-has-its-start-record.md#df-every-invocation-has-its-start-record-rhei-prompts-is-graded-per-agent-invocation)
    A root whose start records
    name none, as a root made before rhei recorded evidence, is a `gap` with
@@ -3233,17 +3234,29 @@ order is read.
    which the capture omits as `unlisted`, P being `runtime/spawns` or
    `.panta/runtime/spawns`: its spawns cannot be reconciled. A project with
    no `runtime/spawns` is no such gap, since a member run on its own keeps
-   its records in its root. So is it, with reason `N of M invocation records
+   its records in its root. So is it, after those, with reason `N of M
+   invocation records name no invocation id: P1, P2` when an invocation
+   record names no `invocation_id` while a held start record, at either
+   place, names one, and with reason `N of M invocation records name the
+   start record of another invocation: P1, P2` after it when an invocation
+   record's `invocation_id` is named by held start records none of which is
+   its own: an agent's (`kind` `agent`) whose `task_id` and `state` are the
+   record's. rhei writes `invocation_id`, `task_id` and `state` on every
+   invocation record and on its start record, from one identity, so such a
+   record was rewritten; a root none of whose start records names an
+   `invocation_id` holds nothing to judge one by.
+   [§DF-record-names-its-own-start-record](docs/decisions/functional/record-names-its-own-start-record.md#df-record-names-its-own-start-record-an-invocation-record-is-judged-by-its-own-start-record-and-one-that-names-none-or-anothers-is-a-gap)
+   So is it, with reason `N of M invocation records
    name a model their start record did not hand: P1, P2` last, when an
-   invocation record's `model` is not the model the agent start record
-   naming its `invocation_id` handed: the held configuration that start
+   invocation record's `model` is not the model its own start record
+   handed: the held configuration that start
    record stores (`config`, stored `original` or `redacted`) names it as
    `model_name`, else `model`, and with none naming one, its `argv` names it
    after `--model`. rhei writes both records once, from one resolution, so a
    record that disagrees was rewritten; a record with no held start record,
-   or whose start record is not an agent's or hands no model, is not judged.
-   Such a record counts in its model row under no model (`model` `null`),
-   so neither model is claimed.
+   or whose own start record hands no model, is not judged. Each
+   record of these three reasons counts in its model row under no model
+   (`model` `null`), so no model it names is claimed.
    [§DF-model-matches-its-start-record](docs/decisions/functional/model-matches-its-start-record.md#df-model-matches-its-start-record-an-invocation-record-whose-model-its-start-record-did-not-hand-is-a-gap)
    A spawn record is answered per
    attempt, as rhei answers it: by an invocation record of its `task` whose

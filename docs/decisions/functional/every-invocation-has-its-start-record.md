@@ -4,7 +4,8 @@
 prompt and config its start records name as stored originals is held with
 those bytes and every agent invocation the root's accounting records has a
 start record. An invocation record names its invocation by `invocation_id`;
-it has a start record when some held start record, the root's own under
+it has a start record when some held agent start record (`kind` `agent`),
+the root's own under
 `runtime/evidence/runs/` or a Panta member's under
 `.panta/runtime/evidence/runs/`, names the same `invocation_id`. When any has
 none, the row is a `gap` with reason `N of M agent invocations without a
@@ -30,10 +31,12 @@ invocations a root ran, so it is the list the prompts are graded against,
 as the spawn records are the list the accounting is graded against
 ([§DF-uncovered-agent-task-is-a-gap](uncovered-agent-task-is-a-gap.md#df-uncovered-agent-task-is-a-gap-an-agent-task-no-invocation-record-covers-is-a-named-accounting-gap)). Matching by `invocation_id`, the key
 rhei writes into both records, reads only held bytes and needs no harness
-format. A record naming no `invocation_id` is of a rhei older than evidence
-and cannot be matched to any start record; counting it would add a gap that
-no capture could ever close, while a root of such records alone already
-reads `missing_evidence`.
+format. A program's start record records no agent's prompt, so it starts no
+agent invocation. A record naming no `invocation_id` is not counted here.
+It was once taken for a record of a rhei older than evidence, but rhei has
+written `invocation_id` on every invocation record since its first, so such
+a record was rewritten, and the `accounting` row judges it
+([§DF-record-names-its-own-start-record](record-names-its-own-start-record.md#df-record-names-its-own-start-record-an-invocation-record-is-judged-by-its-own-start-record-and-one-that-names-none-or-anothers-is-a-gap)).
 
 **Alternatives.** Matching by the start record's file name, the first 32 hex
 digits of the SHA-256 of the invocation id, was rejected: the file name is

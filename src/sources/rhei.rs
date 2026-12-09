@@ -486,7 +486,8 @@ pub fn models(files: &[File], root: &Root) -> Vec<Value> {
         evidence: Value,
     }
     let mut rows: BTreeMap<Key, Row> = BTreeMap::new();
-    let contested: BTreeSet<String> = started::mismatched(files).into_iter().collect();
+    let judged = started::judged(files);
+    let contested = judged.contested();
     for f in files.iter().filter(|f| is_invocation(&f.path)) {
         let Ok(bytes) = f.body.read() else {
             continue;
@@ -497,7 +498,9 @@ pub fn models(files: &[File], root: &Root) -> Vec<Value> {
         let text = |k: &str| v[k].as_str().map(String::from);
         let h = harness(&v);
         let subject = id_of(&v["run_id"]).map_or_else(|| root.selector(), |r| root.run_selector(r));
-        // Neither of two models that disagree is claimed. §DF-model-matches-its-start-record
+        // Neither of two models that disagree is claimed, nor one no start
+        // record of its own holds. §DF-model-matches-its-start-record
+        // §DF-record-names-its-own-start-record
         let path = String::from_utf8_lossy(&f.path);
         let model = text("model").filter(|_| !contested.contains(path.as_ref()));
         let key = (subject, text("state"), model, h.map(String::from));
@@ -706,7 +709,14 @@ fn prompts(target: &str, inv: &mut Inventory) {
         if p.starts_with(b"runtime/evidence/runs/") && p.ends_with(b".start.json") {
             let parsed = f.body.read().ok();
             if let Some(v) = parsed.and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
-                started.extend(id_of(&v["invocation_id"]).map(str::to_owned));
+                // Only an agent's start record records an agent's prompt.
+                // §DF-record-names-its-own-start-record
+                let agent = v["kind"] == "agent";
+                started.extend(
+                    id_of(&v["invocation_id"])
+                        .filter(|_| agent)
+                        .map(str::to_owned),
+                );
                 for (key, kind) in [("prompt", "prompt"), ("config", "config")] {
                     let r = &v[key];
                     if r["stored"] == "original" {
@@ -815,14 +825,28 @@ pub fn inventory(root: &Root) -> Result<Inventory, Error> {
         ));
     }
     gaps.extend(spawns::unlisted(&inv.files, &inv.omitted));
-    // A record whose model its start record did not hand. §DF-model-matches-its-start-record
-    let rewritten = started::mismatched(&inv.files);
-    if !rewritten.is_empty() {
-        gaps.push(format!(
-            "{} of {records} invocation records name a model their start record did not hand: {}",
-            rewritten.len(),
-            rewritten.join(", ")
-        ));
+    // A record no start record of its own holds, or whose model its start
+    // record did not hand. §DF-record-names-its-own-start-record
+    // §DF-model-matches-its-start-record
+    let judged = started::judged(&inv.files);
+    for (paths, what) in [
+        (&judged.unnamed, "name no invocation id"),
+        (
+            &judged.foreign,
+            "name the start record of another invocation",
+        ),
+        (
+            &judged.mismatched,
+            "name a model their start record did not hand",
+        ),
+    ] {
+        if !paths.is_empty() {
+            let n = paths.len();
+            let listed = paths.join(", ");
+            gaps.push(format!(
+                "{n} of {records} invocation records {what}: {listed}"
+            ));
+        }
     }
     inv.coverage.push(match (accounting, gaps.is_empty()) {
         (false, _) => coverage(&target, "accounting", "gap", MISSING_EVIDENCE),

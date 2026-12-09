@@ -100,6 +100,7 @@ mod subagents;
 mod transcripts;
 mod unkept;
 mod unnamed;
+mod unowned;
 mod unrecorded;
 mod vanished;
 mod verify;
