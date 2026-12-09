@@ -5,6 +5,7 @@
 
 mod artifacts;
 mod heads;
+mod parts;
 pub mod render;
 mod served;
 
@@ -53,7 +54,7 @@ pub const STATES: [&str; 6] = [
 ];
 
 /// The gap codes, each added to the spec before it is emitted. §FS-trace.6
-pub const GAP_CODES: [&str; 13] = [
+pub const GAP_CODES: [&str; 14] = [
     "missing_required",
     "object_mismatch",
     "erased",
@@ -63,6 +64,7 @@ pub const GAP_CODES: [&str; 13] = [
     "no_landing_observed",
     "cause_unknown",
     "work_unknown",
+    "work_unrecorded",
     "editor_unavailable",
     "retired_plan_unindexed_phase1",
     "loss",
@@ -1057,7 +1059,16 @@ pub fn answer(
     // A revision that lands a pull request is the forge's copy of that pull
     // request's head, so its review is graded through the head it merged
     // from. §FS-trace.9 item 6 §DF-landed-copy-is-graded-through-its-head
-    for r in relations.iter().filter(|r| rel(r, "type") == "lands") {
+
+    // A commit part-of a pull request is below its head, whose review saw it.
+    // §DF-pr-commits-are-part-of-it
+    let in_pr = |r: &&Value| {
+        rel(r, "type") == "lands"
+            || (rel(r, "type") == "part-of"
+                && node_kind(&rel(r, "from")) == Some("revision")
+                && node_kind(&rel(r, "to")) == Some("pr"))
+    };
+    for r in relations.iter().filter(in_pr) {
         let (from, pr) = (rel(r, "from"), rel(r, "to"));
         let head = attributes.get(&pr).and_then(|a| a.get("head_oid"));
         if let (Some((format, _)), Some(oid)) =
@@ -1116,8 +1127,27 @@ pub fn answer(
     }
     for work in &works {
         let Some((pl, policy)) = w.policy(std::slice::from_ref(work)) else {
+            // A work no reached record binds has no policy to be graded by.
+            // §FS-trace.9 item 6 §DF-each-work-is-graded-on-its-own
+            if !w
+                .reached()
+                .any(|l| l.rec.work.iter().any(|x| x.to_string() == *work))
+            {
+                let d = "no retained record names the work in its work array, \
+                         so nothing this scope bound says what it requires";
+                push_gap(&mut gaps, gap(work, "work_unrecorded", d, Value::Null));
+            }
             continue;
         };
+        // The rows of its own parts and heads are the work's: a sibling
+        // work's never stand in for them. §DF-each-work-is-graded-on-its-own
+        let mut own = parts::of(&relations, work);
+        own.extend(
+            pr_heads
+                .iter()
+                .filter(|(_, ws)| ws.contains(work))
+                .map(|(h, _)| h.clone()),
+        );
         let required = &policy["scope"]["coverage"];
         let profile = required["profile"].clone();
         let require: Vec<String> = required
@@ -1160,7 +1190,7 @@ pub fn answer(
                     subjects.entry(h).or_default();
                 }
             }
-            let named = !subjects.is_empty();
+            let named = subjects.keys().any(|s| own.contains(*s));
             let covers = |st: &[&str]| {
                 st.iter()
                     .any(|t| matches!(*t, "present" | "not_applicable"))

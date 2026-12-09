@@ -158,6 +158,30 @@ fn squashes(dir: &Path, merge: &str, parent: &str, head: &str) -> Result<bool, S
     makes(dir, &[&fork, head], head, merge)
 }
 
+/// The commits of a pull request the repository has besides its head:
+/// `git rev-list HEAD ^BASE`, or `^MERGE` without the base, and none without
+/// the head or either bound. §FS-revisions.8 item 6 §DF-pr-commits-are-part-of-it
+pub fn commits(
+    dir: &Path,
+    head: Option<&str>,
+    base: Option<&str>,
+    merge: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let known = |o: Option<&str>| -> Result<Option<String>, String> {
+        match o.filter(|o| is_full_oid(o)) {
+            Some(o) => resolve(dir, o),
+            None => Ok(None),
+        }
+    };
+    let Some(head) = known(head)? else {
+        return Ok(Vec::new());
+    };
+    match known(base)?.map_or_else(|| known(merge), |b| Ok(Some(b)))? {
+        Some(bound) => oids(dir, &["rev-list", &head, &format!("^{bound}"), "--"]),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// The landing of a merged pull request whose merge commit `merge` the
 /// repository has: `merge` when it has two parents (it and every commit behind
 /// its second parent and not its first land); `rebase` when the pull request's

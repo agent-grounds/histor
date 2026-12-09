@@ -13,3 +13,6 @@ answer that three renderers print. [§FS-trace](../../requirements.md#fs-trace-w
 4. Model rows are joined to the models each held session says served it
    (`served.rs`): a row names the served model and keeps the requested one,
    and a further model gets a `transcript` row of its own. [§FS-sources.8](../../requirements.md#8-served-models)
+5. Each work of an answer is graded on its own parts (`parts.rs`): what is
+   `part-of` it through no other work, so a sibling work's rows never stand
+   in for a work's missing root or session. [§FS-trace.9](../../requirements.md#9-what-the-walk-reads)

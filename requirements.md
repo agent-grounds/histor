@@ -1119,8 +1119,8 @@ its newest capture holds; an older capture's rows answer with `--at`.
 
 `missing_required`, `object_mismatch`, `erased`, `unsupported`,
 `review_absent`, `no_target`, `no_landing_observed`, `cause_unknown`,
-`work_unknown`, `editor_unavailable`, `retired_plan_unindexed_phase1`, `loss`
-and `code_unheld`. A new code is added here before code emits it.
+`work_unknown`, `work_unrecorded`, `editor_unavailable`,
+`retired_plan_unindexed_phase1`, `loss` and `code_unheld`. A new code is added here before code emits it.
 
 ### 7. The PR block
 
@@ -1193,7 +1193,9 @@ Histor-Work: histor:v1:<32hex>
    several works joins those works when the query reaches it first, and
    leaves the others out when the query reaches it through one of its works:
    pull request #7 `part-of` W1 and W2 and #8 `part-of` W2 and W3 never put
-   W1 into W3's answer. A record's `work` array joins nothing by itself:
+   W1 into W3's answer. A pull request's commits are `part-of` it
+   ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 6), so the works of a query of the pull request
+   include every work one of its commits is `part-of`. A record's `work` array joins nothing by itself:
    one keep record may hold many works ([§FS-keep.4](requirements.md#4-one-call-one-record)).
    A `rewrites` relation enters its work only from the work's side: a work
    that rewrote an entity the query reaches before any work is a node of the
@@ -1262,8 +1264,20 @@ Histor-Work: histor:v1:<32hex>
    subject a row of that source names is covered only by a row of that
    source for that subject in state `present` or `not_applicable`, so one
    subject's row never covers another's, and an uncovered subject is a gap in
-   the state its rows record. A required source that no row names adds a
-   coverage row in state `gap` with the work as subject.
+   the state its rows record. A required source that no row of the work
+   names adds a coverage row in state `gap` with the work as subject. A row
+   is the work's when its subject is the work or one of its parts: an entity
+   `part-of` the work, or `part-of` one of its parts, through no other work,
+   as a root a begin bound, its runs and sessions, a commit a trailer joins,
+   and a pull request with its commits; a head is the work's on the same
+   terms, and a pull request's head is a head of each work the pull request
+   is `part-of`. So in an answer with several works no work's rows stand in
+   for another's: a work with no root, run or session of its own is a
+   `missing_required` gap of its own, whatever its siblings hold. A work no
+   reached record names in its `work` array, as one only a commit's trailer
+   names, has no retained policy: it adds a `work_unrecorded` gap with the
+   work as subject, since nothing this scope bound says what it requires.
+   [§DF-each-work-is-graded-on-its-own](docs/decisions/functional/each-work-is-graded-on-its-own.md#df-each-work-is-graded-on-its-own-each-work-of-an-answer-is-graded-on-its-own-rows)
    [§DF-coverage-per-subject](docs/decisions/functional/coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject) `reviewed-code`
    also grades every head: each subject of a `produced-code` row that no
    `superseded-code` row names. A head no `reviewed-code` row names adds a
@@ -1287,7 +1301,11 @@ Histor-Work: histor:v1:<32hex>
    is also covered by a `reviewed-code` row for that pull request's
    `head_oid`: a rebase or squash copy is graded through the head it merged
    from, so a reconcile that holds the copy never makes the answer worse.
-   [§DF-landed-copy-is-graded-through-its-head](docs/decisions/functional/landed-copy-is-graded-through-its-head.md#df-landed-copy-is-graded-through-its-head-a-landed-copy-is-graded-on-the-review-of-the-head-it-merged-from) A revision that
+   [§DF-landed-copy-is-graded-through-its-head](docs/decisions/functional/landed-copy-is-graded-through-its-head.md#df-landed-copy-is-graded-through-its-head-a-landed-copy-is-graded-on-the-review-of-the-head-it-merged-from)
+   A revision `part-of` a pull request is covered the same way by a
+   `reviewed-code` row for that pull request's `head_oid`: the review of the
+   head saw every commit of the pull request ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 6).
+   [§DF-pr-commits-are-part-of-it](docs/decisions/functional/pr-commits-are-part-of-it.md#df-pr-commits-are-part-of-it-a-pull-requests-commits-are-part-of-it-so-its-answer-names-every-work-behind-them) A revision that
    `lands` a work is also covered once that work has a head `part-of` it
    other than the revisions that land it and `reviewed-code` rows cover
    every such head: a copy `link … --as lands` declares with no forge is
@@ -1332,6 +1350,8 @@ Histor-Work: histor:v1:<32hex>
    subject, so a range names the lines that reach no work and gives them the
    row the lines alone would give.
    [§DF-line-blame-runs](docs/decisions/functional/line-blame-runs.md#df-line-blame-runs-a-line-answer-maps-each-run-of-lines-to-its-revision)
+   `work_unrecorded`: a work of the answer that no reached record names in
+   its `work` array (item 6), with the work as subject.
    `code_unheld`: in a recovery tree's manifest only, a code id `BUILD.json`
    lists that no reached record holds and no `repo/` contains ([§FS-restore.5](requirements.md#5-missing-bytes)).
 8. **Status.** `no_record` when the answer reaches no retained record,
@@ -2517,6 +2537,17 @@ delta without commits, so its bundle is cut at the base's parents instead.
    or a work id outside the block, joins nothing. A merge commit the
    observation `lands` thereby reaches those works, as the squash row of
    [§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) requires. [§DF-pr-joins](docs/decisions/functional/pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works)
+6. Keeping a pull request also records each of its commits `part-of` it,
+   with basis `observed` and locator `pull.json`: the commit its `headRefOid`
+   names, and in the checkout [§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) item 1 reads, when it has that
+   head, every commit `git rev-list HEAD ^BASE` lists for the head and base
+   oids, or `^MERGE` for a merged one without the base oid. A query of the
+   pull request thereby reaches each commit before any work, and with it
+   every work a keep joined the commit to, by its trailer or by `--work`
+   ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1), so a commit another work made is never left out of
+   the answer about the pull request that carries it. Without the head in
+   the checkout only the head commit is related.
+   [§DF-pr-commits-are-part-of-it](docs/decisions/functional/pr-commits-are-part-of-it.md#df-pr-commits-are-part-of-it-a-pull-requests-commits-are-part-of-it-so-its-answer-names-every-work-behind-them)
 
 ## FS-workspace: a workspace is deleted only after its custody
 

@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use serde_json::{json, Value};
 
 use super::capture::{evidence, relation, Body, File, Hold, Part};
+use super::pull::{self, selector};
 use crate::git::{landing, revision};
 use crate::model::trees::Mode;
 use crate::store::Error;
@@ -220,6 +221,7 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
         Some(l) => l.commits,
         None => merge.map(str::to_string).into_iter().collect(),
     };
+    pull::commits(&mut p, &v, merge, repo)?;
     // The node says how it merged; `null` is a landing trace reports as
     // undetermined. §FS-revisions.7 item 3 §DF-landing-without-base
     p.details.insert("merge_style".into(), json!(style));
@@ -229,8 +231,7 @@ pub fn part(target: &str, bytes: Vec<u8>, repo: Option<&Path>) -> Result<Part, E
     let base = v["baseRefName"].as_str().filter(|b| !b.is_empty());
     let on = base.map(|b| json!({"observed_on": [format!("refs/heads/{b}")]}));
     for oid in landed {
-        let format = if oid.len() == 64 { "sha256" } else { "sha1" };
-        let sel = format!("git:{format}:{oid}");
+        let sel = selector(&oid);
         if let Some(Value::Object(a)) = &on {
             p.nodes.insert(sel.clone(), Value::Object(a.clone()));
         }
@@ -319,13 +320,19 @@ mod tests {
         assert_eq!(p.details["merge_oid"], json!("c".repeat(40)));
         assert_eq!(p.details["works"], json!([w]));
         assert_eq!(p.attributes["state"], "merged");
-        // §FS-revisions.8 item 5: one join per block work, none from prose.
-        let joins: Vec<_> = p
+        // §FS-revisions.8 item 5: one join per block work, none from prose;
+        // item 6: the head is part of the pull request.
+        let (joins, own): (Vec<_>, Vec<_>) = p
             .relations
             .iter()
             .filter(|r| r["type"] == "part-of")
-            .collect();
+            .partition(|r| r["to"] == w.as_str());
         assert_eq!(joins.len(), 1);
+        let head = format!("git:sha1:{}", "b".repeat(40));
+        assert_eq!(
+            (own.len(), own[0]["from"].as_str()),
+            (1, Some(head.as_str()))
+        );
         assert_eq!(
             (
                 joins[0]["from"].as_str(),
