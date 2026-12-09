@@ -214,7 +214,7 @@ fn readable(path: &Path) -> Result<(), Error> {
 /// §FS-sources.3 §DF-secret-transcript-is-not-taken §DF-whole-session
 /// §DF-special-transcript-is-not-opened
 pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, Error> {
-    let path = match locate::choose(d, s) {
+    let path = match locate::choose(d, Some(&root.path), s) {
         Located::At(path) => path,
         Located::Nowhere => return Ok(None),
         // What it found holds none of the session. §DF-transcript-names-its-session

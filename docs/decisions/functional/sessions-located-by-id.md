@@ -4,8 +4,9 @@
 carries no `cli_session.store_path` is located through the scope's session
 locators for its harness, `[agents.<harness>] locators`: each pattern has
 `{id}` replaced by the native session id and expands like a plan-root
-pattern, and the first regular file in locator order, then byte order, is the
-transcript. `init` writes the locators of the harness stores it knows when
+pattern, and each regular file it finds is a candidate for the transcript,
+which is chosen among them by their bytes and the session's start record
+([§DF-transcript-chosen-by-its-start-record](transcript-chosen-by-its-start-record.md#df-transcript-chosen-by-its-start-record-among-copies-of-a-transcript-the-sessions-own-is-held-or-none)), never by order alone. `init` writes the locators of the harness stores it knows when
 rhei is enrolled (`claude-code` and `codex`, under `HOME`). A session no
 locator finds stays the unheld item of [§DF-unlocated-session-is-reported](unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate).
 [§FS-sources.3](../../../requirements.md#3-sessions-in-phase-1) [§FS-scope-file.3](../../../requirements.md#3-keys)

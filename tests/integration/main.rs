@@ -12,6 +12,7 @@ mod audit;
 mod capture;
 mod claims;
 mod common;
+mod copies;
 mod fixture;
 mod heads;
 mod help;

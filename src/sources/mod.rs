@@ -14,5 +14,6 @@ pub mod scope;
 pub mod served;
 pub mod sessions;
 pub mod spawns;
+pub mod started;
 pub mod unnamed;
 pub mod workspace;

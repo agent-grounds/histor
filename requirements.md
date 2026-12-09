@@ -2065,8 +2065,10 @@ mode = "off"   # off | append-only | git-backup
 4. `[agents.<harness>] locators` names, for a harness of
    [§FS-scope-file.2](requirements.md#2-generic-defaults), where its session files are found. Each pattern
    has `{id}` replaced by a session's native id, then expands like a plan-root
-   pattern (`*` and `?` within one component, byte order); the first regular
-   file in locator order, then byte order, is the session's transcript. A
+   pattern (`*` and `?` within one component, byte order). Each regular file
+   the patterns find, in locator order, then byte order, is a candidate, and
+   the session's transcript is chosen among them by their bytes and the
+   session's start record ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)), never by order alone. A
    native id holding `/`, `*`, `?`, `{` or `}`, or starting with `.`, matches
    nothing. [§DF-sessions-located-by-id](docs/decisions/functional/sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id)
 5. An origin is a rhei source: a scope file that declares one (an
@@ -2987,6 +2989,23 @@ A session's transcript is the file its invocation record's
 `cli_session.store_path` names; a record naming none locates it through the
 scope's locators for its harness by its native id ([§FS-scope-file.3](requirements.md#3-keys) item 4).
 [§DF-sessions-located-by-id](docs/decisions/functional/sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id)
+When the locators find several files that name the session (below), copies
+of one transcript, each the same bytes or a prefix of the longest, are that
+transcript, and the longest is held: it holds every byte any copy does, as
+a harness that moves a session to another account copies the transcript and
+goes on writing it there. Copies that diverged are narrowed by the start
+record of the session's naming invocation, the `*.start.json` under the
+root's, or its Panta project's, `runtime/evidence/runs/` whose
+`invocation_id` is the record's: to those under the store directory its
+argument list sets for the harness as an `env` assignment
+(`CLAUDE_CONFIG_DIR` for `claude-code`, `CODEX_HOME` for `codex`), and, for
+`claude-code`, in the project directory its `cwd` names, each byte of `cwd`
+that is not an ASCII letter or digit a `-`. When those are not one
+transcript, the session is `unheld` as below, reason `its transcript is
+ambiguous: files with different bytes name its session id and its start
+record decides none of them`, with the files that name it as its `paths`;
+no copy is held as the session's.
+[§DF-transcript-chosen-by-its-start-record](docs/decisions/functional/transcript-chosen-by-its-start-record.md#df-transcript-chosen-by-its-start-record-among-copies-of-a-transcript-the-sessions-own-is-held-or-none)
 A session is its transcript and, when one stands beside the transcript's
 path, the directory named by the transcript's file name without its
 extension, where a harness keeps subagent transcripts and offloaded tool
