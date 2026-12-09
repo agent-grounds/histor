@@ -1336,10 +1336,14 @@ Histor-Work: histor:v1:<32hex>
    terms, and a pull request's head is a head of each work the pull request
    is `part-of`. So in an answer with several works no work's rows stand in
    for another's: a work with no root, run or session of its own is a
-   `missing_required` gap of its own, whatever its siblings hold. A work no
-   reached `bind`, `capture` or `loss` names in its `work` array, as one only
-   a commit's trailer, a block or a declaration names ([§FS-link](requirements.md#fs-link-declare-a-missing-association) item 2), has
-   no retained policy: it adds a `work_unrecorded` gap with the work as
+   `missing_required` gap of its own, whatever its siblings hold. Nor does
+   a work's policy grade a sibling's subjects: a subject that is the work,
+   a part or a head of some work the answer grades is graded under the
+   policies of those works alone, so its rows and gaps cite one of them as
+   evidence, and only a subject no graded work owns is graded under each
+   work's policy. A work no reached `bind`, `capture` or `loss` names in its
+   `work` array, as one only a commit's trailer, a block or a declaration
+   names ([§FS-link](requirements.md#fs-link-declare-a-missing-association) item 2), has no retained policy: it adds a `work_unrecorded` gap with the work as
    subject, since nothing this scope bound says what it requires. A work
    whose newest such record's policy cannot be read adds a `missing_required`
    gap with the work as subject. No work of the answer goes ungraded.

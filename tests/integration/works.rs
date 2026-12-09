@@ -172,7 +172,7 @@ pub fn signed(app: &Path, name: &str, w: &str) -> String {
 }
 
 /// Keeps [`PR`] open at `head` over `base`, under `--work w`, its body `body`.
-fn keep_pr(env: &Env, w: &str, base: &str, head: &str, body: &str) {
+pub fn keep_pr(env: &Env, w: &str, base: &str, head: &str, body: &str) {
     let pr = json!({
         "state": "OPEN", "body": body, "baseRefName": "main", "baseRefOid": base,
         "headRefName": "f", "headRefOid": head.trim_start_matches("git:"),

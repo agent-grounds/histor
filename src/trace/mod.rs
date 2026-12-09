@@ -1162,6 +1162,12 @@ pub fn answer(
             }
         }
     }
+    // A sibling's subject is graded under the sibling's policy alone, so its
+    // gaps never cite this work's. §DF-each-work-is-graded-on-its-own
+    let graded = works
+        .iter()
+        .filter(|wk| w.policy(std::slice::from_ref(*wk)).is_some());
+    let owners = parts::owners(&relations, &pr_heads, graded);
     for work in &works {
         let Some((pl, policy)) = w.policy(std::slice::from_ref(work)) else {
             // A work with no policy to be graded by is a gap, never skipped:
@@ -1189,13 +1195,8 @@ pub fn answer(
         };
         // The rows of its own parts and heads are the work's: a sibling
         // work's never stand in for them. §DF-each-work-is-graded-on-its-own
-        let mut own = parts::of(&relations, work);
-        own.extend(
-            pr_heads
-                .iter()
-                .filter(|(_, ws)| ws.contains(work))
-                .map(|(h, _)| h.clone()),
-        );
+        let own = &owners[work];
+        let theirs = |x: &str| !own.contains(x) && owners.values().any(|o| o.contains(x));
         let required = &policy["scope"]["coverage"];
         let profile = required["profile"].clone();
         let require: Vec<String> = required
@@ -1252,7 +1253,7 @@ pub fn answer(
             };
             let graded: Vec<(String, Option<String>)> = subjects
                 .iter()
-                .filter(|(subject, st)| !covers(st) && !via_head(subject))
+                .filter(|(subject, st)| !covers(st) && !via_head(subject) && !theirs(subject))
                 .map(|(subject, st)| (subject.to_string(), st.first().map(|t| t.to_string())))
                 .collect();
             let mut uncovered: Vec<(String, String)> = Vec::new();

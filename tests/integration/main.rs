@@ -95,6 +95,7 @@ mod served;
 #[cfg(feature = "failpoints")]
 mod served_race;
 mod sessions;
+mod siblings;
 mod stacks;
 mod subagents;
 mod transcripts;
