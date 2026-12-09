@@ -84,6 +84,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-runs-from-run-reports](runs-from-run-reports.md#df-runs-from-run-reports-a-run-named-only-by-its-run-report-is-still-a-run) | A run named only by its run report is still a run |
 | [§DF-models-from-accounting](models-from-accounting.md#df-models-from-accounting-a-roots-invocation-records-are-its-model-rows) | A root's invocation records are its model rows |
 | [§DF-model-row-names-its-run](model-row-names-its-run.md#df-model-row-names-its-run-a-model-row-names-the-run-or-root-it-counts) | R3: a model row names the run or root it counts |
+| [§DF-served-models](served-models.md#df-served-models-a-model-row-names-the-model-that-served-it) | attribution E2E: a model row names the model that served it |
 | [§DF-bound-root-is-part-of-its-work](bound-root-is-part-of-its-work.md#df-bound-root-is-part-of-its-work-a-root-bound-by-begin-is-part-of-its-work) | D16: a root bound by `begin` is `part-of` its work |
 | [§DF-sessions-located-by-id](sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id) | D41: a session without a transcript path is located by its native id |
 | [§DF-secret-transcript-is-not-taken](secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken) | a transcript that is a secrets file is never taken |
@@ -94,6 +95,8 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-origin-needs-rhei](origin-needs-rhei.md#df-origin-needs-rhei-a-scope-holds-a-rhei-root-only-when-it-enrolls-rhei) | E2E r3: a scope holds a rhei root only when it enrolls rhei |
 | [§DF-held-session-source-may-vanish](held-session-source-may-vanish.md#df-held-session-source-may-vanish-a-held-sessions-vanished-transcript-blocks-nothing) | R2-confirm: a held session's vanished transcript blocks nothing |
 | [§DF-whole-session](whole-session.md#df-whole-session-a-session-is-held-whole-its-transcript-and-the-directory-beside-it) | R3: a session is held whole, its transcript and the directory beside it |
+| [§DF-subagent-is-part-of-its-session](subagent-is-part-of-its-session.md#df-subagent-is-part-of-its-session-a-subagents-transcript-is-held-as-part-of-its-session) | attribution E2E: a subagent's transcript is held as part of its session |
+| [§DF-unreadable-session-file-is-a-gap](unreadable-session-file-is-a-gap.md#df-unreadable-session-file-is-a-gap-a-session-file-histor-cannot-read-is-a-gap-of-its-session) | attribution E2E: a session file histor cannot read is a gap of its session |
 | [§DF-relative-store-path-names-none](relative-store-path-names-none.md#df-relative-store-path-names-none-a-relative-transcript-path-names-no-transcript) | a relative transcript path names no transcript |
 | [§DF-held-blame](held-blame.md#df-held-blame-a-line-query-by-logical-repository-blames-the-held-revision) | D24: a line query by logical repository blames the held revision |
 | [§DF-dirty-line-note](dirty-line-note.md#df-dirty-line-note-a-line-blamed-at-head-says-when-the-checkouts-file-differs) | R3: a line blamed at `HEAD` says when the checkout's file differs |

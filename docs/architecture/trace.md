@@ -10,3 +10,6 @@ answer that three renderers print. [§FS-trace](../../requirements.md#fs-trace-w
 3. The answer is projected to `histor.trace.v1` with every collection sorted
    by its key and the tie rule; the text and PR renderings read that same
    projection. [§FS-trace.4](../../requirements.md#4-text) [§FS-trace.5](../../requirements.md#5-json) [§FS-trace.7](../../requirements.md#7-the-pr-block)
+4. Model rows are joined to the models each held session says served it
+   (`served.rs`): a row names the served model and keeps the requested one,
+   and a further model gets a `transcript` row of its own. [§FS-sources.8](../../requirements.md#8-served-models)

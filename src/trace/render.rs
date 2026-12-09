@@ -102,6 +102,7 @@ fn fields(name: &str, r: &Value) -> String {
         "gap" => &[("detail", None)],
         "review" => &[("landed_oid", Some("landed"))],
         "model" => &[
+            ("requested", Some("requested")),
             ("invocations", Some("invocations")),
             ("known_micro_usd", Some("known_micro_usd")),
             ("unknown_count", Some("unknown_count")),
@@ -110,9 +111,14 @@ fn fields(name: &str, r: &Value) -> String {
         _ => &[],
     };
     for (k, label) in tail {
-        if !r[*k].is_null() {
+        // A model row's `requested` prints even when it is `null`. §FS-trace.4
+        if r.get(*k).is_some_and(|x| !x.is_null() || *k == "requested") {
             f.extend(label.map(str::to_string));
             f.push(word(&r[*k]));
+        }
+        // A row of another unit says so before its count. §FS-trace.4 §DF-served-models
+        if let (true, Some(u)) = (*k == "requested", unit(r)) {
+            f.extend(["source_unit".to_string(), u.to_string()]);
         }
     }
     // A model row's lists print as names, an empty one left out.
@@ -224,6 +230,12 @@ pub fn entity(v: &Value) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// A model row's `source_unit` when it is not `invocation`, the unit its
+/// count is in. §FS-trace.4 §FS-trace.7 item 2 §DF-served-models
+fn unit(r: &Value) -> Option<&str> {
+    r["source_unit"].as_str().filter(|u| *u != "invocation")
+}
+
 /// A token safe for a public block: short, and only `[A-Za-z0-9._:@+-]`.
 /// Anything else, a path or free text included, prints as `unknown`.
 fn token(v: &Value) -> String {
@@ -254,12 +266,21 @@ pub fn pr(a: &Answer) -> Vec<u8> {
         if a.links.pr_models {
             for r in rows(v, "models") {
                 out.push_str(&format!(
-                    "Histor-Model: {} {} {} {}\n",
+                    "Histor-Model: {} {} {} {}",
                     token(&r["role"]),
                     token(&r["model"]),
                     token(&r["harness"]),
                     token(&r["invocations"])
                 ));
+                // Another unit, and the model requested where another
+                // served. §FS-trace.7 item 2 §DF-served-models
+                if let Some(u) = unit(r) {
+                    out.push_str(&format!(" {}", token(&Value::from(u))));
+                }
+                if let Some(req) = r.get("requested") {
+                    out.push_str(&format!(" requested {}", token(req)));
+                }
+                out.push('\n');
             }
             let mut named: Vec<&str> = Vec::new();
             for r in rows(v, "reviews") {

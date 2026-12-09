@@ -6,6 +6,7 @@
 mod artifacts;
 mod heads;
 pub mod render;
+mod served;
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -837,6 +838,7 @@ pub fn answer(
     let mut observed: BTreeMap<(String, String), (usize, Vec<Value>)> = BTreeMap::new();
     let mut retired: Vec<(String, usize, &Loaded<'_>)> = Vec::new();
     let mut launches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut served = served::Served::default();
     let mut seen_gaps: BTreeSet<(String, String, String)> = BTreeSet::new();
     let mut push_gap = |gaps: &mut Vec<Value>, g: Value| {
         let key = (
@@ -916,6 +918,7 @@ pub fn answer(
                 }
             }
         }
+        served.read(w, l);
         for row in l.details("models") {
             // A newer capture of a root replaces its older rows; an older row
             // names its root as `subject`. §FS-coverage.6 item 4
@@ -984,6 +987,8 @@ pub fn answer(
     }
     coverage.extend(observed.into_values().flat_map(|(_, rows)| rows));
     let mut models: Vec<Value> = model_rows.into_values().flat_map(|(_, r)| r).collect();
+    // Each row names the model that served it. §FS-sources.8 §DF-served-models
+    served.apply(&mut models);
     // Each work's launches, in chain order. §FS-trace.9 item 3
     for (wk, list) in launches {
         let slot = attributes.entry(wk).or_default();

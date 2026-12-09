@@ -8,8 +8,11 @@ offloaded tool results. Phase 1 holds the whole session: the transcript at
 `<harness>/<directory name>/<relative path>`, each a `transcript` entry. A
 secrets file in the tree is a `secret` omission; a symlink or any other entry
 that is neither a regular file nor a directory is a `special-file` omission,
-and no link is followed. An unreadable file in the tree is the session's
-`bytes_missing`, as an unreadable transcript is.
+and no link is followed. A symlink or special file standing where the
+directory would is a `special-file` omission at `<harness>/<directory name>`
+too, so a session directory a link replaces is named rather than passed over.
+An unreadable file in the tree is a gap of the session
+([§DF-unreadable-session-file-is-a-gap](unreadable-session-file-is-a-gap.md#df-unreadable-session-file-is-a-gap-a-session-file-histor-cannot-read-is-a-gap-of-its-session)).
 [§FS-sources.3](../../../requirements.md#3-sessions-in-phase-1)
 
 **Why.** Only the transcript file was held, yet `accounting-transcripts` read

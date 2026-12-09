@@ -913,6 +913,11 @@ erased one is ([§FS-erase.3](requirements.md#3-rules) item 2).
    receipt is `null`. The call still exits 0, and a repeat that matches the
    record reports the same finding. A named transcript that cannot be read
    refuses, exit 1. [§DF-unlocated-session-is-reported](docs/decisions/functional/unlocated-session-is-reported.md#df-unlocated-session-is-reported-keep---all-reports-a-session-it-cannot-locate)
+   A file beside it that cannot be read, a subagent's transcript among them,
+   refuses nothing: the session is held with an `accounting-transcripts` gap
+   and the result carries a `bytes_missing` finding naming the file, so the
+   receipt is `null`, whether or not the scope held the session before
+   ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)). [§DF-unreadable-session-file-is-a-gap](docs/decisions/functional/unreadable-session-file-is-a-gap.md#df-unreadable-session-file-is-a-gap-a-session-file-histor-cannot-read-is-a-gap-of-its-session)
    The exception is a session the scope already holds: a `held` item of an
    earlier record whose objects no erasure withholds. Its transcript that
    cannot be read, or that no locator finds any more, as one its harness
@@ -1047,7 +1052,7 @@ stays the byte-stable projection. [§DF-text-string-lists](docs/decisions/functi
 | node | `node <kind> <id>[ <attribute> <value>]…`, attributes in key order, `null` and objects left out |
 | relation | `relation <from> <type> <to> <basis>` |
 | review | `review <review_id> <verdict> <reviewed_oid>[ landed <landed_oid>]` |
-| model | `model <role> <model> <harness> <subject>[ invocations <n>][ known_micro_usd <n>][ unknown_count <n>][ prompts <list>][ transcripts <list>]`, an empty list left out [§DF-session-names-its-tasks](docs/decisions/functional/session-names-its-tasks.md#df-session-names-its-tasks-a-session-names-the-tasks-it-ran-and-a-model-row-its-sessions-in-text) |
+| model | `model <role> <model> <harness> <subject>[ requested <model>][ source_unit <unit>][ invocations <n>][ known_micro_usd <n>][ unknown_count <n>][ prompts <list>][ transcripts <list>]`, an empty list left out, `source_unit` only when it is not `invocation` ([§DF-served-models](docs/decisions/functional/served-models.md#df-served-models-a-model-row-names-the-model-that-served-it)) [§DF-session-names-its-tasks](docs/decisions/functional/session-names-its-tasks.md#df-session-names-its-tasks-a-session-names-the-tasks-it-ran-and-a-model-row-its-sessions-in-text) |
 | artifact | `artifact <path> <state>[ <kind>][ <object>][ bytes <n>][ dependencies <n>]`, a null kind or object left out, a `path_b64` as `path_b64 <b64>`, the dependencies as their count |
 | candidate | `candidate <kind> <id>[ <reason>]` |
 | gap | `gap <code> <subject>[ <detail>]` |
@@ -1075,7 +1080,7 @@ when no resolver answered ([§FS-trace.10](requirements.md#10-resolving-the-quer
 | relations | `{id, from, to, type, basis, evidence}` | (from, type, to, basis, id) |
 | coverage | `{subject, profile, source, state, reason, evidence}` | (subject, source) |
 | gaps | `{subject, code, detail, evidence}` | (subject, code, detail) |
-| models | `{subject, model, harness, role, invocations, source_unit, known_micro_usd, unknown_count, prompts, transcripts, evidence}` | (role, model, harness, source_unit, subject) |
+| models | `{subject, model, harness, role, invocations, source_unit, known_micro_usd, unknown_count, prompts, transcripts, evidence[, requested]}` | (role, model, harness, source_unit, subject) |
 | reviews | `{review_id, reviewed_oid, verdict, landed_oid, evidence}` | (review_id, reviewed_oid, evidence.record) |
 | artifacts | `{object, kind, path\|path_b64, bytes, state, dependencies}` | (path, kind, object) |
 | candidates | `{kind, id, reason, evidence}` | (kind, id) |
@@ -1087,7 +1092,10 @@ is its canonical selector. A review row keeps the reviewed oid apart from the
 landed oid; its `review_id` is the review's selector, and its `verdict` is
 the retained verdict or `null` when none is retained, which the text line
 prints as `null`. A reached record's review row is in the answer when its
-reviewed oid is in the component or it has none.
+reviewed oid is in the component or it has none. A model row's `invocations`
+counts its `source_unit`s, and only a row whose `model` is not the one its
+invocations requested carries `requested`, that model or `null` when they
+named none ([§FS-sources.8](requirements.md#8-served-models)).
 
 An artifact row is one path a reached record names under the walk, by its
 tree path ([§FS-keep.4](requirements.md#4-one-call-one-record)): a tree entry, with its kind, object, bytes and
@@ -1125,6 +1133,14 @@ Histor-Work: histor:v1:<32hex>
 2. With `[links] pr_models` or `pr_cost`, it may add at most one line per model
    row and one cost line. These distinguish reviewed from landed revisions,
    and exact recorded cost from a rounded summary.
+   A model row's line is `Histor-Model: <role> <model> <harness> <invocations>`,
+   then its `source_unit` when it is not `invocation`, then
+   `requested <requested>` when the row carries one ([§FS-sources.8](requirements.md#8-served-models)), so a row
+   served by the model it requested prints as it always has, a fallback as
+   `Histor-Model: implement model-b claude-code 3 requested model-a`, and a
+   subagent's other model as
+   `Histor-Model: implement model-c claude-code 2 transcript requested model-a`:
+   the block names every model that served the work. [§DF-served-models](docs/decisions/functional/served-models.md#df-served-models-a-model-row-names-the-model-that-served-it)
    With `pr_models`, each review row adds `Histor-Reviewed: <reviewed_oid>`,
    followed by `Histor-Landed: <landed_oid>` when the row pairs it with a
    landed revision ([§FS-trace.5](requirements.md#5-json)); then each revision that `lands` in the
@@ -1209,8 +1225,9 @@ Histor-Work: histor:v1:<32hex>
 3. **Bodies.** From each reached body the walk reads `relations`, the
    `coverage` rows, and in `details`: `attributes` (`{<selector>: {...}}`,
    merged oldest first; `observed_on` lists accumulate), `models`, `reviews`, `candidates`, `retired`
-   (the roots an ephor ledger entry retired), and a `loss` record's `items`
-   and `reason`. A reached `bind` record is one launch: it adds
+   (the roots an ephor ledger entry retired), a `loss` record's `items`
+   and `reason`, and a held session item's `served` rows, the newest reached
+   capture of each session replacing an older one's ([§FS-sources.8](requirements.md#8-served-models)). A reached `bind` record is one launch: it adds
    `{record, repository, root, worktree}`, from its record id and its
    details, to the `launches` attribute of its work's node, in chain order,
    so a work begun twice shows two launches ([§FS-begin.1](requirements.md#1-the-binding-environment)). Coverage
@@ -2822,6 +2839,8 @@ records name, `prompts` is empty, and the evidence is the row's first record
 by path. A newer capture of the root replaces an older one's rows, so
 cumulative spend is never counted twice ([§FS-coverage.6](requirements.md#6-models-and-cost)). [§DF-models-from-accounting](docs/decisions/functional/models-from-accounting.md#df-models-from-accounting-a-roots-invocation-records-are-its-model-rows)
 [§DF-model-row-names-its-run](docs/decisions/functional/model-row-names-its-run.md#df-model-row-names-its-run-a-model-row-names-the-run-or-root-it-counts)
+Where the held sessions show another model served them, trace names it
+([§FS-sources.8](requirements.md#8-served-models)).
 
 ### 2. Joining
 
@@ -2847,9 +2866,25 @@ results. The whole session is held: the transcript at `<harness>/<file name>`
 and every regular file of that tree at `<harness>/<directory name>/<path>`,
 each a `transcript` entry. A secrets file in the tree is a `secret` omission;
 a symlink or other entry that is neither a regular file nor a directory is a
-`special-file` omission, never followed; an unreadable file is the session's
-`bytes_missing`, as an unreadable transcript is.
+`special-file` omission, never followed, and so is a symlink or special file
+standing where the directory would, at `<harness>/<directory name>`.
 [§DF-whole-session](docs/decisions/functional/whole-session.md#df-whole-session-a-session-is-held-whole-its-transcript-and-the-directory-beside-it)
+A Claude Code session's subagents are held this way, as part of their
+session: each subagent's transcript and `.meta.json` under
+`<directory name>/subagents/`, a workflow's under
+`subagents/workflows/<workflow>/`. A subagent is no session of its own, and
+a transcript whose turns ran a subagent while no directory stands beside it
+is no gap, since a harness may keep a subagent's turns in the transcript
+itself. [§DF-subagent-is-part-of-its-session](docs/decisions/functional/subagent-is-part-of-its-session.md#df-subagent-is-part-of-its-session-a-subagents-transcript-is-held-as-part-of-its-session)
+A file of the tree that cannot be read, or a directory of it that cannot be
+listed, is held nowhere and named in `omitted` with reason `unreadable`; the
+session is still held, with every other file, and its
+`accounting-transcripts` row is a `gap` with reason `N of M files beside its
+transcript cannot be read: P1, P2`, M counting those and the files of the
+tree it holds, and P1, P2 their paths under the session, such as
+`claude-code/<directory name>/subagents/<file>`, sorted. The keep reports a
+`bytes_missing` finding naming each, so the receipt is `null` ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4). A transcript that cannot be read
+still refuses, as below. [§DF-unreadable-session-file-is-a-gap](docs/decisions/functional/unreadable-session-file-is-a-gap.md#df-unreadable-session-file-is-a-gap-a-session-file-histor-cannot-read-is-a-gap-of-its-session)
 Only an absolute `store_path` names a transcript. A relative one is never
 joined to the working directory or to any other base ([§FS-sources.2](requirements.md#2-joining)): the
 record names no transcript path, so the same scope holds the same bytes from
@@ -2895,7 +2930,9 @@ of none, adds nothing. [§DF-unnamed-session-is-a-gap](docs/decisions/functional
 
 Decoding harness logs is praktor's job, through `praktor events`. Histor never
 parses turns, and a synthetic adapter test does not demonstrate an installed
-capability.
+capability. The one field it reads from a held transcript is the model that
+served each reply ([§FS-sources.8](requirements.md#8-served-models)), which is no turn: no text, tool call or
+order is read.
 
 ### 5. Prompts
 
@@ -2998,6 +3035,42 @@ A drafting session alone never establishes a sent message, and histor adds no
 outgoing header. Until akoe is enrolled after confinement, a `mail:` query
 answers `no_record` with coverage `not_enrolled`.
 
+### 8. Served models
+
+An invocation record names the model rhei requested; the model that answered
+can differ, under the harness's fallback model or in a subagent. A Claude
+Code transcript names it on each reply: a line whose `type` is `assistant`
+carries it as `message.model`.
+
+1. A keep holding a `claude-code` session reads `message.model` from those
+   lines of its transcript and of each `*.jsonl` file it holds under the
+   session's `subagents/` directory, and nothing else of any line.
+   `<synthetic>`, which the harness writes for a reply no model made, an empty
+   value, and a line that is not such a JSON object name no model. The
+   session's item row records them as `served`: one `{transcript, models}`
+   row per file that names a model, `transcript` its path under the session
+   (`claude-code/<file name>` for the transcript) and `models` the distinct
+   models it names, sorted. A session of another harness records none.
+   [§DF-served-models](docs/decisions/functional/served-models.md#df-served-models-a-model-row-names-the-model-that-served-it)
+2. Trace joins them to each invocation model row ([§FS-sources.1](requirements.md#1-what-each-source-can-establish)) through its
+   `transcripts`, from the newest reached capture of each session. The row
+   names the model its invocations requested when that model served one of
+   its sessions' own transcripts, a subagent's aside, or when those name
+   none; otherwise it names the first model they served, in byte order, and
+   keeps the requested one as `requested`.
+3. Each other model a transcript of the row's sessions served, its
+   transcript or a subagent's, that no row of the same `subject`, `role` and
+   `harness` names, adds such a row: `source_unit` `transcript`,
+   `invocations` the number of those transcripts it served, `requested` the
+   row's requested model unless it is this one (item 4),
+   `known_micro_usd` `null` and `unknown_count` `0`, since its invocations'
+   row counts their whole spend ([§FS-coverage.6](requirements.md#6-models-and-cost) item 4), `prompts` empty,
+   `transcripts` the sessions it served in, and as evidence the session's
+   capture with the first such transcript's path as locator.
+4. A row whose model is the one requested carries no `requested`, so a
+   session served by the model rhei requested, and one held before histor
+   read served models, leave the rows as they were.
+
 ## FS-coverage: graded answers and named gaps
 
 ### 1. Coverage states
@@ -3040,9 +3113,11 @@ unknown intervening edit makes the editor `unavailable`, with the gap
 
 ### 6. Models and cost
 
-1. Requested and reported model ids stay distinct.
+1. Requested and reported model ids stay distinct: a row names the model
+   that served, and keeps the requested one as `requested` where they differ
+   ([§FS-sources.8](requirements.md#8-served-models)).
 2. An unknown cost or count is `null`, never 0.
-3. Invocation, session and turn units stay separate.
+3. Invocation, session, transcript and turn units stay separate.
 4. Several models on one work are listed as rows, such as
    `implement / model-a / harness-a / 3` and `review / model-b / harness-b / 2`,
    with no averaging and no double-counting of cumulative spend.

@@ -734,6 +734,7 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
     dedupe(&mut b);
     check_review(&w, &b)?;
     let noted: Vec<_> = b.parts.iter().flat_map(|p| p.findings.clone()).collect();
+    let unread: Vec<_> = b.parts.iter().flat_map(sessions::unreadable).collect();
     let c = commit(OP, &w, b)?;
     // What a part could not tell, such as a landing, is reported beside the
     // receipt and withholds nothing. §FS-revisions.7 item 1 §DF-landing-names-the-lack
@@ -741,7 +742,14 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
         .into_iter()
         .map(|(code, d)| Finding::new(code, Some(&c.record), None, d))
         .collect();
-    Ok(Outcome::changed(g, &result(OP, &c).noting(noted), None))
+    // A session file it could not read withholds the receipt.
+    // §FS-keep.7 item 4 §DF-unreadable-session-file-is-a-gap
+    let missing = unread
+        .into_iter()
+        .map(|d| Finding::new("bytes_missing", Some(&c.record), None, d))
+        .collect();
+    let r = result(OP, &c).missing(missing).noting(noted);
+    Ok(Outcome::changed(g, &r, None))
 }
 
 /// A review id names one commit: binding it to a target other than the one
@@ -1196,12 +1204,15 @@ fn all(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
             })
         })
         .collect();
+    // So is each session file it could not read. §DF-unreadable-session-file-is-a-gap
+    let files: Vec<String> = b.parts.iter().flat_map(sessions::unreadable).collect();
     let c = commit(OP, &w, b)?;
     // Each session `--all` could not locate, or could not read the naming
     // record of, is a finding too. §FS-keep.7 item 4
     let found = missed
         .into_iter()
         .chain(unread)
+        .chain(files)
         .map(|d| Finding::new("bytes_missing", Some(&c.record), None, d))
         .collect();
     let r = result(OP, &c)

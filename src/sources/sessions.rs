@@ -3,7 +3,9 @@
 //! accounting names, and nothing else.
 //! §FS-sources.3 §FS-privacy.2 §AR-sources §DF-whole-session
 
+use std::ffi::OsString;
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +14,7 @@ use serde_json::{json, Value};
 use super::capture::{coverage, evidence, relation, Body, File, Hold, Part};
 use super::rhei::{self, Root, Session};
 use super::scope::Declarations;
+use super::served;
 use crate::model::ids::ObjectId;
 use crate::model::trees::Mode;
 use crate::store::Error;
@@ -111,23 +114,69 @@ fn record_name(s: &Session, path: &Path) -> Vec<u8> {
     name
 }
 
-/// The session's directory beside its transcript, named by the transcript's
-/// file name without its extension, with that name, when one stands there as
-/// a directory; a link there is not followed. §FS-sources.3 §DF-whole-session
-fn session_dir(path: &Path) -> Option<(PathBuf, std::ffi::OsString)> {
-    path.extension()?; // without one, the stem is the transcript itself
-    let stem = path.file_stem()?;
+/// What stands beside a transcript, at the path named by its file name
+/// without its extension.
+enum Beside {
+    /// The session's directory, with that name.
+    Dir(PathBuf, OsString),
+    /// A symlink or special file, never followed. §DF-whole-session
+    Special(OsString),
+    Nothing,
+}
+
+/// The session's directory beside its transcript, when one stands there as
+/// a directory; a link or special file there is not followed.
+/// §FS-sources.3 §DF-whole-session
+fn session_dir(path: &Path) -> Beside {
+    // Without an extension, the stem is the transcript itself.
+    let (Some(_), Some(stem)) = (path.extension(), path.file_stem()) else {
+        return Beside::Nothing;
+    };
     let dir = path.with_file_name(stem);
-    let is_dir = fs::symlink_metadata(&dir).ok()?.is_dir();
-    is_dir.then(|| (dir, stem.to_os_string()))
+    match fs::symlink_metadata(&dir) {
+        Ok(m) if m.is_dir() => Beside::Dir(dir, stem.to_os_string()),
+        Ok(m) if !m.is_file() => Beside::Special(stem.to_os_string()),
+        _ => Beside::Nothing,
+    }
+}
+
+/// Why a file or directory of a session's tree that cannot be read is held
+/// nowhere. §DF-unreadable-session-file-is-a-gap
+pub const UNREADABLE: &str = "unreadable";
+
+/// What a walk of a session's tree held and could not read.
+#[derive(Default)]
+struct Tally {
+    held: usize,
+    unread: Vec<Vec<u8>>,
+}
+
+impl Tally {
+    fn unreadable(&mut self, p: &mut Part, rel: &[u8]) {
+        p.omitted.push((rel.to_vec(), UNREADABLE.into()));
+        self.unread.push(rel.to_vec());
+    }
 }
 
 /// Holds every regular file of a session directory's tree as a transcript
 /// entry under `rel`, in byte order; a secrets file is a `secret` omission,
 /// anything else neither a file nor a directory a `special-file` omission,
-/// never followed. §FS-sources.3 §FS-privacy.3 §DF-whole-session
-fn walk(dir: &Path, rel: &[u8], p: &mut Part) -> Result<(), Error> {
-    for e in rhei::sorted_dir(dir) {
+/// never followed. A file that cannot be read, or a directory that cannot be
+/// listed, is an `unreadable` omission; one gone since it was listed refuses.
+/// §FS-sources.3 §FS-privacy.3 §DF-whole-session
+/// §DF-unreadable-session-file-is-a-gap
+fn walk(dir: &Path, rel: &[u8], p: &mut Part, t: &mut Tally) -> Result<(), Error> {
+    let list = match fs::read_dir(dir) {
+        Ok(list) => list,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(unread(dir, &e)),
+        Err(_) => {
+            t.unreadable(p, rel);
+            return Ok(());
+        }
+    };
+    let mut entries: Vec<fs::DirEntry> = list.flatten().collect();
+    entries.sort_by(|a, b| a.file_name().as_bytes().cmp(b.file_name().as_bytes()));
+    for e in entries {
         let mut r = rel.to_vec();
         r.push(b'/');
         r.extend_from_slice(e.file_name().as_bytes());
@@ -135,15 +184,23 @@ fn walk(dir: &Path, rel: &[u8], p: &mut Part) -> Result<(), Error> {
         if rhei::is_secret(e.file_name().as_bytes()) {
             p.omitted.push((r, "secret".into()));
         } else if ft.is_dir() {
-            walk(&e.path(), &r, p)?;
+            walk(&e.path(), &r, p, t)?;
         } else if ft.is_file() {
-            readable(&e.path())?;
-            p.files.push(File {
-                path: r,
-                kind: "transcript",
-                mode: Mode::File,
-                body: Body::Path(e.path()),
-            });
+            match fs::File::open(e.path()) {
+                Err(err) if err.kind() == ErrorKind::NotFound => {
+                    return Err(unread(&e.path(), &err))
+                }
+                Err(_) => t.unreadable(p, &r),
+                Ok(_) => {
+                    t.held += 1;
+                    p.files.push(File {
+                        path: r,
+                        kind: "transcript",
+                        mode: Mode::File,
+                        body: Body::Path(e.path()),
+                    });
+                }
+            }
         } else {
             p.omitted.push((r, "special-file".into()));
         }
@@ -151,15 +208,18 @@ fn walk(dir: &Path, rel: &[u8], p: &mut Part) -> Result<(), Error> {
     Ok(())
 }
 
+/// The `bytes_missing` of a session file that cannot be read.
+fn unread(path: &Path, e: &std::io::Error) -> Error {
+    Error::new(
+        "bytes_missing",
+        format!("its transcript {} cannot be read: {e}", path.display()),
+    )
+}
+
 /// Only readability is checked here: the bytes are read once, under the
 /// lock, as they are staged. §FS-append.1 step 4
 fn readable(path: &Path) -> Result<(), Error> {
-    fs::File::open(path).map(drop).map_err(|e| {
-        Error::new(
-            "bytes_missing",
-            format!("its transcript {} cannot be read: {e}", path.display()),
-        )
-    })
+    fs::File::open(path).map(drop).map_err(|e| unread(path, &e))
 }
 
 /// The part holding one named session whole, its transcript and the
@@ -195,10 +255,24 @@ pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, 
         mode: Mode::File,
         body: Body::Path(path.clone()),
     });
-    if let Some((dir, name)) = session_dir(path) {
-        let mut rel = format!("{}/", s.harness).into_bytes();
-        rel.extend_from_slice(name.as_bytes());
-        walk(&dir, &rel, &mut p)?;
+    let mut t = Tally::default();
+    let mut subagents = None;
+    let at = |name: &OsString| [format!("{}/", s.harness).as_bytes(), name.as_bytes()].concat();
+    match session_dir(path) {
+        Beside::Dir(dir, name) => {
+            walk(&dir, &at(&name), &mut p, &mut t)?;
+            subagents = Some([&at(&name)[..], b"/subagents/"].concat());
+        }
+        Beside::Special(name) => p.omitted.push((at(&name), "special-file".into())),
+        Beside::Nothing => {}
+    }
+    // The models that served it, from its transcripts. §FS-sources.8 item 1
+    let served = match s.harness == served::HARNESS {
+        true => served::rows(&p.files, subagents.as_deref()),
+        false => Vec::new(),
+    };
+    if !served.is_empty() {
+        p.details.insert("served".into(), Value::Array(served));
     }
     p.inventory = json!({"harness": s.harness, "native_id": s.native_id});
     p.details.insert("kind".into(), json!("session"));
@@ -206,10 +280,38 @@ pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, 
     p.details.insert("native_id".into(), json!(s.native_id));
     p.details
         .insert("path".into(), json!(path.to_string_lossy()));
+    // A file beside it it cannot read is a gap. §DF-unreadable-session-file-is-a-gap
+    let (state, reason) = match t.unread.len() {
+        0 => ("present", String::new()),
+        n => {
+            t.unread.sort();
+            let all = n + t.held;
+            let names: Vec<_> = t
+                .unread
+                .iter()
+                .map(|r| String::from_utf8_lossy(r))
+                .collect();
+            let names = names.join(", ");
+            let reason =
+                format!("{n} of {all} files beside its transcript cannot be read: {names}");
+            ("gap", reason)
+        }
+    };
     p.coverage
-        .push(coverage(&target, "accounting-transcripts", "present", ""));
+        .push(coverage(&target, "accounting-transcripts", state, &reason));
     part_of(&mut p, root, s);
     Ok(Some(p))
+}
+
+/// The `bytes_missing` finding details of a session part's files it cannot
+/// read, one per path. §FS-keep.7 item 4 §DF-unreadable-session-file-is-a-gap
+pub fn unreadable(p: &Part) -> Vec<String> {
+    let session = p.target.starts_with("session:");
+    let unread = p.omitted.iter().filter(|(_, r)| session && r == UNREADABLE);
+    let name = |o: &Vec<u8>| String::from_utf8_lossy(o).into_owned();
+    unread
+        .map(|(o, _)| format!("{}: {} cannot be read", p.target, name(o)))
+        .collect()
 }
 
 /// What a session's accounting cannot locate: an `unheld` part, `part-of`

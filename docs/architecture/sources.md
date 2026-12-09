@@ -1,7 +1,9 @@
 # AR-sources: one adapter per source, each reading only what its producer retains
 
 `src/sources/` turns a source into inventories and event bodies for the
-store. No adapter parses a transcript's turns. [§FS-sources](../../requirements.md#fs-sources-any-one-source-is-enough)
+store. No adapter parses a transcript's turns: `served.rs` reads one field of
+a reply line, the model that served it, and nothing else of any line
+([§FS-sources.4](../../requirements.md#4-decoding-is-not-histors)). [§FS-sources](../../requirements.md#fs-sources-any-one-source-is-enough)
 
 | File | Holds | Realizes |
 |---|---|---|
@@ -14,6 +16,7 @@ store. No adapter parses a transcript's turns. [§FS-sources](../../requirements
 | `spawns.rs` | Agent spawn records reconciled against invocation records per attempt, a kill never answered and a `spawn` node with an `accounting` gap of its own. | [§FS-sources.5](../../requirements.md#5-prompts) |
 | `native.rs` | The native verifier: looked up in `PATH` before anything is staged, then `rhei verify` on a private copy streamed through one buffer. | [§FS-keep.6](../../requirements.md#6-native-archives) [§FS-verify.2](../../requirements.md#2-what-it-checks) |
 | `sessions.rs` | Accounting-named session blobs, located by their recorded path or by native id through the scope's session locators, and the per-locator counts of what is not enrolled. | [§FS-sources.3](../../requirements.md#3-sessions-in-phase-1) [§FS-scope-file.3](../../requirements.md#3-keys) [§FS-privacy.2](../../requirements.md#2-ownership-and-isolation) |
+| `served.rs` | The models that served a held Claude Code session, read from its transcript and its subagents' transcripts as the session item's `served` rows. | [§FS-sources.8](../../requirements.md#8-served-models) |
 | `unnamed.rs` | An agent invocation of a session-bearing harness that names no session: an `invocation` node with an `accounting-transcripts` gap. | [§FS-sources.3](../../requirements.md#3-sessions-in-phase-1) |
 | `forge.rs` | Pull-request observations from `--from-json` or from `gh`. | [§FS-sources.6](../../requirements.md#6-forge) |
 | `ephor.rs` | Matter identity and retirement ledger entries. | [§FS-workspace.5](../../requirements.md#5-retirement) |
