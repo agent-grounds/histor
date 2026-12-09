@@ -1313,7 +1313,16 @@ Histor-Work: histor:v1:<32hex>
    gap with the work as subject. No work of the answer goes ungraded.
    [§DF-a-work-is-recorded-by-a-policy](docs/decisions/functional/a-work-is-recorded-by-a-policy.md#df-a-work-is-recorded-by-a-policy-a-work-is-recorded-only-by-a-record-that-retains-a-policy)
    [§DF-each-work-is-graded-on-its-own](docs/decisions/functional/each-work-is-graded-on-its-own.md#df-each-work-is-graded-on-its-own-each-work-of-an-answer-is-graded-on-its-own-rows)
-   [§DF-coverage-per-subject](docs/decisions/functional/coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject) `reviewed-code`
+   [§DF-coverage-per-subject](docs/decisions/functional/coverage-per-subject.md#df-coverage-per-subject-coverage-is-graded-per-subject)
+   `accounting-transcripts` also grades every session the accounting names:
+   each session an `invocation` model row of the answer lists in its
+   `transcripts` ([§FS-sources.1](requirements.md#1-what-each-source-can-establish)) that no row of that source names, because no
+   reached capture holds or reports it, as when its single-target keep
+   refused or only its root was kept, adds a coverage row in state `gap`,
+   reason `no retained capture holds its transcript`, with the session as
+   subject and the model row's evidence. So the answer grades a session
+   whichever keeps ran, and a held sibling session never stands in for it.
+   [§DF-named-session-is-graded](docs/decisions/functional/named-session-is-graded.md#df-named-session-is-graded-a-session-an-invocation-record-names-is-graded-whether-or-not-a-capture-holds-it) `reviewed-code`
    also grades every head: each subject of a `produced-code` row that no
    `superseded-code` row names. A head no `reviewed-code` row names adds a
    coverage row in state `gap` with the head as subject, so approval of a

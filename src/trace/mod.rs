@@ -6,6 +6,7 @@
 mod artifacts;
 mod claims;
 mod heads;
+mod named;
 mod parts;
 pub mod render;
 mod served;
@@ -1008,6 +1009,10 @@ pub fn answer(
     let mut models: Vec<Value> = model_rows.into_values().flat_map(|(_, r)| r).collect();
     // Each row names the model that served it. §FS-sources.8 §DF-served-models
     served.apply(&mut models);
+    // A session the accounting names is graded even if no capture holds it.
+    // §FS-trace.9 item 6 §DF-named-session-is-graded
+    let unkept = named::unkept(&models, &coverage);
+    coverage.extend(unkept);
     // Each work's launches, in chain order. §FS-trace.9 item 3
     for (wk, list) in launches {
         let slot = attributes.entry(wk).or_default();

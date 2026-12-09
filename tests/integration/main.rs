@@ -92,6 +92,7 @@ mod served;
 mod sessions;
 mod stacks;
 mod subagents;
+mod unkept;
 mod unnamed;
 mod vanished;
 mod verify;
