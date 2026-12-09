@@ -99,7 +99,7 @@ ok   an alias rename and a policy edit change no answer
 # unpacked the encoding pack
 $ [.] histor --json keep --scope legacy pr:forge.example/acme/app#6 --from-json $W/encoding/pr-del.json --work histor:v1:<h#1>
 -> exit 0
-| {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#24>","status":"held","target":"pr:forge.example/acme/app#6","tree":"object:<H#25>"}],"omitted":[],"operation":"keep","receipt":"record:<H#26>","record":"record:<H#26>","schema":"histor.result.v1","status":"held"}
+| {"findings":[{"code":"commits_undetermined","detail":"pr:forge.example/acme/app#6: the forge names no head oid, so its commits are undetermined","object":null,"record":"record:<H#24>"}],"items":[{"dependencies":[],"policy":"object:<H#25>","status":"held","target":"pr:forge.example/acme/app#6","tree":"object:<H#26>"}],"omitted":[],"operation":"keep","receipt":"record:<H#24>","record":"record:<H#24>","schema":"histor.result.v1","status":"held"}
 $ [.] histor trace --scope legacy pr:forge.example/acme/app#6 --json
 -> exit 0
 ok   DEL stays literal in canonical JSON, never escaped

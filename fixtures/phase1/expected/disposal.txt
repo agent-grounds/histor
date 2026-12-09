@@ -19,7 +19,7 @@ $ [.] histor --json keep --scope disp --repo $W/app 2222222222222222222222222222
 -> exit 0
 | {"findings":[],"items":[{"dependencies":[],"policy":"object:<H#2>","status":"loss","target":"git:sha1:2222222222222222222222222222222222222222","tree":null}],"omitted":[],"operation":"keep","receipt":null,"record":"record:<H#5>","schema":"histor.result.v1","status":"loss"}
 ok   bytes that cannot be held are a durable loss without a receipt
-# deletion sites in histor (53):
+# deletion sites in histor (54):
 #   src/cli/init.rs: let _ = fs::remove_file(&staged);
 #   src/cli/replica_epoch.rs: let _ = fs::remove_dir_all(&self.0);
 #   src/cli/trace.rs: let _ = fs::remove_dir_all(&scratch);
@@ -40,6 +40,7 @@ ok   bytes that cannot be held are a durable loss without a receipt
 #   src/replica/state.rs: let _ = fs::remove_file(&tmp);
 #   src/restore/publish.rs: let _ = fs::remove_dir_all(&path);
 #   src/restore/publish.rs: let _ = fs::remove_dir_all(staged);
+#   src/sources/locate.rs: fs::remove_dir_all(&dir).unwrap();
 #   src/sources/native.rs: let _ = fs::remove_dir_all(&self.0);
 #   src/sources/rhei.rs: fs::remove_dir_all(&dir).unwrap();
 #   src/store/admit.rs: let _ = std::fs::remove_file(&p);
