@@ -12,30 +12,13 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::capture::{coverage, evidence, relation, Body, File, Hold, Part};
+use super::locate::{self, Located};
 use super::rhei::{self, Root, Session};
 use super::scope::Declarations;
 use super::served;
 use crate::model::ids::ObjectId;
 use crate::model::trees::Mode;
 use crate::store::Error;
-
-/// Where a session's transcript is: the absolute path its accounting names, else
-/// the first file a locator of its harness finds by its native id.
-/// §FS-sources.3 §FS-scope-file.3 item 4 §DF-sessions-located-by-id
-pub fn locate(d: &Declarations, s: &Session) -> Option<PathBuf> {
-    if let Some(path) = &s.store_path {
-        return Some(path.clone());
-    }
-    let id = &s.native_id;
-    if id.is_empty() || id.starts_with('.') || id.contains(['/', '*', '?', '{', '}']) {
-        return None;
-    }
-    d.locators(&s.harness).iter().find_map(|l| {
-        rhei::expand_files(&l.replace("{id}", id))
-            .into_iter()
-            .next()
-    })
-}
 
 /// A session the scope names, with the index of the root whose record names it.
 pub struct Named {
@@ -80,7 +63,7 @@ pub const SECRET: &str = "its transcript is a secrets file";
 /// Whether the transcript at `path` is a secrets file by its whole name, as
 /// named or as its symlinks resolve: histor never takes one, whatever path
 /// leads to it. §FS-privacy.3 §DF-secret-transcript-is-not-taken
-fn is_secret(path: &Path) -> bool {
+pub(super) fn is_secret(path: &Path) -> bool {
     let named = path.file_name().map(|n| n.to_os_string());
     let resolved = fs::canonicalize(path)
         .ok()
@@ -99,7 +82,7 @@ pub const SPECIAL: &str = "its transcript is not a regular file";
 /// opens one, so a FIFO cannot block it and `/dev/null` is not held as an
 /// empty transcript. A path that does not stand is left to `readable`.
 /// §FS-sources.3 §DF-special-transcript-is-not-opened
-fn is_special(path: &Path) -> bool {
+pub(super) fn is_special(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| !m.is_file())
 }
 
@@ -231,9 +214,18 @@ fn readable(path: &Path) -> Result<(), Error> {
 /// §FS-sources.3 §DF-secret-transcript-is-not-taken §DF-whole-session
 /// §DF-special-transcript-is-not-opened
 pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, Error> {
-    let Some(path) = &locate(d, s) else {
-        return Ok(None);
+    let path = match locate::choose(d, s) {
+        Located::At(path) => path,
+        Located::Nowhere => return Ok(None),
+        // What it found holds none of the session. §DF-transcript-names-its-session
+        Located::Not(reason, paths) => {
+            let mut p = unheld(root, s, &reason);
+            let paths = paths.iter().map(|p| json!(p.to_string_lossy())).collect();
+            p.details.insert("paths".into(), Value::Array(paths));
+            return Ok(Some(p));
+        }
     };
+    let path = &path;
     let refused = if is_secret(path) {
         Some((SECRET, "secret"))
     } else if is_special(path) {

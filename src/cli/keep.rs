@@ -27,7 +27,7 @@ use crate::sources::capture::{coverage, evidence, relation, Body, File, Hold, Pa
 use crate::sources::revisions::{self, Ask, Revision};
 use crate::sources::rhei::{self, Native, Root, Session};
 use crate::sources::scope::Declarations;
-use crate::sources::{forge, sessions, spawns, unnamed, workspace};
+use crate::sources::{forge, locate, sessions, spawns, unnamed, workspace};
 use crate::store::{self, canonical, objects, Error, Finding};
 use crate::trace;
 use crate::witness::publish;
@@ -671,32 +671,7 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
             Tgt::Session(o, h, n) => {
                 let (root, s) = session_root(d, o, h, n).expect("owned");
                 origin.get_or_insert(root.origin.clone());
-                match sessions::part(d, &root, &s) {
-                    // A secrets or special transcript is never taken: kept
-                    // alone, it refuses, naming the path. §FS-keep.5
-                    // §DF-secret-transcript-is-not-taken §DF-special-transcript-is-not-opened
-                    Ok(Some(p)) if p.hold == Hold::Unheld => b.failures.push(Failure {
-                        target: s.selector(&root.origin),
-                        code: "custody_refused",
-                        detail: format!(
-                            "{}: {}",
-                            sessions::locate(d, &s).unwrap_or_default().display(),
-                            p.details
-                                .get("unheld")
-                                .and_then(Value::as_str)
-                                .unwrap_or(sessions::SECRET)
-                        ),
-                        path: None,
-                    }),
-                    Ok(Some(p)) => b.parts.push(p),
-                    Ok(None) => b.failures.push(Failure {
-                        target: s.selector(&root.origin),
-                        code: "bytes_missing",
-                        detail: UNLOCATED.into(),
-                        path: None,
-                    }),
-                    Err(e) => b.failures.push(failure(s.selector(&root.origin), e)),
-                }
+                push_session(&mut b, d, &root, &s);
             }
             Tgt::Pr(host, owner, repo_name, n) => {
                 let host = pr_host(d, host).expect("owned");
@@ -753,6 +728,37 @@ fn targets(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
         .collect();
     let r = result(OP, &c).missing(missing).noting(noted);
     Ok(Outcome::changed(g, &r, None))
+}
+
+/// Adds one session kept alone to `b`: its part when it is held, else the
+/// failure that refuses the call. A secrets or special transcript is never
+/// taken and refuses `custody_refused`, naming the path; one that holds none
+/// of the session, or that nothing locates, refuses `bytes_missing`.
+/// §FS-keep.5 §DF-secret-transcript-is-not-taken
+/// §DF-special-transcript-is-not-opened §DF-transcript-names-its-session
+fn push_session(b: &mut Batch, d: &Declarations, root: &Root, s: &Session) {
+    let target = s.selector(&root.origin);
+    let refuse = |code, detail| Failure {
+        target: target.clone(),
+        code,
+        detail,
+        path: None,
+    };
+    match sessions::part(d, root, s) {
+        Ok(Some(p)) if p.hold == Hold::Unheld => {
+            let code = match p.omitted.is_empty() {
+                true => "bytes_missing",
+                false => "custody_refused",
+            };
+            let why = p.details.get("unheld").and_then(Value::as_str);
+            let at = locate::first(d, s).unwrap_or_default();
+            let detail = format!("{}: {}", at.display(), why.unwrap_or(sessions::SECRET));
+            b.failures.push(refuse(code, detail));
+        }
+        Ok(Some(p)) => b.parts.push(p),
+        Ok(None) => b.failures.push(refuse("bytes_missing", UNLOCATED.into())),
+        Err(e) => b.failures.push(failure(target, e)),
+    }
 }
 
 /// Refuses a `--work` no record of the scope names, with a code of its own so

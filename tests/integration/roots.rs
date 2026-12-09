@@ -130,7 +130,7 @@ fn sessions_need_accounting_authorization() {
 fn a_session_is_named_by_its_harness_family_not_its_agent_slot() {
     let (env, _plans, root) = setup("root-session-family");
     let transcript = env.dir.join("sessions/s-2.jsonl");
-    fs::write(&transcript, b"{}\n").unwrap();
+    fs::write(&transcript, b"{\"sessionId\":\"s-2\"}\n").unwrap();
     fs::write(
         root.join("runtime/accounting/invocations/i2.json"),
         format!(
@@ -2503,7 +2503,7 @@ fn a_session_names_its_tasks_and_a_model_row_its_transcripts() {
     let inv = root.join("runtime/accounting/invocations");
     let name = |file: &str, task: &str, id: &str| {
         let t = env.dir.join(format!("sessions/{id}.jsonl"));
-        fs::write(&t, "{\"synthetic\":true}\n").unwrap();
+        fs::write(&t, format!("{{\"sessionId\":\"{id}\"}}\n")).unwrap();
         fs::write(
             inv.join(file),
             format!(

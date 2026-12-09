@@ -93,7 +93,9 @@ pub fn rhei_root(dir: &Path, native: &str, transcript: &Path) -> PathBuf {
     )
     .unwrap();
     fs::create_dir_all(transcript.parent().unwrap()).unwrap();
-    fs::write(transcript, "{\"synthetic\":true}\n").unwrap();
+    // A transcript names its session, as every harness's does.
+    let line = format!("{{\"synthetic\":true,\"sessionId\":\"{native}\"}}\n");
+    fs::write(transcript, line).unwrap();
     fs::canonicalize(dir).unwrap()
 }
 

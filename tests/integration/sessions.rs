@@ -51,11 +51,11 @@ fn all_holds_sessions_located_by_native_id() {
     let home = env.dir.join("home");
     write(
         &home.join(".claude-2/projects/-srv-work-app/s-cld.jsonl"),
-        b"{\"synthetic\":\"claude\"}\n",
+        b"{\"synthetic\":\"claude\",\"sessionId\":\"s-cld\"}\n",
     );
     write(
         &home.join(".codex/sessions/2026/01/02/rollout-2026-01-02T03-04-05-s-cdx.jsonl"),
-        b"{\"synthetic\":\"codex\"}\n",
+        b"{\"synthetic\":\"codex\",\"payload\":{\"id\":\"s-cdx\"}}\n",
     );
     let all = keep(&env, &["--all"]);
     assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
@@ -104,7 +104,7 @@ fn a_declared_locator_finds_a_single_session() {
     let new = format!("locators = [\"{}/*/{{id}}.log\"]", store.display());
     env.scope("demo", &[&plans], &[], &[(&old, &new)]);
     name_session(&root, "i2.json", "claude-code", "s-cld");
-    write(&store.join("a/s-cld.log"), b"synthetic\n");
+    write(&store.join("a/s-cld.log"), b"synthetic s-cld\n");
     let sel = keep(&env, &[root.to_str().unwrap()]).json()["items"][0]["target"]
         .as_str()
         .unwrap()
@@ -560,7 +560,10 @@ fn a_held_located_session_whose_transcript_vanished_stays_present() {
     let transcript = env
         .dir
         .join("home/.claude/projects/-srv-work-app/s-cld.jsonl");
-    write(&transcript, b"{\"synthetic\":\"claude\"}\n");
+    write(
+        &transcript,
+        b"{\"synthetic\":\"claude\",\"sessionId\":\"s-cld\"}\n",
+    );
     let first = keep(&env, &["--all"]);
     assert_eq!(first.code, 0, "{}", first.out());
     let sel = first.json()["items"]
@@ -618,7 +621,7 @@ fn a_session_holds_its_directory_beside_the_transcript() {
     let store = env.dir.join("home/.claude/projects/-srv-work-app");
     write(
         &store.join("s-cld.jsonl"),
-        b"{\"ref\":\"tool-results/t.txt\"}\n",
+        b"{\"ref\":\"tool-results/t.txt\",\"sessionId\":\"s-cld\"}\n",
     );
     write(
         &store.join("s-cld/subagents/agent-a.jsonl"),

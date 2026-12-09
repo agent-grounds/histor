@@ -918,7 +918,8 @@ erased one is ([§FS-erase.3](requirements.md#3-rules) item 2).
    `--dry-run` with `--publish-witness` is exit 2.
 4. An accounting-named session whose transcript cannot be located (its
    accounting names no absolute transcript path and no locator of its harness finds
-   one, [§FS-sources.3](requirements.md#3-sessions-in-phase-1)) is never dropped: it is an `unheld`
+   one, [§FS-sources.3](requirements.md#3-sessions-in-phase-1)), or whose located transcript holds none of it (its
+   bytes are empty or never name its id, [§FS-sources.3](requirements.md#3-sessions-in-phase-1)), is never dropped: it is an `unheld`
    item of the record, `part-of` its root, with an `accounting-transcripts`
    gap, and the result carries a `bytes_missing` finding naming it, so the
    receipt is `null`. The call still exits 0, and a repeat that matches the
@@ -931,8 +932,9 @@ erased one is ([§FS-erase.3](requirements.md#3-rules) item 2).
    ([§FS-sources.3](requirements.md#3-sessions-in-phase-1)). [§DF-unreadable-session-file-is-a-gap](docs/decisions/functional/unreadable-session-file-is-a-gap.md#df-unreadable-session-file-is-a-gap-a-session-file-histor-cannot-read-is-a-gap-of-its-session)
    The exception is a session the scope already holds: a `held` item of an
    earlier record whose objects no erasure withholds. Its transcript that
-   cannot be read, or that no locator finds any more, as one its harness
-   cleaned up, adds no item and no finding: its newest
+   cannot be read, that no locator finds any more, as one its harness
+   cleaned up, or that holds none of it any more, as one emptied since,
+   adds no item and no finding: its newest
    `accounting-transcripts` row stays the held one, and the call keeps
    everything else with its receipt.
    [§DF-held-session-source-may-vanish](docs/decisions/functional/held-session-source-may-vanish.md#df-held-session-source-may-vanish-a-held-sessions-vanished-transcript-blocks-nothing)
@@ -3025,6 +3027,18 @@ A located transcript that, as its symlinks resolve, is not a regular file
 `unheld`, with its transcript path `<harness>/<file name>` as a
 `special-file` omission, as an entry of its tree would be.
 [§DF-special-transcript-is-not-opened](docs/decisions/functional/special-transcript-is-not-opened.md#df-special-transcript-is-not-opened-a-transcript-that-is-not-a-regular-file-is-never-opened)
+A located transcript holds the session only when its bytes name the
+session's native id: histor searches the bytes for the id and decodes no
+line ([§FS-sources.4](requirements.md#4-decoding-is-not-histors)), as every harness writes it on its lines or its
+session record. One that holds no bytes, as a crash or a full disk leaves,
+or whose bytes never name the id, as another session's file at its path,
+holds none of the session: the session is `unheld`, as one no locator finds
+([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4), with its `accounting-transcripts` gap reason
+`its transcript is empty` or `its transcript never names its session id` and
+the paths found as its item's `paths`, and a single-target keep of it
+refuses `bytes_missing`, exit 1, naming the path and the reason. Its bytes
+are never held as the session's.
+[§DF-transcript-names-its-session](docs/decisions/functional/transcript-names-its-session.md#df-transcript-names-its-session-a-transcript-holds-its-session-only-when-its-bytes-name-the-session)
 A session that several invocation records name, in one root or in several
 roots of an origin, is one session, held once and counted once by
 `keep --all --dry-run`. Its naming record is the first of them that carries an

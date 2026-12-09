@@ -29,9 +29,18 @@ pub fn lines(models: &[&str]) -> String {
     out
 }
 
+/// Writes `text`; a `.jsonl` file opens with a line naming its stem as its
+/// session id, as a harness's transcript names its session.
 pub fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
+    let named = match path.extension().is_some_and(|e| e == "jsonl") {
+        true => {
+            let id = path.file_stem().unwrap().to_str().unwrap();
+            format!("{{\"type\":\"user\",\"sessionId\":\"{id}\"}}\n{text}")
+        }
+        false => text.to_string(),
+    };
+    fs::write(path, named).unwrap();
 }
 
 pub struct Fx {

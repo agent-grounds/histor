@@ -484,7 +484,7 @@ fn the_newest_observation_of_a_subject_is_its_coverage() {
     };
     keep();
     fs::create_dir_all(transcript.parent().unwrap()).unwrap();
-    fs::write(&transcript, "{}\n").unwrap();
+    fs::write(&transcript, "{\"payload\":{\"id\":\"s1\"}}\n").unwrap();
     let held = format!(
         r#"{{"agent":"codex","cli_session":{{"id":"s1","store_path":"{}"}}}}"#,
         transcript.display()

@@ -45,7 +45,8 @@ pub fn member(
         if let Some(s) = session {
             let t = project.join(format!("../../sessions/{s}.jsonl"));
             fs::create_dir_all(t.parent().unwrap()).unwrap();
-            fs::write(&t, "{\"synthetic\":true}\n").unwrap();
+            let line = format!("{{\"synthetic\":true,\"sessionId\":\"{s}\"}}\n");
+            fs::write(&t, line).unwrap();
             let t = fs::canonicalize(t).unwrap();
             v["cli_session"] = json!({"id": s, "store_path": t.to_str().unwrap()});
         }
