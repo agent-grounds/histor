@@ -11,7 +11,7 @@ use crate::fixture::{commit, git, has_git, repo, rhei_root};
 
 /// A well-formed work no record of any scope names, as a trailer copied from
 /// another vault's commit carries one.
-const UNRECORDED: &str = "histor:v1:0badc0de0badc0de0badc0de0badc0de";
+pub const UNRECORDED: &str = "histor:v1:0badc0de0badc0de0badc0de0badc0de";
 
 /// §FS-keep.3 item 5 §DF-keep-work-is-recorded: `keep --work` of a work no
 /// record names refuses `work_unrecorded`, exit 2, and appends nothing, for
@@ -70,11 +70,11 @@ fn keep_refuses_a_work_the_scope_never_recorded() {
     assert_eq!(r.json()["status"], "held");
 }
 
-const PR: &str = "pr:forge.example/acme/app#5";
+pub const PR: &str = "pr:forge.example/acme/app#5";
 
 /// A scope over `app`, under the forge alias `forge.example/acme/app`, with
 /// plan roots under `plans` and the given required sources.
-fn scope(env: &Env, app: &Path, plans: &Path, require: &str) {
+pub fn scope(env: &Env, app: &Path, plans: &Path, require: &str) {
     env.scope(
         "demo",
         &[plans],
@@ -97,7 +97,7 @@ fn scope(env: &Env, app: &Path, plans: &Path, require: &str) {
 }
 
 #[track_caller]
-fn run(env: &Env, args: &[&str]) -> String {
+pub fn run(env: &Env, args: &[&str]) -> String {
     let r = env.histor(&[&["--scope", "demo"][..], args].concat());
     assert_eq!(
         r.code,
@@ -109,7 +109,7 @@ fn run(env: &Env, args: &[&str]) -> String {
 }
 
 /// Commits `name` on the current branch with the trailer of work `w`.
-fn signed(app: &Path, name: &str, w: &str) -> String {
+pub fn signed(app: &Path, name: &str, w: &str) -> String {
     let c = commit(app, name, "x\n", &format!("{name}\n\nHistor-Work: {w}"));
     format!("git:{c}")
 }
@@ -136,7 +136,7 @@ fn keep_pr(env: &Env, w: &str, base: &str, head: &str, body: &str) {
 }
 
 /// `trace PR --require-complete --json`: its exit code and answer.
-fn gate(env: &Env, q: &str) -> (i32, Value) {
+pub fn gate(env: &Env, q: &str) -> (i32, Value) {
     let r = env.histor(&[
         "--json",
         "trace",
@@ -148,7 +148,7 @@ fn gate(env: &Env, q: &str) -> (i32, Value) {
     (r.code, r.json())
 }
 
-fn works(t: &Value) -> Vec<String> {
+pub fn works(t: &Value) -> Vec<String> {
     let nodes = t["nodes"].as_array().unwrap().iter();
     let works = nodes.filter(|n| n["kind"] == "work");
     works
@@ -156,7 +156,7 @@ fn works(t: &Value) -> Vec<String> {
         .collect()
 }
 
-fn gaps(t: &Value, subject: &str) -> Vec<String> {
+pub fn gaps(t: &Value, subject: &str) -> Vec<String> {
     let rows = t["gaps"].as_array().unwrap().iter();
     let mine = rows.filter(|g| g["subject"] == subject);
     mine.map(|g| {

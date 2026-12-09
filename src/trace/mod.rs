@@ -4,6 +4,7 @@
 //! §AR-trace §FS-trace.1 §FS-trace.8
 
 mod artifacts;
+mod claims;
 mod heads;
 mod parts;
 pub mod render;
@@ -54,7 +55,7 @@ pub const STATES: [&str; 6] = [
 ];
 
 /// The gap codes, each added to the spec before it is emitted. §FS-trace.6
-pub const GAP_CODES: [&str; 14] = [
+pub const GAP_CODES: [&str; 15] = [
     "missing_required",
     "object_mismatch",
     "erased",
@@ -65,6 +66,7 @@ pub const GAP_CODES: [&str; 14] = [
     "cause_unknown",
     "work_unknown",
     "work_unrecorded",
+    "claim_unrecognized",
     "editor_unavailable",
     "retired_plan_unindexed_phase1",
     "loss",
@@ -380,6 +382,9 @@ pub struct Walk<'a> {
     seeds: BTreeSet<String>,
     pub reached: Vec<bool>,
     states: RefCell<BTreeMap<ObjectId, &'static str>>,
+    /// The block lines of each pull request's newest observation that join
+    /// nothing. §FS-revisions.8 item 7
+    claims: Vec<claims::Claim>,
 }
 
 impl<'a> Walk<'a> {
@@ -463,8 +468,12 @@ impl<'a> Walk<'a> {
                 heads,
             });
         }
+        // A pull request's observed joins and commits are its newest
+        // observation's. §FS-revisions.8 item 7 §DF-pr-works-follow-the-newest-observation
+        let claims = claims::settle(&mut records);
         Walk {
             store,
+            claims,
             reached: vec![false; records.len()],
             records,
             component: BTreeSet::new(),
@@ -1283,6 +1292,14 @@ pub fn answer(
             continue;
         };
         push_gap(&mut gaps, gap(id, "no_landing_observed", d, Value::Null));
+    }
+
+    // A block line that joins nothing is named on its pull request.
+    // §FS-revisions.8 item 7 §DF-pr-works-follow-the-newest-observation
+    for c in w.claims.iter().filter(|c| w.component.contains(&c.pr)) {
+        let d = format!("the block names {}, but {}", c.work, c.why);
+        let ev = evidence(Some(&c.record), c.object.as_ref(), json!("pull.json"));
+        push_gap(&mut gaps, gap(&c.pr, "claim_unrecognized", &d, ev));
     }
 
     // A line's editor needs a recorded or observed authored relation.

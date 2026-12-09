@@ -52,7 +52,8 @@ fn keep(env: &Env, args: &[&str]) {
 }
 
 /// Observes pull request `pr` as the forge reports it, its body the block of
-/// work `w`, and returns the keep's status.
+/// work `w`, under `--work w` as the wiring keeps it, and returns the keep's
+/// status. §FS-revisions.8 item 7
 fn observe_pr(
     env: &Env,
     pr: &str,
@@ -70,7 +71,16 @@ fn observe_pr(
     });
     let pull = env.dir.join("pull.json");
     fs::write(&pull, v.to_string()).unwrap();
-    let args = ["--json", "keep", "--scope", "demo", pr, "--from-json"];
+    let args = [
+        "--json",
+        "keep",
+        "--scope",
+        "demo",
+        pr,
+        "--work",
+        w,
+        "--from-json",
+    ];
     let r = env.histor(&[&args[..], &[pull.to_str().unwrap()]].concat());
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
     r.json()["status"].as_str().unwrap().to_string()

@@ -405,31 +405,35 @@ fn identity(
 }
 
 /// The newest record of the same kind whose body carries this identity, or,
-/// for a call adding no details, holds an item of each of `items`' identities.
-/// §FS-keep.4 §FS-keep.9 item 1
+/// for a call adding no details, holds an item of each of `items`' identities;
+/// none when a record newer than it observes one of the pull requests
+/// `observes` names, so a repeat of an older observation appends.
+/// §FS-keep.4 §FS-keep.9 item 1 §DF-pr-works-follow-the-newest-observation
 fn repeat(
     txn: &Txn<'_>,
     kind: Kind,
     id: &str,
     items: Option<&[String]>,
+    observes: &BTreeSet<&str>,
 ) -> Result<Option<RecordId>, Error> {
-    txn.find(|_, r| {
-        r.kind == kind
-            && r.body.as_ref().is_some_and(|b| {
-                txn.read_object(b)
-                    .ok()
-                    .and_then(|bytes| canonical::parse(&bytes).ok())
-                    .is_some_and(|v| {
-                        let held = |i: &String| {
-                            v["details"]["items"]
-                                .as_array()
-                                .is_some_and(|rows| rows.iter().any(|r| r["identity"] == **i))
-                        };
-                        v["details"]["identity"] == id
-                            || items.is_some_and(|items| items.iter().all(held))
-                    })
-            })
-    })
+    let mut matched = false;
+    let found = txn.find(|_, r| {
+        let wanted = r.kind == kind || !observes.is_empty();
+        let body = r.body.as_ref().filter(|_| wanted);
+        let Some(v) = body.and_then(|b| canonical::parse(&txn.read_object(b).ok()?).ok()) else {
+            return false;
+        };
+        let rows = v["details"]["items"].as_array();
+        let held = |i: &String| rows.is_some_and(|rows| rows.iter().any(|r| r["identity"] == **i));
+        matched = r.kind == kind
+            && (v["details"]["identity"] == id
+                || items.is_some_and(|items| items.iter().all(held)));
+        let target = |r: &Value| r["target"].as_str().is_some_and(|t| observes.contains(t));
+        let observed =
+            rows.is_some_and(|rows| rows.iter().any(|r| r["kind"] == "forge" && target(r)));
+        matched || observed
+    })?;
+    Ok(found.filter(|_| matched))
 }
 
 fn item_row(p: &Part, identity: &str) -> Value {
@@ -564,7 +568,15 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         let identity = identity(store, &req, &policy, parts, &req.details)?;
         let alone = (req.details.is_empty() && !item_ids.is_empty()).then_some(item_ids.as_slice());
         if req.reuse {
-            if let Some(id) = repeat(txn, req.kind, &identity, alone)? {
+            // A pull request's observation repeats only its newest one.
+            // §FS-keep.4 §DF-pr-works-follow-the-newest-observation
+            let observes: BTreeSet<&str> = req
+                .parts
+                .iter()
+                .filter(|p| p.details.get("kind") == Some(&json!("forge")))
+                .map(|p| p.target.as_str())
+                .collect();
+            if let Some(id) = repeat(txn, req.kind, &identity, alone, &observes)? {
                 // A repeat's receipt answers the same inventory, so it is
                 // checked the same. §FS-workspace.2 item 2
                 if let Some(stable) = &req.stable {

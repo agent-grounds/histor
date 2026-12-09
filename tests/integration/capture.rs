@@ -1928,9 +1928,9 @@ fn a_pull_requests_node_names_its_title() {
 }
 
 /// §FS-revisions.7 (squash row), §FS-revisions.8 item 5, §FS-trace.7 item 1: a kept
-/// pull request's block joins it `part-of` each work, basis `observed`, so the
-/// squash commit it lands reaches the work and the PR block lists it; an id in
-/// prose outside the block joins nothing.
+/// pull request's block joins it `part-of` each work its held head ties to it,
+/// basis `observed`, so the squash commit it lands reaches the work and the PR
+/// block lists it; an id in prose outside the block joins nothing.
 #[test]
 fn a_kept_pull_requests_block_joins_its_squash_commit_to_the_work() {
     if !has_git() {
@@ -1952,6 +1952,19 @@ fn a_kept_pull_requests_block_joins_its_squash_commit_to_the_work() {
         .out()
         .trim()
         .to_string();
+    // The branch's head carries the work's trailer and is held, which ties
+    // the block's line to the pull request. §FS-revisions.8 item 7
+    let dir = app.to_str().unwrap();
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    let f = commit(
+        &app,
+        "f.txt",
+        "squashed\n",
+        &format!("F\n\nHistor-Work: {w}"),
+    );
+    let r = keep(&env, &["--repo", dir, &format!("git:{f}")]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    git(&app, &["checkout", "-q", "main"]);
     let s = commit(&app, "f.txt", "squashed\n", "Squash feature (#7)");
     let prose = format!("histor:v1:{}", "d".repeat(32));
     let body = format!(
@@ -1959,7 +1972,7 @@ fn a_kept_pull_requests_block_joins_its_squash_commit_to_the_work() {
     );
     let pr = serde_json::json!({
         "number": 7, "state": "MERGED", "body": body, "baseRefName": "main",
-        "headRefName": "feature", "headRefOid": s, "mergeCommit": {"oid": s},
+        "headRefName": "feature", "headRefOid": f, "mergeCommit": {"oid": s},
     });
     let json = env.dir.join("pull.json");
     fs::write(&json, pr.to_string()).unwrap();
@@ -2042,9 +2055,14 @@ fn multi_work_pull_requests_do_not_merge_works_transitively() {
         });
         let json = env.dir.join(format!("pr{n}.json"));
         fs::write(&json, pr.to_string()).unwrap();
+        // Each work is declared, so the block's lines are tied to it.
+        // §FS-revisions.8 item 7
         let target = format!("pr:forge.example/acme/app#{n}");
-        let r = keep(&env, &[&target, "--from-json", json.to_str().unwrap()]);
-        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        for w in [a, b] {
+            let args = [&target, "--work", w, "--from-json", json.to_str().unwrap()];
+            let r = keep(&env, &args);
+            assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        }
     }
     let block = |q: &str| {
         let r = env.histor(&["trace", "--scope", "demo", q, "--format", "pr"]);
@@ -2118,7 +2136,8 @@ fn a_closed_pull_request_reads_as_no_landing_observed() {
         });
         fs::write(&json, v.to_string()).unwrap();
         let target = format!("pr:forge.example/acme/app#{n}");
-        let r = keep(&env, &[&target, "--from-json", json.to_str().unwrap()]);
+        let args = [&target, "--work", &w, "--from-json", json.to_str().unwrap()];
+        let r = keep(&env, &args);
         assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
     };
     let gaps = |w: &str| {

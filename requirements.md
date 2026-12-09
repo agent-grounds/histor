@@ -812,7 +812,12 @@ matches an existing observation appends nothing and answers `noop` with the
 existing receipt: its identity is an earlier record's, or it adds no details
 beyond its items and each item's identity is an item of one earlier record of
 the same kind, such as a root `keep --all` held beside others ([§FS-keep.9](requirements.md#9-the-capture-record)
-item 1). [§FS-append.3](requirements.md#3-idempotency)
+item 1). [§FS-append.3](requirements.md#3-idempotency) A pull request's
+observation matches only the newest record that observes that pull request:
+one equal to an older observation, after a newer one differed, as a
+description restored to its earlier text gives, is appended again, so the
+newest observation is always the forge's latest answer ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests)
+item 7). [§DF-pr-works-follow-the-newest-observation](docs/decisions/functional/pr-works-follow-the-newest-observation.md#df-pr-works-follow-the-newest-observation-a-pull-requests-works-follow-its-declarations-and-its-newest-block-never-an-older-one)
 
 ### 5. Strictness
 
@@ -1119,8 +1124,9 @@ its newest capture holds; an older capture's rows answer with `--at`.
 
 `missing_required`, `object_mismatch`, `erased`, `unsupported`,
 `review_absent`, `no_target`, `no_landing_observed`, `cause_unknown`,
-`work_unknown`, `work_unrecorded`, `editor_unavailable`,
-`retired_plan_unindexed_phase1`, `loss` and `code_unheld`. A new code is added here before code emits it.
+`work_unknown`, `work_unrecorded`, `claim_unrecognized`,
+`editor_unavailable`, `retired_plan_unindexed_phase1`, `loss` and
+`code_unheld`. A new code is added here before code emits it.
 
 ### 7. The PR block
 
@@ -1195,7 +1201,10 @@ Histor-Work: histor:v1:<32hex>
    pull request #7 `part-of` W1 and W2 and #8 `part-of` W2 and W3 never put
    W1 into W3's answer. A pull request's commits are `part-of` it
    ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 6), so the works of a query of the pull request
-   include every work one of its commits is `part-of`. A record's `work` array joins nothing by itself:
+   include every work one of its commits is `part-of`. The walk reads a pull
+   request's observed joins and commits from its newest observation only,
+   and a block line nothing else ties to the pull request joins nothing
+   ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 7). A record's `work` array joins nothing by itself:
    one keep record may hold many works ([§FS-keep.4](requirements.md#4-one-call-one-record)).
    A `rewrites` relation enters its work only from the work's side: a work
    that rewrote an entity the query reaches before any work is a node of the
@@ -1351,7 +1360,11 @@ Histor-Work: histor:v1:<32hex>
    row the lines alone would give.
    [§DF-line-blame-runs](docs/decisions/functional/line-blame-runs.md#df-line-blame-runs-a-line-answer-maps-each-run-of-lines-to-its-revision)
    `work_unrecorded`: a work of the answer that no reached record names in
-   its `work` array (item 6), with the work as subject.
+   its `work` array (item 6), with the work as subject;
+   `claim_unrecognized`: a pull request of the component whose newest
+   observation's block names a work it does not join ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests)
+   item 7), with the pull request as subject, the record as evidence and a
+   detail naming the work and why.
    `code_unheld`: in a recovery tree's manifest only, a code id `BUILD.json`
    lists that no reached record holds and no `repo/` contains ([§FS-restore.5](requirements.md#5-missing-bytes)).
 8. **Status.** `no_record` when the answer reaches no retained record,
@@ -2537,6 +2550,8 @@ delta without commits, so its bundle is cut at the base's parents instead.
    or a work id outside the block, joins nothing. A merge commit the
    observation `lands` thereby reaches those works, as the squash row of
    [§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) requires. [§DF-pr-joins](docs/decisions/functional/pr-joins.md#df-pr-joins-a-kept-pull-requests-block-joins-it-to-its-works)
+   A join stands only while the newest observation's block names it and
+   something besides the block ties its work to the pull request (item 7).
 6. Keeping a pull request also records each of its commits `part-of` it,
    with basis `observed` and locator `pull.json`: the commit its `headRefOid`
    names, and in the checkout [§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) item 1 reads, when it has that
@@ -2548,6 +2563,22 @@ delta without commits, so its bundle is cut at the base's parents instead.
    the answer about the pull request that carries it. Without the head in
    the checkout only the head commit is related.
    [§DF-pr-commits-are-part-of-it](docs/decisions/functional/pr-commits-are-part-of-it.md#df-pr-commits-are-part-of-it-a-pull-requests-commits-are-part-of-it-so-its-answer-names-every-work-behind-them)
+7. A pull request's observed relations are its newest observation's: the
+   `part-of` relations a record observing the pull request holds with basis
+   `observed` and locator `pull.json`, its block's joins and its commits
+   (items 5-6), count only when the newest record of the cut that observes
+   the pull request holds them too. A later observation whose block drops a
+   line, or whose head moved, thereby takes the older join away; a declared
+   `--work` join stays. A line of the newest block joins its work only when
+   some record of the scope names the work in its `work` array and
+   something besides the block ties the work to the pull request: a declared
+   join, or a commit `part-of` both. A line that fails joins nothing: trace
+   reports it as the gap `claim_unrecognized`, with the pull request as
+   subject and the work and the reason as detail, and the block of
+   [§FS-trace.7](requirements.md#7-the-pr-block) does not print the work, so splicing that block and keeping
+   the pull request again clears the gap. An edited description can
+   therefore never add a work to a pull request, or keep one there, that
+   nothing else ties to it. [§DF-pr-works-follow-the-newest-observation](docs/decisions/functional/pr-works-follow-the-newest-observation.md#df-pr-works-follow-the-newest-observation-a-pull-requests-works-follow-its-declarations-and-its-newest-block-never-an-older-one)
 
 ## FS-workspace: a workspace is deleted only after its custody
 

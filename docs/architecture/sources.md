@@ -8,7 +8,7 @@ a reply line, the model that served it, and nothing else of any line
 | File | Holds | Realizes |
 |---|---|---|
 | `scope.rs` | The capture declarations of a scope file: origins, repositories, custodians, links and witness, and the effective `histor.policy.v1` object. | [§FS-scope-file.3](../../requirements.md#3-keys) [§FS-scope-file.1](../../requirements.md#1-location-and-effect) |
-| `capture.rs` | The one append of a keep or a begin: parts to one tree, the event body with its time-free identity, reuse of a repeat. | [§FS-keep.4](../../requirements.md#4-one-call-one-record) [§FS-keep.9](../../requirements.md#9-the-capture-record) |
+| `capture.rs` | The one append of a keep or a begin: parts to one tree, the event body with its time-free identity, reuse of a repeat, which for a pull request is only of its newest observation. | [§FS-keep.4](../../requirements.md#4-one-call-one-record) [§FS-keep.9](../../requirements.md#9-the-capture-record) |
 | `revisions.rs` | Git revisions as parts: role, review and `--supersedes`, the custodian base under `thin`, the bundle job, and the unheld observation under `warn`. | [§FS-revisions](../../requirements.md#fs-revisions-reviewed-produced-and-superseded-code-is-held) [§FS-keep.5](../../requirements.md#5-strictness) |
 | `rhei.rs` | Root inventory, accounting, recorded prompts and configs, and native archives. | [§FS-workspace.1](../../requirements.md#1-what-a-rhei-root-keeps) [§FS-keep.6](../../requirements.md#6-native-archives) |
 | `panta.rs` | A Panta member's own start records, the objects they name and its spawn records, from its project's `runtime/`, under `.panta/`. | [§FS-workspace.1](../../requirements.md#1-what-a-rhei-root-keeps) [§FS-sources.5](../../requirements.md#5-prompts) |

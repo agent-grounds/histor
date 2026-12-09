@@ -10,6 +10,7 @@ mod append;
 mod attempts;
 mod audit;
 mod capture;
+mod claims;
 mod common;
 mod fixture;
 mod heads;
