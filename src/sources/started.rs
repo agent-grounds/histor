@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::capture::File;
 use super::panta;
-use super::rhei::{id_of, is_invocation, sorted_dir};
+use super::rhei::{id_of, is_invocation, read_record, sorted_dir};
 
 /// One agent start record.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -72,18 +72,21 @@ fn owns(start: &Value, record: &Value) -> bool {
 /// The start record of the invocation the record `invocation`, relative to
 /// `root`, names by its `invocation_id`, read from disk: the first
 /// `*.start.json` of `root`'s runs with that `invocation_id` that is the
-/// record's own. §DF-record-names-its-own-start-record
+/// record's own, each record read as the root's walk holds it, through no
+/// symbolic link and never from a FIFO. §DF-record-names-its-own-start-record
+/// §FS-sources.1 §DF-record-read-as-held
 pub fn of(root: &Path, invocation: &str) -> Option<Start> {
-    let record: Value = serde_json::from_slice(&fs::read(root.join(invocation)).ok()?).ok()?;
+    let record: Value = serde_json::from_slice(&read_record(&root.join(invocation))?).ok()?;
     let id = id_of(&record["invocation_id"])?;
     for dir in runs(root) {
-        for run in sorted_dir(&dir) {
+        let real = |e: &fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir());
+        for run in sorted_dir(&dir).into_iter().filter(real) {
             for e in sorted_dir(&run.path()) {
                 let name = e.file_name();
                 if !name.to_string_lossy().ends_with(".start.json") {
                     continue;
                 }
-                let Ok(bytes) = fs::read(e.path()) else {
+                let Some(bytes) = read_record(&e.path()) else {
                     continue;
                 };
                 let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {

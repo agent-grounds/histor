@@ -6,8 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -290,6 +291,25 @@ pub(super) fn harness(v: &Value) -> Option<&str> {
     id_of(&v["agent_family"]).or(id_of(&v["agent"]))
 }
 
+/// The bytes of the root's record at `path` as the root's walk holds it: a
+/// regular file's, read through no symbolic link and never blocking, and
+/// none for a link, which is no JSON object, or for anything else, as a
+/// FIFO, which is never opened. §FS-sources.1 §FS-workspace.1
+/// §DF-record-read-as-held
+pub fn read_record(path: &Path) -> Option<Vec<u8>> {
+    let mut f = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
 /// The sessions a root's accounting names, from
 /// `runtime/accounting/invocations/*.json`: the harness, `cli_session.id` and
 /// an absolute `cli_session.store_path`. The harness is `agent_family`, or `agent` in a
@@ -306,7 +326,8 @@ pub fn accounting_sessions(root: &Path) -> Vec<Session> {
         if !name.as_bytes().ends_with(b".json") {
             continue;
         }
-        let Ok(bytes) = fs::read(e.path()) else {
+        // Only a record the root holds as a file names a session. §FS-sources.1
+        let Some(bytes) = read_record(&e.path()) else {
             continue;
         };
         let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {

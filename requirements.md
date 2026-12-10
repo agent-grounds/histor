@@ -3108,6 +3108,14 @@ an empty component ([§FS-identifiers.2](requirements.md#2-parsing)). [§DF-empt
 An invocation record that is not a JSON object establishes no run, task,
 session or model row; it is reported instead ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 4, [§FS-sources.5](requirements.md#5-prompts)
 item 3). [§DF-unreadable-invocation-is-reported](docs/decisions/functional/unreadable-invocation-is-reported.md#df-unreadable-invocation-is-reported-an-invocation-record-histor-cannot-read-is-reported-never-skipped)
+A root's invocation and start records are read as its walk holds them
+([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)), through no symbolic link, whichever of histor's sources reads
+them: a record standing as a link is held as that link, which is no JSON
+object, and one that is neither a regular file nor a link, as a FIFO, is a
+`special-file` omission and is never opened. Neither names a session, and
+neither can hold a keep up, as a transcript that is not a regular file
+cannot ([§DF-special-transcript-is-not-opened](docs/decisions/functional/special-transcript-is-not-opened.md#df-special-transcript-is-not-opened-a-transcript-that-is-not-a-regular-file-is-never-opened)).
+[§DF-record-read-as-held](docs/decisions/functional/record-read-as-held.md#df-record-read-as-held-a-roots-record-names-what-its-held-bytes-name)
 An agent spawn the root's own spawn records under `runtime/spawns/`, or a
 Panta member's under `.panta/runtime/spawns/` ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)), show ran,
 but that no invocation record answers, adds no task to the run; it is a

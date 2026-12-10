@@ -429,6 +429,75 @@ fn an_unreadable_invocation_record_is_reported() {
     );
 }
 
+/// §FS-sources.1 §DF-record-read-as-held: an invocation record is read as the root's
+/// walk holds it. One standing as a symbolic link is held as that link, no
+/// JSON object, so the session the file it leads to names is not the root's;
+/// one standing as a FIFO, an invocation or a start record, is a
+/// `special-file` omission, never opened, so `--all` finishes without a
+/// writer on it.
+#[test]
+fn a_linked_or_fifo_invocation_record_names_no_session_and_blocks_nothing() {
+    let env = Env::new("sessions-record-kinds");
+    let plans = env.dir.join("plans");
+    let transcript = env.dir.join("sessions/s-1.jsonl");
+    let root = rhei_root(&plans.join("p1"), "s-1", &transcript);
+    let inv = root.join("runtime/accounting/invocations");
+    let elsewhere = env.dir.join("elsewhere");
+    let other = elsewhere.join("s-2.jsonl");
+    write(&other, b"{\"sessionId\":\"s-2\"}\n");
+    let rec = format!(
+        r#"{{"agent":"codex","cli_session":{{"id":"s-2","store_path":"{}"}}}}"#,
+        other.display()
+    );
+    write(&elsewhere.join("i2.json"), rec.as_bytes());
+    std::os::unix::fs::symlink(elsewhere.join("i2.json"), inv.join("i2.json")).unwrap();
+    let mkfifo = |p: &Path| {
+        let c = std::ffi::CString::new(p.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+    };
+    mkfifo(&inv.join("i3.json"));
+    // The session's start record is sought among its run's, the FIFO first.
+    mkfifo(&root.join("runtime/evidence/runs/r1/f.start.json"));
+    let own = format!(
+        r#"{{"agent":"claude-code","invocation_id":"v1","cli_session":{{"id":"s-1","store_path":"{}"}}}}"#,
+        transcript.display()
+    );
+    fs::write(inv.join("i1.json"), own).unwrap();
+    env.scope("demo", &[&plans], &[], &[]);
+    let run = |args: &[&str]| {
+        let mut child = env
+            .command(args)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > std::time::Duration::from_secs(30) {
+                child.kill().unwrap();
+                panic!("histor {args:?} blocked on a FIFO record");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(0), "{err}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let a = run(&["--json", "keep", "--all"]);
+    let targets: Vec<&str> = a["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["target"].as_str().unwrap())
+        .collect();
+    assert!(!targets.iter().any(|t| t.contains("s-2")), "{a}");
+    assert!(targets.iter().any(|t| t.ends_with("/s-1")), "{a}");
+    let held = tree(&env, "demo", a["record"].as_str().unwrap());
+    let link = held.iter().find(|e| e.0.ends_with("invocations/i2.json"));
+    assert_eq!(link.map(|e| e.1.as_str()), Some("symlink"), "{held:?}");
+}
+
 /// §FS-sources.2 §FS-sources.3 §FS-privacy.2 item 1
 /// §DF-relative-store-path-names-none: a relative `cli_session.store_path` is
 /// never joined to the working directory, so which bytes a session holds
