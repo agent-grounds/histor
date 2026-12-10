@@ -2172,8 +2172,9 @@ fn a_line_query_blames_a_checkout_the_scope_does_not_enroll() {
 
 /// A thin bundle's prerequisite that a self-contained bundle of the same
 /// revision carries resolves from that bundle: restore needs no code base,
-/// applies both bundles and reports no gap. §FS-restore.5 §FS-restore.1
-/// item 3 §DF-bundle-carries
+/// applies both bundles and reports no gap, and verify reports no dependency
+/// on it. §FS-restore.5 §FS-restore.1 item 3 §FS-verify.2 item 3
+/// §DF-bundle-carries
 #[test]
 fn a_prerequisite_another_held_bundle_carries_needs_no_code_base() {
     use crate::fixture::{commit, git as fgit, has_git, repo};
@@ -2238,6 +2239,19 @@ fn a_prerequisite_another_held_bundle_carries_needs_no_code_base() {
         &["cat-file", "-e", &format!("{base}^{{commit}}")],
     );
     fgit(&restored, &["cat-file", "-e", &format!("{f}^{{commit}}")]);
+
+    // Verify reads the base as restore does: no external dependency, and a
+    // code base that lacks it is not missing it. §FS-verify.2 item 3
+    let r = env.histor(&["--json", "verify", "--scope", "demo"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.json()["findings"], json!([]), "{}", r.json());
+    let empty = env.dir.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    fgit(&empty, &["init", "-q"]);
+    let cb = empty.to_str().unwrap();
+    let r = env.histor(&["--json", "verify", "--scope", "demo", "--code-base", cb]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.json()["status"], "ok", "{}", r.json());
 }
 
 /// §FS-witness.4: the verifier is pinned by absolute path, so the program

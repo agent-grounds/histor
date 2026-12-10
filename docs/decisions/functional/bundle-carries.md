@@ -14,7 +14,9 @@ revision of the component
 that bundle. A commit a held bundle carries, its tip or one in its item's
 `carries`, also supplies another bundle's prerequisite, so an older thin
 bundle of a revision later kept self-contained resolves without a code base.
-[§FS-restore.5](../../../requirements.md#5-missing-bytes)
+Verify reads a prerequisite the same way, so it never calls such a base an
+external dependency, nor `dependency_missing` from a code base that lacks it.
+[§FS-restore.5](../../../requirements.md#5-missing-bytes) [§FS-verify.2](../../../requirements.md#2-what-it-checks)
 [§FS-revisions.4](../../../requirements.md#4-bundles) [§FS-revisions.8](../../../requirements.md#8-links-in-commits-and-pull-requests) [§FS-trace.9](../../../requirements.md#9-what-the-walk-reads) [§FS-trace.10](../../../requirements.md#10-resolving-the-query) [§FS-restore.1](../../../requirements.md#1-forms)
 
 **Why.** Only a keep's target counted as held, so the non-tip commits of a

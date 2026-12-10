@@ -10,6 +10,8 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
 
+use serde_json::Value;
+
 use super::verify_reads::{decoded, header, json, tree, unread, Sound};
 use crate::git::bundle_header;
 use crate::git::cli as git;
@@ -101,12 +103,13 @@ pub fn check_objects(
 }
 
 /// Bundle prerequisites, and commits held at zero distance, whose own oid is
-/// the prerequisite of their repository as restore reads it: a tip of another
-/// retained bundle, or a commit in a supplied `--code-base`; without one they
-/// are unchecked. A bundle's header is read without its pack, and a bundle
-/// entry with none within the bound restore reads one by is invalid, since
-/// restore could not place it. §FS-verify.2 item 3 §FS-verify.3
-/// §FS-restore.5 §FS-revisions.5
+/// the prerequisite of their repository as restore reads it: supplied by
+/// another retained bundle, as its tip or a commit its item lists in
+/// `carries` below that tip, or by a commit in a supplied `--code-base`;
+/// without one they are unchecked. A bundle's header is read without its
+/// pack, and a bundle entry with none within the bound restore reads one by
+/// is invalid, since restore could not place it. §FS-verify.2 item 3
+/// §FS-verify.3 §FS-restore.5 §FS-revisions.5 §DF-bundle-carries
 pub fn check_bundles(
     vault: &Vault,
     cut: &[(RecordId, Record)],
@@ -116,12 +119,17 @@ pub fn check_bundles(
 ) -> Result<(), Error> {
     let mut bundles = Vec::new();
     let mut zero = Vec::new();
+    let mut carried: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (id, r) in cut {
+        let body = json(vault, sound, r.body.as_ref())?;
         zero.extend(
-            held_at_zero(vault, sound, r)?
+            held_at_zero(body.as_ref())
                 .into_iter()
                 .map(|dep| (id.clone(), dep)),
         );
+        for (tip, below) in item_carries(body.as_ref()) {
+            carried.entry(tip).or_default().extend(below);
+        }
         let Some(t) = tree(vault, sound, r.tree.as_ref())? else {
             continue;
         };
@@ -143,9 +151,13 @@ pub fn check_bundles(
             }
         }
     }
+    // A held bundle supplies its tips and what its keep listed as carried
+    // below them. §DF-bundle-carries
     let tips: BTreeSet<String> = bundles
         .iter()
-        .flat_map(|(_, _, h)| h.refs.iter().map(|(o, _)| o.clone()))
+        .flat_map(|(_, _, h)| h.refs.iter().map(|(o, _)| o))
+        .flat_map(|o| std::iter::once(o).chain(carried.get(o).into_iter().flatten()))
+        .cloned()
         .collect();
     let prerequisites = bundles
         .iter()
@@ -189,22 +201,39 @@ pub fn check_bundles(
 /// item whose base is its own target has no bundle, so its commit is a
 /// prerequisite like a bundle base. Read from the record's body when its
 /// check passed. §FS-revisions.5 §FS-restore.5
-fn held_at_zero(vault: &Vault, sound: &Sound, r: &Record) -> Result<Vec<(String, String)>, Error> {
-    let Some(body) = json(vault, sound, r.body.as_ref())? else {
-        return Ok(Vec::new());
-    };
-    Ok(body["details"]["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|i| i["kind"] == "git" && i["target"].is_string() && i["base"] == i["target"])
+fn held_at_zero(body: Option<&Value>) -> Vec<(String, String)> {
+    git_items(body)
+        .filter(|i| i["target"].is_string() && i["base"] == i["target"])
         .filter_map(|i| {
             Some((
                 i["format"].as_str()?.to_string(),
                 i["oid"].as_str()?.to_string(),
             ))
         })
-        .collect())
+        .collect()
+}
+
+/// Each git item's tip oid and the oids its `carries` lists below it, from a
+/// record's body when its check passed. §FS-revisions.4 item 5
+/// §DF-bundle-carries
+fn item_carries(body: Option<&Value>) -> Vec<(String, Vec<String>)> {
+    git_items(body)
+        .filter_map(|i| {
+            let below = i["carries"].as_array()?.iter().filter_map(|c| {
+                let oid = c.as_str()?.rsplit(':').next()?;
+                Some(oid.to_string())
+            });
+            Some((i["oid"].as_str()?.to_string(), below.collect()))
+        })
+        .collect()
+}
+
+/// The git items of a body's `details.items`.
+fn git_items(body: Option<&Value>) -> impl Iterator<Item = &Value> {
+    body.and_then(|b| b["details"]["items"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|i| i["kind"] == "git")
 }
 
 /// Archives: the installed native verifier, run as keep runs it on a private

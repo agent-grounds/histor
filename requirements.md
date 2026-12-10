@@ -1883,7 +1883,12 @@ cache, the index included. Its answer is a pure function of local bytes.
    dependencies against each supplied `--code-base`. A commit held at zero
    distance is a dependency too: its own oid is a prerequisite of its
    repo-key as restore reads it ([§FS-restore.5](requirements.md#5-missing-bytes)), so it is
-   checked like a bundle base. With a selector, the
+   checked like a bundle base. A prerequisite another held bundle supplies,
+   as its tip or as a commit its item lists in `carries` below that tip, is
+   no dependency at all, as restore resolves it without a code base: it is
+   neither `external_dependency_unchecked` nor, whatever `--code-base` holds,
+   `dependency_missing`.
+   [§DF-bundle-carries](docs/decisions/functional/bundle-carries.md#df-bundle-carries-a-bundle-holds-every-commit-it-carries) With a selector, the
    object checks cover that entity's closure only: the objects of every
    record `log` lists for it ([§FS-log.1](requirements.md#1-selection)) and of every record the walk trace and
    restore make for it reaches ([§FS-trace.9](requirements.md#9-what-the-walk-reads) items 1-2, [§FS-trace.10](requirements.md#10-resolving-the-query)), so a selector
