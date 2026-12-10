@@ -578,6 +578,90 @@ fn the_native_verifier_sees_exactly_the_held_bytes() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// Whether process `pid` waits on a file lock another process holds.
+fn waits_on_a_lock(pid: u32) -> bool {
+    let waiting = format!(" {pid} ");
+    fs::read_to_string("/proc/locks")
+        .unwrap()
+        .lines()
+        .any(|l| l.contains("->") && l.contains(&waiting))
+}
+
+/// §FS-keep.6 item 2 §FS-append.2 item 1: the verifier's copy is staged and
+/// verified under the vault's lock. A keep that comes while the verifier
+/// runs waits for the lock rather than reclaiming the copy from `tmp/`, so
+/// the sound archive is recorded `verified`, never `unsupported` for a copy
+/// another writer removed.
+#[test]
+fn a_keep_beside_an_archive_verification_waits_for_it() {
+    if !Path::new("/proc/locks").is_file() {
+        return;
+    }
+    let (env, _plans, root) = setup("archive-race");
+    let tar = env.dir.join("run-1.tar");
+    fs::write(&tar, ustar(&[("manifest.json", Some(b"{}\n"))])).unwrap();
+    let (started, go) = (env.dir.join("started"), env.dir.join("go"));
+    let bin = env.dir.join("slow-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\n: > '{started}'\nwhile [ ! -e '{go}' ]; do sleep 0.01; done\n\
+         [ -f \"$2\" ] && exit 0\n\
+         echo '{{\"findings\":[{{\"reason_code\":\"archive_unreadable\"}}]}}'; exit 1\n",
+        started = started.display(),
+        go = go.display(),
+    );
+    crate::common::executable(&bin.join("rhei"), &script);
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let digest = "c".repeat(64);
+    let t = tar.to_str().unwrap();
+    let args = [
+        "--json",
+        "keep",
+        "--archive",
+        t,
+        "--run",
+        "run-1",
+        "--digest",
+        &digest,
+    ];
+    let piped = |args: &[&str]| {
+        let mut c = env.command(args);
+        c.env("PATH", &path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        c.spawn().unwrap()
+    };
+    let mut archive = piped(&args);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !started.exists() {
+        assert!(archive.try_wait().unwrap().is_none(), "exited unverified");
+        assert!(Instant::now() < deadline, "the verifier never started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut other = piped(&["--json", "keep", root.to_str().unwrap()]);
+    while other.try_wait().unwrap().is_none() && !waits_on_a_lock(other.id()) {
+        assert!(
+            Instant::now() < deadline,
+            "the other keep neither ran nor waited"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    fs::write(&go, b"").unwrap();
+    let done = |c: std::process::Child| {
+        let out = c.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(0), "{err}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let v = done(archive);
+    assert_eq!(done(other)["status"], "held");
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    assert_eq!(b["details"]["items"][0]["native"], "verified", "{b}");
+    let tmp = env.vault("demo").join("tmp");
+    let left: Vec<_> = fs::read_dir(&tmp).unwrap().flatten().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// §FS-verify.2 item 3 §FS-verify.3: verify runs the installed native
 /// verifier on each held archive with its recorded digest. A rejection is
 /// `native_verify_failed` naming the archive; an accepting verifier adds no

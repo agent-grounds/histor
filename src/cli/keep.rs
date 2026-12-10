@@ -979,11 +979,14 @@ fn archive(g: &Global, a: &Args) -> Result<Outcome, ErrorEnv> {
 }
 
 /// Runs the native verifier on a private copy of the bytes held, staged in
-/// the vault's `tmp/` under the tar's own name. §FS-keep.6 item 2
+/// the vault's `tmp/` under the tar's own name and under the vault's lock, as
+/// every staging is, so a writer that comes meanwhile waits rather than
+/// reclaiming the copy. §FS-keep.6 item 2 §FS-append.2 item 1
 fn verify_held(w: &Writer, tar: &Path, bytes: &[u8], digest: &str) -> Result<Native, ErrorEnv> {
     let name = tar.file_name().unwrap_or("archive.tar".as_ref());
-    rhei::verify_staged(&w.store.vault.tmp(), name, bytes, digest)
-        .map_err(|e| ErrorEnv::from_store(OP, e))
+    let vault = &w.store.vault;
+    let _lock = store::lock::exclusive(vault).map_err(|e| ErrorEnv::from_store(OP, e))?;
+    rhei::verify_staged(&vault.tmp(), name, bytes, digest).map_err(|e| ErrorEnv::from_store(OP, e))
 }
 
 /// The authorized locator counts of `--all --dry-run`, one row per

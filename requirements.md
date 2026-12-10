@@ -894,7 +894,11 @@ erased one is ([§FS-erase.3](requirements.md#3-rules) item 2).
    the tar's own hash fails that way. The verifier reads a private copy of the
    bytes histor read and holds, staged in the vault's `tmp/` and removed
    afterwards, never the live path: a tar swapped on disk meanwhile cannot be
-   the one verified while the original is recorded as verified.
+   the one verified while the original is recorded as verified. The copy is
+   staged and verified under the vault's lock, as every staging is
+   ([§FS-append.2](requirements.md#2-crashes) item 1), so a writer that comes meanwhile waits rather than
+   reclaiming the copy, and a sound archive is never recorded `unsupported`
+   because another keep ran beside it.
 3. Evidence the installed native verifier does not support becomes
    `unsupported` coverage, never a failed keep.
 4. The verification state, `verified` or `unsupported`, is part of the
