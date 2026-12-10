@@ -474,7 +474,11 @@ checkpoint ([§FS-witness.4](requirements.md#4-verifying)).
 `{schema, operation, exit_code, code, detail, candidates}`, on stderr, in
 canonical JSON whatever `--format` says. `operation` is the verb's name, as in
 [§FS-output.3](requirements.md#3-historresultv1) item 1: a step a verb takes on
-another's terms, such as begin's keep on exit, still fails as that verb. `candidates` lists authorized typed
+another's terms, such as begin's keep on exit, still fails as that verb. A
+command line histor cannot parse fails as the verb it selects, its first
+argument that is neither an option nor a global option's value, so
+`histor --scope show log --limit x` fails as `log`, never as `show`; one that
+selects no verb fails as `histor`. `candidates` lists authorized typed
 selectors for an ambiguous or malformed selector, the authorized scope names
 when the ambiguity is between scopes ([§FS-identifiers.7](requirements.md#7-ambiguity-and-absence)), and is empty
 otherwise: a refusal that is not about the selector, such as `scope_forbidden`

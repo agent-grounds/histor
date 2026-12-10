@@ -26,7 +26,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 
-use clap::{ColorChoice, Parser, Subcommand, ValueEnum};
+use clap::{ColorChoice, CommandFactory, Parser, Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
 use crate::model::ids::{match_prefix, Match, ObjectId, RecordId};
@@ -153,12 +153,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Cli, Outcome> 
         if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
             return Outcome::answer(e.render().to_string().into_bytes());
         }
-        let op = args
-            .iter()
-            .skip(1)
-            .filter_map(|a| a.to_str())
-            .find(|a| VERBS.contains(a))
-            .unwrap_or("histor");
+        let op = selected_verb(&args);
         // §FS-output.5: the detail says what is needed, so it is clap's whole
         // first paragraph on one line: the missing argument names or the
         // possible values follow the line that announces them.
@@ -177,6 +172,32 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Cli, Outcome> 
         };
         Outcome::refuse(ErrorEnv::new(op, "usage", detail))
     })
+}
+
+/// The verb a command line selects: its first argument that is neither an
+/// option nor the value of a global option that takes one, or `histor` when
+/// that is no verb, so a scope named `show` never names the operation.
+/// §FS-output.5
+fn selected_verb(args: &[OsString]) -> &'static str {
+    use std::os::unix::ffi::OsStrExt;
+    let cli = Cli::command();
+    let valued: Vec<String> = cli
+        .get_arguments()
+        .filter(|a| a.get_action().takes_values())
+        .filter_map(|a| a.get_long().map(|l| format!("--{l}")))
+        .collect();
+    let mut rest = args.iter().skip(1);
+    while let Some(a) = rest.next() {
+        if valued.iter().any(|v| a.as_os_str() == v.as_str()) {
+            rest.next();
+        } else if !a.as_bytes().starts_with(b"-") {
+            return VERBS
+                .into_iter()
+                .find(|v| a.as_os_str() == *v)
+                .unwrap_or("histor");
+        }
+    }
+    "histor"
 }
 
 /// Resolves the global options and runs the selected verb.

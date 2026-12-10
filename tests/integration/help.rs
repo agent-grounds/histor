@@ -1,5 +1,6 @@
 //! `histor --help` and each verb's help (§FS-cli.8): every verb, hook,
-//! argument and option has a line, and no line names a spec point.
+//! argument and option has a line, and no line names a spec point; and the
+//! verb a command line histor cannot parse fails as (§FS-output.5).
 
 use crate::common::Env;
 
@@ -108,4 +109,23 @@ fn help_says_what_a_verb_does_and_what_an_option_needs() {
         keep_on_exit.contains("needs a command and `--rhei`"),
         "{keep_on_exit}"
     );
+}
+
+/// §FS-output.5: a command line histor cannot parse fails as the verb it
+/// selects, never as a global option's value that spells another verb, and
+/// as `histor` when it selects none.
+#[test]
+fn a_usage_refusal_names_the_verb_not_an_option_value() {
+    let env = Env::new("usage-verb");
+    env.init("show");
+    for (args, verb) in [
+        (&["--scope", "show", "log", "--limit", "x"][..], "log"),
+        (&["--store", "init", "show"][..], "show"),
+        (&["--format", "json", "--scope", "trace"][..], "histor"),
+    ] {
+        let r = env.histor(args);
+        let e = r.error();
+        assert_eq!((r.code, e["code"].as_str()), (2, Some("usage")), "{args:?}");
+        assert_eq!(e["operation"], verb, "{args:?}: {e}");
+    }
 }
