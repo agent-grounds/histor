@@ -5,6 +5,7 @@
 //! §FS-workspace.2 §AR-sources
 
 use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::PermissionsExt;
@@ -74,10 +75,13 @@ pub struct Boundary {
 /// limits git to the boundary, and the prefix to strip from git's paths.
 struct Place {
     top: PathBuf,
-    spec: String,
+    spec: OsString,
     prefix: Vec<u8>,
 }
 
+/// The boundary's path below the top level goes to git literally, its own
+/// bytes, so no name, one starting with `:`, holding a glob character or not
+/// UTF-8, makes git list other files or none. §FS-workspace.2 item 1
 fn place(dir: &Path) -> Result<Place, Error> {
     let top = git::revision::toplevel(dir).map_err(|d| Error::new("io_failed", d))?;
     let rel_dir = dir
@@ -85,16 +89,24 @@ fn place(dir: &Path) -> Result<Place, Error> {
         .unwrap_or(Path::new(""))
         .to_path_buf();
     let (spec, prefix) = if rel_dir.as_os_str().is_empty() {
-        (".".to_string(), Vec::new())
+        (OsString::from("."), Vec::new())
     } else {
         let mut p = rel_dir.as_os_str().as_bytes().to_vec();
+        let spec = [b":(literal)".as_slice(), &p].concat();
         p.push(b'/');
-        (rel_dir.to_string_lossy().to_string(), p)
+        (OsString::from_vec(spec), p)
     };
     Ok(Place { top, spec, prefix })
 }
 
 impl Place {
+    /// `git -C top args... -- <the boundary>`.
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
+        let mut all: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        all.extend([OsStr::new("--"), &self.spec]);
+        git::cli::run_os(&self.top, &all).map_err(|d| Error::new("io_failed", d))
+    }
+
     fn rel(&self, path: &[u8]) -> Vec<u8> {
         path.strip_prefix(self.prefix.as_slice())
             .unwrap_or(path)
@@ -301,20 +313,14 @@ fn walk(b: &mut Boundary, path: &Path, rel: Vec<u8>, cacheable: bool) -> Result<
 /// leaves alone.
 fn uncommitted(b: &mut Boundary, at: &Place) -> Result<Listed, Error> {
     let (mut ignored, mut listed) = (HashSet::new(), HashSet::new());
-    let raw = git::cli::run(
-        &at.top,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--no-renames",
-            "--untracked-files=all",
-            "--ignored=matching",
-            "--",
-            &at.spec,
-        ],
-    )
-    .map_err(|d| Error::new("io_failed", d))?;
+    let raw = at.git(&[
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--ignored=matching",
+    ])?;
     for entry in raw.split(|c| *c == 0).filter(|e| e.len() > 3) {
         let (xy, path) = (&entry[..2], &entry[3..]);
         let dir_entry = path.ends_with(b"/");
@@ -349,8 +355,7 @@ type Listed = (HashSet<PathBuf>, HashSet<PathBuf>);
 /// §DF-dispose-reads-flagged-files
 fn flagged(b: &mut Boundary, at: &Place, listed: &HashSet<PathBuf>) -> Result<(), Error> {
     let io = |d: String| Error::new("io_failed", d);
-    let args = ["ls-files", "-z", "-v", "-s", "--", &at.spec];
-    let raw = git::cli::run(&at.top, &args).map_err(io)?;
+    let raw = at.git(&["ls-files", "-z", "-v", "-s"])?;
     let mut same: Vec<(PathBuf, Vec<u8>, bool, String)> = Vec::new();
     for entry in raw.split(|c| *c == 0) {
         // `<tag> <mode> <oid> <stage>\t<path>`; a lowercase tag is
@@ -453,10 +458,8 @@ fn empty_dirs(b: &mut Boundary, at: &Place, ignored: &HashSet<PathBuf>) -> Resul
         "--others",
         "--directory",
         "--exclude-standard",
-        "--",
-        &at.spec,
     ];
-    let raw = git::cli::run(&at.top, &args).map_err(|d| Error::new("io_failed", d))?;
+    let raw = at.git(&args)?;
     for path in raw.split(|c| *c == 0) {
         let Some(path) = path.strip_suffix(b"/") else {
             continue;
@@ -555,7 +558,7 @@ fn special_files(
 /// remove` refuses unless forced. §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories
 fn submodules(b: &Boundary, at: &Place) -> Result<(), Error> {
     let io = |d: String| Error::new("io_failed", d);
-    let raw = git::cli::run(&at.top, &["ls-files", "-s", "-z", "--", &at.spec]).map_err(io)?;
+    let raw = at.git(&["ls-files", "-s", "-z"])?;
     for entry in raw.split(|c| *c == 0).filter(|e| e.starts_with(b"160000 ")) {
         let Some(tab) = entry.iter().position(|c| *c == b'\t') else {
             continue;
@@ -602,10 +605,8 @@ fn deleted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
         "--no-renames",
         "--diff-filter=D",
         "HEAD",
-        "--",
-        &at.spec,
     ];
-    let raw = git::cli::run(&at.top, &args).map_err(|d| Error::new("io_failed", d))?;
+    let raw = at.git(&args)?;
     for path in raw.split(|c| *c == 0).filter(|p| !p.is_empty()) {
         let abs = at.top.join(std::ffi::OsStr::from_bytes(path));
         let rel = at.rel(path);

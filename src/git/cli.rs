@@ -4,6 +4,7 @@
 //! configuration: the comment string a hook must read as that git does.
 //! §AR-git §FS-trace.8 §DF-blame-defaults §DF-hook-comment-string
 
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -30,6 +31,16 @@ fn command(dir: &Path) -> Command {
     {
         cmd.env_remove(v);
     }
+    // A pathspec means what histor wrote: no caller's switch turns its
+    // magic off or its matching glob or caseless. §FS-workspace.2 item 1
+    for v in [
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_GLOB_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
+    ] {
+        cmd.env_remove(v);
+    }
     cmd
 }
 
@@ -46,8 +57,9 @@ const REPOSITORY: [&str; 8] = [
     "GIT_PREFIX",
 ];
 
-fn finish(args: &[&str], out: std::process::Output) -> Result<Vec<u8>, String> {
+fn finish<S: AsRef<OsStr>>(args: &[S], out: std::process::Output) -> Result<Vec<u8>, String> {
     if !out.status.success() {
+        let args: Vec<_> = args.iter().map(|a| a.as_ref().to_string_lossy()).collect();
         return Err(format!(
             "git {} failed: {}",
             args.join(" "),
@@ -60,6 +72,11 @@ fn finish(args: &[&str], out: std::process::Output) -> Result<Vec<u8>, String> {
 /// Runs `git -C dir args...` in the controlled environment and returns its
 /// stdout, or a detail naming the failure.
 pub fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    run_os(dir, args)
+}
+
+/// [`run`] with arguments that need not be UTF-8, such as a path.
+pub fn run_os<S: AsRef<OsStr>>(dir: &Path, args: &[S]) -> Result<Vec<u8>, String> {
     let out = command(dir)
         .args(args)
         .stdin(Stdio::null())

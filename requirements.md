@@ -2813,6 +2813,12 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
    ignored files are captured. Outside a git worktree a cache directory is
    known by its name alone. A secrets file ([§FS-privacy.3](requirements.md#3-what-histor-never-takes))
    goes in as a `secret` omission. [§DF-git-decides-authored](docs/decisions/functional/git-decides-authored.md#df-git-decides-authored-git-decides-what-a-disposal-holds)
+   A boundary below its worktree's top level (item 3) is named to git by its
+   own path taken literally, whatever its name holds, a leading `:`, a glob
+   character or bytes that are not UTF-8, and no pathspec variable of the
+   caller's environment, `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`,
+   `GIT_NOGLOB_PATHSPECS` or `GIT_ICASE_PATHSPECS`, changes what it matches:
+   git lists the boundary's own files, never a sibling's in their place.
    A skip-worktree or assume-unchanged bit decides nothing: git status never
    reads such a file, so the disposal compares its mode and bytes on disk with
    the index entry and holds it when they differ. An assume-unchanged file

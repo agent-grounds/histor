@@ -138,3 +138,68 @@ fn dispose_refuses_a_nested_repository_in_a_tracked_directory() {
     );
     assert_eq!(head(&env.vault("demo")), before, "nothing appended");
 }
+
+/// The paths a disposal held under its workspace target, relative to the
+/// boundary, sorted.
+fn held_files(env: &Env, r: &Run) -> Vec<String> {
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let record = r.json()["record"].as_str().unwrap().to_string();
+    let mut out: Vec<String> = crate::fixture::tree(env, "demo", &record)
+        .into_iter()
+        .filter(|(p, _, _)| p.starts_with("workspace:"))
+        .filter_map(|(p, _, _)| p.split_once('/').map(|(_, rel)| rel.to_string()))
+        .collect();
+    out.sort();
+    out
+}
+
+/// §FS-workspace.2 item 1: a boundary below the top level is named to git by
+/// its own path taken literally, so a name starting with `:` or not UTF-8,
+/// or a pathspec variable of the caller's environment, never makes the
+/// disposal hold a sibling's files in place of its own.
+#[test]
+fn a_subdirectory_disposal_holds_its_own_files_whatever_its_name() {
+    use std::os::unix::ffi::OsStrExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-literal");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let colon = app.join(":x");
+    let latin = app.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    for d in [&colon, &latin] {
+        fs::create_dir(d).unwrap();
+        fs::write(d.join("t.txt"), "tracked\n").unwrap();
+    }
+    fs::create_dir_all(app.join("x")).unwrap();
+    fs::write(app.join("x/o.txt"), "other\n").unwrap();
+    git(&app, &["add", "."]);
+    git(&app, &["commit", "-q", "-m", "dirs"]);
+    for d in [&colon, &latin] {
+        fs::write(d.join("t.txt"), "tracked, then edited\n").unwrap();
+        fs::write(d.join("u.txt"), "never committed\n").unwrap();
+    }
+    fs::write(app.join("x/s.txt"), "the sibling's\n").unwrap();
+    fs::create_dir(app.join("X")).unwrap();
+    fs::write(app.join("X/S.txt"), "another sibling's\n").unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+    let dispose = |dir: &Path, vars: &[(&str, &str)]| {
+        let mut cmd = env.command(&["--json", "keep", "--require-held", "--dispose"]);
+        let out = cmd.arg(dir).envs(vars.iter().copied()).output().unwrap();
+        Run {
+            code: out.status.code().unwrap_or(-1),
+            stdout: out.stdout,
+            stderr: out.stderr,
+        }
+    };
+    let own = ["t.txt", "u.txt"];
+    assert_eq!(held_files(&env, &dispose(&colon, &[])), own);
+    assert_eq!(held_files(&env, &dispose(&latin, &[])), own);
+    let literal = [("GIT_LITERAL_PATHSPECS", "1")];
+    assert_eq!(held_files(&env, &dispose(&colon, &literal)), own);
+    let caseless = [("GIT_ICASE_PATHSPECS", "1")];
+    assert_eq!(
+        held_files(&env, &dispose(&app.join("x"), &caseless)),
+        ["s.txt"]
+    );
+}
