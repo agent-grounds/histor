@@ -4,28 +4,32 @@
 //! custody, never instead of it. §FS-witness.3 §AR-witness
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 
-use serde_json::Value;
-
-use super::checkpoint::{payload, State};
+use super::checkpoint::{last, payload, Last, State};
 use crate::git;
-use crate::model::ids::RecordId;
-use crate::model::trees::parse_decimal;
+use crate::model::ids::{RecordId, ScopeId};
 use crate::store::chain::walk;
 use crate::store::{canonical, lock, publish_file, Store};
 
 /// The file a `git-backup` witness repository holds.
 pub const GIT_FILE: &str = "histor-witness.json";
 
-fn last_line(text: &str) -> Option<(u64, String)> {
-    let line = text.lines().rev().find(|l| !l.is_empty())?;
-    let v: Value = serde_json::from_str(line).ok()?;
-    Some((
-        v["seq"].as_str().and_then(parse_decimal)?,
-        v["head"].as_str()?.to_string(),
-    ))
+/// The endpoint's last checkpoint, as `(seq, head)`, read as verify reads it:
+/// none in an endpoint with no line, and a refusal for a last line that is
+/// not one canonical checkpoint of this scope, which no chain may publish
+/// past. §FS-witness.2 item 3 §DF-witness-endpoint-last-line
+fn existing(bytes: &[u8], scope: &ScopeId) -> Result<Option<(u64, String)>, String> {
+    match last(bytes) {
+        Last::Empty => Ok(None),
+        Last::Checkpoint(c) if c.scope == *scope => Ok(Some((c.seq, c.head.to_string()))),
+        Last::Checkpoint(c) => Err(format!(
+            "the witness's last checkpoint names scope {}",
+            c.scope.hex()
+        )),
+        Last::Malformed => Err("the witness's last line is not one checkpoint".to_string()),
+    }
 }
 
 /// The publishing chain's record id at a `seq` no later than its head's.
@@ -51,19 +55,38 @@ fn admit(existing: Option<(u64, String)>, seq: u64, head: &str, at: At) -> Resul
     Ok(s < seq)
 }
 
-fn append_only(path: &Path, line: &[u8], seq: u64, head: &str, at: At) -> Result<(), String> {
-    let existing = fs::read_to_string(path).ok().and_then(|t| last_line(&t));
-    if !admit(existing, seq, head, at)? {
+fn append_only(
+    path: &Path,
+    line: &[u8],
+    scope: &ScopeId,
+    seq: u64,
+    head: &str,
+    at: At,
+) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    let endpoint = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(fail(e)),
+    };
+    if !admit(existing(&endpoint, scope)?, seq, head, at)? {
         return Ok(());
     }
+    // A last checkpoint without its line feed still ends its own line.
+    // §FS-witness.3 item 3 §DF-witness-endpoint-last-line
+    let lf: &[u8] = if endpoint.last().is_some_and(|b| *b != b'\n') {
+        b"\n"
+    } else {
+        b""
+    };
     let mut f = OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    f.write_all(line)
+        .map_err(fail)?;
+    f.write_all(&[lf, line].concat())
         .and_then(|_| f.sync_all())
-        .map_err(|e| format!("{}: {e}", path.display()))
+        .map_err(fail)
 }
 
 /// The checkpoint file committed at the repository's `HEAD`, if any: the
@@ -79,10 +102,17 @@ fn committed(repo: &Path) -> Result<Option<Vec<u8>>, String> {
     git::cli::run(repo, &["cat-file", "blob", &format!("HEAD:{GIT_FILE}")]).map(Some)
 }
 
-fn git_backup(repo: &Path, line: &[u8], seq: u64, head: &str, at: At) -> Result<(), String> {
+fn git_backup(
+    repo: &Path,
+    line: &[u8],
+    scope: &ScopeId,
+    seq: u64,
+    head: &str,
+    at: At,
+) -> Result<(), String> {
     let file = repo.join(GIT_FILE);
-    let existing = committed(repo)?.and_then(|b| last_line(&String::from_utf8_lossy(&b)));
-    if !admit(existing, seq, head, at)? {
+    let endpoint = committed(repo)?.unwrap_or_default();
+    if !admit(existing(&endpoint, scope)?, seq, head, at)? {
         return Ok(());
     }
     fs::write(&file, line).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -148,9 +178,10 @@ pub fn publish(store: &Store, mode: &str, path: Option<&str>) -> Result<State, S
         Some(Err(e)) => Err(e.detail),
         None => Err(format!("the chain holds no record at seq {s}")),
     };
+    let p = Path::new(path);
     match mode {
-        "append-only" => append_only(Path::new(path), &line, record.seq, &h, &at)?,
-        "git-backup" => git_backup(Path::new(path), &line, record.seq, &h, &at)?,
+        "append-only" => append_only(p, &line, &scope, record.seq, &h, &at)?,
+        "git-backup" => git_backup(p, &line, &scope, record.seq, &h, &at)?,
         other => return Err(format!("unknown witness mode {other}")),
     }
     publish_file(&store.vault, &last_file, &line).map_err(|e| e.detail)?;

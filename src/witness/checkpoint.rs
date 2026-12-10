@@ -86,6 +86,63 @@ impl State {
 
 const DISAGREES: &str = "the witness checkpoint disagrees with the chain";
 
+/// A checkpoint as histor writes it. §FS-witness.1
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub scope: ScopeId,
+    pub seq: u64,
+    pub head: RecordId,
+    pub previous: Option<RecordId>,
+}
+
+/// A witness file's last non-empty line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Last {
+    /// No non-empty line at all.
+    Empty,
+    /// A last line that is not exactly one canonical checkpoint payload.
+    Malformed,
+    Checkpoint(Checkpoint),
+}
+
+/// Reads the last non-empty line of `bytes` as exactly the payload histor
+/// writes, no extra key and no other schema, as verify and publication both
+/// read an endpoint. §FS-witness.1 §FS-witness.4 §DF-witness-endpoint-last-line
+pub fn last(bytes: &[u8]) -> Last {
+    let Some(line) = bytes.split(|b| *b == b'\n').rev().find(|l| !l.is_empty()) else {
+        return Last::Empty;
+    };
+    let Ok(v) = canonical::parse(&[line, b"\n"].concat()) else {
+        return Last::Malformed;
+    };
+    let fields = (
+        v.get("scope")
+            .and_then(Value::as_str)
+            .and_then(ScopeId::from_hex),
+        v.get("seq").and_then(Value::as_str).and_then(parse_decimal),
+        v.get("head")
+            .and_then(Value::as_str)
+            .and_then(RecordId::parse),
+        match v.get("previous") {
+            Some(Value::Null) => Some(None),
+            Some(p) => p.as_str().and_then(RecordId::parse).map(Some),
+            None => None,
+        },
+    );
+    let (Some(scope), Some(seq), Some(head), Some(previous)) = fields else {
+        return Last::Malformed;
+    };
+    if payload(&scope, seq, &head, previous.as_ref()) != v {
+        return Last::Malformed;
+    }
+    Last::Checkpoint(Checkpoint {
+        scope,
+        seq,
+        head,
+        previous,
+    })
+}
+
 /// Compares the last checkpoint in `file` with the local chain, given newest
 /// first from `HEAD`'s record, authenticating it with the pinned verifier when
 /// one is configured. Without a file the state is `not_configured` when the
@@ -108,33 +165,16 @@ pub fn compare(
     let Ok(bytes) = std::fs::read(file) else {
         return State::bare("unavailable");
     };
-    let Some(line) = bytes.split(|b| *b == b'\n').rev().find(|l| !l.is_empty()) else {
-        return State::bare("unavailable");
+    let Checkpoint {
+        scope: their_scope,
+        seq,
+        head,
+        ..
+    } = match last(&bytes) {
+        Last::Empty => return State::bare("unavailable"),
+        Last::Malformed => return State::bare("malformed"),
+        Last::Checkpoint(c) => c,
     };
-    let Ok(v) = canonical::parse(&[line, b"\n"].concat()) else {
-        return State::bare("malformed");
-    };
-    let fields = (
-        v.get("scope")
-            .and_then(Value::as_str)
-            .and_then(ScopeId::from_hex),
-        v.get("seq").and_then(Value::as_str).and_then(parse_decimal),
-        v.get("head")
-            .and_then(Value::as_str)
-            .and_then(RecordId::parse),
-        match v.get("previous") {
-            Some(Value::Null) => Some(None),
-            Some(p) => p.as_str().and_then(RecordId::parse).map(Some),
-            None => None,
-        },
-    );
-    let (Some(their_scope), Some(seq), Some(head), Some(previous)) = fields else {
-        return State::bare("malformed");
-    };
-    // Exactly the payload histor writes: no extra key, no other schema. §FS-witness.1
-    if payload(&their_scope, seq, &head, previous.as_ref()) != v {
-        return State::bare("malformed");
-    }
     let state = |s| State {
         state: s,
         seq: Some(seq),

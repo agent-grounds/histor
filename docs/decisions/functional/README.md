@@ -181,6 +181,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-verifier-not-run](verifier-not-run.md#df-verifier-not-run-a-verifier-that-cannot-be-started-leaves-the-witness-unavailable) | E2E r2: a verifier that cannot be started leaves the witness unavailable |
 | [§DF-verify-covers-the-walk](verify-covers-the-walk.md#df-verify-covers-the-walk-a-selector-verifies-what-its-walk-reaches) | E2E r2: a selector verifies what its walk reaches |
 | [§DF-unplaced-witness](unplaced-witness.md#df-unplaced-witness-a-given-checkpoint-is-always-read-even-without-a-chain) | E2E r2: a given checkpoint is always read, even without a chain |
+| [§DF-witness-endpoint-last-line](witness-endpoint-last-line.md#df-witness-endpoint-last-line-publication-reads-an-endpoint-as-verify-reads-it) | Bug hunt: publication reads a witness endpoint as verify reads it |
 | [§DF-append-rebuilds-index](append-rebuilds-index.md#df-append-rebuilds-index-every-append-leaves-the-index-current) | E2E r2: every append leaves the index current |
 | [§DF-no-vault](no-vault.md#df-no-vault-a-directory-without-vault_format-or-head-is-no-vault) | E2E r2: a directory without `VAULT_FORMAT` or `HEAD` is no vault |
 | [§DF-zero-distance-is-reached](zero-distance-is-reached.md#df-zero-distance-is-reached-a-commit-held-at-zero-distance-is-reached-through-its-item) | E2E r2: a commit held at zero distance is reached through its item |

@@ -3528,7 +3528,11 @@ It carries no content, labels, paths or times, though its cadence leaks.
    the chain would verify `equal` or `behind`
    ([§FS-witness.4](requirements.md#4-verifying)). A forked chain therefore
    never publishes past another chain's checkpoint: nothing is written and the
-   publication fails with `witness_failed`.
+   publication fails with `witness_failed`. The endpoint is read as verify
+   reads it: one with no line, missing or empty, admits the first checkpoint,
+   and one whose last line is not one canonical checkpoint of this scope, such
+   as a torn append, admits none until it is repaired.
+   [§DF-witness-endpoint-last-line](docs/decisions/functional/witness-endpoint-last-line.md#df-witness-endpoint-last-line-publication-reads-an-endpoint-as-verify-reads-it)
 
 ### 3. Publishing
 
@@ -3542,7 +3546,8 @@ It carries no content, labels, paths or times, though its cadence leaks.
    `{schema: "histor.publish.v1", witness: {state, seq, head}}`, with the
    state `published` or `not_configured`.
 3. Under `append-only` the checkpoint is appended as one canonical line to
-   `path`; under `git-backup` it is committed as `histor-witness.json` in the
+   `path`, on a line of its own even after a last checkpoint that lacks its
+   line feed; under `git-backup` it is committed as `histor-witness.json` in the
    repository at `path`, which histor never pushes. The `git-backup`
    endpoint's last checkpoint is the one committed at that repository's
    `HEAD`, never the working tree's file, so a checkpoint whose commit failed
