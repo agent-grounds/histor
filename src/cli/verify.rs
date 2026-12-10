@@ -199,7 +199,8 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             return Ok(finish(g, findings, scope, None, witness, a.require_witness));
         }
     };
-    // §FS-verify.2 item 2: the format first; another version is not read on.
+    // §FS-verify.2 item 2: the format first; another version is not read on,
+    // but `head` still names what a well-formed `HEAD` names. §FS-output.4
     if fs::read(vault.format_file()).ok().as_deref() != Some(VAULT_FORMAT.as_bytes()) {
         findings.push(Finding::new(
             "unsupported_version",
@@ -207,7 +208,8 @@ fn verify(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
             None,
             "VAULT_FORMAT is not histor.vault.v1",
         ));
-        return Ok(report(findings, expected.as_ref(), None, &[]));
+        let head = chain::read_head(&vault).ok();
+        return Ok(report(findings, expected.as_ref(), head.as_ref(), &[]));
     }
     let head = match chain::read_head(&vault) {
         Ok(h) => h,

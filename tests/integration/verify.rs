@@ -613,3 +613,27 @@ fn an_empty_store_directory_is_no_vault() {
         (1, Some("unsupported_version"))
     );
 }
+
+/// §FS-output.4 §FS-verify.2 item 2: a vault whose `VAULT_FORMAT` is missing
+/// or names another version is `unsupported_version` and not read on, but
+/// `head` still names the record a well-formed `HEAD` names; it is `null`
+/// only when `HEAD` itself is missing or malformed.
+#[test]
+fn an_unsupported_format_still_reports_its_head() {
+    let env = Env::new("format-head");
+    let vault = env.init("demo");
+    let h = head(&vault);
+    let verify = || {
+        let r = env.histor(&["verify", "--json"]);
+        assert_eq!(r.code, 1, "{}", r.out());
+        let doc = r.json();
+        assert_eq!(codes(&doc), vec!["unsupported_version"], "{doc}");
+        doc["head"].clone()
+    };
+    fs::write(vault.join("VAULT_FORMAT"), "histor.vault.v2\n").unwrap();
+    assert_eq!(verify(), h.as_str());
+    fs::remove_file(vault.join("VAULT_FORMAT")).unwrap();
+    assert_eq!(verify(), h.as_str());
+    fs::write(vault.join("HEAD"), "garbage").unwrap();
+    assert_eq!(verify(), Value::Null);
+}
