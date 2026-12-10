@@ -149,3 +149,25 @@ pub fn a_cut_is_first_seen_when_it_is_read() {
         "{at} {released} {first}"
     );
 }
+
+/// Under the longest hold, 2³² hours, the record's release falls past the
+/// year 9999: status shows it next with `at` null, never a time of six
+/// digits of year. §FS-replica.9 item 9 §FS-canonical-json.4
+#[cfg_attr(not(feature = "replica-proof"), test)]
+pub fn a_release_past_the_year_9999_is_shown_null() {
+    let o = Origin::new("clock-longest");
+    let r1 = append(&o.vault, &[WORK_A], Some(b"one\n"));
+    let row = [("work", o.scope.as_str(), o.vault.as_path())];
+    o.configure(&row, "hold = \"4294967296h\"\n");
+    o.observe(&[(1, &r1, 25)]);
+    let (code, offer, r) = noop(&o, &[]);
+    assert_eq!(
+        (code, offer, &r["status"]),
+        (0, Value::Null, &json!("held"))
+    );
+    let s = status(&o);
+    assert_eq!(
+        (&s["next"]["seq"], &s["next"]["at"]),
+        (&json!("1"), &Value::Null)
+    );
+}

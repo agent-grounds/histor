@@ -82,7 +82,7 @@ fn scope(
     let past = [eligible.as_ref(), receipt];
     let next = obs.next(hold, now, &past).map(|(o, at)| {
         json!({"seq": canonical::decimal(o.seq), "head": o.head.to_string(),
-               "at": at.map(canonical::utc_time)})
+               "at": at.and_then(canonical::utc_time_written)})
     });
     let gap = origin.as_ref().map(|o| {
         let past = o.seq.saturating_sub(receipt.map_or(0, |r| r.seq));

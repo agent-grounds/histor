@@ -125,6 +125,12 @@ pub fn utc_time(t: SystemTime) -> String {
     )
 }
 
+/// [`utc_time`] of a time before the year 10000, `None` past it: a
+/// canonical time has four digits of year. §FS-canonical-json.4
+pub fn utc_time_written(t: SystemTime) -> Option<String> {
+    Some(utc_time(t)).filter(|s| s.len() == 27)
+}
+
 /// Reads back a time [`utc_time`] wrote: `None` for anything it would not
 /// write itself, an impossible date included. §FS-canonical-json.4
 pub fn parse_utc(s: &str) -> Option<SystemTime> {

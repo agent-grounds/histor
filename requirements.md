@@ -4477,8 +4477,10 @@ nothing in an origin vault. Every example here is synthetic.
      `eligible`, the eligible head under the configuration's hold now; and
      `next`, the oldest observation past both the eligible head and the
      stored receipt that has not passed it, `{seq, head, at}` with `at` the
-     time it does, so a record an attended run sent under a shorter hold
-     (item 3) is never shown waiting; each null when there is none;
+     time it does, null when that time falls past the year 9999, which no
+     canonical time writes ([§FS-canonical-json.4](requirements.md#4-times)),
+     so a record an attended run sent under a shorter hold (item 3) is never
+     shown waiting; each null when there is none;
    - `regression_evidence`, the stored receipt `{seq, head}`: evidence
      against a home that answers below it, never evidence of what home
      holds;

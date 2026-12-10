@@ -156,6 +156,7 @@ pub const TESTS: &[(&str, fn())] = &[
     t!(replica_hold::a_disposal_while_the_hold_is_pending_is_unchanged),
     t!(replica_hold::a_zero_hold_from_a_terminal_sends_what_was_just_seen),
     t!(replica_hold_clock::a_longer_hold_from_the_configuration_or_the_flag_is_applied),
+    t!(replica_hold_clock::a_release_past_the_year_9999_is_shown_null),
     t!(replica_hold_clock::a_run_of_one_scope_observes_every_configured_scope),
     t!(replica_hold_clock::a_cut_is_first_seen_when_it_is_read),
     t!(replica_home::listed_objects_are_repaired_and_an_erased_one_is_refused),
