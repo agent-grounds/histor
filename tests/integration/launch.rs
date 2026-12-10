@@ -1954,6 +1954,56 @@ fn pre_push_in_an_unenrolled_repository_keeps_nothing() {
     assert_eq!(head(&env.vault("demo")), before);
 }
 
+/// §FS-hook.2 item 2 §DF-push-reads-ref-bytes: git allows a ref name that is
+/// not UTF-8, so such a name never stops a push: a repository no scope
+/// enrolls passes, and a replaced head under it is kept, observed on the name
+/// read as UTF-8 with U+FFFD for each invalid sequence.
+#[test]
+fn pre_push_reads_a_ref_name_that_is_not_utf8() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-push-bytes");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let other = repo(&env.dir.join("other"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let zero = "0".repeat(40);
+    let tuple = |local: &str, remote: &str| {
+        let r: &[u8] = b"refs/heads/caf\xe9";
+        [
+            r,
+            b" ",
+            local.as_bytes(),
+            b" ",
+            r,
+            b" ",
+            remote.as_bytes(),
+            b"\n",
+        ]
+        .concat()
+    };
+    let mine = git(&other, &["rev-parse", "HEAD"]);
+    let r = env.histor_in(
+        &other,
+        &["hook", "pre-push", "o", "u"],
+        &[],
+        &tuple(&mine, &zero),
+    );
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert!(r.stdout.is_empty() && r.stderr.is_empty());
+
+    let old = git(&app, &["rev-parse", "HEAD"]);
+    let new = amend(&app, "rewrite");
+    let args = ["--json", "hook", "pre-push", "origin", "u"];
+    let r = env.histor_in(&app, &args, &[], &tuple(&new, &old));
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "held", "{v}");
+    let b = body(&env, "demo", v["record"].as_str().unwrap());
+    let seen = &b["details"]["attributes"][format!("git:sha1:{old}").as_str()]["observed_on"];
+    assert_eq!(seen, &serde_json::json!(["refs/heads/caf\u{fffd}"]), "{b}");
+}
+
 /// §FS-trace.9 item 3 §FS-begin.1 item 3: a work begun twice shows two
 /// launches on its node, each with its record, worktree, repository and root,
 /// in chain order.

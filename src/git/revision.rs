@@ -282,20 +282,34 @@ pub struct Tuple {
 }
 
 /// Parses git's raw pre-push stdin: `<local-ref> <local-oid> <remote-ref>
-/// <remote-oid>` per line. §FS-hook.2 item 2
+/// <remote-oid>` per line, as bytes. A ref name need not be UTF-8 and is
+/// read lossily, as every ref name histor reads from git; only the oids must
+/// be hex. §FS-hook.2 item 2 §DF-push-reads-ref-bytes
 pub fn parse_tuples(input: &[u8]) -> Result<Vec<Tuple>, String> {
-    let text = std::str::from_utf8(input).map_err(|_| "pre-push input is not UTF-8")?;
     let mut out = Vec::new();
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        let f: Vec<&str> = line.split(' ').collect();
-        if f.len() != 4 || !is_full_oid(f[1]) || !is_full_oid(f[3]) {
-            return Err(format!("malformed pre-push line {line:?}"));
+    for line in input.split(|b| *b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.trim_ascii().is_empty() {
+            continue;
         }
+        let malformed = || {
+            let line = String::from_utf8_lossy(line);
+            format!("malformed pre-push line {line:?}")
+        };
+        let f: Vec<&[u8]> = line.split(|b| *b == b' ').collect();
+        let [local_ref, local_oid, remote_ref, remote_oid] = f[..] else {
+            return Err(malformed());
+        };
+        let oid = |b| std::str::from_utf8(b).ok().filter(|o| is_full_oid(o));
+        let (Some(local_oid), Some(remote_oid)) = (oid(local_oid), oid(remote_oid)) else {
+            return Err(malformed());
+        };
+        let name = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         out.push(Tuple {
-            local_ref: f[0].into(),
-            local_oid: f[1].into(),
-            remote_ref: f[2].into(),
-            remote_oid: f[3].into(),
+            local_ref: name(local_ref),
+            local_oid: local_oid.into(),
+            remote_ref: name(remote_ref),
+            remote_oid: remote_oid.into(),
         });
     }
     Ok(out)
@@ -320,5 +334,31 @@ mod tests {
         assert_eq!(t.len(), 2);
         assert_eq!(t[1].local_ref, "(delete)");
         assert!(parse_tuples(b"refs/heads/x abc refs/heads/x def\n").is_err());
+    }
+
+    /// §FS-hook.2 item 2 §DF-push-reads-ref-bytes: a ref name git allows
+    /// need not be UTF-8; it is read lossily, and only the oids must be hex.
+    #[test]
+    fn tuples_read_a_ref_name_that_is_not_utf8() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let line = |o: &[u8]| {
+            [
+                &b"refs/heads/caf\xe9 "[..],
+                a.as_bytes(),
+                b" refs/heads/x\xff ",
+                o,
+                b"\n",
+            ]
+            .concat()
+        };
+        let t = parse_tuples(&line(b.as_bytes())).unwrap();
+        assert_eq!(t[0].local_ref, "refs/heads/caf\u{fffd}");
+        assert_eq!(t[0].remote_ref, "refs/heads/x\u{fffd}");
+        assert_eq!(
+            (t[0].local_oid.as_str(), t[0].remote_oid.as_str()),
+            (&*a, &*b)
+        );
+        let bad = [&b"\xe9"[..], &b.as_bytes()[1..]].concat();
+        assert!(parse_tuples(&line(&bad)).is_err(), "an oid must be hex");
     }
 }

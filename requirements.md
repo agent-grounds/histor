@@ -759,7 +759,11 @@ pushes.
    ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 1). [§DF-push-rewrites](docs/decisions/functional/push-rewrites.md#df-push-rewrites-a-push-relates-a-replaced-head-to-the-pushing-work-by-rewrites)
 2. It reads the complete stdin; a forwarding hook passes it unchanged. A
    pre-commit stage cannot substitute for it, because it skips deletion tuples
-   and selects at most one ref.
+   and selects at most one ref. It reads the tuples as git's bytes: a ref
+   name need not be UTF-8, as git allows any byte from 0x80 up in one, so
+   such a name never stops the push, and a kept head records it in its
+   `observed_on` as the other ref readers do ([§FS-revisions.7](requirements.md#7-branches-stacks-merge-styles) item 2).
+   [§DF-push-reads-ref-bytes](docs/decisions/functional/push-reads-ref-bytes.md#df-push-reads-ref-bytes-the-pre-push-hook-reads-its-tuples-as-gits-bytes)
 3. When a remote head's objects are missing locally (unknown ancestry), it
    refuses with exit 1 under `on_failure = "refuse"`, which stops the push,
    and its `detail` names the way past ([§FS-output.5](requirements.md#5-historerrorv1)): fetch `REMOTE` and push
@@ -2676,6 +2680,8 @@ delta without commits, so its bundle is cut at the base's parents instead.
    a merged pull request records `refs/heads/<base>` for each commit it lands;
    a disposal records `HEAD` and the refs naming each tip it holds
    ([§FS-workspace.2](requirements.md#2-disposal) item 3).
+   A name that is not UTF-8 is recorded read as UTF-8, each invalid byte
+   sequence replaced by U+FFFD, as git prints it to histor's runner.
    The names are part of a git item's identity, so the same oid observed under
    another ref appends, and trace shows every name its reached records
    observed. A revision kept from a release branch thus reads as observed on
