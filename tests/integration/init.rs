@@ -94,6 +94,44 @@ fn an_identical_init_is_a_noop_and_a_conflicting_one_is_exit_2() {
     assert_eq!(head(&vault), g);
 }
 
+/// §FS-init.2: two inits of one scope at once end as one scope. Each waits
+/// on the vault's lock for its genesis, the second having found the scope
+/// file the first wrote; whichever writes the genesis, the other matches it,
+/// so both exit 0 with that genesis, and the scope file and the vault name
+/// the same scope.
+#[test]
+fn concurrent_inits_of_one_scope_agree_on_its_identity() {
+    let env = Env::new("init-race");
+    let vault = env.vault("demo");
+    fs::create_dir_all(&vault).unwrap();
+    fs::write(vault.join("lock"), "").unwrap();
+    let init = || env.command(&["init", "demo", "--json"]);
+    let Some(runs) = crate::common::racing(&vault.join("lock"), vec![init(), init()]) else {
+        return;
+    };
+    let genesis = head(&vault);
+    for r in &runs {
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        assert_eq!(r.json()["record"], genesis.as_str(), "{}", r.out());
+    }
+    let statuses: Vec<String> = runs
+        .iter()
+        .map(|r| r.json()["status"].to_string())
+        .collect();
+    assert!(statuses.contains(&"\"unheld\"".to_string()), "{statuses:?}");
+    let text = fs::read_to_string(env.scope_file("demo")).unwrap();
+    let id = read_record(&vault, &genesis)["scope"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        text.contains(&format!("scope_id           = \"{id}\"")),
+        "{text}"
+    );
+    let log = env.histor(&["log", "--scope", "demo"]);
+    assert_eq!(log.code, 0, "{}", String::from_utf8_lossy(&log.stderr));
+}
+
 /// A repeat reports the receipt the first call reported: a genesis confers
 /// no custody, so the receipt is null on creation and on the identical
 /// repeat, and a reindex, which matches `HEAD`, names no receipt either.

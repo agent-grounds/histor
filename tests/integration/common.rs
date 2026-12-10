@@ -167,6 +167,59 @@ impl Drop for Env {
     }
 }
 
+/// Starts each of `calls` once the one before waits on the vault's lock,
+/// which the caller holds through `lock`, the vault's `lock` file, until all
+/// of them wait; then releases it and returns their runs in order. So every
+/// call has made each decision it makes before its append when the first of
+/// them appends. `None` without `/proc/locks` to see a wait in.
+pub fn racing(lock: &Path, calls: Vec<Command>) -> Option<Vec<Run>> {
+    if !Path::new("/proc/locks").is_file() {
+        return None;
+    }
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock)
+        .unwrap();
+    held.lock().unwrap();
+    let mut children = Vec::new();
+    for mut cmd in calls {
+        let mut child = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let waiting = format!(" {} ", child.id());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !fs::read_to_string("/proc/locks")
+            .unwrap()
+            .lines()
+            .any(|l| l.contains("->") && l.contains(&waiting))
+        {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "exited before the lock"
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "never waited on the lock"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        children.push(child);
+    }
+    drop(held);
+    let runs = children.into_iter().map(|c| {
+        let out = c.wait_with_output().unwrap();
+        Run {
+            code: out.status.code().unwrap_or(-1),
+            stdout: out.stdout,
+            stderr: out.stderr,
+        }
+    });
+    Some(runs.collect())
+}
+
 pub fn head(vault: &Path) -> String {
     fs::read_to_string(vault.join("HEAD"))
         .unwrap()

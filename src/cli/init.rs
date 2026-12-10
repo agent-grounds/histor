@@ -9,7 +9,7 @@ use clap::ValueEnum;
 
 use super::{authorized_scopes, scope_file_path, ErrorEnv, Global, Outcome, ResultEnv};
 use crate::git;
-use crate::model::ids::ScopeId;
+use crate::model::ids::{RecordId, ScopeId};
 use crate::model::policy::{self, valid_scope_name, Repository, ScopeFile, Sources};
 use crate::store::vault::{default_root, Vault};
 use crate::store::{chain, random_hex, Error, Store};
@@ -151,22 +151,65 @@ fn settings_of(f: &ScopeFile) -> Requested {
     }
 }
 
-/// Writes the scope file through a staged file and a rename.
-fn write_scope_file(path: &Path, text: &str) -> Result<(), ErrorEnv> {
+/// Writes the scope file through a staged file and a link that never
+/// replaces one: `false` when a scope file is already there, as one a
+/// concurrent init wrote first, which stays as it is. §FS-init.2
+fn write_scope_file(path: &Path, text: &str) -> Result<bool, ErrorEnv> {
     let dir = path.parent().ok_or_else(|| usage("no scope directory"))?;
     fs::create_dir_all(dir).map_err(|e| store_err(Error::io("scope directory", e)))?;
     let staged = dir.join(format!(".{}.tmp", random_hex(8).map_err(store_err)?));
-    let write = || -> std::io::Result<()> {
+    let write = || -> std::io::Result<bool> {
         let mut f = fs::File::create(&staged)?;
         std::io::Write::write_all(&mut f, text.as_bytes())?;
         f.sync_all()?;
-        fs::rename(&staged, path)?;
-        fs::File::open(dir)?.sync_all()
+        match fs::hard_link(&staged, path) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+            linked => linked?,
+        }
+        fs::File::open(dir)?.sync_all()?;
+        Ok(true)
     };
-    write().map_err(|e| {
-        let _ = fs::remove_file(&staged);
-        store_err(Error::io("scope file", e))
-    })
+    let written = write();
+    let _ = fs::remove_file(&staged);
+    written.map_err(|e| store_err(Error::io("scope file", e)))
+}
+
+/// The scope file's text, `None` when there is none. One that is there but
+/// cannot be read is never taken for absent. §FS-init.2
+fn read_scope_file(path: &Path) -> Result<Option<String>, ErrorEnv> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(conflict(format!("existing scope file: {e}"))),
+    }
+}
+
+/// The `scope_id` of an existing scope file that matches every requested
+/// setting; any other is a conflict. §FS-init.2
+fn matching(text: &str, name: &str, want: &Requested) -> Result<String, ErrorEnv> {
+    let existing =
+        policy::parse(text).map_err(|d| conflict(format!("existing scope file: {d}")))?;
+    if existing.name != name || &settings_of(&existing) != want {
+        return Err(conflict(format!("scope {name} exists with other settings")));
+    }
+    Ok(existing.scope_id)
+}
+
+/// The genesis of an existing vault, which must be `scope`'s. §FS-init.2
+fn existing_genesis(root: &Path, scope: &ScopeId) -> Result<RecordId, ErrorEnv> {
+    let store = Store::open(root).map_err(store_err)?;
+    let head = store.head().map_err(store_err)?;
+    let chain = store.chain(&head).map_err(store_err)?;
+    let (id, first) = chain
+        .last()
+        .ok_or_else(|| conflict("the vault has no genesis"))?;
+    if &first.scope != scope {
+        return Err(conflict(format!(
+            "the vault at {} belongs to another scope",
+            root.display()
+        )));
+    }
+    Ok(id.clone())
 }
 
 pub fn run(g: &Global, a: Args) -> Outcome {
@@ -200,16 +243,14 @@ fn init(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
 
     // §FS-init.2: an existing scope file must match every requested setting.
     let mut changed = false;
-    let scope_id = match fs::read_to_string(&file_path) {
-        Ok(text) => {
-            let existing =
-                policy::parse(&text).map_err(|d| conflict(format!("existing scope file: {d}")))?;
-            if existing.name != name || settings_of(&existing) != want {
-                return Err(conflict(format!("scope {name} exists with other settings")));
-            }
-            existing.scope_id
+    let scope_id = match read_scope_file(&file_path)? {
+        Some(text) => matching(&text, &name, &want)?,
+        // A concurrent init wrote both since the read. §FS-init.2
+        None if Vault::exists(&root) && file_path.exists() => {
+            let text = read_scope_file(&file_path)?.unwrap_or_default();
+            matching(&text, &name, &want)?
         }
-        Err(_) => {
+        None => {
             if Vault::exists(&root) {
                 return Err(conflict(format!(
                     "a vault exists at {} without a scope file",
@@ -247,9 +288,15 @@ fn init(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
                     .filter(|h| h.starts_with('/'))
                     .as_deref(),
             );
-            write_scope_file(&file_path, &text)?;
-            changed = true;
-            scope_id
+            if write_scope_file(&file_path, &text)? {
+                changed = true;
+                scope_id
+            } else {
+                // Another init wrote the scope file first: this one matches it
+                // as a repeat does, or refuses and changes nothing. §FS-init.2
+                let text = read_scope_file(&file_path)?.unwrap_or_default();
+                matching(&text, &name, &want)?
+            }
         }
     };
     let scope =
@@ -263,22 +310,20 @@ fn init(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         Vault::create(&root).map_err(store_err)?
     };
     let genesis = if vault.head_file().exists() {
-        let store = Store::open(&root).map_err(store_err)?;
-        let head = store.head().map_err(store_err)?;
-        let chain = store.chain(&head).map_err(store_err)?;
-        let (id, first) = chain
-            .last()
-            .ok_or_else(|| conflict("the vault has no genesis"))?;
-        if first.scope != scope {
-            return Err(conflict(format!(
-                "the vault at {} belongs to another scope",
-                root.display()
-            )));
-        }
-        id.clone()
+        existing_genesis(&root, &scope)?
     } else {
-        changed = true;
-        chain::genesis(&vault, &scope).map_err(store_err)?
+        match chain::genesis(&vault, &scope) {
+            Ok(id) => {
+                changed = true;
+                id
+            }
+            // A concurrent init wrote the genesis under the lock first: this
+            // one matches it. §FS-init.2
+            Err(e) if e.code == "identity_conflict" && vault.head_file().exists() => {
+                existing_genesis(&root, &scope)?
+            }
+            Err(e) => return Err(store_err(e)),
+        }
     };
     let result = if changed {
         ResultEnv::appended(OP, genesis, vec![], vec![])
@@ -286,4 +331,23 @@ fn init(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         ResultEnv::noop(OP, Some(genesis), vec![], vec![])
     };
     Ok(Outcome::changed(g, &result, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::testing::TempDir;
+
+    /// §FS-init.2: an init that read no scope file never replaces the one a
+    /// concurrent init wrote since, and leaves no staged file behind.
+    #[test]
+    fn a_scope_file_is_written_only_where_there_is_none() {
+        let t = TempDir::new("scope-file");
+        let path = t.0.join("scopes").join("demo.toml");
+        assert!(write_scope_file(&path, "first\n").unwrap());
+        assert!(!write_scope_file(&path, "second\n").unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "first\n");
+        let left: Vec<_> = fs::read_dir(t.0.join("scopes")).unwrap().collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+    }
 }

@@ -532,7 +532,16 @@ Repeating an identical init is exit 0 with status `noop`: the existing scope
 file and vault match every requested setting, and `scope_id` is not minted
 again. `record` is the genesis and `receipt` is `null`, as on creation
 ([§FS-output.3](requirements.md#3-historresultv1)). A scope file or vault that exists with a different identity or setting
-is exit 2 with `identity_conflict`, and nothing is changed.
+is exit 2 with `identity_conflict`, and nothing is changed. A scope file that
+is there but cannot be read is never taken for absent.
+
+Two inits of one scope at once end as one scope. Init writes the scope file
+only where there is none, so it never replaces one a concurrent init wrote
+after it looked: it then matches that file as a repeat does, taking its
+`scope_id`, or refuses as above. Its genesis is written under the vault's
+lock, and an init that finds the genesis another wrote first matches it the
+same way. So the scope file and the vault never name different scopes, and
+two identical inits both exit 0 with the one genesis.
 
 ### 3. What it never does
 
