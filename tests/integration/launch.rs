@@ -1006,6 +1006,39 @@ fn commit_msg_binds_a_comment_line_message_git_keeps() {
     }
 }
 
+/// §FS-begin.2: the first bind of a root mints its work once. Two first
+/// begins of one root, each having found the root unbound and minted a work
+/// before either takes the vault's lock, bind the one work whichever appends
+/// first, and a later begin reuses it.
+#[test]
+fn concurrent_first_begins_of_a_root_bind_one_work() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("begin-race");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let plans = env.dir.join("plans");
+    fs::create_dir_all(plans.join("r")).unwrap();
+    fs::write(plans.join("r/demo.rhei.md"), "# Plan\n").unwrap();
+    env.scope("demo", &[&plans], &[&app], &[]);
+    let root = plans.join("r");
+    let begin = || {
+        let mut cmd = env.command(&["begin", "--rhei", root.to_str().unwrap()]);
+        cmd.current_dir(&app);
+        cmd
+    };
+    let lock = env.vault("demo").join("lock");
+    let Some(runs) = crate::common::racing(&lock, vec![begin(), begin()]) else {
+        return;
+    };
+    for r in &runs {
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    }
+    assert_eq!(runs[0].out(), runs[1].out(), "one work for the root");
+    let again = env.histor_in(&app, &["begin", "--rhei", root.to_str().unwrap()], &[], b"");
+    assert_eq!(again.out(), runs[0].out());
+}
+
 /// §FS-hook.1 item 2 §DF-hook-comment-string: the hook reads comments with
 /// the comment string of the git that runs it, from its global configuration
 /// or a `git -c`: a comment-only message stays empty, and under

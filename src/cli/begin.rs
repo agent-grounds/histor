@@ -23,7 +23,7 @@ use crate::sources::revisions;
 use crate::sources::rhei::{self, Root};
 use crate::sources::scope::Declarations;
 use crate::store::records::Kind;
-use crate::store::{canonical, Store};
+use crate::store::{canonical, Error, Store};
 
 const OP: &str = "begin";
 
@@ -62,12 +62,9 @@ fn usage(detail: impl Into<String>) -> ErrorEnv {
 }
 
 /// The work an earlier begin bound to this root, newest first. §FS-begin.2
-fn bound_work(store: &Store, root: &str) -> Result<Option<WorkId>, ErrorEnv> {
-    let head = store.head().map_err(|e| ErrorEnv::from_store(OP, e))?;
-    for (_, r) in store
-        .chain(&head)
-        .map_err(|e| ErrorEnv::from_store(OP, e))?
-    {
+fn bound_work(store: &Store, root: &str) -> Result<Option<WorkId>, Error> {
+    let head = store.head()?;
+    for (_, r) in store.chain(&head)? {
         if r.kind != Kind::Bind {
             continue;
         }
@@ -83,6 +80,37 @@ fn bound_work(store: &Store, root: &str) -> Result<Option<WorkId>, ErrorEnv> {
         }
     }
     Ok(None)
+}
+
+/// The work a begin binds, and whether it minted it: the one bound to the
+/// root, a recorded `--work`, or a fresh one. §FS-begin.2
+fn which_work(
+    w: &Writer,
+    root: Option<&Root>,
+    joined: Option<&WorkId>,
+) -> Result<(WorkId, bool), ErrorEnv> {
+    let bound = match root {
+        Some(r) => bound_work(&w.store, &r.selector()).map_err(|e| ErrorEnv::from_store(OP, e))?,
+        None => None,
+    };
+    match (bound, joined) {
+        (Some(b), Some(e)) if &b != e => {
+            Err(ErrorEnv::new(OP, "identity_conflict", rebound(&b, e)))
+        }
+        (Some(b), _) => Ok((b, false)),
+        (None, Some(e)) if recorded(OP, &w.store, e)? => Ok((e.clone(), false)),
+        (None, Some(e)) => Err(ErrorEnv::new(
+            OP,
+            "selector_invalid",
+            format!("{e}: the scope has recorded no such work"),
+        )),
+        (None, None) => Ok((mint(OP)?, true)),
+    }
+}
+
+/// Why a root bound to `b` is not joined to `e`. §FS-begin.2
+fn rebound(b: &WorkId, e: &WorkId) -> String {
+    format!("the root is bound to {b}, not {e}")
 }
 
 /// NEW-FILE must not exist and must lie outside every source workspace.
@@ -158,6 +186,15 @@ fn bind(
         })
         .into_iter()
         .collect();
+    // The root's work is read again under the lock: two first begins of one
+    // root never bind it to two works. §FS-begin.2
+    let settled = root.map(|r| {
+        let (root, wk) = (r.selector(), wk.clone());
+        Box::new(move |s: &Store| match bound_work(s, &root)? {
+            Some(b) if b != wk => Err(Error::new("identity_conflict", rebound(&b, &wk))),
+            _ => Ok(()),
+        }) as Box<capture::Settled>
+    });
     let req = Request {
         kind: Kind::Bind,
         operation: OP,
@@ -171,6 +208,7 @@ fn bind(
         relations,
         reuse: false,
         stable: None,
+        settled,
     };
     capture::commit(&w.store, req).map_err(|e| ErrorEnv::from_store(OP, e))
 }
@@ -314,34 +352,21 @@ fn begin(g: &Global, a: Args) -> Result<Outcome, ErrorEnv> {
         }
     }
     let root = rhei_path.as_deref().and_then(|p| rhei::at_path(&w.decl, p));
-    let bound = match &root {
-        Some(r) => bound_work(&w.store, &r.selector())?,
-        None => None,
-    };
-    let wk = match (bound, joined) {
-        (Some(b), Some(e)) if b != e => {
-            return Err(ErrorEnv::new(
-                OP,
-                "identity_conflict",
-                format!("the root is bound to {b}, not {e}"),
-            ))
-        }
-        (Some(b), _) => b,
-        (None, Some(e)) if recorded(OP, &w.store, &e)? => e,
-        (None, Some(e)) => {
-            return Err(ErrorEnv::new(
-                OP,
-                "selector_invalid",
-                format!("{e}: the scope has recorded no such work"),
-            ))
-        }
-        (None, None) => mint(OP)?,
-    };
+    let (wk, minted) = which_work(&w, root.as_ref(), joined.as_ref())?;
     let report = match &a.report {
         Some(r) => Some(check_report(&w.decl, &top, root.as_ref(), r)?),
         None => None,
     };
-    let bound = bind(&w, &wk, &top, root.as_ref())?;
+    let (wk, bound) = match bind(&w, &wk, &top, root.as_ref()) {
+        // A concurrent first begin of the root bound it while this one
+        // minted: this one joins the work that won. §FS-begin.2
+        Err(e) if minted && e.code == "identity_conflict" => {
+            let (wk, _) = which_work(&w, root.as_ref(), joined.as_ref())?;
+            let bound = bind(&w, &wk, &top, root.as_ref())?;
+            (wk, bound)
+        }
+        bound => (wk, bound?),
+    };
     // A binding whose `HEAD` is not yet durable is reported, not launched
     // under. §FS-append.2 item 4
     if bind_only || bound.unsynced.is_some() {

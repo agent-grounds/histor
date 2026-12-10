@@ -585,7 +585,7 @@ worktree. [§DF-explicit-binding](docs/decisions/functional/explicit-binding.md#
 
 | Situation | Behavior |
 |---|---|
-| `--rhei ROOT` | Reuses the work already bound to that enrolled root, across detached retries and runs; the first bind of a root mints it. A ROOT that is not a rhei root ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)) is a `usage` error, exit 2, exactly as `keep` says of it, and binds nothing. |
+| `--rhei ROOT` | Reuses the work already bound to that enrolled root, across detached retries and runs; the first bind of a root mints it, once: the root's work is read again under the vault's lock before the bind is appended, so of two first begins at once the one that minted after the other bound the root binds that work instead, and a `--work E` bound to a root bound meanwhile refuses as the conflicting join below. A ROOT that is not a rhei root ([§FS-workspace.1](requirements.md#1-what-a-rhei-root-keeps)) is a `usage` error, exit 2, exactly as `keep` says of it, and binds nothing. |
 | `--work E` | Deliberately joins E, even from another worktree, and records a separate launch. E must be a work the scope has recorded, as a link endpoint must ([§FS-link](requirements.md#fs-link-declare-a-missing-association) item 2); otherwise begin refuses with `selector_invalid`, exit 2, and binds nothing. |
 | Neither | Mints a fresh work F, even when `HISTOR_WORK=E` is inherited. |
 | `--rhei ROOT --work E`, with ROOT bound to another work | Refuses the conflicting join, exit 2. |

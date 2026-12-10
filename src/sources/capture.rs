@@ -325,7 +325,14 @@ pub struct Request {
     /// Re-checks the source inventory after staging, before publishing.
     /// §FS-workspace.2 item 2
     pub stable: Option<Box<dyn Fn() -> Result<(), Error>>>,
+    /// Re-checks, under the vault's lock before anything is staged, what the
+    /// call decided from the chain before it took the lock, as a root's work.
+    /// §FS-begin.2
+    pub settled: Option<Box<Settled>>,
 }
+
+/// A re-check a capture runs under the vault's lock. §FS-begin.2
+pub type Settled = dyn Fn(&Store) -> Result<(), Error>;
 
 /// The appended or reused record and what each item holds.
 #[derive(Clone, Debug)]
@@ -560,6 +567,9 @@ pub fn commit(store: &Store, mut req: Request) -> Result<Committed, Error> {
         .collect();
     let mut omitted_rows = Vec::new();
     let appended = chain::append(store, |txn: &mut Txn<'_>| -> Result<Plan, Error> {
+        if let Some(settled) = &req.settled {
+            settled(store)?;
+        }
         let contains = req.details.get("contains").and_then(Value::as_array);
         refuse_erased_members(txn, contains.map_or(&[], Vec::as_slice))?;
         // Each file is read once, here, and hashed as it is staged: the

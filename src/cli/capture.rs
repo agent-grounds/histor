@@ -401,6 +401,7 @@ pub fn commit(op: &'static str, w: &Writer, mut b: Batch) -> Result<Committed, E
         relations: Vec::new(),
         reuse: true,
         stable: b.stable,
+        settled: None,
     };
     capture::commit(&w.store, req).map_err(|e| {
         if kind == Kind::Loss && !matches!(e.code, "inventory_changed" | "lock_failed") {
