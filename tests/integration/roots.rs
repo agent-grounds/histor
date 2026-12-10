@@ -2543,6 +2543,51 @@ fn a_clean_worktrees_disposal_restores_as_an_empty_latest() {
     }
 }
 
+/// §FS-restore.2 item 5: `workspace/latest/` lists the omissions of the
+/// targets it lays out, here the root's coordination state, and no other: a
+/// session kept in the same record, whose secret its capture omitted, is
+/// listed under the observation alone, never at a path the root never had.
+#[test]
+fn the_latest_lists_no_omission_of_a_session_it_does_not_lay_out() {
+    let (env, _plans, _root) = setup("latest-session-omission");
+    let dir = env.dir.join("sessions/s-1");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(".env"), "TOKEN=SYNTHETIC-0201\n").unwrap();
+    let r = keep(&env, &["--all"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let record = r.json()["record"].as_str().unwrap().to_string();
+
+    let out = env.histor(&["restore", "--scope", "demo", &record, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let m: Value =
+        serde_json::from_slice(&fs::read(env.dir.join("out/manifest.json")).unwrap()).unwrap();
+    let omitted: Vec<String> = m["omitted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|o| o["path"].as_str().map(String::from))
+        .collect();
+    let latest: Vec<&String> = omitted
+        .iter()
+        .filter(|p| p.starts_with("workspace/latest/"))
+        .collect();
+    assert_eq!(
+        latest,
+        [
+            "workspace/latest/.rhei",
+            "workspace/latest/demo.rhei.md.lock",
+            "workspace/latest/runtime/dashboard.html"
+        ],
+        "{omitted:?}"
+    );
+    let prefix = format!("workspace/observations/{}/", &record["record:".len()..]);
+    let secret = omitted
+        .iter()
+        .filter(|p| p.starts_with(&prefix) && p.ends_with("/.env"))
+        .count();
+    assert_eq!(secret, 1, "{omitted:?}");
+}
+
 /// §FS-restore.2 item 5 §DF-restore-run-from-evidence: a manifest row names
 /// a run only where the evidence ties its file to that run: the transcript of
 /// a session the accounting names under run `r1`, and an archive kept with

@@ -1696,7 +1696,10 @@ recovered/
    [§DF-restore-run-from-evidence](docs/decisions/functional/restore-run-from-evidence.md#df-restore-run-from-evidence-a-restored-file-names-only-the-run-its-evidence-ties-it-to),
    the omitted parts with their reasons (each capture's own omissions
    ([§FS-objects.3](requirements.md#3-omissions)) at their recovery-tree paths, under the observation
-   and, when written, under `workspace/latest/`; an unsafe symlink as
+   and, when written, under `workspace/latest/` for the targets it lays out,
+   the root, the disposal and each root it contains, so the omission of a
+   session kept in the same record, which the latest does not lay out, is
+   listed under the observation alone; an unsafe symlink as
    `{path|path_b64, reason: "unsafe_symlink", link|link_b64}`, its
    recovery-tree path and its link text; a path a workspace observation
    deleted from its `head` with reason `deleted` where it would have been

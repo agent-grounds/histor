@@ -393,7 +393,19 @@ pub fn tree(
                     place(&mut add, &mut rows, &mut omitted, w, l, &links, e, &p)?;
                 }
             }
+            // Only the omissions of a target laid out here: a session kept in
+            // the same record is none of the latest's. §FS-restore.2 item 5
+            let laid: BTreeSet<String> = es
+                .iter()
+                .filter_map(|e| top_level(&e.path))
+                .chain(gone.iter().map(|(t, _)| t.clone()))
+                .chain(disposals(l))
+                .chain(fold.keys().cloned())
+                .collect();
             for (path, reason) in omissions(l) {
+                if !top_level(&path).is_some_and(|t| laid.contains(&t)) {
+                    continue;
+                }
                 if let Some(p) = at(&path) {
                     omitted.push(omission(p.as_os_str().as_bytes(), &reason));
                 }
