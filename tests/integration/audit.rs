@@ -100,6 +100,43 @@ fn a_broken_erasure_link_is_record_invalid() {
     }
 }
 
+/// §FS-records.6 §FS-verify.2 item 1: an erasure header has exactly its four
+/// keys, so an `erase-intent` with another key where `intent` belongs, and
+/// the `erase-complete` naming it, fail `record_invalid` rather than read the
+/// missing key as null and verify `ok`.
+#[test]
+fn an_erasure_header_with_another_key_is_record_invalid() {
+    let env = Env::new("erase-key");
+    let vault = env.init("demo");
+    let bytes = b"TOKEN=SYNTHETIC-KEY\n";
+    let target = format!("object:{}", sha256(bytes));
+    append(&vault, &[WORK_A], Some(bytes));
+    let header = json!({"targets": [target], "reason_code": "owner_request",
+                        "authority_ref": null, "zzz": null});
+    let intent = append_record(&vault, "erase-intent", &[WORK_A], None, None, &[], header);
+    let complete = json!({"targets": [target], "reason_code": "owner_request",
+                          "authority_ref": null, "intent": intent});
+    append_record(
+        &vault,
+        "erase-complete",
+        &[WORK_A],
+        None,
+        None,
+        &[],
+        complete,
+    );
+    let r = env.histor(&["verify", "--json"]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    let invalid: Vec<Value> = r.json()["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "record_invalid")
+        .map(|f| f["record"].clone())
+        .collect();
+    assert!(invalid.contains(&json!(intent)), "{}", r.out());
+}
+
 /// §FS-verify.3 §FS-replica.10: a vault still holding the bytes of a target
 /// its chain's completed erasure names, as a home does until the owner's
 /// decision, reports the informational `erased_present`, and stays `ok`.

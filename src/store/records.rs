@@ -274,9 +274,13 @@ fn sorted_unique<T: Ord>(
     Ok(out)
 }
 
+/// An erasure header: exactly its four keys, so another key in the place of
+/// one, `intent` included, is invalid rather than read as null. Admission
+/// reads headers through here too. §FS-records.6 §FS-verify.2 item 1
 fn erasure_header(v: &Value) -> Result<ErasureHeader, String> {
+    const KEYS: [&str; 4] = ["targets", "reason_code", "authority_ref", "intent"];
     let m = v.as_object().ok_or("erasure is an object or null")?;
-    if m.len() != 4 {
+    if m.len() != KEYS.len() || !KEYS.iter().all(|k| m.contains_key(*k)) {
         return Err("erasure is {targets, reason_code, authority_ref, intent}".into());
     }
     let targets = sorted_unique(
@@ -449,5 +453,27 @@ mod tests {
             Record::from_value(&r.to_value()).is_err(),
             "complete names its intent"
         );
+    }
+
+    /// §FS-records.6: a header has exactly its four keys; another key in the
+    /// place of one is invalid, never read as that key being null.
+    #[test]
+    fn an_erasure_header_has_exactly_its_keys() {
+        let mut r = later();
+        r.kind = Kind::EraseIntent;
+        r.erasure = Some(ErasureHeader {
+            targets: vec![oid('c')],
+            reason_code: "owner_request".into(),
+            authority_ref: None,
+            intent: None,
+        });
+        let v = r.to_value();
+        for key in ["targets", "reason_code", "authority_ref", "intent"] {
+            let mut bad = v.clone();
+            let h = bad["erasure"].as_object_mut().unwrap();
+            let held = h.remove(key).unwrap();
+            h.insert("zzz".into(), held);
+            assert!(Record::from_value(&bad).is_err(), "{key}");
+        }
     }
 }
