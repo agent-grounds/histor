@@ -2744,7 +2744,12 @@ entry. [§DF-git-modes](docs/decisions/functional/git-modes.md#df-git-modes-file
 
 A rhei root is a directory that directly holds a `*.rhei.md` plan, found
 under an origin's plan roots at any depth; the search stops only at a root,
-which it does not enter, and follows no symbolic link. Its id is 32
+which it does not enter, and follows no symbolic link. It enters every other
+directory whatever its name, a hidden one such as `.agents` or one named
+`runtime`, `target` or `node_modules` included, so `keep --all`, a disposal
+and its ownership check ([§FS-workspace.2](requirements.md#2-disposal) item 2) find every root a keep of
+the root by path holds; an origin's `exclude` patterns leave a root out.
+Its id is 32
 hex digits derived from the origin id and the root directory's own identity
 on disk, so a new root at a reused path is a new root, and a renamed root
 keeps its id. [§DF-root-identity](docs/decisions/functional/root-identity.md#df-root-identity-a-rhei-root-is-its-directory-not-its-path)

@@ -138,28 +138,34 @@ fn candidates(pattern: &str) -> Vec<PathBuf> {
     cur
 }
 
-/// A root directly holds a `*.rhei.md` plan. §FS-workspace.1
-pub fn is_root(dir: &Path) -> bool {
-    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
-        e.file_name().as_bytes().ends_with(b".rhei.md") && e.file_type().is_ok_and(|t| t.is_file())
-    })
+/// A `*.rhei.md` plan, a regular file. §FS-workspace.1
+fn is_plan(e: &fs::DirEntry) -> bool {
+    e.file_name().as_bytes().ends_with(b".rhei.md") && e.file_type().is_ok_and(|t| t.is_file())
 }
 
-const SKIP: [&[u8]; 4] = [b"runtime", b"target", b"node_modules", b".git"];
+/// A root directly holds a `*.rhei.md` plan. §FS-workspace.1
+pub fn is_root(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| is_plan(&e))
+}
 
 /// The roots under `dir` at any depth, not entering a root and following no
-/// symbolic link, so the walk ends. A directory holding a plan is a root only
-/// where `within` holds (under a plan root); elsewhere it is no root and the
-/// search enters it. §FS-workspace.1
+/// symbolic link, so the walk ends. Every other directory is entered,
+/// whatever its name: a hidden one, or one named `runtime`, `target` or
+/// `node_modules`, may hold a root that a keep by path enrolls. A directory
+/// holding a plan is a root only where `within` holds (under a plan root);
+/// elsewhere it is no root and the search enters it. §FS-workspace.1
 pub fn find_roots(dir: &Path, within: &dyn Fn(&Path) -> bool, out: &mut Vec<PathBuf>) {
-    if is_root(dir) && within(dir) {
+    let entries = sorted_dir(dir);
+    if entries.iter().any(is_plan) && within(dir) {
         out.push(dir.to_path_buf());
         return;
     }
-    for e in sorted_dir(dir) {
-        let name = e.file_name();
-        let skip = name.as_bytes().starts_with(b".") || SKIP.contains(&name.as_bytes());
-        if !skip && e.file_type().is_ok_and(|t| t.is_dir()) {
+    for e in entries {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
             find_roots(&e.path(), within, out);
         }
     }

@@ -9,6 +9,7 @@ compile_error!("replica-proof builds the replica proof's runner alone: --test re
 mod append;
 mod attempts;
 mod audit;
+mod boundary;
 mod capture;
 mod claims;
 mod common;
