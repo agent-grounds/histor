@@ -102,6 +102,16 @@ impl Tree {
             if !KINDS.contains(&e.kind.as_str()) {
                 return Err(format!("unknown entry kind {:?}", e.kind));
             }
+            // Restore places an entry by its kind, so the kind and mode agree.
+            // §FS-objects.2 item 4
+            let agrees = match e.kind.as_str() {
+                "directory" => e.mode == Mode::Directory,
+                "symlink" => e.mode == Mode::Symlink,
+                _ => matches!(e.mode, Mode::File | Mode::Executable),
+            };
+            if !agrees {
+                return Err(format!("a {:?} entry has mode {}", e.kind, e.mode.as_str()));
+            }
             match (e.mode, &e.object) {
                 (Mode::Directory, None) if e.bytes == 0 => {}
                 (Mode::Directory, _) => {
@@ -282,10 +292,10 @@ mod tests {
     fn entry(path: &[u8], mode: Mode, object: Option<ObjectId>, bytes: u64) -> Entry {
         Entry {
             path: path.to_vec(),
-            kind: if mode == Mode::Directory {
-                "directory"
-            } else {
-                "file"
+            kind: match mode {
+                Mode::Directory => "directory",
+                Mode::Symlink => "symlink",
+                _ => "file",
             }
             .into(),
             mode,
@@ -334,6 +344,30 @@ mod tests {
         assert!(Tree::new(dup).is_err());
         assert!(Tree::new(vec![entry(b"d", Mode::Directory, Some(oid('a')), 0)]).is_err());
         assert!(Tree::new(vec![entry(b"f", Mode::File, None, 0)]).is_err());
+    }
+
+    /// §FS-objects.2 item 4: a kind agrees with its mode.
+    #[test]
+    fn a_kind_agrees_with_its_mode() {
+        let with = |kind: &str, mode: Mode| {
+            let object = (mode != Mode::Directory).then(|| oid('a'));
+            let bytes = u64::from(object.is_some());
+            let e = Entry {
+                kind: kind.into(),
+                ..entry(b"x", mode, object, bytes)
+            };
+            Tree::new(vec![e])
+        };
+        for kind in KINDS {
+            for mode in [Mode::File, Mode::Executable, Mode::Symlink, Mode::Directory] {
+                let agrees = match kind {
+                    "directory" => mode == Mode::Directory,
+                    "symlink" => mode == Mode::Symlink,
+                    _ => matches!(mode, Mode::File | Mode::Executable),
+                };
+                assert_eq!(with(kind, mode).is_ok(), agrees, "{kind} {}", mode.as_str());
+            }
+        }
     }
 
     #[test]

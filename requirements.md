@@ -2312,7 +2312,13 @@ UTF-8) or `path_b64` (unpadded standard base64 of the raw path bytes).
    execute bit is set and `"100644"` otherwise; no other permission bit is kept.
    [§DF-git-modes](docs/decisions/functional/git-modes.md#df-git-modes-file-modes-follow-git-and-an-empty-directory-is-an-entry)
 4. **Kinds.** `kind` says what the bytes are: `file`, `directory`, `symlink`,
-   `prompt`, `config`, `transcript`, `archive`, `bundle` or `forge`.
+   `prompt`, `config`, `transcript`, `archive`, `bundle` or `forge`. A kind
+   agrees with its entry's mode: `directory` has `"040000"`, `symlink` has
+   `"120000"`, and every other kind a file's mode, `"100644"` or `"100755"`,
+   since restore places an entry by its kind ([§FS-restore.2](requirements.md#2-layout) item 4). A tree
+   with an entry whose kind contradicts its mode is invalid, so verify
+   reports it `record_invalid` rather than `ok` ([§FS-verify.2](requirements.md#2-what-it-checks) item 1), and a
+   symlink is never kept as a `prompt` or a `config`.
 
 ### 3. Omissions
 

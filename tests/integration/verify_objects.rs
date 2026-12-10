@@ -231,3 +231,62 @@ fn an_object_too_large_to_hold_refuses_verify() {
         );
     }
 }
+
+/// §FS-objects.2 item 4 §FS-verify.2 item 1 §FS-restore.2 item 4: a tree
+/// entry whose kind contradicts its mode, as a hand-made tree or one a
+/// sender wrote can hold, makes its tree invalid: verify fails it
+/// `record_invalid`, whole and by the record's selector, and restore, which
+/// places an entry by its kind, never panics on it.
+#[test]
+fn an_entry_whose_kind_contradicts_its_mode_is_invalid() {
+    let env = Env::new("kind-mode");
+    let vault = env.init("demo");
+    let o = put_object(&vault, b"synthetic bytes\n");
+    let cases = [
+        ("bundle", "040000", None),
+        ("prompt", "040000", None),
+        ("directory", "120000", Some(o.as_str())),
+        ("symlink", "100644", Some(o.as_str())),
+        ("file", "120000", Some(o.as_str())),
+    ];
+    let mut records = Vec::new();
+    for (kind, mode, object) in cases {
+        let bytes = if object.is_some() { "16" } else { "0" };
+        let entry = json!({"bytes": bytes, "kind": kind, "mode": mode, "object": object,
+                           "path": format!("t/k/{kind}")});
+        let tree = json!({"schema": "histor.tree.v1", "entries": [entry]});
+        let tree = put_object(&vault, &canonical(&tree));
+        let extra: Vec<&str> = object.into_iter().collect();
+        let rec = append_record(
+            &vault,
+            "capture",
+            &[WORK_A],
+            Some(&tree),
+            None,
+            &extra,
+            Value::Null,
+        );
+        records.push((kind, rec));
+    }
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    let r = env.histor(&["--json", "verify"]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    let doc = r.json();
+    let invalid: Vec<&str> = doc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "record_invalid")
+        .map(|f| f["record"].as_str().unwrap())
+        .collect();
+    for (kind, rec) in &records {
+        assert!(invalid.contains(&rec.as_str()), "{kind}: {doc}");
+        let one = env.histor(&["--json", "verify", rec]);
+        assert_eq!(one.code, 1, "{kind}: {}", one.out());
+        assert!(codes(&one.json()).contains(&"record_invalid".to_string()));
+        let to = env.dir.join(format!("restored-{kind}"));
+        let r = env.histor(&["restore", rec, "--to", to.to_str().unwrap()]);
+        let err = String::from_utf8_lossy(&r.stderr);
+        assert!(r.code != 101 && !err.contains("panicked"), "{kind}: {err}");
+    }
+}
