@@ -3543,7 +3543,10 @@ It carries no content, labels, paths or times, though its cadence leaks.
    state `published` or `not_configured`.
 3. Under `append-only` the checkpoint is appended as one canonical line to
    `path`; under `git-backup` it is committed as `histor-witness.json` in the
-   repository at `path`, which histor never pushes. A checkpoint equal to the
+   repository at `path`, which histor never pushes. The `git-backup`
+   endpoint's last checkpoint is the one committed at that repository's
+   `HEAD`, never the working tree's file, so a checkpoint whose commit failed
+   is committed by the next publication. A checkpoint equal to the
    last one published is not written again. Publishing again at the head last
    published repeats that checkpoint, its `previous` included, so
    `witness/last-published.json` still holds what the endpoint holds for

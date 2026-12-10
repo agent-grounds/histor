@@ -66,9 +66,22 @@ fn append_only(path: &Path, line: &[u8], seq: u64, head: &str, at: At) -> Result
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The checkpoint file committed at the repository's `HEAD`, if any: the
+/// working tree's copy may hold one whose commit failed. §FS-witness.3 item 3
+fn committed(repo: &Path) -> Result<Option<Vec<u8>>, String> {
+    // An unborn `HEAD` has committed nothing yet.
+    if git::cli::run(repo, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).is_err() {
+        return Ok(None);
+    }
+    if git::cli::run(repo, &["ls-tree", "HEAD", "--", GIT_FILE])?.is_empty() {
+        return Ok(None);
+    }
+    git::cli::run(repo, &["cat-file", "blob", &format!("HEAD:{GIT_FILE}")]).map(Some)
+}
+
 fn git_backup(repo: &Path, line: &[u8], seq: u64, head: &str, at: At) -> Result<(), String> {
     let file = repo.join(GIT_FILE);
-    let existing = fs::read_to_string(&file).ok().and_then(|t| last_line(&t));
+    let existing = committed(repo)?.and_then(|b| last_line(&String::from_utf8_lossy(&b)));
     if !admit(existing, seq, head, at)? {
         return Ok(());
     }
