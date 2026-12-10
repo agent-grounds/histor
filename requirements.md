@@ -3539,7 +3539,10 @@ It carries no content, labels, paths or times, though its cadence leaks.
 3. Under `append-only` the checkpoint is appended as one canonical line to
    `path`; under `git-backup` it is committed as `histor-witness.json` in the
    repository at `path`, which histor never pushes. A checkpoint equal to the
-   last one published is not written again.
+   last one published is not written again. Publishing again at the head last
+   published repeats that checkpoint, its `previous` included, so
+   `witness/last-published.json` still holds what the endpoint holds for
+   that `seq`.
 4. A failed publication never un-holds durable custody: the result is still
    printed, and the exit is 1 with `witness_failed`.
 

@@ -117,11 +117,16 @@ pub fn publish(store: &Store, mode: &str, path: Option<&str>) -> Result<State, S
         .root()
         .join("witness")
         .join("last-published.json");
-    let previous = fs::read(&last_file)
+    let last = fs::read(&last_file)
         .ok()
-        .and_then(|b| canonical::parse(&b).ok())
-        .and_then(|v| v["head"].as_str().and_then(RecordId::parse))
-        .filter(|p| *p != head);
+        .and_then(|b| canonical::parse(&b).ok());
+    let id = |v: &serde_json::Value| v.as_str().and_then(RecordId::parse);
+    // The head published before; at that same head, the same checkpoint
+    // again, its `previous` included. §FS-witness.1 §FS-witness.3 item 3
+    let previous = match last.as_ref().and_then(|v| id(&v["head"])) {
+        Some(p) if p == head => last.as_ref().and_then(|v| id(&v["previous"])),
+        p => p,
+    };
     let v = payload(&scope, record.seq, &head, previous.as_ref());
     let line = canonical::to_bytes(&v)?;
     let h = head.to_string();

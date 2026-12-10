@@ -378,6 +378,37 @@ fn publish_witness_reports_its_state() {
     );
 }
 
+/// §FS-witness.1 §FS-witness.3 item 3: publishing again at the head last
+/// published repeats that checkpoint, its `previous` included, so
+/// `witness/last-published.json` stays the endpoint's last line.
+#[test]
+fn a_republished_checkpoint_keeps_its_previous() {
+    let (env, _plans, root) = setup("root-witness-again");
+    let file = env.scope_file("demo");
+    let log = env.dir.join("witness.log");
+    let text = fs::read_to_string(&file).unwrap().replace(
+        "mode = \"off\"",
+        &format!("mode = \"append-only\"\npath = \"{}\"", log.display()),
+    );
+    fs::write(&file, text).unwrap();
+    let last = env.vault("demo").join("witness/last-published.json");
+    let publish = || {
+        let r = keep(&env, &["--publish-witness"]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        fs::read_to_string(&last).unwrap()
+    };
+    let first = publish();
+    keep(&env, &[root.to_str().unwrap()]);
+    let second = publish();
+    let v: Value = serde_json::from_str(&second).unwrap();
+    let was: Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(v["previous"], was["head"], "{second}");
+    assert_eq!(publish(), second, "the same checkpoint again");
+    let lines = fs::read_to_string(&log).unwrap();
+    assert_eq!(lines.lines().last().unwrap(), second.trim_end());
+    assert_eq!(lines.lines().count(), 2);
+}
+
 /// §FS-witness.2 item 3 §FS-witness.3 §FS-witness.4: a forked replica never
 /// publishes past the real vault's checkpoint; the endpoint keeps naming the
 /// real chain, which still verifies `equal` while the fork reads `conflict`.
