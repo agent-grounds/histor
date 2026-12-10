@@ -131,6 +131,17 @@ fn bases(l: &Loaded<'_>, dir: impl Fn(&str) -> String) -> Vec<(String, Value)> {
         .collect()
 }
 
+/// The targets of a record's disposals, its `workspace` items: each observes
+/// its boundary whether or not it holds a file of its own.
+/// §FS-restore.2 item 2 §DF-disposal-latest
+fn disposals(l: &Loaded<'_>) -> Vec<String> {
+    let items = l.details("items");
+    let disposals = items.into_iter().filter(|i| i["kind"] == "workspace");
+    disposals
+        .filter_map(|i| Some(i["target"].as_str()?.to_string()))
+        .collect()
+}
+
 /// The omitted row of a deleted path where it would have been exported.
 /// §FS-restore.2 item 5
 fn deleted_row(p: &Path) -> Value {
@@ -301,6 +312,19 @@ pub fn tree(
         }
         let prefix = format!("workspace/observations/{}", l.id.hex());
         workspaces.extend(bases(l, |t| format!("{prefix}/{}", top(t))));
+        // The directory each `workspaces` row names, empty for a disposal
+        // that holds no file of its own. §FS-restore.2 item 2 §DF-disposal-latest
+        let disposed = disposals(l);
+        for t in &disposed {
+            let dir = PathBuf::from(format!("{prefix}/{}", top(t)));
+            add(
+                dir,
+                Planned {
+                    content: Content::Dir,
+                    exec: false,
+                },
+            )?;
+        }
         let links = Links::new(w, &workspace, contained(l))?;
         for e in &workspace {
             let p = rel(&prefix, &e.path);
@@ -318,7 +342,7 @@ pub fn tree(
                 &rel(&prefix, top(t).as_bytes()).join(OsStr::from_bytes(d)),
             ));
         }
-        if !workspace.is_empty() || !gone.is_empty() {
+        if !workspace.is_empty() || !gone.is_empty() || !disposed.is_empty() {
             observations.push((l, workspace, gone));
         }
     }
@@ -331,10 +355,11 @@ pub fn tree(
         .collect();
     let roots: BTreeSet<String> = observations
         .iter()
-        .flat_map(|(_, es, gone)| {
+        .flat_map(|(l, es, gone)| {
             es.iter()
                 .filter_map(|e| top_level(&e.path))
                 .chain(gone.iter().map(|(t, _)| t.clone()))
+                .chain(disposals(l))
         })
         .map(|t| folded.get(&t).cloned().unwrap_or(t))
         .collect();
@@ -352,6 +377,16 @@ pub fn tree(
                 };
                 Some(base.join(OsStr::from_bytes(rest)))
             };
+            // Written even when the latest holds nothing, as a clean
+            // worktree's disposal. §FS-restore.2 item 2 §DF-disposal-latest
+            let latest = PathBuf::from("workspace/latest");
+            add(
+                latest,
+                Planned {
+                    content: Content::Dir,
+                    exec: false,
+                },
+            )?;
             let links = Links::new(w, es, contained(l))?;
             for e in es {
                 if let Some(p) = at(&e.path) {

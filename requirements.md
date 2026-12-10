@@ -1648,7 +1648,13 @@ recovered/
    the manifest, when the latest is ambiguous across roots: the observations
    reached span more than one root, a disposal and the roots it contains
    counting as one, also where such a root was observed in a record of its
-   own. [§DF-disposal-latest](docs/decisions/functional/disposal-latest.md#df-disposal-latest-a-disposal-restores-as-the-worktree-it-was)
+   own. A disposal observes its boundary even when it holds no file of its
+   own, as for a worktree whose every change was committed: its observation
+   directory is written, empty when it holds nothing, so each `workspaces`
+   row (item 5) names a directory of the recovery tree, and as the newest
+   observation it lays out `workspace/latest/`, an empty directory beside the
+   roots it contains, rather than omitting it.
+   [§DF-disposal-latest](docs/decisions/functional/disposal-latest.md#df-disposal-latest-a-disposal-restores-as-the-worktree-it-was)
    A disposal's uncommitted files and deleted paths apply to its `head`'s
    tree at its `prefix` ([§FS-workspace.2](requirements.md#2-disposal) item 3): the manifest's `workspaces` rows
    name that commit and prefix for the disposal's observation directory and,

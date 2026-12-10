@@ -2478,6 +2478,71 @@ fn a_root_kept_before_its_disposal_does_not_make_the_latest_ambiguous() {
     assert_eq!(read("panta/p/demo.rhei.md"), "# demo\n");
 }
 
+/// §FS-restore.2 items 2 and 5 §DF-disposal-latest: a disposal of a clean
+/// worktree holds no file of its own, yet observes its boundary: restore
+/// writes its observation directory empty and lays out an empty
+/// `workspace/latest/`, so every `workspaces` row names a directory of the
+/// recovery tree; a contained root is laid out at its path beside it.
+#[test]
+fn a_clean_worktrees_disposal_restores_as_an_empty_latest() {
+    if !has_git() {
+        return;
+    }
+    for root in [None, Some("panta/p/demo.rhei.md")] {
+        let env = Env::new("dispose-clean-latest");
+        let app = repo(&env.dir.join("app"), "sha1");
+        let wt = env.dir.join("wt");
+        git(
+            &app,
+            &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+        );
+        let wt = fs::canonicalize(&wt).unwrap();
+        let plans = wt.join("panta");
+        match root {
+            None => env.scope("demo", &[], &[&app], &[]),
+            Some(p) => {
+                fs::create_dir_all(wt.join("panta/p")).unwrap();
+                fs::write(wt.join(p), "# demo\n").unwrap();
+                env.scope("demo", &[&plans], &[&app], &[]);
+            }
+        }
+        let k = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+        assert_eq!(k.code, 0, "{}", String::from_utf8_lossy(&k.stderr));
+        let record = k.json()["record"].as_str().unwrap().to_string();
+
+        let out = env.histor(&["restore", "--scope", "demo", &record, "--to", "out"]);
+        assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+        let dir = env.dir.join("out");
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        let omitted = manifest["omitted"].as_array().unwrap();
+        assert!(
+            omitted.iter().all(|r| r["path"] != "workspace/latest"),
+            "{omitted:?}"
+        );
+        let rows = manifest["workspaces"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        let head = format!("git:sha1:{}", git(&wt, &["rev-parse", "HEAD"]));
+        for row in rows {
+            let p = row["path"].as_str().unwrap();
+            assert!(dir.join(p).is_dir(), "{p} is no directory");
+            assert_eq!(row["head"], json!(head));
+        }
+        let latest = dir.join("workspace/latest");
+        let laid: Vec<String> = fs::read_dir(&latest)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        match root {
+            None => assert!(laid.is_empty(), "{laid:?}"),
+            Some(p) => {
+                assert_eq!(laid, ["panta"]);
+                assert_eq!(fs::read_to_string(latest.join(p)).unwrap(), "# demo\n");
+            }
+        }
+    }
+}
+
 /// §FS-restore.2 item 5 §DF-restore-run-from-evidence: a manifest row names
 /// a run only where the evidence ties its file to that run: the transcript of
 /// a session the accounting names under run `r1`, and an archive kept with
