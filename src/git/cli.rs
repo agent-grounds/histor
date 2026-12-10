@@ -1,7 +1,8 @@
 //! One runner for every git call: system, global and environment config
 //! ignored, replace objects, grafts and lazy fetches off, `LC_ALL=C`, an
-//! argument vector and never a shell.
-//! §AR-git §FS-trace.8 §DF-blame-defaults
+//! argument vector and never a shell. One read alone takes the calling git's
+//! configuration: the comment string a hook must read as that git does.
+//! §AR-git §FS-trace.8 §DF-blame-defaults §DF-hook-comment-string
 
 use std::io::Write;
 use std::path::Path;
@@ -22,23 +23,28 @@ fn command(dir: &Path) -> Command {
         // remote; histor never fetches. §FS-cli.2 item 3
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("LC_ALL", "C");
-    for v in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_NAMESPACE",
-        "GIT_PREFIX",
-        // Configuration a caller injects, as `git -c` does. §FS-trace.8 item 3
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_CONFIG_COUNT",
-    ] {
+    // Configuration a caller injects, as `git -c` does. §FS-trace.8 item 3
+    for v in REPOSITORY
+        .iter()
+        .chain(&["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"])
+    {
         cmd.env_remove(v);
     }
     cmd
 }
+
+/// The variables a calling hook may have set that select another
+/// repository, index or object store than `dir`'s.
+const REPOSITORY: [&str; 8] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+];
 
 fn finish(args: &[&str], out: std::process::Output) -> Result<Vec<u8>, String> {
     if !out.status.success() {
@@ -55,6 +61,27 @@ fn finish(args: &[&str], out: std::process::Output) -> Result<Vec<u8>, String> {
 /// stdout, or a detail naming the failure.
 pub fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = command(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
+    finish(args, out)
+}
+
+/// `git -C dir args...` with the configuration the calling git reads, its
+/// system, global and `git -c` values kept, and only the variables that
+/// select another repository cleared. Only the comment string a commit-msg
+/// hook reads goes through it. §FS-hook.1 item 2 §DF-hook-comment-string
+pub fn run_as_caller(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C");
+    for v in REPOSITORY {
+        cmd.env_remove(v);
+    }
+    let out = cmd
         .args(args)
         .stdin(Stdio::null())
         .output()

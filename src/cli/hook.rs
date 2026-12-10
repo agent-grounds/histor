@@ -101,8 +101,9 @@ fn trailer(g: &Global) -> Result<Option<(PathBuf, WorkId)>, ErrorEnv> {
 /// the last paragraph; an empty or comment-only message stays as it is, so
 /// git still aborts; a `Histor-Work:` line where git parses no trailer, in
 /// the body or quoted by `git merge --squash`, moves into the trailer block.
-/// Writes nothing. §FS-hook.1 §DF-squash-trailers
-/// §DF-trailer-past-divider
+/// Comments are read with the calling git's comment string. Writes nothing.
+/// §FS-hook.1 §DF-squash-trailers §DF-trailer-past-divider
+/// §DF-hook-comment-string
 fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     let mut msg = match std::fs::read(msgfile) {
         Ok(m) => m,
@@ -126,21 +127,22 @@ fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
             };
         }
     };
-    if empty(&top, &msg) {
+    let comment = Comment::of(&top);
+    if empty(&top, &comment, &msg) {
         return Outcome::answer(msg);
     }
     if msg.last().is_some_and(|&b| b != b'\n') {
         msg.push(b'\n');
     }
-    let (msg, mut works) = body_trailers(&msg);
+    let (msg, mut works) = body_trailers(&msg, &comment.string);
     works.push(wk);
     let lines: Vec<String> = works.iter().map(|w| format!("Histor-Work: {w}")).collect();
-    let mut args = vec![
+    let mut args = comment.git(&[
         "interpret-trailers",
         "--no-divider",
         "--if-exists",
         "addIfDifferent",
-    ];
+    ]);
     for line in &lines {
         args.extend(["--trailer", line]);
     }
@@ -150,15 +152,65 @@ fn commit_msg(g: &Global, msgfile: &Path) -> Outcome {
     }
 }
 
+/// The comment string the calling git uses and the `-c` arguments that give
+/// histor's git the same one: each `core.commentChar` and
+/// `core.commentString` the caller's configuration sets, in the order git
+/// reads them, so the value git uses wins here too; `#` when none is set or
+/// git reads none. §FS-hook.1 item 2 §DF-hook-comment-string
+struct Comment {
+    args: Vec<String>,
+    string: Vec<u8>,
+}
+
+impl Comment {
+    fn of(top: &Path) -> Comment {
+        let keys = [
+            "config",
+            "-z",
+            "--get-regexp",
+            "^core\\.comment(char|string)$",
+        ];
+        let set = git::cli::run_as_caller(top, &keys).unwrap_or_default();
+        let mut args = Vec::new();
+        for entry in set.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+            let entry = String::from_utf8_lossy(entry);
+            let (key, value) = entry.split_once('\n').unwrap_or((&entry, ""));
+            args.extend(["-c".to_string(), format!("{key}={value}")]);
+        }
+        let mut c = Comment {
+            args,
+            string: b"#".to_vec(),
+        };
+        // Git says which string it comments a line with.
+        let probe = c.git(&["stripspace", "--comment-lines"]);
+        if let Some(s) = git::cli::run_input(top, &probe, b"x\n")
+            .ok()
+            .and_then(|o| o.strip_suffix(b" x\n").map(<[u8]>::to_vec))
+            .filter(|s| !s.is_empty())
+        {
+            c.string = s;
+        }
+        c
+    }
+
+    /// The arguments of a git call on the message: the `-c` arguments, then
+    /// `args`.
+    fn git<'a>(&'a self, args: &[&'a str]) -> Vec<&'a str> {
+        let mut out: Vec<&str> = self.args.iter().map(String::as_str).collect();
+        out.extend_from_slice(args);
+        out
+    }
+}
+
 /// `msg` without the well-formed `Histor-Work:` lines where git parses no
 /// trailer, above any scissors line, and the works they name in order: one in
 /// the body, the paragraphs between the subject and the last one, as a
 /// `rebase -i` squash leaves the earlier commit's trailer, and one indented by
 /// four spaces in a paragraph below the subject indented so throughout, as
 /// `git merge --squash` quotes each squashed commit's message. A paragraph
-/// they leave empty takes its preceding blank line with it.
-/// §FS-hook.1 item 3 §DF-squash-trailers
-fn body_trailers(msg: &[u8]) -> (Vec<u8>, Vec<WorkId>) {
+/// they leave empty takes its preceding blank line with it. A comment line
+/// starts with `comment`. §FS-hook.1 item 3 §DF-squash-trailers
+fn body_trailers(msg: &[u8], comment: &[u8]) -> (Vec<u8>, Vec<WorkId>) {
     let lines: Vec<&[u8]> = msg.split_inclusive(|&b| b == b'\n').collect();
     let blank = |l: &[u8]| l.trim_ascii().is_empty();
     let cut = lines
@@ -167,7 +219,7 @@ fn body_trailers(msg: &[u8]) -> (Vec<u8>, Vec<WorkId>) {
         .unwrap_or(lines.len());
     // The subject is the first paragraph past leading blank and comment
     // lines; the last paragraph ends before the trailing ones.
-    let text = |l: &[u8]| !blank(l) && !l.starts_with(b"#");
+    let text = |l: &[u8]| !blank(l) && !l.starts_with(comment);
     let end = (0..cut)
         .rev()
         .find(|&i| text(lines[i]))
@@ -223,17 +275,18 @@ fn body_trailers(msg: &[u8]) -> (Vec<u8>, Vec<WorkId>) {
 /// with, as `git log` prints it.
 const QUOTE: &[u8] = b"    ";
 
-/// The line `git commit -v` puts above its diff, after the comment string;
-/// git reads no message below it.
+/// The line `git commit -v` puts above its diff, after the comment string,
+/// whichever it is; git reads no message below it.
 const SCISSORS: &[u8] = b" ------------------------ >8 ------------------------";
 
 /// True when git would abort on `msg` as empty: git's default cleanup leaves
 /// nothing above the first scissors line. That cleanup drops comment lines
 /// (`git stripspace --strip-comments`) when git runs an editor and keeps them
 /// (`git stripspace`) when it runs none, which git tells a hook by setting
-/// `GIT_EDITOR=:`; so `git commit -m '#42 fix'` is not empty.
-/// §FS-hook.1 item 2 §DF-empty-message
-fn empty(top: &Path, msg: &[u8]) -> bool {
+/// `GIT_EDITOR=:`; so `git commit -m '#42 fix'` is not empty. Comment lines
+/// start with the calling git's comment string. §FS-hook.1 item 2
+/// §DF-empty-message §DF-hook-comment-string
+fn empty(top: &Path, comment: &Comment, msg: &[u8]) -> bool {
     let mut end = 0;
     for line in msg.split_inclusive(|&b| b == b'\n') {
         if line.trim_ascii_end().ends_with(SCISSORS) {
@@ -242,12 +295,12 @@ fn empty(top: &Path, msg: &[u8]) -> bool {
         end += line.len();
     }
     let editor = std::env::var_os("GIT_EDITOR").is_none_or(|e| e != ":");
-    let args: &[&str] = if editor {
+    let args = comment.git(if editor {
         &["stripspace", "--strip-comments"]
     } else {
         &["stripspace"]
-    };
-    git::cli::run_input(top, args, &msg[..end]).is_ok_and(|out| out.is_empty())
+    });
+    git::cli::run_input(top, &args, &msg[..end]).is_ok_and(|out| out.is_empty())
 }
 
 /// Keeps every replaced or deleted remote head as `superseded` in one record

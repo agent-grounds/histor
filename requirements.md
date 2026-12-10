@@ -672,6 +672,14 @@ back.
    such a commit, as it does unbound, instead of committing the trailer
    alone, and a message it commits as written, as
    `git commit -m '#42 fix the parser'`, gets the trailer. [§DF-empty-message](docs/decisions/functional/empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding)
+   A comment line, and the scissors line, start with the comment string the
+   calling git uses: `core.commentChar` or `core.commentString` as that git's
+   own configuration sets them, its global and system files and a `git -c`
+   included, and `#` when none does or the value is `auto`. The hook reads
+   these two keys, and no other, as the calling git does, so a comment-only
+   message under `core.commentChar = ;` stays empty and git aborts it, and
+   under `git commit -v` the trailer goes above that git's scissors line,
+   never below it where git cuts it away. [§DF-hook-comment-string](docs/decisions/functional/hook-comment-string.md#df-hook-comment-string-the-commit-msg-hook-reads-comments-with-the-comment-string-of-the-git-that-runs-it)
 3. Existing trailers are preserved, and one joined harness exiting closes
    nothing. When it appends, a well-formed `Histor-Work:` line where git
    parses no trailer moves into the trailer block the same way, so the

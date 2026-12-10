@@ -1006,6 +1006,63 @@ fn commit_msg_binds_a_comment_line_message_git_keeps() {
     }
 }
 
+/// §FS-hook.1 item 2 §DF-hook-comment-string: the hook reads comments with
+/// the comment string of the git that runs it, from its global configuration
+/// or a `git -c`: a comment-only message stays empty, and under
+/// `git commit -v` the trailer goes above that git's scissors line, exactly
+/// as with `#` and no configuration.
+#[test]
+fn commit_msg_reads_comments_with_the_callers_comment_string() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-msg-comment");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let global = env.dir.join("gitconfig");
+    // Quoted: a bare `;` would start a comment of the configuration file.
+    fs::write(&global, "[core]\n\tcommentChar = \";\"\n").unwrap();
+    let msg = env.dir.join("MSG");
+    let m = msg.to_str().unwrap();
+    let wt = app.to_str().unwrap();
+    let hook = |raw: &str, config: &[(&str, &str)]| {
+        fs::write(&msg, raw).unwrap();
+        let mut vars = vec![
+            ("HISTOR_WORK", WORK_A),
+            ("HISTOR_WORKTREE", wt),
+            ("GIT_EDITOR", "true"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ];
+        vars.extend_from_slice(config);
+        let r = env.histor_in(&app, &["hook", "commit-msg", m], &vars, b"");
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        r.out()
+    };
+    let unset = [("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let file = [("GIT_CONFIG_GLOBAL", global.to_str().unwrap())];
+    let dash_c = [
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_PARAMETERS", "'core.commentchar=;'"),
+    ];
+    let cut = " ------------------------ >8 ------------------------";
+    for raw in [
+        "\n# Please enter the commit message for your changes.\n#\n".to_string(),
+        format!(
+            "fix the parser\n\n# Please enter the commit message.\n#{cut}\n\
+             # Do not modify or remove the line above.\ndiff --git a/f b/f\n+x\n"
+        ),
+    ] {
+        let want = hook(&raw, &unset);
+        let semi = raw.replace('#', ";");
+        for config in [&file[..], &dash_c[..]] {
+            assert_eq!(hook(&semi, config), want.replace('#', ";"), "{config:?}");
+        }
+    }
+    let verbose = hook(&format!("fix\n;{cut}\ndiff\n"), &file);
+    let at = verbose.find("Histor-Work").expect("the trailer");
+    assert!(at < verbose.find(cut).unwrap(), "{verbose}");
+}
+
 /// §FS-hook.1 item 4 §DF-hook-unreadable-scope: a bound commit that gets no
 /// trailer because a scope file cannot be parsed is not blocked, but says so
 /// on stderr, naming the scope file and the TOML error; unbound, it is silent.
