@@ -116,11 +116,19 @@ impl Env {
         self.histor_with(args, &[])
     }
 
+    /// The directory git stops at when it looks for a repository: the one
+    /// that holds this home, so a temporary directory inside another
+    /// repository never lends a test that repository.
+    pub fn ceiling(&self) -> &Path {
+        self.dir.parent().expect("a test home has a parent")
+    }
+
     /// The `histor` command in this home, not yet run.
     pub fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(histor_bin());
         cmd.args(args)
             .current_dir(&self.dir)
+            .env("GIT_CEILING_DIRECTORIES", self.ceiling())
             .env("HOME", self.dir.join("home"))
             .env("XDG_DATA_HOME", self.dir.join("data"))
             .env("XDG_CONFIG_HOME", self.dir.join("config"))

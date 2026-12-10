@@ -1857,15 +1857,11 @@ fn a_line_query_outside_a_checkout_names_its_repository() {
     let r = env.histor(&["keep", "--scope", "demo", "--repo", dir, &c2]);
     assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
     let rev = format!("git:sha1:{c2}");
-    let ceiling = env.dir.to_str().unwrap();
     let detail =
         "a line query without a readable checkout needs --repo <REPO-ID|alias> --rev <git-id>";
     for extra in [vec![], vec!["--rev", &rev], vec!["--repo", &id]] {
         let args = ["--json", "trace", "--scope", "demo", "line:a.txt:2"];
-        let r = env.histor_with(
-            &[&args[..], &extra].concat(),
-            &[("GIT_CEILING_DIRECTORIES", ceiling)],
-        );
+        let r = env.histor(&[&args[..], &extra].concat());
         let e = r.error();
         assert_eq!(
             (r.code, e["code"].clone(), e["detail"].clone()),

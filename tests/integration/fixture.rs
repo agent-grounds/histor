@@ -133,6 +133,7 @@ impl Env {
         let mut cmd = Command::new(histor_bin());
         cmd.args(args)
             .current_dir(dir)
+            .env("GIT_CEILING_DIRECTORIES", self.ceiling())
             .env("HOME", self.dir.join("home"))
             .env("XDG_DATA_HOME", self.dir.join("data"))
             .env("XDG_CONFIG_HOME", self.dir.join("config"))
