@@ -2871,8 +2871,12 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
    workspace item as a `deleted` path row (`{path}`, or `{path_b64}`), so the
    disposed state is `head`'s tree at the boundary's `prefix` (item 3) minus
    the deleted paths plus the held files, both relative to the boundary; a
-   path HEAD lacks is no deletion. The deletions belong to the item's
-   identity and to the inventory item 2 checks. [§DF-dispose-records-deletions](docs/decisions/functional/dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted)
+   path HEAD lacks is no deletion. A path is read as git reads it, never
+   through a symbolic link: a tracked file whose directory the worktree
+   replaced by a link, as a directory moved and linked back, is deleted
+   however the link resolves, and the link is held as itself, never the files
+   it reaches, so no tree holds a link and a file beneath it. The deletions
+   belong to the item's identity and to the inventory item 2 checks. [§DF-dispose-records-deletions](docs/decisions/functional/dispose-records-deletions.md#df-dispose-records-deletions-a-disposal-records-the-tracked-files-the-worktree-deleted)
 2. Unknown ownership refuses without copying a byte. A nested repository,
    a directory in the boundary holding `.git`, a directory or the file a
    submodule or linked worktree points through, is unknown ownership whether

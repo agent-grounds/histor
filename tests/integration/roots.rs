@@ -3881,6 +3881,64 @@ fn dispose_records_tracked_files_the_worktree_deleted() {
     }
 }
 
+/// §FS-workspace.2 item 1 §DF-dispose-records-deletions: a tracked directory
+/// moved and linked back, `d -> e`, is read as git reads it, never through
+/// the link: the tracked `d/f` is deleted, the link is held as itself and
+/// `e/f` as a file, nothing beneath the link is held, and the disposal
+/// restores, the link beside the directory it names.
+#[test]
+fn dispose_reads_no_path_through_a_link_the_worktree_put_in_a_directorys_place() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-linked-dir");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let wt = env.dir.join("wt");
+    git(
+        &app,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "w"],
+    );
+    let wt = fs::canonicalize(&wt).unwrap();
+    fs::create_dir_all(wt.join("d")).unwrap();
+    commit(&wt, "d/f", "f\n", "d");
+    fs::rename(wt.join("d"), wt.join("e")).unwrap();
+    std::os::unix::fs::symlink("e", wt.join("d")).unwrap();
+    env.scope("demo", &[], &[&app], &[]);
+
+    let r = keep(&env, &["--dispose", wt.to_str().unwrap(), "--require-held"]);
+    assert_eq!(r.code, 0, "{}", r.out());
+    let rec = r.json()["record"].as_str().unwrap().to_string();
+    let ws = format!("workspace:{}", wt.display().to_string().replace('/', "%2F"));
+    let b = body(&env, "demo", &rec);
+    let item = b["details"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["target"] == ws.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(item["deleted"], json!([{"path": "d/f"}]));
+    let mut held: Vec<(String, String)> = tree(&env, "demo", &rec)
+        .into_iter()
+        .filter(|(p, _, _)| p.starts_with("workspace:"))
+        .map(|(p, kind, _)| (p.split_once('/').unwrap().1.to_string(), kind))
+        .collect();
+    held.sort();
+    assert_eq!(
+        held,
+        [
+            ("d".to_string(), "symlink".to_string()),
+            ("e/f".to_string(), "file".to_string())
+        ]
+    );
+
+    let out = env.histor(&["restore", "--scope", "demo", &rec, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let latest = env.dir.join("out/workspace/latest");
+    assert_eq!(fs::read_link(latest.join("d")).unwrap(), Path::new("e"));
+    assert_eq!(fs::read_to_string(latest.join("e/f")).unwrap(), "f\n");
+}
+
 /// §FS-workspace.2 item 1 §DF-git-modes: a directory the worktree holds empty,
 /// which no `git status` lists, is held as a `directory` entry, as
 /// in a root, whether untracked or under a tracked directory; an empty one

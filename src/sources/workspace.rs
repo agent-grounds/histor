@@ -112,6 +112,24 @@ impl Place {
             .unwrap_or(path)
             .to_vec()
     }
+
+    /// `lstat` of `path`, relative to the top level, as git reads it, never
+    /// through a symbolic link: a path beneath a link, or beneath a file, is
+    /// not found however the link resolves, so a tracked file whose directory
+    /// became a link is deleted and never held through it.
+    /// §FS-workspace.2 item 1 §DF-dispose-records-deletions
+    fn lstat(&self, path: &[u8]) -> std::io::Result<fs::Metadata> {
+        let mut dir = self.top.clone();
+        let mut parts: Vec<&[u8]> = path.split(|c| *c == b'/').collect();
+        parts.pop();
+        for part in parts {
+            dir.push(OsStr::from_bytes(part));
+            if fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+        }
+        fs::symlink_metadata(self.top.join(OsStr::from_bytes(path)))
+    }
 }
 
 fn unknown(detail: String) -> Error {
@@ -327,7 +345,7 @@ fn uncommitted(b: &mut Boundary, at: &Place) -> Result<Listed, Error> {
         let path = path.strip_suffix(b"/").unwrap_or(path);
         let rel = at.rel(path);
         let abs = at.top.join(std::ffi::OsStr::from_bytes(path));
-        if xy.contains(&b'D') && fs::symlink_metadata(&abs).is_err() {
+        if xy.contains(&b'D') && at.lstat(path).is_err() {
             continue;
         }
         if xy == b"??" && dir_entry && !in_root(b, &abs) {
@@ -377,7 +395,7 @@ fn flagged(b: &mut Boundary, at: &Place, listed: &HashSet<PathBuf>) -> Result<()
         if listed.contains(&abs) || in_root(b, &abs) {
             continue;
         }
-        let m = match fs::symlink_metadata(&abs) {
+        let m = match at.lstat(path) {
             Ok(m) => m,
             Err(e)
                 if matches!(e.kind(), std::io::ErrorKind::NotFound)
@@ -590,10 +608,11 @@ fn submodules(b: &Boundary, at: &Place) -> Result<(), Error> {
 
 /// The paths of HEAD under the boundary the worktree no longer has as a
 /// file, staged or not: what `git diff --diff-filter=D HEAD` lists, absent
-/// from disk or now a directory. A path HEAD lacks is no deletion, nor is
-/// one that cannot be looked at: under a lost directory it is that loss,
-/// elsewhere it is lost itself. §FS-workspace.2 item 1
-/// §DF-dispose-records-deletions §DF-unlisted-directory-is-lost
+/// from disk, now a directory or beneath a link ([`Place::lstat`]). A path
+/// HEAD lacks is no deletion, nor is one that cannot be looked at: under a
+/// lost directory it is that loss, elsewhere it is lost itself.
+/// §FS-workspace.2 item 1 §DF-dispose-records-deletions
+/// §DF-unlisted-directory-is-lost
 fn deleted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
     if b.head.is_none() {
         return Ok(());
@@ -610,7 +629,7 @@ fn deleted(b: &mut Boundary, at: &Place) -> Result<(), Error> {
     for path in raw.split(|c| *c == 0).filter(|p| !p.is_empty()) {
         let abs = at.top.join(std::ffi::OsStr::from_bytes(path));
         let rel = at.rel(path);
-        match fs::symlink_metadata(&abs) {
+        match at.lstat(path) {
             Ok(m) if !m.is_dir() => {}
             _ if under_lost(b, &rel) => {}
             Err(e)
