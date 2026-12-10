@@ -34,8 +34,15 @@ pub fn write(store: &Store, cut: &RecordId, staged: &Path) -> Result<(RecordId, 
     {
         // Checked, then copied frame and all through one fixed buffer.
         // §FS-append.1 step 4
-        let mut frame = objects::open_frame(&store.vault, o)
-            .map_err(|(_, d)| Error::new("bytes_missing", d))?;
+        let mut frame = objects::open_frame(&store.vault, o).map_err(|(code, d)| {
+            // A corrupt object refuses as the corruption it is. §FS-restore.5
+            let code = if code == "object_mismatch" {
+                code
+            } else {
+                "bytes_missing"
+            };
+            Error::new(code, d)
+        })?;
         publish_from(&dst, &objects::path(&dst, o), &mut frame)?;
         n += 1;
     }

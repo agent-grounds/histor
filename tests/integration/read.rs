@@ -126,6 +126,37 @@ fn show_prints_records_and_objects_and_refuses_missing_bytes() {
     assert_eq!(env.histor(&["show", "record:0123456789a"]).code, 2);
 }
 
+/// §FS-restore.5 §FS-restore.6: a scope image refuses a corrupt object it
+/// would copy as `object_mismatch`, as restore and show do, so corruption is
+/// never reported as a deleted file, and a missing one as `bytes_missing`.
+#[test]
+fn a_scope_image_names_a_corrupt_object_as_corrupt() {
+    let env = Env::new("image-corrupt");
+    let vault = env.init("demo");
+    let a = append(&vault, &[WORK_A], Some(b"\"held\"\n"));
+    let body = crate::common::read_record(&vault, &a)["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let image = |to: &str| {
+        let r = env.histor(&["restore", "--scope", "demo", "--scope-image", "--to", to]);
+        let err = r.error();
+        (
+            r.code,
+            err["code"].as_str().unwrap().to_string(),
+            err["detail"].clone(),
+        )
+    };
+    let other = zstd::stream::encode_all(&b"other"[..], 3).unwrap();
+    fs::write(object_path(&vault, &body), other).unwrap();
+    let (code, err, detail) = image("corrupt");
+    assert_eq!((code, err.as_str()), (1, "object_mismatch"), "{detail}");
+    assert!(detail.as_str().unwrap().starts_with(&body), "{detail}");
+    fs::remove_file(object_path(&vault, &body)).unwrap();
+    let (code, err, detail) = image("missing");
+    assert_eq!((code, err.as_str()), (1, "bytes_missing"), "{detail}");
+}
+
 /// §FS-append.2 item 1: a record published without its HEAD update is an
 /// orphan; readers never see it and it confers no receipt.
 #[test]
