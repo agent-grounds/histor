@@ -1939,8 +1939,12 @@ present but wrong, or naming no work in the chain, is `index_inconsistent`.
 `index/head` naming a record of the chain older than `HEAD` is
 `index_stale`: the derived files describe that record, as a writer
 interrupted after step 7 of [§FS-append.1](requirements.md#1-order) leaves
-them, and the `refs/work` entries are checked against the chain from it. The
-next append or reindex rebuilds them.
+them, and the `refs/work` entries are checked against the chain from it. With
+`index/head` absent, the `refs/work` entries are still checked, against
+every record of the chain, since an index built for any of them may have
+left them: an entry naming no work in the chain, or holding no record of the
+chain whose `work` names its work, is `index_inconsistent` as it is with
+`index/head` present. The next append or reindex rebuilds them.
 [§DF-local-verify](docs/decisions/functional/local-verify.md#df-local-verify-verify-is-local-and-a-changed-store-always-reports)
 
 A supplied inadequate `--code-base` fails with `dependency_missing`; an

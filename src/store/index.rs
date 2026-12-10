@@ -5,7 +5,7 @@
 //! files were built from. `refs/work/<32hex>` holds the newest record whose
 //! `work` array names that work.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -44,6 +44,34 @@ fn current(vault: &Vault) -> BTreeMap<String, Vec<u8>> {
         }
     }
     out
+}
+
+/// The `refs/work` findings with no `index/head`: an index built for any
+/// record of the chain may have left an entry, so each must name a work of
+/// the chain and hold a record of the chain whose `work` names it; any other
+/// is inconsistent. §FS-verify.3
+fn check_unbuilt(chain: &[(RecordId, Record)], have: BTreeMap<String, Vec<u8>>) -> Vec<Finding> {
+    let mut held: BTreeMap<&str, BTreeSet<Vec<u8>>> = BTreeMap::new();
+    for (id, r) in chain {
+        for w in &r.work {
+            let line = format!("{id}\n").into_bytes();
+            held.entry(w.hex()).or_default().insert(line);
+        }
+    }
+    let wrong = |name: &str, why: &str| {
+        let detail = format!("refs/work/{name} {why}");
+        Finding::new("index_inconsistent", None, None, detail)
+    };
+    have.iter()
+        .filter_map(|(name, got)| match held.get(name.as_str()) {
+            None => Some(wrong(name, "names no work in the chain")),
+            Some(lines) if !lines.contains(got) => Some(wrong(
+                name,
+                "holds no record of the chain that names its work",
+            )),
+            Some(_) => None,
+        })
+        .collect()
 }
 
 /// Rebuilds `refs/work/` and `index/` for `head` from its chain. The caller
@@ -107,15 +135,18 @@ pub fn after_append(vault: &Vault, old_head: Option<&RecordId>, new: &RecordId, 
 /// The index findings of verify against the chain from `HEAD`, newest first:
 /// `index_missing` and `index_stale` inform, `index_inconsistent` fails. A
 /// derived file that is absent, `index/head` or an expected `refs/work` entry,
-/// is missing; one present but wrong is inconsistent. §FS-verify.3
+/// is missing; one present but wrong is inconsistent, `index/head` or not.
+/// §FS-verify.3
 pub fn check(vault: &Vault, chain: &[(RecordId, Record)]) -> Vec<Finding> {
     let Some(raw) = read_index_head(vault) else {
-        return vec![Finding::new(
+        let mut out = vec![Finding::new(
             "index_missing",
             None,
             None,
             "index/head is absent",
         )];
+        out.extend(check_unbuilt(chain, current(vault)));
+        return out;
     };
     let parsed = std::str::from_utf8(&raw)
         .ok()

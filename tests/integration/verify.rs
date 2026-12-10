@@ -193,10 +193,41 @@ fn reindex_rebuilds_what_verify_finds_stale_missing_or_inconsistent() {
 
     fs::remove_file(vault.join("index/head")).unwrap();
     let (code, doc) = verify(&env);
-    assert_eq!((code, codes(&doc)), (0, vec!["index_missing".to_string()]));
+    let want = ["index_inconsistent", "index_missing"].map(String::from);
+    assert_eq!((code, codes(&doc)), (1, want.to_vec()), "still wrong");
     assert_eq!(env.histor(&["reindex"]).code, 0);
     assert!(codes(&verify(&env).1).is_empty());
     assert_eq!(fs::read_to_string(&work_ref).unwrap(), format!("{a}\n"));
+}
+
+/// §FS-verify.3: with `index/head` absent, the `refs/work` entries are
+/// still checked against every record of the chain. One holding an older
+/// record that names its work is what an index built for that record left,
+/// and is only missing; one naming no work in the chain, or holding bytes
+/// that are no such record, is `index_inconsistent`, as with `index/head`.
+#[test]
+fn a_forged_work_ref_is_inconsistent_without_index_head() {
+    let env = Env::new("index-unbuilt");
+    let vault = env.init("demo");
+    let a = append(&vault, &[WORK_A], None);
+    append(&vault, &[WORK_A], None);
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    fs::remove_file(vault.join("index/head")).unwrap();
+    let refs = vault.join("refs/work");
+    let work_ref = refs.join(WORK_A.strip_prefix("histor:v1:").unwrap());
+    fs::write(&work_ref, format!("{a}\n")).unwrap();
+    let (code, doc) = verify(&env);
+    assert_eq!((code, codes(&doc)), (0, vec!["index_missing".to_string()]));
+
+    let forged = refs.join("f".repeat(32));
+    fs::write(&forged, format!("{a}\n")).unwrap();
+    fs::write(&work_ref, "garbage").unwrap();
+    let (code, doc) = verify(&env);
+    let want = ["index_inconsistent", "index_inconsistent", "index_missing"].map(String::from);
+    assert_eq!((code, codes(&doc)), (1, want.to_vec()), "{doc}");
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    assert!(codes(&verify(&env).1).is_empty());
+    assert!(!forged.exists());
 }
 
 /// A derived file that is gone is `index_missing` whichever derived directory
