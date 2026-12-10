@@ -749,6 +749,17 @@ pushes.
    observation names the head as an unheld item with its `observed_on` refs,
    so trace of that head reaches it ([§FS-trace.9](requirements.md#9-what-the-walk-reads) item 2).
 4. A repository that no scope enrolls is not histor's: exit 0, nothing kept.
+5. A scope whose scope file is there but cannot be loaded, as one that is
+   not valid TOML or names an unknown key ([§FS-scope-file.3](requirements.md#3-keys) item 3), may be the
+   one that enrolls the repository. So when no loadable scope enrolls it and
+   the push replaces or deletes a remote head, the hook refuses with the
+   refusal any verb gives the first such authorized scope, exit 2, which
+   stops the push, keeps nothing, and adds to the `detail` the way past: fix
+   the scope file and push again. Its `on_failure` cannot be read, so it is
+   read as the default, `refuse` ([§FS-scope-file.2](requirements.md#2-generic-defaults) item 3), as `--scope`
+   naming that scope already refuses. A push that replaces no remote head
+   passes as item 4 says, and a scope with no scope file enrolls nothing.
+   [§DF-push-unreadable-scope](docs/decisions/functional/push-unreadable-scope.md#df-push-unreadable-scope-a-push-that-would-lose-a-head-stops-while-a-scope-that-may-enroll-it-cannot-be-read)
 
 ## FS-keep: hold targets durably
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 use serde_json::json;
 
-use super::capture::{commit, recording, resolve, result, unloadable, Batch};
+use super::capture::{commit, recording, resolve, result, unloadable, unreadable_file, Batch};
 use super::keep::{ask, head_part, Role};
 use super::{ErrorEnv, Global, Outcome};
 use crate::git;
@@ -253,7 +253,9 @@ fn empty(top: &Path, msg: &[u8]) -> bool {
 /// Keeps every replaced or deleted remote head as `superseded` in one record
 /// that names the bound work, which `rewrites` each head; a fast-forward
 /// keeps nothing; never pushes. A repository no scope enrolls is not
-/// histor's. §FS-hook.2 §DF-push-rewrites §DF-push-fast-forward
+/// histor's, unless a scope file that cannot be loaded may enroll it and the
+/// push replaces a head: then the push stops. §FS-hook.2 §DF-push-rewrites
+/// §DF-push-fast-forward §DF-push-unreadable-scope
 fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
     let mut input = Vec::new();
     std::io::stdin()
@@ -264,8 +266,12 @@ fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
         return Ok(Outcome::answer(Vec::new()));
     };
     let owns = enrolled(&top);
-    let Some(w) = resolve(g, OP, Some(&owns))? else {
-        return Ok(Outcome::answer(Vec::new()));
+    let w = match resolve(g, OP, Some(&owns))? {
+        Some(w) => Ok(w),
+        None => match unreadable_file(g, OP) {
+            Some(e) => Err(e),
+            None => return Ok(Outcome::answer(Vec::new())),
+        },
     };
     let kept = |t: &&git::revision::Tuple| {
         !git::revision::is_zero(&t.remote_oid)
@@ -282,6 +288,15 @@ fn pre_push(g: &Global, remote: &str) -> Result<Outcome, ErrorEnv> {
     if oids.is_empty() {
         return Ok(Outcome::answer(Vec::new()));
     }
+    // Read as `on_failure = "refuse"`, the push stops. §FS-hook.2 item 5
+    let w = w.map_err(|mut e| {
+        e.detail = format!(
+            "{}; the push replaces a remote head that scope may enroll: \
+             fix the scope file and push again to keep it",
+            e.detail
+        );
+        e
+    })?;
     let k = ask(&w.decl, &top, Role::Superseded)?;
     let mut b = Batch::new(k.repository.clone());
     b.work = bound(&top).into_iter().collect();

@@ -202,6 +202,16 @@ pub fn unloadable(g: &Global, op: &str) -> Option<ErrorEnv> {
     names.into_iter().find_map(|n| load(g, op, &n).err())
 }
 
+/// The refusal for the first authorized scope whose scope file is there but
+/// cannot be loaded: a scope that may enroll what no loadable one does. A
+/// name with no scope file enrolls nothing. §FS-hook.2 item 5
+/// §DF-push-unreadable-scope
+pub fn unreadable_file(g: &Global, op: &str) -> Option<ErrorEnv> {
+    let there = |n: &String| scope_file_path(n).is_some_and(|p| p.exists());
+    let names = authorized_scopes().into_iter().filter(there);
+    names.into_iter().find_map(|n| load(g, op, &n).err())
+}
+
 /// A `histor:v1:` work id, or exit 2.
 pub fn work(op: &str, s: &str) -> Result<WorkId, ErrorEnv> {
     WorkId::parse(s)

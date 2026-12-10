@@ -604,6 +604,59 @@ fn a_pre_push_refusal_names_the_way_past_it() {
     );
 }
 
+/// §FS-hook.2 item 5 §DF-push-unreadable-scope: a scope file that cannot be
+/// loaded may enroll the repository, so a push that replaces a remote head
+/// stops with that scope's refusal, naming the way past, and keeps nothing;
+/// a fast-forward still passes, and once the file loads the head is kept.
+#[test]
+fn a_push_that_replaces_a_head_stops_while_a_scope_file_cannot_be_loaded() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("push-unreadable");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let vault = env.vault("demo");
+    let first = git(&app, &["rev-parse", "HEAD"]);
+    let second = commit(&app, "b.txt", "two\n", "second");
+    git(&app, &["commit", "-q", "--amend", "-m", "rewritten"]);
+    let local = git(&app, &["rev-parse", "HEAD"]);
+    let push = |remote: &str| {
+        let stdin = format!("refs/heads/main {local} refs/heads/main {remote}\n");
+        let args = ["--json", "hook", "pre-push", "origin", "u"];
+        env.histor_in(&app, &args, &[], stdin.as_bytes())
+    };
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("{text}on_failur = \"refuse\"\n")).unwrap();
+    let before = head(&vault);
+
+    let r = push(&second);
+    assert_eq!(r.code, 2, "{}", r.out());
+    assert!(r.stdout.is_empty());
+    let e = r.error();
+    assert_eq!(
+        (e["operation"].as_str(), e["code"].as_str()),
+        (Some("hook"), Some("usage"))
+    );
+    let detail = e["detail"].as_str().unwrap();
+    assert!(detail.contains("scope file demo"), "{detail}");
+    assert!(detail.contains("push again"), "{detail}");
+    assert_eq!(head(&vault), before, "nothing kept");
+
+    let r = push(&first);
+    assert_eq!(
+        (r.code, r.stdout.len(), r.stderr.len()),
+        (0, 0, 0),
+        "a fast-forward"
+    );
+
+    fs::write(&file, text).unwrap();
+    let r = push(&second);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.json()["status"], "held");
+}
+
 /// §FS-hook.2 item 1, §DF-push-any-object: a remote head that does not peel
 /// to a commit, an annotated tag on a blob or a tree, is kept as the object
 /// the remote named when the repository has it, never refused as missing.

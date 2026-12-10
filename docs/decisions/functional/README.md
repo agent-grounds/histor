@@ -50,6 +50,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-rewriter-is-not-a-producer](rewriter-is-not-a-producer.md#df-rewriter-is-not-a-producer-a-work-that-rewrote-an-entity-is-not-its-work) | E2E r3: a work that rewrote an entity is not its work |
 | [§DF-push-fast-forward](push-fast-forward.md#df-push-fast-forward-a-fast-forward-push-keeps-nothing) | D50: a fast-forward push keeps nothing |
 | [§DF-push-any-object](push-any-object.md#df-push-any-object-a-pushed-head-is-kept-whatever-object-it-is) | E2E r3: a pushed head is kept whatever object it is |
+| [§DF-push-unreadable-scope](push-unreadable-scope.md#df-push-unreadable-scope-a-push-that-would-lose-a-head-stops-while-a-scope-that-may-enroll-it-cannot-be-read) | hunt: a push that would lose a head stops while a scope that may enroll it cannot be read |
 | [§DF-empty-message](empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding) | D21: an empty commit message stays empty under a binding |
 | [§DF-squash-trailers](squash-trailers.md#df-squash-trailers-a-trailer-left-in-the-body-moves-into-the-trailer-block) | E2E r1: a trailer a squash left in the body moves into the trailer block |
 | [§DF-trailer-past-divider](trailer-past-divider.md#df-trailer-past-divider-the-trailer-goes-past-a-----line-in-the-message) | E2E r2: the commit-msg trailer goes past a `---` line, where git parses it |
