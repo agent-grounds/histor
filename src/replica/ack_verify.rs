@@ -191,9 +191,11 @@ pub fn well_formed([intents, echo, rejected]: &[Vec<Value>; 3]) -> bool {
 
 /// Takes into `intents`, as the receipt moves to `head`, each erase-intent
 /// of the chain past the stored receipt through `head`, at the accepted
-/// epoch, `sent_at` now and `ack` null; one already there is kept. Run
-/// before that receipt is stored, a lost one taken up included, so the two
-/// are stored together. §FS-replica.9 item 6
+/// epoch, `sent_at` now and `ack` null; one already there is kept, and one
+/// whose targets the accepted epoch's carried set holds is not taken, since
+/// that epoch never holds them. Run before that receipt is stored, a lost
+/// one taken up included, so the two are stored together.
+/// §FS-replica.9 item 6 §FS-replica.10 item 6
 pub fn cover(s: &mut Scope, head: &Head) {
     let (Some(state), Some(chain)) = (s.state.as_mut(), s.chain.as_ref()) else {
         return;
@@ -207,7 +209,8 @@ pub fn cover(s: &mut Scope, head: &Head) {
         };
         let r = chain.record(seq);
         if let (Kind::EraseIntent, Some(h)) = (r.kind, &r.erasure) {
-            if !have.contains(&(state.epoch, id.clone())) {
+            let carried = !h.targets.is_empty() && h.targets.iter().all(|t| s.carried.contains(t));
+            if !carried && !have.contains(&(state.epoch, id.clone())) {
                 let mut e = key_value(&(state.epoch, id.clone()));
                 e["targets_digest"] = erasure::targets_digest(&h.targets).into();
                 e["sent_at"] = at.clone().into();

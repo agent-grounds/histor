@@ -4628,8 +4628,10 @@ nothing in an origin vault. Every example here is synthetic.
    before then, is echoed again, and so is one home relays again. An
    acknowledgement of a frozen epoch binds to that epoch's entry, since
    accepting a new epoch keeps `intents`. An intent whose targets are
-   all carried into a new epoch is not held by it, and status shows the old
-   epoch's acknowledgement. [§DF-replica-signed-ack](docs/decisions/functional/replica-signed-ack.md#df-replica-signed-ack-an-erasure-reaches-home-only-by-a-signed-acknowledgement-the-sender-verifies)
+   all carried into a new epoch is not held by it: the sender takes no entry
+   for it at that epoch, however far back the epoch's first receipt reaches,
+   so it is never pending there, and status shows the old epoch's
+   acknowledgement. [§DF-replica-signed-ack](docs/decisions/functional/replica-signed-ack.md#df-replica-signed-ack-an-erasure-reaches-home-only-by-a-signed-acknowledgement-the-sender-verifies)
 
 ### 11. Recovery epochs and control records
 

@@ -65,6 +65,7 @@ pub const TESTS: &[(&str, fn())] = &[
     t!(replica_e2e_ack_refusals::an_erasure_is_withheld_and_only_a_signed_bound_acknowledgement_counts),
     t!(replica_e2e_ack_refusals::a_forged_or_empty_signature_holds_every_unit_until_a_resume_of_its_fault),
     t!(replica_e2e_acks::an_erasure_home_confirmed_is_acknowledged_verified_echoed_and_relayed_no_more),
+    t!(replica_e2e_acks::an_intent_carried_into_a_new_epoch_is_never_pending_there),
     t!(replica_e2e_epoch::a_refused_live_record_set_aside_for_a_corrected_one_is_judged_afresh),
     t!(replica_e2e_epoch::a_record_replaced_after_the_sender_accepted_its_own_is_refused),
     t!(replica_e2e_hold::records_younger_than_the_hold_wait_and_an_attended_zero_hold_sends_them),
