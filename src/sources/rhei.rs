@@ -190,9 +190,10 @@ fn excluded(origin: &Origin, path: &Path) -> bool {
 }
 
 /// Every enrolled root of the scope: each origin's plan roots, expanded in
-/// byte order. §FS-keep.7 item 1
+/// byte order, each root once, found by the first pattern that finds it.
+/// §FS-keep.7 item 1 §FS-scope-file.4 item 1 §DF-root-found-once
 pub fn roots(decl: &Declarations) -> Vec<Root> {
-    let mut out = Vec::new();
+    let mut out: Vec<Root> = Vec::new();
     for o in &decl.origins {
         for pattern in &o.plan_roots {
             for plan_root in expand(pattern) {
@@ -200,6 +201,9 @@ pub fn roots(decl: &Declarations) -> Vec<Root> {
                 find_roots(&plan_root, &|_| true, &mut found);
                 for path in found.into_iter().filter(|p| !excluded(o, p)) {
                     if let Ok(id) = root_id(&o.id, &path) {
+                        if out.iter().any(|r| r.origin == o.name && r.id == id) {
+                            continue;
+                        }
                         out.push(Root {
                             origin: o.name.clone(),
                             origin_id: o.id.clone(),

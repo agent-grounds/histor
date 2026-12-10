@@ -239,6 +239,37 @@ fn roots_are_found_at_any_depth_under_a_plan_root() {
     assert_eq!(roots, 1, "{}", d.out());
 }
 
+/// §FS-scope-file.4 item 1 §DF-root-found-once: a root two plan-root
+/// patterns of one origin find is one root: `--all` keeps it once, rather
+/// than refusing the scope over a tree holding it twice, and the dry run
+/// counts it under the first pattern alone.
+#[test]
+fn a_root_two_plan_root_patterns_find_is_kept_once() {
+    let (env, plans, root) = setup("root-overlap");
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    let wide = format!("plan_roots = [\"{}\"]", plans.display());
+    assert!(text.contains(&wide), "{text}");
+    let both = format!("plan_roots = [\"{0}\", \"{0}/*\"]", plans.display());
+    fs::write(&file, text.replace(&wide, &both)).unwrap();
+    let dry = keep(&env, &["--all", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{}", String::from_utf8_lossy(&dry.stderr));
+    let p = plans.to_str().unwrap();
+    let want = json!([{"locator": p, "roots": "1", "sessions": "1"},
+                      {"locator": format!("{p}/*"), "roots": "0", "sessions": "0"}]);
+    assert_eq!(dry.json()["locators"], want);
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let items = all.json()["items"].as_array().unwrap().clone();
+    let roots: Vec<_> = items
+        .iter()
+        .filter(|i| i["target"].as_str().unwrap().starts_with("rhei:"))
+        .collect();
+    assert_eq!(roots.len(), 1, "{}", all.out());
+    let alone = keep(&env, &["--scope", "demo", root.to_str().unwrap()]);
+    assert_eq!(alone.json()["status"], "noop", "{}", alone.out());
+}
+
 /// §FS-keep.4 §FS-keep.9 item 1: a target already observed as one item of a
 /// multi-target `--all` record is noop with that receipt, alone or with
 /// another such target; a different observation of it still appends.

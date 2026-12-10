@@ -977,8 +977,9 @@ erased one is ([§FS-erase.3](requirements.md#3-rules) item 2).
 2. It works on one scope per call; the caller iterates scopes.
 3. `--dry-run` copies nothing and reports only authorized locator counts:
    `{schema: "histor.dry-run.v1", operation, locators}`, one
-   `{locator, roots, sessions}` row per plan-root pattern, in byte order.
-   `--dry-run` with `--publish-witness` is exit 2.
+   `{locator, roots, sessions}` row per plan-root pattern, in byte order,
+   each root counted once, under the first pattern that finds it
+   ([§FS-scope-file.4](requirements.md#4-rules) item 1). `--dry-run` with `--publish-witness` is exit 2.
 4. An accounting-named session whose transcript cannot be located (its
    accounting names no absolute transcript path and no locator of its harness finds
    one, [§FS-sources.3](requirements.md#3-sessions-in-phase-1)), or whose located transcript holds none of it (its
@@ -2217,6 +2218,11 @@ mode = "off"   # off | append-only | git-backup
 ### 4. Rules
 
 1. **Patterns.** Plan-root patterns expand in byte order at capture time.
+   A root that several of an origin's patterns find, as `/srv/work` and
+   `/srv/work/*` both find `/srv/work/p1`, is one root: `keep --all` keeps it
+   once, found by the first of those patterns in declaration order, and
+   `--dry-run` counts it under that pattern alone ([§FS-keep.7](requirements.md#7-reconciling-a-scope) item 3).
+   [§DF-root-found-once](docs/decisions/functional/root-found-once.md#df-root-found-once-a-root-several-plan-root-patterns-find-is-kept-once)
 2. **Repository ids.** Every repository has an opaque `local:<32hex>` id, even
    when hosted; forge names are time-qualified aliases. Forks stay distinct,
    and declared replicas share an id. An ambiguous alias reuse refuses.
