@@ -2835,8 +2835,11 @@ the `loss` record's gap, not the row's. [§DF-dispose-covers-workspace](docs/dec
 2. Unknown ownership refuses without copying a byte. A nested repository,
    a directory in the boundary holding `.git`, a directory or the file a
    submodule or linked worktree points through, is unknown ownership whether
-   git lists it untracked, ignored or as a submodule's gitlink, or no git
-   surrounds the boundary: its commits are not the worktree's, and holding
+   git lists it untracked, ignored or as a submodule's gitlink, or never as a
+   repository, as in a directory that also holds tracked files, where git
+   lists the nested files as the worktree's own, or no git surrounds the
+   boundary: the disposal finds each `.git` other than the worktree's own in
+   the directories it searches (item 1). Its commits are not the worktree's, and holding
    its files without them would answer held for a loss. A linked worktree
    whose own git directory holds `modules/`, its submodules' repositories,
    refuses alike, as `git worktree remove` does: the removal deletes them.

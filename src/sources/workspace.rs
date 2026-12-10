@@ -503,16 +503,20 @@ fn empties(
 }
 
 /// The special files of a git boundary, which git never lists: every
-/// directory under `path` is read, outside `.git`, contained roots and the
-/// ignored paths [`uncommitted`] walked, and each FIFO, socket or device met
-/// is a `special-file` omission. A directory it cannot list is lost, which
-/// git, warning only, never reports. §FS-objects.3 §FS-workspace.2 item 1
+/// directory under `path` is read, outside contained roots and the ignored
+/// paths [`uncommitted`] walked, and each FIFO, socket or device met is a
+/// `special-file` omission. A directory it cannot list is lost, which git,
+/// warning only, never reports. A `.git` other than the worktree's own at
+/// `top` refuses as a nested repository, one git lists not at all.
+/// §FS-objects.3 §FS-workspace.2 items 1 and 2
 /// §DF-dispose-omits-special-files §DF-unlisted-directory-is-lost
+/// §DF-dispose-refuses-nested-repositories
 fn special_files(
     b: &mut Boundary,
     path: &Path,
     rel: &[u8],
     ignored: &HashSet<PathBuf>,
+    top: &Path,
 ) -> Result<(), Error> {
     let entries = match listing(path) {
         Ok(v) => v,
@@ -520,7 +524,15 @@ fn special_files(
     };
     for e in entries {
         let (p, name) = (e.path(), e.file_name());
-        if name == ".git" || in_root(b, &p) || ignored.contains(&p) {
+        if in_root(b, &p) || ignored.contains(&p) {
+            continue;
+        }
+        if name == ".git" {
+            // In a tracked directory git lists a nested repository's files
+            // as the worktree's, never the repository. §FS-workspace.2 item 2
+            if path != top {
+                return Err(nested(path));
+            }
             continue;
         }
         let mut r = rel.to_vec();
@@ -529,7 +541,7 @@ fn special_files(
         }
         r.extend_from_slice(name.as_bytes());
         match e.file_type() {
-            Ok(t) if t.is_dir() => special_files(b, &p, &r, ignored)?,
+            Ok(t) if t.is_dir() => special_files(b, &p, &r, ignored, top)?,
             Ok(t) if t.is_file() || t.is_symlink() => {}
             _ => b.omitted.push((r, "special-file".into())),
         }
@@ -692,7 +704,7 @@ pub fn inventory(decl: &Declarations, dir: &Path) -> Result<Boundary, Error> {
         let (ignored, listed) = uncommitted(&mut b, &at)?;
         flagged(&mut b, &at, &listed)?;
         empty_dirs(&mut b, &at, &ignored)?;
-        special_files(&mut b, &dir, &[], &ignored)?;
+        special_files(&mut b, &dir, &[], &ignored, &at.top)?;
         head(decl, &mut b, &id)?;
         deleted(&mut b, &at)?;
     } else {

@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::common::{head, Env, Run};
-use crate::fixture::{has_git, repo};
+use crate::fixture::{git, has_git, repo};
 
 fn keep(env: &Env, args: &[&str]) -> Run {
     let mut a = vec!["--json", "keep"];
@@ -99,4 +99,42 @@ fn a_foreign_root_in_a_hidden_directory_refuses_the_disposal() {
         "{detail}"
     );
     assert_eq!(head(&env.vault("mine")), before, "nothing appended");
+}
+
+/// §FS-workspace.2 item 2 §DF-dispose-refuses-nested-repositories: a nested
+/// repository in a directory that also holds tracked files, which git never
+/// lists as a repository, refuses the disposal with `ownership_unknown` as an
+/// untracked one does, so its commits never go with a removal that answered
+/// held for its files.
+#[test]
+fn dispose_refuses_a_nested_repository_in_a_tracked_directory() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("dispose-nested-tracked");
+    let app = repo(&env.dir.join("app"), "sha1");
+    let sub = app.join("sub");
+    fs::create_dir(&sub).unwrap();
+    crate::fixture::commit(&app, "sub/t.txt", "tracked\n", "tracked");
+    git(&sub, &["init", "-q", "-b", "main"]);
+    crate::fixture::commit(&sub, "n.txt", "only here\n", "nested");
+    // Git lists the nested files as the worktree's, never the repository.
+    let status = git(&app, &["status", "--porcelain", "--ignored"]);
+    assert!(
+        !status.contains("sub/\n") && !status.ends_with("sub/"),
+        "{status}"
+    );
+    env.scope("demo", &[], &[&app], &[]);
+    let before = head(&env.vault("demo"));
+    let args = ["--dispose", app.to_str().unwrap(), "--require-held"];
+    let r = keep(&env, &args);
+    assert_eq!(r.code, 1, "{}", r.out());
+    let e = r.error();
+    assert_eq!(e["code"], "ownership_unknown", "{e}");
+    let detail = e["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with(&format!("{} is a nested repository", sub.display())),
+        "{detail}"
+    );
+    assert_eq!(head(&env.vault("demo")), before, "nothing appended");
 }
