@@ -9,6 +9,7 @@ use std::io::{self, Read};
 use serde_json::{json, Value};
 
 use super::capture::File;
+use super::served_line::Line;
 
 /// The harness whose transcripts name the model that served each reply.
 pub const HARNESS: &str = "claude-code";
@@ -29,10 +30,11 @@ pub fn scanned(files: &[File], subagents: Option<&[u8]>) -> BTreeSet<Vec<u8>> {
 
 /// A file's bytes on their way to staging, read line by line for the models
 /// its reply lines name, so the models are those of exactly the bytes held.
-/// §FS-sources.8 item 1 §DF-served-models
+/// No line is held whole: each is read as its bytes pass. §FS-sources.8 item 1
+/// §DF-served-models §DF-served-model-read-as-it-passes
 pub struct Tee<R> {
     inner: R,
-    line: Vec<u8>,
+    line: Line,
     models: BTreeSet<String>,
 }
 
@@ -40,7 +42,7 @@ impl<R: Read> Tee<R> {
     pub fn new(inner: R) -> Tee<R> {
         Tee {
             inner,
-            line: Vec::new(),
+            line: Line::default(),
             models: BTreeSet::new(),
         }
     }
@@ -54,9 +56,11 @@ impl<R: Read> Tee<R> {
         (!self.models.is_empty()).then(|| json!({"transcript": at, "models": self.models}))
     }
 
+    /// `<synthetic>` and an empty value name no model. §FS-sources.8 item 1
     fn end_line(&mut self) {
-        self.models.extend(model(&self.line));
-        self.line.clear();
+        let m = std::mem::take(&mut self.line).model();
+        self.models
+            .extend(m.filter(|m| !m.is_empty() && m != SYNTHETIC));
     }
 }
 
@@ -65,53 +69,11 @@ impl<R: Read> Read for Tee<R> {
         let n = self.inner.read(buf)?;
         let mut rest = &buf[..n];
         while let Some(i) = rest.iter().position(|b| *b == b'\n') {
-            self.line.extend_from_slice(&rest[..i]);
+            self.line.feed(&rest[..i]);
             self.end_line();
             rest = &rest[i + 1..];
         }
-        self.line.extend_from_slice(rest);
+        self.line.feed(rest);
         Ok(n)
     }
-}
-
-/// The model one line names: only an `assistant` line names one, and
-/// `<synthetic>` and an empty value name none. A line a strict JSON read
-/// refuses is read again with its surrogate escapes as U+FFFD, so an escaped
-/// lone surrogate hides no model. §FS-sources.8 item 1 §DF-served-models
-fn model(line: &[u8]) -> Option<String> {
-    let reply = b"\"assistant\"";
-    // Only a line that can be a reply is parsed at all.
-    if !line.windows(reply.len()).any(|w| w == reply) {
-        return None;
-    }
-    let v = serde_json::from_slice::<Value>(line)
-        .or_else(|_| serde_json::from_slice::<Value>(&lenient(line)))
-        .ok()?;
-    if v["type"] != "assistant" {
-        return None;
-    }
-    let m = v["message"]["model"].as_str()?;
-    (!m.is_empty() && m != SYNTHETIC).then(|| m.to_string())
-}
-
-/// `line` with each escape of a UTF-16 surrogate, paired or not, rewritten
-/// as the escape of U+FFFD; an escaped backslash is left as it is.
-fn lenient(line: &[u8]) -> Vec<u8> {
-    let mut out = line.to_vec();
-    let mut i = 0;
-    while i + 1 < out.len() {
-        if out[i] != b'\\' {
-            i += 1;
-            continue;
-        }
-        let hex = out
-            .get(i + 2..i + 6)
-            .and_then(|h| std::str::from_utf8(h).ok());
-        let unit = hex.and_then(|h| u16::from_str_radix(h, 16).ok());
-        if out[i + 1] == b'u' && unit.is_some_and(|u| (0xD800..0xE000).contains(&u)) {
-            out[i + 2..i + 6].copy_from_slice(b"FFFD");
-        }
-        i += 2;
-    }
-    out
 }

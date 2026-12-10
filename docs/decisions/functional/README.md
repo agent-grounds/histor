@@ -92,6 +92,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-models-from-accounting](models-from-accounting.md#df-models-from-accounting-a-roots-invocation-records-are-its-model-rows) | A root's invocation records are its model rows |
 | [§DF-model-row-names-its-run](model-row-names-its-run.md#df-model-row-names-its-run-a-model-row-names-the-run-or-root-it-counts) | R3: a model row names the run or root it counts |
 | [§DF-served-models](served-models.md#df-served-models-a-model-row-names-the-model-that-served-it) | attribution E2E: a model row names the model that served it |
+| [§DF-served-model-read-as-it-passes](served-model-read-as-it-passes.md#df-served-model-read-as-it-passes-a-transcript-line-is-read-for-its-model-as-its-bytes-pass) | A transcript line is read for its model as its bytes pass |
 | [§DF-bound-root-is-part-of-its-work](bound-root-is-part-of-its-work.md#df-bound-root-is-part-of-its-work-a-root-bound-by-begin-is-part-of-its-work) | D16: a root bound by `begin` is `part-of` its work |
 | [§DF-sessions-located-by-id](sessions-located-by-id.md#df-sessions-located-by-id-a-session-without-a-transcript-path-is-located-by-its-native-id) | D41: a session without a transcript path is located by its native id |
 | [§DF-secret-transcript-is-not-taken](secret-transcript-is-not-taken.md#df-secret-transcript-is-not-taken-a-transcript-that-is-a-secrets-file-is-never-taken) | a transcript that is a secrets file is never taken |

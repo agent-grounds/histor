@@ -347,3 +347,49 @@ fn a_lone_surrogate_escape_hides_no_model() {
     ];
     assert_eq!(fx.block(), block_of(&fx.work, &lines, UNPRICED));
 }
+
+/// §FS-sources.8 item 1 §FS-append.1 step 4 §DF-served-model-read-as-it-passes:
+/// a reply line is read for its model as its bytes pass, never held whole, so
+/// a transcript with a 64 MiB reply line is kept within an 8 MiB data segment
+/// and that line still names its model.
+#[test]
+fn a_long_reply_line_is_read_in_bounded_memory() {
+    use std::io::Write;
+    let Some(fx) = setup("served-long", &[("s-l", OPUS)]) else {
+        return;
+    };
+    let path = fx.store.join("s-l.jsonl");
+    write(&path, &lines(&[OPUS]));
+    let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let head = format!(r#"{{"type":"assistant","message":{{"model":"{SONNET}","content":"#);
+    f.write_all(format!(r#"{head}[{{"type":"text","text":""#).as_bytes())
+        .unwrap();
+    let chunk = "synthetic \\\"reply\\\" \\u00e9 ".repeat(1 << 15);
+    let mut written = 0;
+    while written < 64 << 20 {
+        f.write_all(chunk.as_bytes()).unwrap();
+        written += chunk.len();
+    }
+    f.write_all(b"\"}]}}\n").unwrap();
+    drop(f);
+    let all = fx
+        .env
+        .command(&["--json", "keep", "--scope", "demo", "--all"]);
+    let o = crate::common::data_limited(&all, 8 << 10).output().unwrap();
+    assert!(
+        o.status.success(),
+        "keep --all under an 8 MiB data limit: {}\n{}",
+        o.status,
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let b = body(&fx.env, "demo", v["record"].as_str().unwrap());
+    let items = b["details"]["items"].as_array().unwrap().iter();
+    let item = items.clone().find(|i| i["kind"] == "session").unwrap();
+    let served = &item["served"][0];
+    assert_eq!(
+        served["models"],
+        serde_json::json!([OPUS, SONNET]),
+        "{served}"
+    );
+}
