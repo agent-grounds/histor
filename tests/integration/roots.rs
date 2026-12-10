@@ -258,6 +258,36 @@ fn a_target_held_inside_an_all_record_is_noop() {
     assert_ne!(head(&vault), before);
 }
 
+/// §FS-keep.4 §DF-a-repeat-is-of-the-newest-observation §FS-restore.2 item 2:
+/// a root kept as A, then B, then A again appends A anew, since B is its
+/// newest observation, and restore lays A out as `workspace/latest`; A kept
+/// once more is a `noop` with that new record.
+#[test]
+fn a_root_back_to_an_older_observation_is_kept_again() {
+    let (env, _plans, root) = setup("root-aba");
+    let notes = root.join("notes.md");
+    let kept = |text: &str| {
+        fs::write(&notes, text).unwrap();
+        let r = keep(&env, &[root.to_str().unwrap()]);
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        let v = r.json();
+        let at = |k: &str| v[k].as_str().unwrap().to_string();
+        (at("status"), at("record"), v["items"][0]["target"].clone())
+    };
+    let (_, first, _) = kept("A\n");
+    let (_, b, _) = kept("B\n");
+    let (status, again, target) = kept("A\n");
+    assert_eq!(status, "held", "A after B is a new observation");
+    assert!(again != first && again != b, "{again}");
+    assert_eq!(kept("A\n").0, "noop");
+    assert_eq!(kept("A\n").1, again);
+    let target = target.as_str().unwrap();
+    let out = env.histor(&["restore", "--scope", "demo", target, "--to", "out"]);
+    assert_eq!(out.code, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let latest = env.dir.join("out/workspace/latest/notes.md");
+    assert_eq!(fs::read_to_string(latest).unwrap(), "A\n");
+}
+
 /// §FS-keep.7 item 4 §DF-unlocated-session-is-reported: an accounting-named
 /// session `--all` cannot locate is an unheld item with a `bytes_missing`
 /// finding, the receipt is null, and a repeat still reports it.

@@ -12,7 +12,9 @@ keep with the same identity and record kind reuses the earlier record,
 discards what it staged and publishes nothing. Each item carries the identity
 a keep of it alone would carry, so a keep that adds no details of its own also
 reuses the newest record holding all of its items, such as a root `keep --all`
-held beside others. [§FS-append.1](../../../requirements.md#1-order) [§FS-keep.9](../../../requirements.md#9-the-capture-record) [§FS-append.3](../../../requirements.md#3-idempotency)
+held beside others. Either is reused only while no newer record observes one
+of the keep's targets ([§DF-a-repeat-is-of-the-newest-observation](a-repeat-is-of-the-newest-observation.md#df-a-repeat-is-of-the-newest-observation-a-keep-repeats-only-the-newest-observation-of-each-of-its-targets)).
+[§FS-append.1](../../../requirements.md#1-order) [§FS-keep.9](../../../requirements.md#9-the-capture-record) [§FS-append.3](../../../requirements.md#3-idempotency)
 
 **Why.** `observed_at` changes on every call, so the body's own hash can never
 recognize a repeat, and time alone must never make a new observation. Git does

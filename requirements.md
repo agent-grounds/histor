@@ -860,12 +860,17 @@ matches an existing observation appends nothing and answers `noop` with the
 existing receipt: its identity is an earlier record's, or it adds no details
 beyond its items and each item's identity is an item of one earlier record of
 the same kind, such as a root `keep --all` held beside others ([§FS-keep.9](requirements.md#9-the-capture-record)
-item 1). [§FS-append.3](requirements.md#3-idempotency) A pull request's
-observation matches only the newest record that observes that pull request:
-one equal to an older observation, after a newer one differed, as a
-description restored to its earlier text gives, is appended again, so the
-newest observation is always the forge's latest answer ([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests)
-item 7). [§DF-pr-works-follow-the-newest-observation](docs/decisions/functional/pr-works-follow-the-newest-observation.md#df-pr-works-follow-the-newest-observation-a-pull-requests-works-follow-its-declarations-and-its-newest-block-never-an-older-one)
+item 1). [§FS-append.3](requirements.md#3-idempotency) That earlier record must be the newest record that
+observes each of the call's targets, a record observing a target when one of
+its `details.items` rows names it, whatever its kind or status: an
+observation equal to an older one, after a newer one of the same target
+differed, is appended again. A root or a disposal kept as A, then B, then A
+again appends A anew, so restore's `workspace/latest` lays out A
+([§FS-restore.2](requirements.md#2-layout) item 2), and an unchanged target still answers `noop`.
+[§DF-a-repeat-is-of-the-newest-observation](docs/decisions/functional/a-repeat-is-of-the-newest-observation.md#df-a-repeat-is-of-the-newest-observation-a-keep-repeats-only-the-newest-observation-of-each-of-its-targets) So is a pull request's
+observation: a description restored to its earlier text is appended again,
+so the newest observation is always the forge's latest answer
+([§FS-revisions.8](requirements.md#8-links-in-commits-and-pull-requests) item 7). [§DF-pr-works-follow-the-newest-observation](docs/decisions/functional/pr-works-follow-the-newest-observation.md#df-pr-works-follow-the-newest-observation-a-pull-requests-works-follow-its-declarations-and-its-newest-block-never-an-older-one)
 
 ### 5. Strictness
 
@@ -1032,10 +1037,11 @@ binding reaches answers `partial` with the gap `work_unknown`
    the `identity`: the SHA-256 of the canonical observation tuple of
    [§FS-append.3](requirements.md#3-idempotency), which holds no time, and for a git target no bundle bytes.
    A keep whose identity matches an earlier record of the same kind reuses
-   that record. Each item row carries its own `identity`, the one a call
+   that record, when no newer record observes one of its targets
+   ([§FS-keep.4](requirements.md#4-one-call-one-record)). Each item row carries its own `identity`, the one a call
    keeping that item alone with no further details would carry, so a call
    that adds no details reuses the newest record of the same kind holding
-   every one of its items. [§DF-capture-identity](docs/decisions/functional/capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity)
+   every one of its items, under the same condition. [§DF-capture-identity](docs/decisions/functional/capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity)
 2. **Items.** `details.items` has one row per item: its target, status,
    kind and identity, and for a git target its role, review, repository, object format,
    full oid, base and bundle prerequisites.

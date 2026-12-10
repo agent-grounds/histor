@@ -23,6 +23,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-artifact-paths](artifact-paths.md#df-artifact-paths-an-artifact-row-names-its-path-held-or-not) | an artifact row names its path, held or not; show refuses a workspace |
 | [§DF-text-string-lists](text-string-lists.md#df-text-string-lists-trace-text-prints-a-list-of-names-not-its-count) | D43/D79: trace text prints a list of names, not its count |
 | [§DF-capture-identity](capture-identity.md#df-capture-identity-a-capture-is-recognized-by-a-time-free-identity) | T3: a capture is recognized by a time-free identity |
+| [§DF-a-repeat-is-of-the-newest-observation](a-repeat-is-of-the-newest-observation.md#df-a-repeat-is-of-the-newest-observation-a-keep-repeats-only-the-newest-observation-of-each-of-its-targets) | a keep repeats only the newest observation of each of its targets |
 | [§DF-root-identity](root-identity.md#df-root-identity-a-rhei-root-is-its-directory-not-its-path) | T3: a rhei root is its directory, not its path |
 | [§DF-isolated-proof](isolated-proof.md#df-isolated-proof-the-acceptance-proof-runs-isolated-or-not-at-all) | D09: the acceptance proof runs isolated |
 | [§DF-git-decides-authored](git-decides-authored.md#df-git-decides-authored-git-decides-what-a-disposal-holds) | E2E-7: git decides what a disposal holds |
