@@ -18,6 +18,8 @@ use crate::replica_peer::script;
 
 pub const X: &[u8] = b"TOKEN=SYNTHETIC-CARRIED-X\n";
 pub const Y: &[u8] = b"TOKEN=SYNTHETIC-CARRIED-Y\n";
+/// The body of the record after X's: canonical JSON, as every body is.
+pub const KEPT: &[u8] = b"\"kept\"\n";
 
 /// `object:` and the SHA-256 of `bytes`.
 pub fn oid(bytes: &[u8]) -> String {
@@ -56,7 +58,7 @@ impl Epoch {
             .to_string();
         let rx = append(&vault, &[WORK_A], Some(X));
         fs::remove_file(object_path(&vault, &oid(X))).unwrap();
-        append(&vault, &[WORK_A], Some(b"kept\n"));
+        append(&vault, &[WORK_A], Some(KEPT));
         assert_eq!(env.histor(&["reindex", "--scope", "demo"]).code, 0);
         let mut carried = vec![oid(X), oid(Y)];
         carried.sort();

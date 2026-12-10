@@ -25,9 +25,9 @@ use crate::store::{canonical, checked, objects, Error, Finding};
 /// entry chose, so no name keeps a copy from being staged. §FS-verify.2 item 3
 const STAGED: &str = "archive.tar";
 
-/// Objects: presence and hash, and each tree's entries inside its record's
-/// `objects`. Erased objects are informational. Returns the objects whose
-/// check passed. §FS-verify.2 item 3
+/// Objects: presence and hash, each record's policy and body canonical, and
+/// each tree's entries inside its record's `objects`. Erased objects are
+/// informational. Returns the objects whose check passed. §FS-verify.2 item 3
 pub fn check_objects(
     vault: &Vault,
     cut: &[(RecordId, Record)],
@@ -48,6 +48,25 @@ pub fn check_objects(
         }
     }
     for (id, r) in cut {
+        // Its policy and body are JSON histor reads as its own, so canonical.
+        // §FS-canonical-json.5 §FS-verify.2 item 3
+        for (what, o) in [("policy", &r.policy), ("body", &r.body)] {
+            let Some(o) = o.as_ref() else {
+                continue;
+            };
+            let Some(bytes) = decoded(vault, &sound, o)? else {
+                continue;
+            };
+            if let Err(d) = canonical::parse(&bytes) {
+                let detail = format!("{what}: {d}");
+                findings.push(Finding::new(
+                    "record_noncanonical",
+                    Some(id),
+                    Some(o),
+                    detail,
+                ));
+            }
+        }
         let Some(tree) = r.tree.as_ref() else {
             continue;
         };

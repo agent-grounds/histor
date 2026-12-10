@@ -125,7 +125,7 @@ fn tampered_records_fail() {
 fn tampered_objects_fail() {
     let env = Env::new("objects");
     let vault = env.init("demo");
-    let a = append(&vault, &[WORK_A], Some(b"held bytes"));
+    let a = append(&vault, &[WORK_A], Some(b"\"held bytes\"\n"));
     let body = read_record(&vault, &a)["body"]
         .as_str()
         .unwrap()

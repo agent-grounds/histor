@@ -245,6 +245,7 @@ fn carried(vault: &Path) -> serde_json::Value {
 pub fn a_home_re_enrolled_from_a_package_keeps_its_carried_set() {
     use crate::common::{read_record, record_path};
     use crate::replica_chain::objects;
+    use crate::replica_epoch_readers::KEPT;
     use crate::replica_peer::offered;
     use crate::replica_wire::{bye, receipt, Peer};
 
@@ -259,7 +260,7 @@ pub fn a_home_re_enrolled_from_a_package_keeps_its_carried_set() {
     assert_eq!(first, e.rx);
     let mut p = Peer::start(&mut h.command(&[]));
     p.hello(vec![offered(&e.scope, Some((2, &tip)), &["capture"])]);
-    let have = objects(&[&policy, b"kept\n"]);
+    let have = objects(&[&policy, KEPT]);
     let mut asked = Vec::new();
     for r in [&first, &tip] {
         let bytes = fs::read(record_path(&vault, r)).unwrap();

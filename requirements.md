@@ -1899,7 +1899,11 @@ cache, the index included. Its answer is a pure function of local bytes.
    be staged or for which no verifier found can be started. A tree's
    `bundle` entry whose object has no git bundle header within the fixed
    bound restore reads one by is `record_invalid`, since restore could not
-   place it. Verify reads on only an object whose presence and hash check
+   place it. A record's policy and body are JSON histor reads as its own,
+   so one whose object's check passed but whose bytes are not canonical
+   JSON, or not JSON at all, is `record_noncanonical`
+   ([§FS-canonical-json.5](requirements.md#5-reading)), whole and by a selector whose closure holds it.
+   Verify reads on only an object whose presence and hash check
    passed, and checks it again in the pass that reads it; a read that then
    fails, for memory, I/O or bytes changed meanwhile, refuses verify with
    `io_failed` rather than leave a check unrun.

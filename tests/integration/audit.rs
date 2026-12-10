@@ -139,7 +139,7 @@ fn erased_bytes_still_held_are_erased_present() {
 fn the_audit_passes_only_with_its_scope_file() {
     let env = Env::new("audit");
     let vault = env.init("demo");
-    append(&vault, &[WORK_A], Some(b"held"));
+    append(&vault, &[WORK_A], Some(b"\"held\"\n"));
     assert_eq!(env.histor(&["reindex"]).code, 0);
     let snapshot = env.dir.join("snapshot/tree/demo");
     fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
@@ -152,7 +152,7 @@ fn the_audit_passes_only_with_its_scope_file() {
     assert!(cp.success());
     let h = head(&vault);
     // The scope's own vault moves on, so a checkpoint of the copy is behind it.
-    append(&vault, &[WORK_A], Some(b"after the copy"));
+    append(&vault, &[WORK_A], Some(b"\"after the copy\"\n"));
     assert_eq!(env.histor(&["reindex"]).code, 0);
 
     let verifier = env.dir.join("verify-witness");

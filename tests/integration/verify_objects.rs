@@ -290,3 +290,57 @@ fn an_entry_whose_kind_contradicts_its_mode_is_invalid() {
         assert!(r.code != 101 && !err.contains("panicked"), "{kind}: {err}");
     }
 }
+
+/// §FS-canonical-json.5 §FS-verify.2 item 3: a record's body is JSON histor
+/// reads as its own, so a body whose bytes are not canonical JSON, or not
+/// JSON at all, is `record_noncanonical`, naming the record and the body,
+/// whole and by the record's selector, never `ok`.
+#[test]
+fn a_body_that_is_not_canonical_json_is_noncanonical() {
+    let env = Env::new("body-noncanonical");
+    let vault = env.init("demo");
+    let mut records = Vec::new();
+    for raw in [
+        &b"{ \"schema\" : \"histor.event.v1\" }\n"[..],
+        b"not json\n",
+    ] {
+        let body = put_object(&vault, raw);
+        let rec = append_record(
+            &vault,
+            "capture",
+            &[WORK_A],
+            None,
+            Some(&body),
+            &[],
+            Value::Null,
+        );
+        records.push((rec, body));
+    }
+    assert_eq!(env.histor(&["reindex"]).code, 0);
+    let r = env.histor(&["--json", "verify"]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    let doc = r.json();
+    let found: Vec<(String, String)> = doc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "record_noncanonical")
+        .map(|f| {
+            (
+                f["record"].as_str().unwrap().into(),
+                f["object"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    let mut want = records.clone();
+    want.sort();
+    assert_eq!(found, want, "{doc}");
+    for (rec, _) in &records {
+        let one = env.histor(&["--json", "verify", rec]);
+        assert_eq!(one.code, 1, "{}", one.out());
+        let v = one.json();
+        let rows = v["findings"].as_array().unwrap();
+        let named = |f: &&Value| f["code"] == "record_noncanonical" && f["record"] == rec.as_str();
+        assert!(rows.iter().any(|f| named(&f)), "{v}");
+    }
+}
