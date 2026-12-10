@@ -52,6 +52,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-push-fast-forward](push-fast-forward.md#df-push-fast-forward-a-fast-forward-push-keeps-nothing) | D50: a fast-forward push keeps nothing |
 | [§DF-push-any-object](push-any-object.md#df-push-any-object-a-pushed-head-is-kept-whatever-object-it-is) | E2E r3: a pushed head is kept whatever object it is |
 | [§DF-push-reads-ref-bytes](push-reads-ref-bytes.md#df-push-reads-ref-bytes-the-pre-push-hook-reads-its-tuples-as-gits-bytes) | hunt: the pre-push hook reads its tuples as git's bytes |
+| [§DF-shallow-history-is-missing](shallow-history-is-missing.md#df-shallow-history-is-missing-a-shallow-clone-lacks-the-history-below-its-cut) | hunt: a shallow clone lacks the history below its cut |
 | [§DF-push-unreadable-scope](push-unreadable-scope.md#df-push-unreadable-scope-a-push-that-would-lose-a-head-stops-while-a-scope-that-may-enroll-it-cannot-be-read) | hunt: a push that would lose a head stops while a scope that may enroll it cannot be read |
 | [§DF-empty-message](empty-message.md#df-empty-message-an-empty-commit-message-stays-empty-under-a-binding) | D21: an empty commit message stays empty under a binding |
 | [§DF-hook-comment-string](hook-comment-string.md#df-hook-comment-string-the-commit-msg-hook-reads-comments-with-the-comment-string-of-the-git-that-runs-it) | hunt: the commit-msg hook reads comments with the comment string of the git that runs it |

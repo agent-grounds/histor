@@ -184,6 +184,33 @@ pub fn has_closure(dir: &Path, oid: &str, base: Option<&str>) -> bool {
     cli::run(dir, &args).is_ok()
 }
 
+/// The first commit `oid` reaches, down to `base` when given, that a shallow
+/// clone holds shallow, as git's own `shallow` file lists them: git reads it
+/// as a root and hides its parents, so the closure below it is missing
+/// though [`has_closure`] finds every object it reaches. `None` when the
+/// repository is not shallow or the range stops above the cut.
+/// §FS-revisions.4 item 6 §DF-shallow-history-is-missing
+pub fn shallow_cut(dir: &Path, oid: &str, base: Option<&str>) -> Option<String> {
+    let args = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "shallow",
+    ];
+    let file = cli::text(dir, &args).ok()?;
+    let listed = std::fs::read_to_string(file).ok()?;
+    let cut: std::collections::BTreeSet<&str> = listed.split_whitespace().collect();
+    if cut.is_empty() {
+        return None;
+    }
+    let not = base.map(|b| format!("^{b}"));
+    let mut args = vec!["rev-list", oid];
+    args.extend(not.as_deref());
+    args.push("--");
+    let range = cli::text(dir, &args).ok()?;
+    range.lines().find(|c| cut.contains(c)).map(str::to_string)
+}
+
 /// The values of the commit's `key` trailers, in message order, as
 /// `git log -1 --format=%(trailers:key=KEY,valueonly)` prints them.
 /// §FS-revisions.8 item 4

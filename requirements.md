@@ -2570,6 +2570,15 @@ git -C "$WT" push --no-verify --force-with-lease="$BRANCH:$OLD" "$REMOTE" "HEAD:
    from the target and not from the bundle's prerequisites, other than the
    target itself, and is absent when there are none. A commit below a thin
    bundle's base stays the custodian's. [§DF-bundle-carries](docs/decisions/functional/bundle-carries.md#df-bundle-carries-a-bundle-holds-every-commit-it-carries)
+6. A bundle needs every object below its head down to its prerequisites, and
+   a shallow clone lacks the history below each commit it holds shallow,
+   though git hides that cut. A revision whose bundle would reach such a
+   commit therefore has missing objects, whatever the strictness: it refuses,
+   or under `on_failure = "warn"` leaves a durable unheld observation
+   ([§FS-keep.5](requirements.md#5-strictness)), as the pre-push hook does for a head it lacks ([§FS-hook.2](requirements.md#2-pre-push) item 3),
+   and its detail names the commit and `git fetch --unshallow`. A bundle that
+   stops above the cut, as a thin one may, is held as from any clone.
+   [§DF-shallow-history-is-missing](docs/decisions/functional/shallow-history-is-missing.md#df-shallow-history-is-missing-a-shallow-clone-lacks-the-history-below-its-cut)
 
 ### 5. Choosing a base
 

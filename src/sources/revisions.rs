@@ -132,10 +132,22 @@ fn build(
         true => base_choice(decl, ask, &oid)?,
         false => (None, Vec::new()),
     };
-    if !revision::has_closure(&ask.repo, &oid, base.as_ref().map(|b| b.base.as_str())) {
+    let not = base.as_ref().map(|b| b.base.as_str());
+    if !revision::has_closure(&ask.repo, &oid, not) {
         return Ok(Revision::Missing {
             target,
             detail: format!("objects of {oid} are missing locally"),
+        });
+    }
+    // Below a shallow clone's cut, history is missing though git hides it.
+    // §FS-revisions.4 item 6 §DF-shallow-history-is-missing
+    if let Some(cut) = revision::shallow_cut(&ask.repo, &oid, not) {
+        return Ok(Revision::Missing {
+            target,
+            detail: format!(
+                "objects of {oid} are missing locally: the clone is shallow at {cut} \
+                 and lacks the history below it; `git fetch --unshallow` fetches it"
+            ),
         });
     }
     let hold = if base.is_some() {

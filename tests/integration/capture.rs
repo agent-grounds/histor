@@ -604,6 +604,70 @@ fn a_pre_push_refusal_names_the_way_past_it() {
     );
 }
 
+/// §FS-revisions.4 item 6 §DF-shallow-history-is-missing: a shallow clone
+/// lacks the history below its cut, so a revision whose bundle reaches it is
+/// missing: refused, naming the cut and `git fetch --unshallow`, and under
+/// `warn` a durable unheld observation, by keep and by the pre-push hook,
+/// which therefore lets the push through.
+#[test]
+fn a_revision_below_a_shallow_cut_is_missing() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("cap-cut");
+    let app = repo(&env.dir.join("app"), "sha1");
+    commit(&app, "b.txt", "two\n", "second");
+    commit(&app, "c.txt", "three\n", "third");
+    let url = format!("file://{}", app.display());
+    let cut = env.dir.join("cut");
+    git(
+        &env.dir,
+        &["clone", "-q", "--depth", "2", &url, cut.to_str().unwrap()],
+    );
+    let at = git(&cut, &["rev-parse", "HEAD~1"]);
+    let tip = git(&cut, &["rev-parse", "HEAD"]);
+    env.scope("demo", &[], &[&cut], &[]);
+    let repo = cut.to_str().unwrap();
+    let before = head(&env.vault("demo"));
+
+    let r = keep(&env, &["--repo", repo, "HEAD"]);
+    assert_eq!(r.code, 1, "{}", r.out());
+    let e = r.error();
+    assert_eq!(e["code"], "custody_refused");
+    let detail = e["detail"].as_str().unwrap();
+    assert!(detail.contains(&format!("shallow at {at}")), "{detail}");
+    assert!(detail.contains("git fetch --unshallow"), "{detail}");
+    assert_eq!(head(&env.vault("demo")), before, "nothing was published");
+
+    let file = env.scope_file("demo");
+    let text = fs::read_to_string(&file).unwrap();
+    let warned = text.replace("on_failure = \"refuse\"", "on_failure = \"warn\"");
+    fs::write(&file, warned).unwrap();
+    let r = keep(&env, &["--repo", repo, "HEAD"]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let v = r.json();
+    assert_eq!(v["status"], "unheld", "{v}");
+    assert_eq!(v["receipt"], serde_json::Value::Null);
+
+    git(
+        &cut,
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "--allow-empty",
+            "-m",
+            "rewritten",
+        ],
+    );
+    let local = git(&cut, &["rev-parse", "HEAD"]);
+    let stdin = format!("refs/heads/main {local} refs/heads/main {tip}\n");
+    let args = ["--json", "hook", "pre-push", "origin", "u"];
+    let r = env.histor_in(&cut, &args, &[], stdin.as_bytes());
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    assert_eq!(r.json()["status"], "unheld");
+}
+
 /// §FS-hook.2 item 5 §DF-push-unreadable-scope: a scope file that cannot be
 /// loaded may enroll the repository, so a push that replaces a remote head
 /// stops with that scope's refusal, naming the way past, and keeps nothing;
