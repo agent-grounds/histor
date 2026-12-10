@@ -800,6 +800,55 @@ fn link_declares_once_and_validates_its_endpoints() {
     }
 }
 
+/// §FS-link item 2 §DF-link-git-without-format: without `--repo`, forty
+/// digits name the held SHA-256 commit they begin, as log resolves them, and
+/// never a SHA-1 entity that would make the commit's abbreviations ambiguous;
+/// forty digits nothing retained begins are the SHA-1 oid.
+#[test]
+fn link_resolves_forty_digits_among_the_retained_ids() {
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("link-git40");
+    let app = repo(&env.dir.join("app"), "sha256");
+    env.scope("demo", &[], &[&app], &[]);
+    let dir = app.to_str().unwrap();
+    let oid = crate::fixture::git(&app, &["rev-parse", "HEAD"]);
+    let r = env.histor(&[
+        "keep",
+        "--scope",
+        "demo",
+        "--repo",
+        dir,
+        &format!("git:{oid}"),
+    ]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let w = env.histor(&["begin", "--scope", "demo", "--repo", dir]);
+    assert_eq!(w.code, 0, "{}", String::from_utf8_lossy(&w.stderr));
+    let w = w.out().trim().to_string();
+    let unheld = "2".repeat(40);
+    for from in [&oid[..40], &unheld] {
+        let sel = format!("git:{from}");
+        let r = env.histor(&["link", "--scope", "demo", &sel, &w, "--as", "part-of"]);
+        assert_eq!(r.code, 0, "{sel}: {}", String::from_utf8_lossy(&r.stderr));
+    }
+    let shown = env.histor(&["show", "--scope", "demo", &w, "--json"]);
+    assert_eq!(shown.code, 0, "{}", String::from_utf8_lossy(&shown.stderr));
+    let mut from: Vec<String> = shown.json()["relations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["type"] == "part-of" && r["basis"] == "declared")
+        .filter_map(|r| r["from"].as_str().map(String::from))
+        .filter(|f| f.starts_with("git:"))
+        .collect();
+    from.sort();
+    let want = [format!("git:sha1:{unheld}"), format!("git:sha256:{oid}")];
+    assert_eq!(from, want);
+    let log = env.histor(&["log", "--scope", "demo", &format!("git:{}", &oid[..12])]);
+    assert_eq!(log.code, 0, "{}", String::from_utf8_lossy(&log.stderr));
+}
+
 /// §FS-show item 4: an entity prints its node and the relations with it as an
 /// endpoint, exactly as its trace computes those rows.
 #[test]

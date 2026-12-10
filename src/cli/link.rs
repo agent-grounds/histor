@@ -79,11 +79,12 @@ fn invalid(detail: impl Into<String>) -> ErrorEnv {
 }
 
 /// One endpoint, resolved to exactly one entity's canonical selector. A git
-/// id is full or resolves in `--repo`; a work, or a rhei root, run or review,
-/// is one a record of the scope names in the namespace (a run or review also
+/// id is full or resolves in `--repo`, and forty digits without a format
+/// name a retained id they begin before a SHA-1 oid; a work, or a rhei
+/// root, run or review, is one a record of the scope names in the namespace (a run or review also
 /// through its root); an abbreviation or a host-less forge id resolves among the retained
 /// ids; any other id is its producer's name. §FS-link item 2
-/// §DF-link-endpoints
+/// §DF-link-endpoints §DF-link-git-without-format
 fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, ErrorEnv> {
     let sel = parse_selector(OP, s)?;
     let ns = w.namespace();
@@ -148,17 +149,19 @@ fn endpoint(s: &str, repo: Option<&PathBuf>, w: &Walk<'_>) -> Result<String, Err
                     "bare hex names a git revision only with --repo; write git:{hex}"
                 )));
             }
+            let named = |x: &str| {
+                x.strip_prefix("git:")
+                    .and_then(|r| r.split_once(':'))
+                    .is_some_and(|(f, h)| format.is_none_or(|w| w == f) && h.starts_with(&hex))
+            };
             match (format, hex.len()) {
-                (Some("sha1"), 40) | (None, 40) => Ok(format!("git:sha1:{hex}")),
+                (Some("sha1"), 40) => Ok(format!("git:sha1:{hex}")),
                 (Some("sha256"), 64) | (None, 64) => Ok(format!("git:sha256:{hex}")),
+                // Forty digits may abbreviate a held SHA-256 id; only those
+                // that name none are a SHA-1 oid. §FS-link item 2
+                (None, 40) if !ns.iter().any(|x| named(x)) => Ok(format!("git:sha1:{hex}")),
                 _ => unique(
-                    &|x: &str| {
-                        x.strip_prefix("git:")
-                            .and_then(|r| r.split_once(':'))
-                            .is_some_and(|(f, h)| {
-                                format.is_none_or(|w| w == f) && h.starts_with(&hex)
-                            })
-                    },
+                    &named,
                     "a git id is a full oid or resolves uniquely in --repo",
                 ),
             }

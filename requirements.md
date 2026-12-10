@@ -1050,7 +1050,13 @@ binding reaches answers `partial` with the gap `work_unknown`
 2. Both endpoints are validated before anything is written: each must be a
    well-formed selector that resolves to exactly one entity, and the two must
    be different entities. A git id must be a full oid or resolve uniquely in
-   `--repo`. An id histor mints resolves only once a record of the scope
+   `--repo`. Without `--repo`, `git:<hex>` names no format, and only 64 digits
+   are a full oid whatever the repository's format: 40 digits are a full
+   SHA-1 oid or an abbreviated SHA-256 one, so they resolve first among the
+   retained ids, as `log` and `trace` resolve them ([§FS-log.1](requirements.md#1-selection)), and only 40
+   digits that match none are the SHA-1 oid `git:sha1:<hex>`; several matches
+   are `selector_ambiguous`. A link never names a SHA-1 id for a held SHA-256
+   commit. [§DF-link-git-without-format](docs/decisions/functional/link-git-without-format.md#df-link-git-without-format-forty-digits-without-a-format-name-a-held-sha-256-commit-before-a-sha-1-oid) An id histor mints resolves only once a record of the scope
    names it, as its work, a relation endpoint or a target, as `show` finds
    it: a rhei root, run or review (a run or review also through its root).
    A work resolves only once the scope has recorded it: a `bind`, `capture`

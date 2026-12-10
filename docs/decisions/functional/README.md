@@ -66,6 +66,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-newest-capture](newest-capture.md#df-newest-capture-the-newest-capture-is-the-artifacts) | E2E r2: the newest reached record naming a top-level directory gives its artifacts |
 | [§DF-newest-coverage](newest-coverage.md#df-newest-coverage-the-newest-observation-is-the-coverage) | the newest reached record's rows are a `(subject, source)`'s coverage |
 | [§DF-link-endpoints](link-endpoints.md#df-link-endpoints-a-link-joins-two-different-entities-histor-can-name) | E2E #56: link endpoints histor can name, never a self-relation |
+| [§DF-link-git-without-format](link-git-without-format.md#df-link-git-without-format-forty-digits-without-a-format-name-a-held-sha-256-commit-before-a-sha-1-oid) | hunt: forty digits without a format name a held SHA-256 commit before a SHA-1 oid |
 | [§DF-scope-candidates](scope-candidates.md#df-scope-candidates-a-cross-scope-ambiguity-lists-the-scopes) | E2E #58: a cross-scope ambiguity lists the scopes |
 | [§DF-error-candidates](error-candidates.md#df-error-candidates-candidates-are-for-the-selector-alone) | E2E #59: candidates are for the selector alone |
 | [§DF-selector-hints](selector-hints.md#df-selector-hints-a-malformed-selector-names-the-form-it-came-closest-to) | E2E #60: a malformed selector names the form it came closest to |
