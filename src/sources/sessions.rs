@@ -107,9 +107,10 @@ pub const UNREADABLE: &str = "unreadable";
 /// it (an unheld item under `--all`, §FS-keep.7 item 4), an `unheld` part with
 /// a `secret` omission when the transcript is a secrets file, with a
 /// `special-file` omission when it is not a regular file, `Err` when the
-/// located bytes are missing.
+/// located bytes are missing. A transcript reached through a link is held
+/// with the bytes of the file it resolves to, under the name it was located by.
 /// §FS-sources.3 §DF-secret-transcript-is-not-taken §DF-whole-session
-/// §DF-special-transcript-is-not-opened
+/// §DF-special-transcript-is-not-opened §DF-linked-transcript-is-held
 pub fn part(d: &Declarations, root: &Root, s: &Session) -> Result<Option<Part>, Error> {
     hold(d, &root.origin, Some(root), s)
 }
@@ -158,11 +159,13 @@ fn hold(
     let target = s.selector(origin);
     readable(path)?;
     let mut p = Part::new(target.clone(), Hold::Held);
+    // A linked transcript is the file it resolves to now. §DF-linked-transcript-is-held
+    let bytes = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
     p.files.push(File {
         path: record_name(s, path),
         kind: "transcript",
         mode: Mode::File,
-        body: Body::Path(path.clone()),
+        body: Body::Path(bytes),
     });
     let mut t = Tally::default();
     let at = |name: &OsString| [format!("{}/", s.harness).as_bytes(), name.as_bytes()].concat();

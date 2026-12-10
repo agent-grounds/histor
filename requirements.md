@@ -3267,6 +3267,12 @@ A located transcript that, as its symlinks resolve, is not a regular file
 `unheld`, with its transcript path `<harness>/<file name>` as a
 `special-file` omission, as an entry of its tree would be.
 [§DF-special-transcript-is-not-opened](docs/decisions/functional/special-transcript-is-not-opened.md#df-special-transcript-is-not-opened-a-transcript-that-is-not-a-regular-file-is-never-opened)
+One that resolves to a regular file through a symbolic link is held with
+the bytes of that file, read as the link resolves when the transcript is
+located and through no link put in its place later, at
+`<harness>/<file name>` as located, with the directory beside the located
+path.
+[§DF-linked-transcript-is-held](docs/decisions/functional/linked-transcript-is-held.md#df-linked-transcript-is-held-a-transcript-reached-through-a-symbolic-link-is-held-with-the-bytes-it-leads-to)
 A located transcript holds the session only when its bytes name the
 session's native id: histor searches the bytes for the id and decodes no
 line ([§FS-sources.4](requirements.md#4-decoding-is-not-histors)), as every harness writes it on its lines or its

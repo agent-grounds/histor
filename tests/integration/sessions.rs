@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::Env;
+use crate::common::{sha256, Env};
 use crate::fixture::{body, rhei_root, tree};
 
 fn keep(env: &Env, args: &[&str]) -> crate::common::Run {
@@ -427,6 +427,46 @@ fn an_unreadable_invocation_record_is_reported() {
         acc[0]["reason"], "1 of 2 invocation records unreadable",
         "{t}"
     );
+}
+
+/// §FS-sources.3 §DF-linked-transcript-is-held: a located transcript whose
+/// path is a symbolic link to a regular file, as a store moved and linked
+/// back leaves it, is held with the bytes the link leads to, under the name
+/// it was located by: `--all` holds it rather than refusing the scope, and a
+/// keep of the session repeats it as noop.
+#[test]
+fn a_transcript_reached_through_a_link_is_held_with_its_bytes() {
+    let env = Env::new("sessions-linked");
+    let plans = env.dir.join("plans");
+    let link = env.dir.join("sessions/s-1.jsonl");
+    let root = rhei_root(&plans.join("p1"), "s-1", &link);
+    let real = env.dir.join("moved/s-1.jsonl");
+    fs::create_dir_all(real.parent().unwrap()).unwrap();
+    fs::rename(&link, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    env.scope("demo", &[&plans], &[], &[]);
+    let all = keep(&env, &["--all"]);
+    assert_eq!(all.code, 0, "{}", String::from_utf8_lossy(&all.stderr));
+    let a = all.json();
+    assert_eq!(a["status"], "held", "{a}");
+    let held = tree(&env, "demo", a["record"].as_str().unwrap());
+    let t = held
+        .iter()
+        .find(|e| e.0.ends_with("/claude-code/s-1.jsonl"));
+    let want = format!("object:{}", sha256(&fs::read(&real).unwrap()));
+    assert_eq!(
+        t.map(|e| (e.1.as_str(), e.2.as_deref())),
+        Some(("transcript", Some(want.as_str()))),
+        "{held:?}"
+    );
+    let sel = keep(&env, &[root.to_str().unwrap()]).json()["items"][0]["target"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let origin = sel.trim_start_matches("rhei:").split('/').next().unwrap();
+    let one = keep(&env, &[&format!("session:{origin}/claude-code/s-1")]);
+    assert_eq!(one.code, 0, "{}", String::from_utf8_lossy(&one.stderr));
+    assert_eq!(one.json()["status"], "noop", "{}", one.out());
 }
 
 /// §FS-sources.1 §DF-record-read-as-held: an invocation record is read as the root's
