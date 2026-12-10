@@ -1006,6 +1006,84 @@ fn commit_msg_binds_a_comment_line_message_git_keeps() {
     }
 }
 
+/// §FS-hook.1 item 2 §DF-empty-message: git's test for an empty message
+/// skips lines starting `Signed-off-by: `, so a message of nothing else, as
+/// `git commit -s` leaves one the author never wrote, stays unchanged under a
+/// binding and git aborts the commit, as it does unbound, instead of
+/// committing the sign-off and the trailer alone.
+#[test]
+fn commit_msg_leaves_a_sign_off_only_message_unchanged() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_git() {
+        return;
+    }
+    let env = Env::new("hook-msg-signoff");
+    let app = repo(&env.dir.join("app"), "sha1");
+    env.scope("demo", &[], &[&app], &[]);
+    let msg = env.dir.join("MSG");
+    let m = msg.to_str().unwrap();
+    let wt = app.to_str().unwrap();
+    let a = "Signed-off-by: A <a@example.invalid>";
+    for (editor, raw, bound) in [
+        (
+            "true",
+            format!("\n{a}\n# Please enter the commit message.\n"),
+            false,
+        ),
+        (":", format!("{a}\n\n{a}\n"), false),
+        (":", format!("Subject\n\n{a}\n"), true),
+        (":", format!("  {a}\n"), true),
+    ] {
+        fs::write(&msg, &raw).unwrap();
+        let vars = [
+            ("HISTOR_WORK", WORK_A),
+            ("HISTOR_WORKTREE", wt),
+            ("GIT_EDITOR", editor),
+        ];
+        let r = env.histor_in(&app, &["hook", "commit-msg", m], &vars, b"");
+        assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+        let trailer = format!("Histor-Work: {WORK_A}\n");
+        assert_eq!(r.out().ends_with(&trailer), bound, "{raw:?}: {}", r.out());
+        if !bound {
+            assert_eq!(r.out(), raw);
+        }
+    }
+
+    let hook = app.join(".git/hooks/commit-msg");
+    let bin = env!("CARGO_BIN_EXE_histor");
+    let script =
+        format!("#!/bin/sh\n'{bin}' hook commit-msg \"$1\" > \"$1.h\" && mv \"$1.h\" \"$1\"\n");
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let before = git(&app, &["rev-parse", "HEAD"]);
+    let mut cmd = std::process::Command::new("git");
+    for (k, v) in env.command(&[]).get_envs() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
+    let out = cmd
+        .arg("-C")
+        .arg(&app)
+        .args(["commit", "-q", "-s", "--allow-empty"])
+        .env("HISTOR_WORK", WORK_A)
+        .env("HISTOR_WORKTREE", &app)
+        .env("GIT_EDITOR", "true")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "A")
+        .env("GIT_AUTHOR_EMAIL", "a@example.invalid")
+        .env("GIT_COMMITTER_NAME", "A")
+        .env("GIT_COMMITTER_EMAIL", "a@example.invalid")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "git committed the trailer alone");
+    assert!(err.contains("empty commit message"), "{err}");
+    assert_eq!(git(&app, &["rev-parse", "HEAD"]), before);
+}
+
 /// §FS-begin.2: the first bind of a root mints its work once. Two first
 /// begins of one root, each having found the root unbound and minted a work
 /// before either takes the vault's lock, bind the one work whichever appends

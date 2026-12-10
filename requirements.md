@@ -675,7 +675,9 @@ back.
    above it. [§DF-trailer-past-divider](docs/decisions/functional/trailer-past-divider.md#df-trailer-past-divider-the-trailer-goes-past-a-----line-in-the-message)
 2. Otherwise it prints the message unchanged. So does a message git aborts
    as empty under its default cleanup: nothing above any scissors line but
-   blank lines, and comment lines too when git runs an editor
+   blank lines and lines starting `Signed-off-by: `, which git's own test for
+   an empty message skips, as `git commit -s` leaves an untouched message,
+   and comment lines too when git runs an editor
    (`git stripspace --strip-comments`); git tells a hook it runs none by
    setting `GIT_EDITOR=:`, and then keeps comment lines. Git still aborts
    such a commit, as it does unbound, instead of committing the trailer

@@ -279,8 +279,14 @@ const QUOTE: &[u8] = b"    ";
 /// whichever it is; git reads no message below it.
 const SCISSORS: &[u8] = b" ------------------------ >8 ------------------------";
 
+/// The line start git's test for an empty message skips, as it skips blank
+/// lines. §FS-hook.1 item 2
+const SIGN_OFF: &[u8] = b"Signed-off-by: ";
+
 /// True when git would abort on `msg` as empty: git's default cleanup leaves
-/// nothing above the first scissors line. That cleanup drops comment lines
+/// nothing above the first scissors line but lines starting `Signed-off-by: `,
+/// which git's emptiness test skips, so `git commit -s` left as written is
+/// empty. That cleanup drops comment lines
 /// (`git stripspace --strip-comments`) when git runs an editor and keeps them
 /// (`git stripspace`) when it runs none, which git tells a hook by setting
 /// `GIT_EDITOR=:`; so `git commit -m '#42 fix'` is not empty. Comment lines
@@ -300,7 +306,10 @@ fn empty(top: &Path, comment: &Comment, msg: &[u8]) -> bool {
     } else {
         &["stripspace"]
     });
-    git::cli::run_input(top, &args, &msg[..end]).is_ok_and(|out| out.is_empty())
+    git::cli::run_input(top, &args, &msg[..end]).is_ok_and(|out| {
+        out.split(|&b| b == b'\n')
+            .all(|l| l.trim_ascii().is_empty() || l.starts_with(SIGN_OFF))
+    })
 }
 
 /// Keeps every replaced or deleted remote head as `superseded` in one record

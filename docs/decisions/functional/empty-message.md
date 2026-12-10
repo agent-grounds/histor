@@ -9,7 +9,10 @@ git's default cleanup leaves nothing of the part above the first scissors line
 (`git stripspace`) when it runs none, as under `-m`, `-F` or `--no-edit`; git
 tells a hook which by setting `GIT_EDITOR=:` exactly when it runs none. So
 `git commit -m '#42 fix the parser'`, which git commits as written, gets the
-trailer, and a comment-only template left in an editor does not. [§FS-hook.1](../../../requirements.md#1-commit-msg)
+trailer, and a comment-only template left in an editor does not. Git's test
+for an empty message skips every line that starts `Signed-off-by: `, so a
+message of nothing else, as `git commit -s` leaves one the author did not
+write, is empty too and stays unchanged. [§FS-hook.1](../../../requirements.md#1-commit-msg)
 
 **Why.** Git aborts a commit whose message is empty after cleanup. A trailer
 appended to such a message makes it non-empty, so a binding would turn an
