@@ -93,6 +93,27 @@ fn a_root_is_held_with_its_inventory_and_omissions() {
     assert_ne!(changed.json()["record"], v["record"]);
 }
 
+/// §FS-sources.5 item 3: two start records naming one recorded prompt, as a
+/// retried visit's do, find it held both times, so `rhei-prompts` is present
+/// rather than a gap of bytes the root holds.
+#[test]
+fn a_prompt_two_start_records_name_is_held_once_and_present() {
+    let (env, _plans, root) = setup("root-shared-prompt");
+    let first = root.join("runtime/evidence/runs/r1/k.start.json");
+    let second = root.join("runtime/evidence/runs/r2/k.start.json");
+    fs::create_dir_all(second.parent().unwrap()).unwrap();
+    fs::copy(&first, &second).unwrap();
+    let r = keep(&env, &[root.to_str().unwrap()]);
+    assert_eq!(r.code, 0, "{}", String::from_utf8_lossy(&r.stderr));
+    let rec = r.json()["record"].as_str().unwrap().to_string();
+    let b = body(&env, "demo", &rec);
+    let prompts: Vec<&Value> = (b["coverage"].as_array().unwrap().iter())
+        .filter(|c| c["source"] == "rhei-prompts")
+        .collect();
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert_eq!(prompts[0]["state"], "present", "{prompts:?}");
+}
+
 /// §FS-sources.3 §FS-keep.2 item 2: a session the accounting names is held
 /// under its file name; one no accounting names is refused, exit 1.
 #[test]

@@ -742,9 +742,14 @@ fn prompts(target: &str, inv: &mut Inventory) {
         ]
         .concat();
         match inv.files.iter_mut().find(|f| f.path == path) {
-            // A recorded prompt or config is a file's bytes, never a symlink's.
-            // §FS-objects.2 item 4
-            Some(f) if f.kind == "file" && f.body.sha256().is_ok_and(|s| s == *h) => f.kind = kind,
+            // A recorded prompt or config is a file's bytes, never a symlink's,
+            // one an earlier start record marked included. §FS-objects.2 item 4
+            Some(f)
+                if matches!(f.kind, "file" | "prompt" | "config")
+                    && f.body.sha256().is_ok_and(|s| s == *h) =>
+            {
+                f.kind = kind
+            }
             _ => missing += 1,
         }
     }
