@@ -158,6 +158,11 @@ fn exec_leaves_an_inherited_ignored_signal_ignored() {
 /// begin on a fresh pseudo-terminal as its session leader, running a shell
 /// that traps `sig` by appending a line to `seen` and loops until `done`
 /// exists. Returns begin, the terminal's master side and the three paths.
+/// begin starts with the terminal's signals at their defaults, as on a fresh
+/// terminal, whatever this test inherited: a test run in the background
+/// ignores SIGINT and SIGQUIT, and one under `nohup` SIGHUP, and begin and
+/// its child keep an inherited ignored signal ignored (§FS-begin.4), so the
+/// child's trap would never be set.
 #[cfg(target_os = "linux")]
 fn begin_on_a_terminal(
     env: &Env,
@@ -193,9 +198,13 @@ fn begin_on_a_terminal(
         .stderr(Stdio::from(
             fs::File::create(env.dir.join("stderr")).unwrap(),
         ));
-    // SAFETY: setsid and ioctl are async-signal-safe; runs between fork and exec.
+    // SAFETY: signal, setsid and ioctl are async-signal-safe; runs between
+    // fork and exec.
     unsafe {
         cmd.pre_exec(|| {
+            for s in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT] {
+                libc::signal(s, libc::SIG_DFL);
+            }
             if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
                 return Err(std::io::Error::last_os_error());
             }
