@@ -20,6 +20,7 @@ mod help;
 mod init;
 mod landing;
 mod launch;
+mod long_names;
 mod members;
 mod moved;
 mod pr_block;

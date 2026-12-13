@@ -14,3 +14,8 @@ publishes it with one no-replace rename. [§FS-restore](../../requirements.md#fs
    artifact copied byte for byte through the store's safe opener. Both are
    staged under one staging directory and published by the same one rename.
    [§FS-restore.6](../../requirements.md#6-scope-images)
+5. `names.rs` alone names an observation's directory, from its target and
+   nothing else: the encoded top-level directory, or past 255 bytes its start,
+   `%~` and a hash of the target. The directory, every file, omitted and
+   `deleted` row under it and the `workspaces` row all take the name from it,
+   so they agree. [§FS-restore.2](../../requirements.md#2-layout)

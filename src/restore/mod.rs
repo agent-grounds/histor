@@ -5,6 +5,7 @@
 
 pub mod image;
 mod links;
+mod names;
 pub mod publish;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +22,6 @@ use crate::git::bundle_header::{self, Header};
 use crate::git::cli::{run as git, run_input as git_input};
 use crate::model::ids::ObjectId;
 use crate::model::trees::{base64_decode, omission, path_field, Entry, Mode};
-use crate::sources::capture::top;
 use crate::sources::revisions::repo_key;
 use crate::store::{canonical, Error};
 use crate::trace::{gap, node_kind, top_level, Answer, Body, Loaded, Walk};
@@ -73,9 +73,12 @@ fn key(path: &[u8]) -> String {
     }
 }
 
-/// Every component fits a file name. §FS-restore.3
+/// Every component fits a file name. An observation's directory always does
+/// (§FS-restore.2 item 7), so one that does not is a name the capture held.
+/// §FS-restore.3
 fn representable(path: &Path) -> bool {
-    path.components().all(|c| c.as_os_str().len() <= 255)
+    path.components()
+        .all(|c| c.as_os_str().len() <= names::NAME_MAX)
 }
 
 fn rel(prefix: &str, path: &[u8]) -> PathBuf {
@@ -106,17 +109,19 @@ fn deletions(items: &[&Value]) -> Vec<(String, Vec<u8>)> {
 /// The `workspaces` rows of a record's disposals, keyed by path: the commit
 /// and the prefix in its tree each workspace item's uncommitted files and
 /// deleted paths apply to, named for the recovery-tree directory `dir` gives
-/// its target.
-/// §FS-restore.2 items 2 and 5 §FS-workspace.2 item 3 §DF-restore-workspace-base
+/// its target, and the target itself, whole whatever that directory's name.
+/// §FS-restore.2 items 2, 5 and 7 §FS-workspace.2 item 3 §DF-restore-workspace-base
 fn bases(l: &Loaded<'_>, dir: impl Fn(&str) -> String) -> Vec<(String, Value)> {
     let items = l.details("items");
     let disposals = items.into_iter().filter(|i| i["kind"] == "workspace");
     disposals
         .filter_map(|i| {
-            let path = dir(i["target"].as_str()?);
+            let target = i["target"].as_str()?;
+            let path = dir(target);
             let mut row = json!({
                 "path": path,
                 "record": l.id.to_string(),
+                "target": target,
                 "repo_key": i["repository"].as_str().map(repo_key),
                 "head": i["head"],
             });
@@ -310,13 +315,16 @@ pub fn tree(
                 rows.insert(p.into_os_string().into_vec(), row);
             }
         }
+        // Each target under its encoded name, or the fallback past 255 bytes.
+        // §FS-restore.2 item 7 §DF-restore-long-names
         let prefix = format!("workspace/observations/{}", l.id.hex());
-        workspaces.extend(bases(l, |t| format!("{prefix}/{}", top(t))));
+        let under = |t: &str| format!("{prefix}/{}", names::dir(t));
+        workspaces.extend(bases(l, under));
         // The directory each `workspaces` row names, empty for a disposal
         // that holds no file of its own. §FS-restore.2 item 2 §DF-disposal-latest
         let disposed = disposals(l);
         for t in &disposed {
-            let dir = PathBuf::from(format!("{prefix}/{}", top(t)));
+            let dir = PathBuf::from(under(t));
             add(
                 dir,
                 Planned {
@@ -327,19 +335,19 @@ pub fn tree(
         }
         let links = Links::new(w, &workspace, contained(l))?;
         for e in &workspace {
-            let p = rel(&prefix, &e.path);
+            let p = names::observed(&prefix, &e.path);
             place(&mut add, &mut rows, &mut omitted, w, l, &links, e, &p)?;
         }
         for (path, reason) in omissions(l) {
             omitted.push(omission(
-                rel(&prefix, &path).as_os_str().as_bytes(),
+                names::observed(&prefix, &path).as_os_str().as_bytes(),
                 &reason,
             ));
         }
         let gone = deletions(&l.details("items"));
         for (t, d) in &gone {
             omitted.push(deleted_row(
-                &rel(&prefix, top(t).as_bytes()).join(OsStr::from_bytes(d)),
+                &PathBuf::from(under(t)).join(OsStr::from_bytes(d)),
             ));
         }
         if !workspace.is_empty() || !gone.is_empty() || !disposed.is_empty() {

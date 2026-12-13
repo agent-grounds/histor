@@ -1650,7 +1650,8 @@ recovered/
    [§DF-hash-named-restore](docs/decisions/functional/hash-named-restore.md#df-hash-named-restore-restored-files-are-named-by-their-own-hashes)
 2. **Observations and the latest.** `workspace/observations/<record64>/`
    holds the observation's tree as recorded, each target under its encoded
-   top-level directory ([§FS-keep.4](requirements.md#4-one-call-one-record)). `workspace/latest/` lays out the newest
+   top-level directory ([§FS-keep.4](requirements.md#4-one-call-one-record)), or, when that name is too long for a
+   file name, under the fallback name of item 7. `workspace/latest/` lays out the newest
    observation as it stood: a root's files at the top, and for a disposal its
    uncommitted files at the top with each root it contains at that root's
    path under the boundary ([§FS-keep.9](requirements.md#9-the-capture-record) item 4). It is omitted, with the reason in
@@ -1715,14 +1716,46 @@ recovered/
    exported, [§FS-workspace.2](requirements.md#2-disposal) item 1),
    the gap rows of [§FS-trace.5](requirements.md#5-json), per repo-key its bundles, prerequisites
    and whether `repo/` was materialized, and per reached disposal one
-   `workspaces` row `{path, record, repo_key, head, prefix|prefix_b64}`: its observation
-   directory `workspace/observations/<record64>/<top>`, a second row with path
+   `workspaces` row `{path, record, target, repo_key, head, prefix|prefix_b64}`: its observation
+   directory `workspace/observations/<record64>/<name>`, `<name>` being its
+   encoded top-level directory or its fallback name (item 7), a second row with path
    `workspace/latest` when the latest is laid out from it, the disposal's
-   record, its repository's repo-key and its workspace item's `head` and
+   record, its `workspace:` target, which holds its boundary path whole
+   whatever name its directory has, its repository's repo-key and its workspace item's `head` and
    `prefix` (each `null` outside git, `head` also on an unborn branch),
    whether or not `repo/` holds that commit.
 6. **BUILD.json** is canonical `histor.build.v1` `{schema, histor, scope,
    head, sources, adapters, models, code, instruction_files}`.
+7. **Long names.** An observation's directory under
+   `workspace/observations/<record64>/` takes its target's encoded top-level
+   directory as its name when that name is at most 255 bytes, so a short path
+   keeps that name byte for byte. A longer one cannot be a file name: each
+   `/` of a boundary path takes 5 bytes there (`%252F`), so a disposal of a
+   worktree at a deep path passes 255 bytes. Only then the directory takes
+   the fallback name: the first 221 bytes of the encoded name, cut back so
+   they end on a whole character and outside any `%25` or `%2F` escape,
+   then `%~`, then the first 32 lowercase hex digits of the
+   SHA-256 of the target, the selector the record's item names (for a
+   disposal `workspace:` and its percent-encoded boundary path). At most
+   221 + 2 + 32 = 255 bytes, it always fits.
+   1. The limit is the constant 255, `NAME_MAX` on Linux and macOS, never what
+      the destination's file system reports: the name is a function of the
+      target alone, with no time, destination or counter in it, so restoring
+      the same disposal twice, to any destination, gives the same name.
+   2. Two different targets never share a directory name. Their encoded
+      names differ, since the encoding is one-to-one; two fallback names
+      differ unless the first 128 bits of the SHA-256 of two different
+      selectors agree, which no one can bring about even for paths chosen to
+      collide (a birthday bound of 2^64 digests); and a fallback name is never
+      an encoded name, since every `%` of an encoded name begins `%25` or
+      `%2F`, so no target decodes from it.
+   3. The full target stays recorded where restore records provenance: in the
+      disposal's `workspaces` rows (item 5) and in the `original_path` of
+      every file row exported under the directory, which is the tree path,
+      encoded top-level directory first. Every path under the directory, its
+      files, omitted and `deleted` rows included, uses the fallback name;
+      `workspace/latest/` names no top-level directory and is unchanged.
+   [§DF-restore-long-names](docs/decisions/functional/restore-long-names.md#df-restore-long-names-a-name-too-long-for-a-file-falls-back-to-a-cut-and-a-hash)
 
 ### 3. Publication
 
@@ -1734,7 +1767,14 @@ restore still holds one; a killed restore's recovered bytes do not outlive the
 next restore to that destination.
 [§DF-restore-staging-reclaimed](docs/decisions/functional/restore-staging-reclaimed.md#df-restore-staging-reclaimed-a-dead-restores-staging-is-reclaimed-by-the-next-restore)
 It refuses, exit 2, a destination that exists or appears
-meanwhile; it refuses, exit 1, unrepresentable names and collisions. It
+meanwhile; it refuses, exit 1, collisions and a name it cannot write: a path
+component of more than 255 bytes below an observation's directory, a file
+name the capture held as it found it. An observation's directory itself,
+a name histor composes, always fits, under
+its fallback name when its encoded name does not
+([§FS-restore.2](requirements.md#2-layout) item 7), so a disposal at any depth restores, with or
+without `--allow-partial`.
+[§DF-restore-long-names](docs/decisions/functional/restore-long-names.md#df-restore-long-names-a-name-too-long-for-a-file-falls-back-to-a-cut-and-a-hash) It
 never refuses over an unsafe symlink: it writes no link, records the omission
 in `manifest.json` ([§FS-restore.2](requirements.md#2-layout) item 5) and
 continues, with or without `--allow-partial`.

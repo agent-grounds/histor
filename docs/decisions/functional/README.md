@@ -179,6 +179,7 @@ By convention every decision under this directory is linked from this index, and
 | [§DF-restore-workspace-base](restore-workspace-base.md#df-restore-workspace-base-a-restored-disposal-names-the-commit-its-files-apply-to) | A restored disposal names the commit its files apply to |
 | [§DF-restore-path-b64](restore-path-b64.md#df-restore-path-b64-a-restored-file-keeps-its-own-row-whatever-its-name) | A restored file keeps its own row, whatever its name |
 | [§DF-restore-staging-reclaimed](restore-staging-reclaimed.md#df-restore-staging-reclaimed-a-dead-restores-staging-is-reclaimed-by-the-next-restore) | A dead restore's staging is reclaimed by the next restore |
+| [§DF-restore-long-names](restore-long-names.md#df-restore-long-names-a-name-too-long-for-a-file-falls-back-to-a-cut-and-a-hash) | A name too long for a file falls back to a cut and a hash |
 | [§DF-store-scope](store-scope.md#df-store-scope-a-write-never-lands-in-another-scopes-vault) | E2E r1: a write never lands in another scope's vault |
 | [§DF-corrupt-is-not-missing](corrupt-is-not-missing.md#df-corrupt-is-not-missing-a-corrupt-object-is-named-as-corruption) | E2E r1: a corrupt object is named as corruption, and a repeat keep repairs it |
 | [§DF-queried-record-is-reached](queried-record-is-reached.md#df-queried-record-is-reached-a-record-the-query-names-is-reached) | E2E r2: a record the query names is reached, so an erased tree is a gap, not `no_record` |
