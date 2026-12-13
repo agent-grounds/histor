@@ -14,8 +14,9 @@ omissions, such as a rebuildable cache, appear in `manifest.json`'s
 `omitted` list at their recovery-tree paths, under the observation and, for
 the targets `workspace/latest/` lays out, under it too, never a session's
 kept in the same record. `workspace/observations/` keeps
-each tree as recorded, under the targets' encoded top-level directories.
-[§FS-restore.2](../../../requirements.md#2-layout)
+each tree as recorded, under the targets' encoded top-level directories, or a
+fallback name where one is too long for a file name.
+[§FS-restore.2](../../../requirements.md#2-layout) [§DF-restore-long-names](restore-long-names.md#df-restore-long-names-a-name-too-long-for-a-file-falls-back-to-a-cut-and-a-hash)
 
 **Why.** The disposal's record already names its boundary, the roots it
 contains and each root's path, all observed in one call, so composing them

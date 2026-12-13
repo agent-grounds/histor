@@ -4137,9 +4137,9 @@ fn dispose_omits_every_special_file_git_never_lists() {
 
 /// §FS-restore.2 items 2 and 5 §FS-workspace.2 item 3
 /// §DF-restore-workspace-base: a restored disposal names the commit its
-/// uncommitted files and deleted paths apply to, for its observation and for
-/// `workspace/latest`, so the worktree is rebuilt from the recovery tree
-/// alone even when `repo/` holds several commits.
+/// uncommitted files and deleted paths apply to, and its target, for its
+/// observation and for `workspace/latest`, so the worktree is rebuilt from
+/// the recovery tree alone even when `repo/` holds several commits.
 #[test]
 fn a_restored_disposal_names_the_commit_its_files_apply_to() {
     if !has_git() {
@@ -4178,7 +4178,7 @@ fn a_restored_disposal_names_the_commit_its_files_apply_to() {
         ws.replace('%', "%25")
     );
     let head = format!("git:sha1:{oid}");
-    let row = |path: &str| json!({"path": path, "record": record, "repo_key": key, "head": head, "prefix": ""});
+    let row = |path: &str| json!({"path": path, "record": record, "target": ws, "repo_key": key, "head": head, "prefix": ""});
     assert_eq!(
         manifest["workspaces"],
         json!([row("workspace/latest"), row(&obs)])
