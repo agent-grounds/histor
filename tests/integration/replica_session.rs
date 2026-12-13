@@ -142,10 +142,12 @@ pub fn a_tree_or_incoming_receive_cannot_list_refuses_to_start() {
 
 /// §FS-replica.13 item 1: a byte from the peer is progress: an object sent
 /// one byte a data frame, each well within the stall the scaled timers set
-/// but all together past it, is admitted, and the session ends at `bye`.
-/// The stall, scaled to 3 s, leaves each 400 ms gap a margin of 2.6 s that
-/// a loaded machine's scheduling and fsyncs do not spend (#63); scaled to
-/// 1.2 s, it left 0.8 s, which they did.
+/// but all together past it, is read whole, and the session ends at `bye`.
+/// The unit is left at `next`, never committed. A commit fsyncs, as fast as
+/// the disk lets it rather than as the timers scale it, and home's own work
+/// is no progress: one that outlasts the stall is cut once it is done, with
+/// no receipt, as the stall has it (#63, #72). Without it the session
+/// fsyncs nothing, so the stall measures the peer's bytes alone.
 #[cfg_attr(not(feature = "replica-proof"), test)]
 pub fn a_peer_whose_bytes_keep_coming_is_never_cut() {
     let h = Home::new("rx-alive");
@@ -172,8 +174,9 @@ pub fn a_peer_whose_bytes_keep_coming_is_never_cut() {
             p.raw(&frame(DATA, &[*b]));
         }
     }
+    // Home asks for nothing more once every byte hashed to the id, and a cut
+    // would have stopped this page: home writes no frame once one begins.
     assert_eq!(p.answer(&objects(&[])), Ok(vec![]));
-    assert_eq!(receipt(&p.commit()).1, rid(&r1));
     p.next();
     bye(p);
 }
