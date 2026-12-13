@@ -157,7 +157,8 @@ fn exec_leaves_an_inherited_ignored_signal_ignored() {
 
 /// begin on a fresh pseudo-terminal as its session leader, running a shell
 /// that traps `sig` by appending a line to `seen` and loops until `done`
-/// exists. Returns begin, the terminal's master side and the three paths.
+/// exists. Returns begin, held as a [`Begun`] from the moment it is spawned,
+/// the terminal's master side and the three paths.
 /// begin starts with the terminal's signals at their defaults, as on a fresh
 /// terminal, whatever this test inherited: a test run in the background
 /// ignores SIGINT and SIGQUIT, and one under `nohup` SIGHUP, and begin and
@@ -168,7 +169,7 @@ fn begin_on_a_terminal(
     env: &Env,
     app: &Path,
     sig: &str,
-) -> (std::process::Child, std::fs::File, [std::path::PathBuf; 3]) {
+) -> (Begun, std::fs::File, [std::path::PathBuf; 3]) {
     use std::os::fd::FromRawFd;
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
@@ -211,13 +212,59 @@ fn begin_on_a_terminal(
             Ok(())
         });
     }
-    let child = cmd.spawn().unwrap();
+    let begin = Begun {
+        child: cmd.spawn().unwrap(),
+        done: paths[2].clone(),
+    };
     assert!(wait_for(|| paths[0].exists()), "the child started");
-    (child, master, paths)
+    (begin, master, paths)
+}
+
+/// begin on its terminal, with the `done` file its shell loops on. It ends
+/// begin when dropped, so every path out of a test, a failing assertion
+/// included, resumes begin, ends its shell and reaps begin: a stopped begin
+/// and a shell looping on `done` never outlive the test.
+#[cfg(target_os = "linux")]
+struct Begun {
+    child: std::process::Child,
+    done: std::path::PathBuf,
 }
 
 #[cfg(target_os = "linux")]
-fn wait_for(cond: impl Fn() -> bool) -> bool {
+impl Begun {
+    fn pid(&self) -> libc::pid_t {
+        self.child.id() as libc::pid_t
+    }
+
+    /// Writes `done`, resumes begin if it is stopped and reaps it; a begin
+    /// still running 30 s on is killed with its process group, which its
+    /// shell shares. Returns whether begin ended by itself. Ending it again
+    /// changes nothing.
+    fn end(&mut self) -> bool {
+        let _ = fs::write(&self.done, "");
+        if let Ok(None) = self.child.try_wait() {
+            // SAFETY: begin is this test's unreaped child, so pid is still its.
+            unsafe { libc::kill(self.pid(), libc::SIGCONT) };
+        }
+        let ended = wait_for(|| !matches!(self.child.try_wait(), Ok(None)));
+        if !ended {
+            // SAFETY: as above; begin leads its session, so its process group.
+            unsafe { libc::kill(-self.pid(), libc::SIGKILL) };
+            let _ = self.child.wait();
+        }
+        ended
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Begun {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for(mut cond: impl FnMut() -> bool) -> bool {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while !cond() {
         if std::time::Instant::now() > end {
@@ -246,8 +293,8 @@ fn exec_does_not_forward_a_terminal_signal_the_child_already_received() {
     let env = Env::new("begin-tty-int");
     let app = repo(&env.dir.join("app"), "sha1");
     env.scope("demo", &[], &[&app], &[]);
-    let (mut begin, mut master, [_, seen, done]) = begin_on_a_terminal(&env, &app, "INT");
-    let pid = begin.id() as libc::pid_t;
+    let (mut begin, mut master, [_, seen, _]) = begin_on_a_terminal(&env, &app, "INT");
+    let pid = begin.pid();
     // Hold begin stopped so the child takes the terminal's copy first and a
     // forwarded copy cannot merge with it.
     let mut st = 0;
@@ -261,8 +308,7 @@ fn exec_does_not_forward_a_terminal_signal_the_child_already_received() {
     // SAFETY: as above.
     unsafe { libc::kill(pid, libc::SIGCONT) };
     std::thread::sleep(std::time::Duration::from_millis(500));
-    fs::write(&done, "").unwrap();
-    begin.wait().unwrap();
+    assert!(begin.end(), "begin ended once its shell did");
     assert_eq!(
         lines(&seen),
         1,
@@ -283,11 +329,10 @@ fn exec_forwards_the_hangup_a_session_leader_receives_alone() {
     let env = Env::new("begin-tty-hup");
     let app = repo(&env.dir.join("app"), "sha1");
     env.scope("demo", &[], &[&app], &[]);
-    let (mut begin, master, [_, seen, done]) = begin_on_a_terminal(&env, &app, "HUP");
+    let (mut begin, master, [_, seen, _]) = begin_on_a_terminal(&env, &app, "HUP");
     drop(master);
     let heard = wait_for(|| lines(&seen) >= 1);
-    fs::write(&done, "").unwrap();
-    begin.wait().unwrap();
+    assert!(begin.end(), "begin ended once its shell did");
     assert!(heard, "the child heard the hangup");
 }
 
