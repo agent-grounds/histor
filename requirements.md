@@ -610,7 +610,9 @@ the whole foreground process group, so while the child is still in begin's
 process group begin does not forward it and the child receives it once, as it
 would without begin. The hangup the kernel sends a session leader reaches the
 leader alone, so begin forwards it when it leads its session
-([§DF-terminal-signals](docs/decisions/functional/terminal-signals.md#df-terminal-signals-begin-does-not-forward-what-the-terminal-already-sent-the-child)). A signal begin inherits as ignored (`nohup`'s SIGHUP, a
+([§DF-terminal-signals](docs/decisions/functional/terminal-signals.md#df-terminal-signals-begin-does-not-forward-what-the-terminal-already-sent-the-child)). A signal begin would forward that reaches it while it
+starts the child, before it knows the child's process id, is held and
+forwarded once it does, so the timing of the launch loses none. A signal begin inherits as ignored (`nohup`'s SIGHUP, a
 script's `trap '' INT`) it does not receive, so it neither catches nor forwards
 it, and the child inherits it ignored, as it would without begin. Once the
 child is launched begin writes nothing to stdout: its report carries what it appended

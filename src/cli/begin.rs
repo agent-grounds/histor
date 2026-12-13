@@ -9,7 +9,7 @@ use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use serde_json::{json, Map, Value};
 
@@ -214,6 +214,18 @@ fn bind(
 }
 
 static CHILD: AtomicI32 = AtomicI32::new(0);
+/// The signals begin forwards to its child.
+const FORWARDED: [libc::c_int; 6] = [
+    libc::SIGHUP,
+    libc::SIGINT,
+    libc::SIGQUIT,
+    libc::SIGTERM,
+    libc::SIGUSR1,
+    libc::SIGUSR2,
+];
+/// The forwarded signals that came before begin knew its child's pid, one
+/// bit each, which exec forwards once it does. §FS-begin.4
+static HELD: AtomicU32 = AtomicU32::new(0);
 /// begin's process group, which the child joins at spawn.
 static GROUP: AtomicI32 = AtomicI32::new(0);
 /// Whether begin leads its session, so a hangup reaches it alone.
@@ -232,22 +244,43 @@ fn from_terminal(info: &libc::siginfo_t) -> bool {
 }
 
 extern "C" fn forward(sig: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
-    let pid = CHILD.load(Ordering::SeqCst);
-    if pid <= 0 {
-        return;
-    }
     // The terminal sent it to the whole foreground process group: the child,
     // still in begin's group, already has it. A session leader's hangup is
     // the one terminal signal sent to begin alone.
     // SAFETY: the kernel passes a valid siginfo to an SA_SIGINFO handler.
     let group_wide =
         unsafe { from_terminal(&*info) } && !(sig == libc::SIGHUP && LEADER.load(Ordering::SeqCst));
+    let mut pid = CHILD.load(Ordering::SeqCst);
+    if pid <= 0 {
+        if group_wide {
+            return;
+        }
+        // The child is not spawned or not yet known: hold it for exec. §FS-begin.4
+        let bit = 1 << sig;
+        HELD.fetch_or(bit, Ordering::SeqCst);
+        // exec may have learned the pid since; whichever takes the bit back sends it.
+        pid = CHILD.load(Ordering::SeqCst);
+        if pid <= 0 || (HELD.fetch_and(!bit, Ordering::SeqCst) & bit) == 0 {
+            return;
+        }
+    }
     // SAFETY: getpgid and kill are plain syscalls, safe in a handler.
     unsafe {
         if group_wide && libc::getpgid(pid) == GROUP.load(Ordering::SeqCst) {
             return;
         }
         libc::kill(pid, sig);
+    }
+}
+
+/// Learns the child's pid and forwards what was held until then, so a
+/// signal that came while begin spawned the child is not lost. §FS-begin.4
+fn adopt(pid: libc::pid_t) {
+    CHILD.store(pid, Ordering::SeqCst);
+    let held = HELD.swap(0, Ordering::SeqCst);
+    for sig in FORWARDED.into_iter().filter(|s| (held & (1 << *s)) != 0) {
+        // SAFETY: kill is a plain syscall, aimed at the child begin spawned.
+        unsafe { libc::kill(pid, sig) };
     }
 }
 
@@ -261,15 +294,8 @@ fn install_forwarding() {
         GROUP.store(libc::getpgrp(), Ordering::SeqCst);
         LEADER.store(libc::getsid(0) == libc::getpid(), Ordering::SeqCst);
     }
-    for sig in [
-        libc::SIGHUP,
-        libc::SIGINT,
-        libc::SIGQUIT,
-        libc::SIGTERM,
-        libc::SIGUSR1,
-        libc::SIGUSR2,
-    ] {
-        // SAFETY: the handler only reads atomics and makes plain syscalls.
+    for sig in FORWARDED {
+        // SAFETY: the handler only uses atomics and makes plain syscalls.
         unsafe {
             let mut old: libc::sigaction = std::mem::zeroed();
             if libc::sigaction(sig, std::ptr::null(), &mut old) == 0
@@ -430,7 +456,7 @@ fn exec(
             format!("{}: {e}", a.command[0].to_string_lossy()),
         )
     })?;
-    CHILD.store(child.id() as i32, Ordering::SeqCst);
+    adopt(child.id() as libc::pid_t);
     let status = child
         .wait()
         .map_err(|e| ErrorEnv::new(OP, "io_failed", format!("wait: {e}")))?;
