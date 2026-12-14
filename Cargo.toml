@@ -12,7 +12,7 @@ keywords = ["agents", "provenance", "pull-request", "prompts", "audit"]
 categories = ["command-line-utilities", "development-tools"]
 # The published crate is the binary and the spec its tests read, not the repo:
 # fixtures, the phase-1 proof and the design documents stay on GitHub.
-include = ["src/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE", "requirements.md"]
+include = ["/src/**", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE", "/requirements.md"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
