@@ -6,7 +6,13 @@ rust-version = "1.89"
 description = "The witness of how each change was made: sessions, rheis and exact prompts, per pull request"
 license = "MIT"
 repository = "https://github.com/agent-grounds/histor"
-publish = false
+homepage = "https://github.com/agent-grounds/histor"
+readme = "README.md"
+keywords = ["agents", "provenance", "pull-request", "prompts", "audit"]
+categories = ["command-line-utilities", "development-tools"]
+# The published crate is the binary and the spec its tests read, not the repo:
+# fixtures, the phase-1 proof and the design documents stay on GitHub.
+include = ["src/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE", "requirements.md"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }

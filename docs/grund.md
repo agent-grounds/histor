@@ -65,9 +65,9 @@ never the record.
 ## 4. Experimental
 
 Histor has no stable interface, storage format or protocol, and a record kept
-by one revision may have to be imported again by the next. One untagged build
-is installed, pinned by digest, on the owner's machines; nothing is published
-for others.
+by one revision may have to be imported again by the next. Its versions are
+published on crates.io as `histor` for anyone who wants to try it, with that
+caveat and no other promise; the owner's machines run a build pinned by digest.
 
 Scope is earned. The first thing worth building is the smallest record that
 answers "how was this pull request made" for the agent-grounds repositories
